@@ -32,6 +32,9 @@ class BootstrapAgentCenterSettingTest {
     }
 
     @Test fun capableReceiverGetsExplicitTrueAndFalse() {
+        assertEquals(setOf("agentCenterNotificationsEnabled", "agentCenterNotifyInputEnabled",
+            "agentCenterNotifyFinishedEnabled", "agentCenterNotifyFailedEnabled", "agentCenterNotifyDetailsEnabled"), BootstrapAgentCenterSetting.neverSyncs)
+        assertTrue(BootstrapAgentCenterSetting.exportFields(true, true).keys.intersect(BootstrapAgentCenterSetting.neverSyncs).isEmpty())
         for (enabled in listOf(true, false)) {
             assertEquals("{\"agentCenterEnabled\":$enabled}", CanonicalCrossDeviceJson.objectValue(
                 BootstrapAgentCenterSetting.exportFields(enabled, peerSupportsAgentCenterEnabled = true),

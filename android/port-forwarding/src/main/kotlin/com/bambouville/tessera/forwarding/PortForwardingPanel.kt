@@ -10,7 +10,13 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,10 +36,11 @@ import com.bambouville.tessera.design.LocalArtifactOpener
 import com.bambouville.tessera.design.LocalTesseraTokens
 import com.bambouville.tessera.design.TesseraBanner
 import com.bambouville.tessera.design.TesseraButton
-import com.bambouville.tessera.design.TesseraButtonStyle
 import com.bambouville.tessera.design.TesseraCard
 import com.bambouville.tessera.design.TesseraDialog
 import com.bambouville.tessera.design.TesseraHairline
+import com.bambouville.tessera.design.TesseraIconButton
+import com.bambouville.tessera.design.TesseraIcons
 import com.bambouville.tessera.design.TesseraKicker
 import com.bambouville.tessera.design.TesseraSegmented
 import com.bambouville.tessera.design.TesseraTextField
@@ -79,6 +86,7 @@ fun PortForwardingPanel(
     val artifactOpener = LocalArtifactOpener.current
     var editing by remember { mutableStateOf<PortForwardRule?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<PortForwardRule?>(null) }
     var browsing by remember { mutableStateOf<BrowsingTunnel?>(null) }
     val currentProbeServices by rememberUpdatedState(onProbeServices)
     LaunchedEffect(Unit) { currentProbeServices() }
@@ -120,7 +128,7 @@ fun PortForwardingPanel(
                             onRulesChanged(rules.map { if (it.id == rule.id) it.copy(enabled = enabled) else it })
                         },
                         onEdit = { editing = rule },
-                        onDelete = { onRulesChanged(rules.filterNot { it.id == rule.id }) },
+                        onDelete = { deleting = rule },
                         onStart = onStartRule?.let { start -> { start(rule.id) } },
                         onStop = { onStopRule(rule.id) },
                         onOpenInBrowser = { target ->
@@ -135,6 +143,14 @@ fun PortForwardingPanel(
         }
     }
 
+    deleting?.let { rule ->
+        com.bambouville.tessera.design.TesseraConfirmDialog(
+            title = stringResource(R.string.forwarding_delete), body = stringResource(R.string.forwarding_delete_body),
+            confirmLabel = stringResource(R.string.forwarding_delete), cancelLabel = stringResource(R.string.forwarding_cancel),
+            destructive = true, onDismiss = { deleting = null },
+            onConfirm = { onRulesChanged(rules.filterNot { it.id == rule.id }); deleting = null },
+        )
+    }
     if (creating) {
         ForwardRuleEditor(
             initial = defaultRule(),
@@ -214,7 +230,7 @@ private fun ForwardRuleRow(
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.weight(1f)) {
-                    val directionTitle = stringResource(directionLabel(rule.direction)).lowercase()
+                    val directionTitle = stringResource(directionLabel(rule.direction))
                     Text(
                         rule.label.ifBlank { directionTitle },
                         style = TesseraType.rowTitle,
@@ -239,7 +255,7 @@ private fun ForwardRuleRow(
                 ),
                 modifier = Modifier.testTag("tunnel-status-${rule.bind.port}"),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 // A tunnel is only browsable while something is listening on
                 // it: the shared policy answers the address, the status
                 // answers the liveness it deliberately does not hold. Still
@@ -249,35 +265,53 @@ private fun ForwardRuleRow(
                 // this row recomposes every time its byte counters tick.
                 val addressable = remember(rule) { rule.browsableWebTarget() }
                 val webTarget = addressable.takeIf { status.isCarrying() }
+                // Tonal, not filled: a list of rules has no single primary
+                // action, and Edit and Delete wait in the row's menu.
                 if (webTarget != null) {
                     TesseraButton(
                         text = stringResource(R.string.forwarding_open),
                         onClick = { onOpenInBrowser(webTarget) },
-                        style = TesseraButtonStyle.Primary,
                         compact = true,
+                        icon = TesseraIcons.Link,
                         modifier = Modifier.heightIn(min = 48.dp).testTag("tunnel-open-${rule.bind.port}"),
                     )
                 }
-                TesseraButton(text = stringResource(R.string.forwarding_edit), onClick = onEdit, compact = true)
-                TesseraButton(
-                    text = stringResource(R.string.forwarding_delete),
-                    onClick = onDelete,
-                    style = TesseraButtonStyle.Danger,
-                    compact = true,
-                )
                 if (status is PortForwardingStatus.Listening || status is PortForwardingStatus.Active ||
                     status is PortForwardingStatus.Starting
                 ) {
                     TesseraButton(text = stringResource(R.string.forwarding_stop), onClick = onStop, compact = true)
                 } else if (rule.enabled && onStart != null) {
-                    TesseraButton(
-                        text = stringResource(R.string.forwarding_start),
-                        onClick = onStart,
-                        style = TesseraButtonStyle.Primary,
-                        compact = true,
-                    )
+                    TesseraButton(text = stringResource(R.string.forwarding_start), onClick = onStart, compact = true)
                 }
+                Spacer(Modifier.weight(1f))
+                ForwardRuleMenu(rule, onEdit, onDelete)
             }
+        }
+    }
+}
+
+/** A rule's Edit and Delete; Delete still asks first. */
+@Composable
+private fun ForwardRuleMenu(rule: PortForwardRule, onEdit: () -> Unit, onDelete: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TesseraIconButton(
+            icon = TesseraIcons.MoreVertical,
+            contentDescription = stringResource(R.string.forwarding_rule_actions, rule.label.ifBlank { ruleSummary(rule) }),
+            onClick = { open = true },
+            modifier = Modifier.testTag("tunnel-actions-${rule.bind.port}"),
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.forwarding_edit)) },
+                leadingIcon = { Icon(TesseraIcons.Pencil, contentDescription = null) },
+                onClick = { open = false; onEdit() },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.forwarding_delete)) },
+                leadingIcon = { Icon(TesseraIcons.Trash, contentDescription = null) },
+                onClick = { open = false; onDelete() },
+            )
         }
     }
 }
@@ -315,22 +349,16 @@ private fun ForwardRuleEditor(
         }
     }
 
-    TesseraDialog(
+    com.bambouville.tessera.design.TesseraFormDialog(
         title = if (initial.label.isBlank()) {
             stringResource(R.string.forwarding_rule_title)
         } else {
             stringResource(R.string.forwarding_edit_title, initial.label)
         },
-        onDismissRequest = onDismiss,
-        actions = {
-            TesseraButton(text = stringResource(R.string.forwarding_cancel), onClick = onDismiss, compact = true)
-            TesseraButton(
-                text = stringResource(R.string.forwarding_save),
-                onClick = ::save,
-                style = TesseraButtonStyle.Primary,
-                compact = true,
-            )
-        },
+        onCancel = onDismiss,
+        cancelLabel = stringResource(R.string.forwarding_cancel),
+        submitLabel = stringResource(R.string.forwarding_save),
+        onSubmit = ::save,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             DirectionPicker(direction = direction, onSelected = { direction = it })
@@ -342,6 +370,7 @@ private fun ForwardRuleEditor(
             )
             TesseraTextField(
                 value = bindHost,
+                textStyle = TesseraType.code,
                 onValueChange = { bindHost = it },
                 label = stringResource(R.string.forwarding_bind_address),
                 supporting = if (direction != PortForwardDirection.REMOTE) {
@@ -352,6 +381,7 @@ private fun ForwardRuleEditor(
             )
             TesseraTextField(
                 value = bindPort,
+                textStyle = TesseraType.code,
                 onValueChange = { bindPort = it.filter(Char::isDigit) },
                 label = stringResource(
                     if (direction == PortForwardDirection.REMOTE) R.string.forwarding_bind_port_zero_allowed
@@ -361,6 +391,7 @@ private fun ForwardRuleEditor(
             if (direction != PortForwardDirection.DYNAMIC) {
                 TesseraTextField(
                     value = targetHost,
+                    textStyle = TesseraType.code,
                     onValueChange = { targetHost = it },
                     label = stringResource(
                         if (direction == PortForwardDirection.LOCAL) R.string.forwarding_remote_host
@@ -369,6 +400,7 @@ private fun ForwardRuleEditor(
                 )
                 TesseraTextField(
                     value = targetPort,
+                    textStyle = TesseraType.code,
                     onValueChange = { targetPort = it.filter(Char::isDigit) },
                     label = stringResource(R.string.forwarding_target_port),
                 )

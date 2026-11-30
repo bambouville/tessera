@@ -1,0 +1,47 @@
+{
+  "No comments": {
+    "en": "No comments",
+    "fr": "Aucun commentaire",
+    "de": "Keine Kommentare",
+    "es": "Sin comentarios",
+    "ja": "コメントなし",
+    "zh-Hans": "无评论",
+    "zh-Hant": "無評論"
+  },
+  "Saving needs the host connection": {
+    "en": "Saving needs the host connection",
+    "fr": "L’enregistrement nécessite la connexion au host",
+    "de": "Speichern erfordert die Verbindung zum Host",
+    "es": "Guardar requiere la conexión al host",
+    "ja": "保存にはhost接続が必要です",
+    "zh-Hans": "保存需要连接 host",
+    "zh-Hant": "儲存需要連接 host"
+  },
+  "Loading saved comments…": {
+    "en": "Loading saved comments…",
+    "fr": "Chargement des commentaires enregistrés…",
+    "de": "Gespeicherte Kommentare werden geladen…",
+    "es": "Cargando comentarios guardados…",
+    "ja": "保存済みコメントを読み込み中…",
+    "zh-Hans": "正在加载已保存的评论…",
+    "zh-Hant": "正在載入已儲存的評論…"
+  },
+  "This review is too large to save; send or remove comments first": {
+    "en": "This review is too large to save; send or remove comments first",
+    "fr": "Cette relecture est trop volumineuse pour être enregistrée ; envoyez ou supprimez des commentaires d’abord",
+    "de": "Diese Prüfung ist zu groß zum Speichern; zuerst Kommentare senden oder entfernen",
+    "es": "Esta revisión es demasiado grande para guardarla; envía o elimina comentarios primero",
+    "ja": "レビューが大きすぎて保存できません。先にコメントを送信または削除してください",
+    "zh-Hans": "此审阅过大，无法保存；请先发送或删除评论",
+    "zh-Hant": "此審閱過大，無法儲存；請先傳送或刪除評論"
+  },
+  "The retry was not sent; the earlier delivery is still uncertain": {
+    "en": "The retry was not sent; the earlier delivery is still uncertain",
+    "fr": "Le nouvel envoi a été refusé ; la réception du précédent reste incertaine",
+    "de": "Erneutes Senden abgelehnt; die frühere Zustellung bleibt unbestätigt",
+    "es": "El reintento no se envió; la entrega anterior sigue sin confirmar",
+    "ja": "再送信は拒否されました。以前の送信は未確認のままです",
+    "zh-Hans": "重试未发送；先前的发送仍未确认",
+    "zh-Hant": "重試未傳送；先前的傳送仍未確認"
+  }
+}

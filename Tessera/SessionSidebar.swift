@@ -1,15 +1,21 @@
 import SwiftUI
 import SwiftData
+import Observation
 import TesseraCore
 import TmuxControlCore
 
-/// Sidebar root for the NavigationSplitView. Hosts and active sessions
-/// share one custom M2 sidebar surface. Fixed 240pt wide; `ContentView`
+/// Floating navigation panel. Hosts and active sessions share a native List
+/// on the existing material surface. Fixed 240pt wide; `ContentView`
 /// shows or hides it (no rail/wide collapse variant).
 struct SessionSidebar: View {
     /// Fixed width of the sidebar column. Shared with `ContentView` so the
     /// push-aside inset on non-terminal pages matches exactly.
     static let width: CGFloat = 240
+    /// The Liquid Glass panel's gap from the screen edges, inside `width`.
+    static let glassInset: CGFloat = 8
+    static let glassCornerRadius: CGFloat = 26
+
+    private var floatsAsGlass: Bool { appearance.chromeMaterial.resolved == .liquidGlass }
 
     @Query(sort: \PersistedHost.sortOrder) private var hosts: [PersistedHost]
     @Environment(\.modelContext) private var modelContext
@@ -23,233 +29,391 @@ struct SessionSidebar: View {
     @Binding var selectedItem: SidebarItem?
     var onDisconnectSession: (LiveSession) -> Void
     var onNewHost: () -> Void = {}
-    /// Hides the sidebar — backs the in-panel `‹` button (Apple's in-sidebar
-    /// toggle). Reopen via the terminal top-bar `line.3.horizontal` button, or
+    /// Hides the sidebar — backs the in-panel `sidebar.left` button (Apple's
+    /// in-sidebar toggle). Reopen via the terminal top-bar `line.3.horizontal` button, or
     /// the floating reveal button on browse pages.
     var onCollapse: () -> Void = {}
 
+    @Binding var settingsSection: SettingsSection?
+    var artifactCount: Int
+    var onOpenSettings: (() -> Void)?
+    var onBackFromSettings: (() -> Void)?
+    let alignsAgentCenterStrip: Bool
+    let keepsNavigationAboveKeyboard: Bool
+
+    @State private var activeExpanded = true
+    @State private var hostsExpanded = true
+    @State private var editMode: EditMode = .inactive
+    @State private var deletingHost: PersistedHost?
+    @State private var disconnectingSession: LiveSession?
+    @State private var menuBackstop = SidebarMenuBackstop()
+
+    init(
+        activeSessions: Binding<[LiveSession]>,
+        selectedItem: Binding<SidebarItem?>,
+        onDisconnectSession: @escaping (LiveSession) -> Void,
+        onNewHost: @escaping () -> Void = {},
+        onCollapse: @escaping () -> Void = {},
+        settingsSection: Binding<SettingsSection?> = .constant(nil),
+        artifactCount: Int = 0,
+        onOpenSettings: (() -> Void)? = nil,
+        onBackFromSettings: (() -> Void)? = nil,
+        alignsAgentCenterStrip: Bool = false,
+        keepsNavigationAboveKeyboard: Bool = false
+    ) {
+        _activeSessions = activeSessions
+        _selectedItem = selectedItem
+        self.onDisconnectSession = onDisconnectSession
+        self.onNewHost = onNewHost
+        self.onCollapse = onCollapse
+        _settingsSection = settingsSection
+        self.artifactCount = artifactCount
+        self.onOpenSettings = onOpenSettings
+        self.onBackFromSettings = onBackFromSettings
+        self.alignsAgentCenterStrip = alignsAgentCenterStrip
+        self.keepsNavigationAboveKeyboard = keepsNavigationAboveKeyboard
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            titleBar
-
-            ScrollView(.vertical) {
-                VStack(spacing: 0) {
-                    if !activeSessions.isEmpty {
-                        activeSessionsSection
-                    }
-
-                    hostsSection
+        #if DEBUG
+        let _ = SidebarRenderLog.enabled ? Self._logChanges() : ()
+        #endif
+        sidebarPanel
+            .confirmationDialog(
+                "Delete \(deletingHost.map { $0.name.isEmpty ? $0.address : $0.name } ?? "")?",
+                isPresented: Binding(get: { deletingHost != nil }, set: { if !$0 { deletingHost = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Delete", role: .destructive) {
+                    if let host = deletingHost { delete(host) }
+                    deletingHost = nil
                 }
-                .padding(.bottom, 8)
+                Button("Cancel", role: .cancel) { deletingHost = nil }
             }
-            .scrollIndicators(.hidden)
+            .confirmationDialog(
+                "Disconnect \(disconnectingSession?.hostName ?? "")?",
+                isPresented: Binding(get: { disconnectingSession != nil }, set: { if !$0 { disconnectingSession = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button("Disconnect", role: .destructive) {
+                    if let live = disconnectingSession { onDisconnectSession(live) }
+                    disconnectingSession = nil
+                }
+                Button("Cancel", role: .cancel) { disconnectingSession = nil }
+            }
+            .onDisappear { menuBackstop.reset() }
+            .stackBoundary()
+    }
 
-            Spacer(minLength: 0)
-
-            bottomNavigation
+    private var sidebarPanel: some View {
+        VStack(spacing: 0) {
+            if selectedItem == .settings {
+                settingsTitleBar
+                SettingsCategoryList(selection: settingsSection ?? .appearance, isSidebar: true) {
+                    settingsSection = $0
+                }
+            } else {
+                titleBar
+                sidebarList
+                bottomNavigation
+            }
         }
-        .frame(width: Self.width)
+        .frame(width: Self.width - (floatsAsGlass ? Self.glassInset : 0))
         .frame(maxHeight: .infinity)
-        // Floating glass: the sidebar sits ABOVE the detail content in a
-        // ZStack, so this material refracts/blurs the terminal (or page)
-        // behind it. `T.sidebarBg` is the translucent tint wash; `.solid`
-        // / Reduce Transparency fall back to an opaque panel fill.
-        .floatingGlass(
-            appearance.chromeMaterial,
-            tint: T.sidebarBg,
-            solidFill: T.isLight ? Color(rgbInt: 0xF2F2F7) : Color(rgbInt: 0x1C1C1E),
-            in: Rectangle()
+        // The backstop guards the host and session context menus. Settings has
+        // none, and its rows must take trackpad clicks undisturbed.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in menuBackstop.touchChanged(true) }
+                .onEnded { _ in menuBackstop.touchChanged(false) },
+            including: selectedItem == .settings ? .subviews : .all
         )
-        // No opaque floor: it would sit behind the glass and get refracted
-        // instead of the terminal, collapsing Liquid Glass to a flat blur. The
-        // context-menu lift that previously needed a floor is gone (disconnect /
-        // delete are explicit buttons now), so the glass can read the canvas.
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(T.sidebarBorder)
-                .frame(width: 0.5)
-        }
-        // Lift the bottom safe-area inset off the entire sidebar (not
-        // just the background) so the bottom-nav buttons and the
-        // sidebar surface both reach the screen edge in landscape
-        // Magic Keyboard layouts, where the home-indicator gutter
-        // sits under the center detail pane, not the sidebar column.
-        .ignoresSafeArea(edges: .bottom)
+        .modifier(SidebarPanelSurface(backstop: menuBackstop))
+        .padding(floatsAsGlass
+            ? EdgeInsets(top: Self.glassInset, leading: Self.glassInset, bottom: Self.glassInset, trailing: 0)
+            : EdgeInsets())
+        .ignoresSafeArea(keepsNavigationAboveKeyboard ? .container : .all, edges: .bottom)
+        .stackBoundary()
     }
 
+    /// The brand bar: the logo and wordmark lead; New Host and the sidebar
+    /// toggle share the trailing group. Settings lives in `bottomNavigation`.
     private var titleBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                TesseraLogo(size: 18)
-
-                Text(verbatim: "Tessera")
-                    .font(Typography.tesseraMono(size: 17, weight: .medium))
-                    .foregroundStyle(T.fg)
+        let alignment: VerticalAlignment = alignsAgentCenterStrip ? .chromeStripLine : .center
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: alignment, spacing: 0) {
+                titleBarCenterline
+                TesseraLogo(size: 18).padding(.trailing, 8)
+                titleBarWordmark
+                Spacer(minLength: alignsAgentCenterStrip ? 8 : 24)
+                titleBarActions
             }
+            .padding(.leading, 20)
+            .padding(.trailing, 4)
 
-            Spacer(minLength: 0)
-
-            // Zero spacing: each button already carries a 44 pt hit frame
-            // around its 26 pt glyph box, so the frames themselves provide
-            // the gap. Sub-44 pt adjacent controls trip iPadOS 26's hit-target
-            // expansion into mis-assigning taps to the neighbor (tapping the
-            // visible `+` fired the chevron), so the frames must stay ≥ 44 pt.
-            HStack(spacing: 0) {
-                SidebarIconButton(systemName: "plus", accessibilityLabel: "new host") {
-                    onNewHost()
+            // Give the full wordmark its own row when Dynamic Type uses the
+            // width normally occupied by the two adjacent touch targets.
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: alignment, spacing: 0) {
+                    titleBarCenterline
+                    titleBarWordmark
                 }
-
-                // In-panel hide (Apple's in-sidebar toggle). Over the terminal the
-                // sidebar floats, so this maximizes the canvas; on browse pages it
-                // collapses the nav column to full-width content.
-                SidebarIconButton(systemName: "chevron.left", accessibilityLabel: "hide sidebar") {
-                    onCollapse()
-                }
+                titleBarActions.frame(maxWidth: .infinity, alignment: .trailing)
             }
+            .padding(.horizontal, 4)
         }
-        .padding(.leading, 20)
-        .padding(.trailing, 0)
-        .frame(minHeight: 48)
+        .frame(minHeight: alignsAgentCenterStrip ? nil : 48)
     }
 
-    private var activeSessionsSection: some View {
-        SidebarSection(label: "active") {
-            ForEach(activeSessions) { live in
-                ActiveSessionRow(
-                    live: live,
-                    isSelected: selectedItem == .session(live.id),
-                    action: { toggleSelection(.session(live.id)) },
-                    onDisconnect: { onDisconnectSession(live) }
-                )
-            }
+    @ViewBuilder
+    private var titleBarCenterline: some View {
+        if alignsAgentCenterStrip {
+            ChromeStrip.Centerline(panelTopInset: floatsAsGlass ? Self.glassInset : 0)
         }
     }
 
-    private var hostsSection: some View {
-        VStack(spacing: 0) {
+    private var titleBarWordmark: some View {
+        Group {
+            if alignsAgentCenterStrip {
+                wordmark.chromeStripTitle()
+            } else {
+                wordmark.font(Typography.code(size: ChromeStrip.titleSize))
+            }
+        }
+        .fixedSize()
+    }
+
+    private var titleBarActions: some View {
+        // Each glyph already has a 44 pt square target.
+        HStack(spacing: 0) {
+            SidebarIconButton(systemName: "plus", accessibilityLabel: "New Host", action: onNewHost)
+            hideSidebarButton
+        }
+    }
+
+    private var wordmark: some View {
+        Text(verbatim: "Tessera")
+            .foregroundStyle(T.fg)
+            .accessibilityIdentifier("session-sidebar-wordmark")
+    }
+
+    private var settingsTitleBar: some View {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 0) {
-                Text("hosts")
-                    .font(Typography.tesseraMono(size: 11))
-                    .tracking(0.4)
-                    .foregroundStyle(T.fgMuted)
-
-                Spacer(minLength: 0)
-
+                hideSidebarButton
                 Button {
-                    selectedItem = nil
+                    if let onBackFromSettings { onBackFromSettings() } else { selectedItem = nil }
                 } label: {
-                    Text("view all")
-                        .font(Typography.tesseraMono(size: 11))
-                        .foregroundStyle(T.fgMuted)
-                        .underline()
+                    Label { Text(verbatim: "Tessera") } icon: { Image(systemName: "chevron.left") }
+                        .font(.body)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("view all hosts")
+                .accessibilityIdentifier("settings-back-to-tessera")
+                Spacer(minLength: 0)
             }
-            .padding(.vertical, 8)
-            .padding(.horizontal, 14)
-
-            ForEach(hosts) { host in
-                // Inline red trash button (no long-press menu — its system lift
-                // made the floating glass sidebar render transparent).
-                HostRow(
-                    host: host,
-                    isSelected: selectedItem == .host(host.id),
-                    action: { selectedItem = .host(host.id) },
-                    onDelete: {
-                        if selectedItem == .host(host.id) { selectedItem = nil }
-                        hostBackgrounds.removeOverride(for: host.id)
-                        connectionActivity.removeHost(host.id)
-                        // Outgoing link only — dependents keep their link
-                        // and fail closed (see HostJumpChainResolver).
-                        HostJumpChainResolver.removeOutgoingLink(for: host.id, in: modelContext)
-                        modelContext.delete(host)
-                        try? modelContext.save()
-                    }
-                )
-            }
+            Text("Settings")
+                .font(.title.bold())
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 8)
         }
-        .padding(.horizontal, 8)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
+        .padding(.leading, 4)
+        .padding(.bottom, 4)
     }
 
+    /// `sidebar.left`, not a back chevron: the control hides the panel.
+    private var hideSidebarButton: some View {
+        SidebarIconButton(systemName: "sidebar.left", accessibilityLabel: "Hide Sidebar", action: onCollapse)
+    }
+
+    private var sidebarList: some View {
+        List {
+            if !activeSessions.isEmpty {
+                activeSessionsSection
+            }
+            hostsSection
+        }
+        .listStyle(.sidebar)
+        .scrollContentBackground(.hidden)
+        .environment(\.editMode, $editMode)
+        .stackBoundary()
+    }
+
+    /// Agents, Artifacts and Settings, pinned under a hairline at the foot of
+    /// the panel: they stay put while Active and Hosts scroll above them.
     private var bottomNavigation: some View {
         VStack(spacing: 0) {
             Rectangle()
                 .fill(T.sidebarBorder)
-                .frame(height: 1)
+                .frame(height: 0.5)
 
             VStack(spacing: 2) {
                 if appearance.agentCenterEnabled {
-                    BottomNavigationRow(
+                    SidebarNavigationRow(
                         item: .agents,
                         systemName: "sparkles",
-                        label: "agents",
+                        label: "Agents",
                         badges: AgentSidebarBadgeFactory.make(
                             waitingCount: agentCenterV2.attentionBadgeCounts.waiting,
                             justFinishedCount: agentCenterV2.attentionBadgeCounts.finished,
                             totalCount: agentCenterV2.attentionBadgeCounts.total
                         ),
                         isSelected: selectedItem == .agents
-                    ) {
-                        selectedItem = .agents
-                    }
+                    ) { selectedItem = .agents }
                     .onboardingAnchor(.agentsNav)
                 }
-
-                BottomNavigationRow(
+                SidebarNavigationRow(
                     item: .artifacts,
                     systemName: "square.stack.3d.up",
-                    label: "artifacts",
+                    label: "Artifacts",
+                    count: artifactCount,
                     isSelected: selectedItem == .artifacts
-                ) {
-                    selectedItem = .artifacts
-                }
+                ) { selectedItem = .artifacts }
                 .onboardingAnchor(.artifactsNav)
 
-                BottomNavigationRow(
+                SidebarNavigationRow(
                     item: .settings,
-                    systemName: "gearshape.fill",
-                    label: "settings",
+                    systemName: "gearshape",
+                    label: "Settings",
                     isSelected: selectedItem == .settings
                 ) {
-                    selectedItem = .settings
+                    if let onOpenSettings { onOpenSettings() } else { selectedItem = .settings }
                 }
                 .onboardingAnchor(.settingsNav)
             }
             .padding(.top, 8)
+            // The panel ignores the bottom safe area (`sidebarPanel`), so this
+            // keeps the last row clear of the iPad home indicator.
             .padding(.bottom, 14)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 12)
         }
+        .stackBoundary()
+    }
+
+    private var activeSessionsSection: some View {
+        Section {
+            if activeExpanded {
+                ForEach(activeSessions) { live in
+                    ActiveSessionRow(
+                        live: live,
+                        isSelected: selectedItem == .session(live.id),
+                        action: { toggleSelection(.session(live.id)) },
+                        onDisconnect: { disconnectingSession = live },
+                        onMenuPresence: { menuBackstop.menuPresenceChanged($0) }
+                    )
+                    // Inside each row, so the marker finds the List's scroller
+                    // among its superviews (a modifier on the List itself never does).
+                    .preventHiddenStatusBarScrollToTop()
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                .onDelete { offsets in
+                    if let index = offsets.first { disconnectingSession = activeSessions[index] }
+                }
+                .onMove { activeSessions.move(fromOffsets: $0, toOffset: $1) }
+            }
+        } header: {
+            sectionHeader("Active", expanded: $activeExpanded)
+                .accessibilityIdentifier("sidebar-section-active")
+        }
+    }
+
+    private var hostsSection: some View {
+        Section {
+            if hostsExpanded {
+                ForEach(hosts) { host in
+                    HostRow(
+                        host: host,
+                        isSelected: selectedItem == .host(host.id),
+                        action: { selectedItem = .host(host.id) },
+                        onDelete: { deletingHost = host },
+                        onMenuPresence: { menuBackstop.menuPresenceChanged($0) }
+                    )
+                    .preventHiddenStatusBarScrollToTop()
+                    .listRowInsets(EdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4))
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+                .onDelete { offsets in
+                    if let index = offsets.first { deletingHost = hosts[index] }
+                }
+                .onMove(perform: moveHosts)
+            }
+        } header: {
+            VStack(alignment: .leading, spacing: 0) {
+                sectionHeader("Hosts", expanded: $hostsExpanded)
+                    .accessibilityIdentifier("sidebar-section-hosts")
+                ViewThatFits(in: .horizontal) {
+                    HStack { viewAllButton; Spacer(minLength: 0); editButton }
+                    VStack(alignment: .leading, spacing: 0) { viewAllButton; editButton }
+                }
+            }
+            .textCase(nil)
+        }
+    }
+
+    private func sectionHeader(_ title: LocalizedStringKey, expanded: Binding<Bool>) -> some View {
+        Button { expanded.wrappedValue.toggle() } label: {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                    .font(.caption.weight(.semibold))
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .textCase(nil)
+        .accessibilityValue(expanded.wrappedValue ? Text("Expanded") : Text("Collapsed"))
+    }
+
+    /// View All and Edit sit in the Hosts header as quiet text buttons at the
+    /// row-detail size, not in the header's own heavy face, so they don't
+    /// read as a second header.
+    private var viewAllButton: some View {
+        Button { selectedItem = nil } label: {
+            Text("View All")
+                .modifier(SidebarHeaderTextButtonLabel())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("View All Hosts")
+    }
+
+    private var editButton: some View {
+        Button {
+            withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+        } label: {
+            Text(editMode.isEditing ? LocalizedStringKey("Done") : LocalizedStringKey("Edit"))
+                .fontWeight(editMode.isEditing ? Font.Weight.semibold : Font.Weight.regular)
+                .modifier(SidebarHeaderTextButtonLabel())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("sidebar-edit")
+    }
+
+    private func moveHosts(from offsets: IndexSet, to destination: Int) {
+        var ordered = hosts
+        ordered.move(fromOffsets: offsets, toOffset: destination)
+        for (index, host) in ordered.enumerated() { host.sortOrder = index }
+        try? modelContext.save()
+    }
+
+    private func delete(_ host: PersistedHost) {
+        if selectedItem == .host(host.id) { selectedItem = nil }
+        hostBackgrounds.removeOverride(for: host.id)
+        connectionActivity.removeHost(host.id)
+        HostJumpChainResolver.removeOutgoingLink(for: host.id, in: modelContext)
+        try? HostAgentForwardingSettings.remove(for: host.id, in: modelContext)
+        modelContext.delete(host)
+        try? modelContext.save()
     }
 
     private func toggleSelection(_ item: SidebarItem) {
         selectedItem = selectedItem == item ? nil : item
-    }
-}
-
-private struct SidebarSection<Content: View>: View {
-    let label: LocalizedStringKey
-    @ViewBuilder var content: Content
-
-    @Environment(\.designTokens) private var T
-
-    var body: some View {
-        VStack(spacing: 0) {
-            Text(label)
-                .font(Typography.tesseraMono(size: 11))
-                .tracking(0.4)
-                .foregroundStyle(T.fgMuted)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 14)
-
-            content
-        }
-        .padding(.horizontal, 8)
-        .padding(.top, 2)
-        .padding(.bottom, 6)
     }
 }
 
@@ -263,6 +427,7 @@ private struct ActiveSessionRow: View {
     let isSelected: Bool
     let action: () -> Void
     var onDisconnect: () -> Void = {}
+    var onMenuPresence: (Bool) -> Void = { _ in }
 
     var body: some View {
         switch live.session {
@@ -272,7 +437,8 @@ private struct ActiveSessionRow: View {
                 live: live,
                 isSelected: isSelected,
                 action: action,
-                onDisconnect: onDisconnect
+                onDisconnect: onDisconnect,
+                onMenuPresence: onMenuPresence
             )
         case .mosh(let session):
             ActiveSessionRowBody(
@@ -280,7 +446,8 @@ private struct ActiveSessionRow: View {
                 live: live,
                 isSelected: isSelected,
                 action: action,
-                onDisconnect: onDisconnect
+                onDisconnect: onDisconnect,
+                onMenuPresence: onMenuPresence
             )
         }
     }
@@ -292,8 +459,8 @@ private struct ActiveSessionRowBody<S: ObservableObject & TerminalSession>: View
     let isSelected: Bool
     let action: () -> Void
     var onDisconnect: () -> Void = {}
+    var onMenuPresence: (Bool) -> Void = { _ in }
 
-    @State private var confirmingDisconnect = false
     @State private var sharedState: SharedSessionState = .idle
     @Environment(\.designTokens) private var T
     @Environment(AppearancePreferences.self) private var appearance
@@ -323,15 +490,18 @@ private struct ActiveSessionRowBody<S: ObservableObject & TerminalSession>: View
 
     private func label(for state: SessionState) -> LocalizedStringResource {
         switch state {
-        case .idle:         return LocalizedStringResource("idle", comment: "Session state in the sidebar")
-        case .connecting:   return LocalizedStringResource("connecting…", comment: "Session state in the sidebar")
-        case .connected:    return LocalizedStringResource("connected", comment: "Session state in the sidebar")
-        case .disconnected: return LocalizedStringResource("disconnected", comment: "Session state in the sidebar")
-        case .failed:       return LocalizedStringResource("failed", comment: "Session state in the sidebar")
+        case .idle:         return LocalizedStringResource("Idle", comment: "Session state in the sidebar")
+        case .connecting:   return LocalizedStringResource("Connecting…", comment: "Session state in the sidebar")
+        case .connected:    return LocalizedStringResource("Connected", comment: "Session state in the sidebar")
+        case .disconnected: return LocalizedStringResource("Disconnected", comment: "Session state in the sidebar")
+        case .failed:       return LocalizedStringResource("Failed", comment: "Session state in the sidebar")
         }
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = SidebarRenderLog.enabled ? Self._logChanges() : ()
+        #endif
         // Read once from the retained shared coordinator projection; helpers
         // take the Sendable presentation mapping rather than transport state.
         //
@@ -356,7 +526,6 @@ private struct ActiveSessionRowBody<S: ObservableObject & TerminalSession>: View
         let attentionCounts = programStatusCenter.sessionCounts(sessionID: live.id, agentCenter: agentCenterV2)
         let authorityPeerName = registry.gridAuthorityPeerName(for: live.id)
 
-        // spacing 0: the disconnect button's 44 pt hit frame supplies the gap.
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(alignment: .top, spacing: 8) {
@@ -366,15 +535,15 @@ private struct ActiveSessionRowBody<S: ObservableObject & TerminalSession>: View
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 0) {
                             Text(live.hostName)
-                                .font(Typography.tesseraMono(size: 13))
+                                .font(Typography.ui(size: 13))
                                 .foregroundStyle(T.fg)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
 
                             if live.autoTmux {
                                 Text(verbatim: " · tmux")
-                                    .font(Typography.tesseraMono(size: 13))
+                                    .font(Typography.ui(size: 13))
                                     .foregroundStyle(T.fgDim)
-                                    .lineLimit(1)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
 
@@ -384,8 +553,8 @@ private struct ActiveSessionRowBody<S: ObservableObject & TerminalSession>: View
                                 ? Text(verbatim: " · ").foregroundColor(T.fgDim)
                                     + ProgramStatusWords.countText(attentionCounts, specificKinds: true, T: T)
                                 : Text(verbatim: "")))
-                            .font(Typography.tesseraMono(size: 11))
-                            .lineLimit(1)
+                            .font(Typography.ui(size: 11).monospacedDigit())
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     if appearance.agentCenterEnabled, agentAttention.hasAgent {
@@ -402,10 +571,10 @@ private struct ActiveSessionRowBody<S: ObservableObject & TerminalSession>: View
                             )
                             .accessibilityLabel(
                                 sessionNeedsInput
-                                    ? "agent needs input"
+                                    ? "Agent needs input"
                                     : (sessionHasUnreadFinished
-                                        ? (agentTone == .failed ? "agent failed" : "agent just finished")
-                                        : "agent active")
+                                        ? (agentTone == .failed ? "Agent failed" : "Agent just finished")
+                                        : "Agent active")
                             )
                     }
 
@@ -424,56 +593,48 @@ private struct ActiveSessionRowBody<S: ObservableObject & TerminalSession>: View
                             .accessibilityLabel({
                                 switch peerKind {
                                 case .anotherOfOwnClass(let name):
-                                    String(localized: "continued on another \(name)")
+                                    String(localized: "Continued on another \(name)")
                                 case .named(let name):
-                                    String(localized: "continued on \(name)")
+                                    String(localized: "Continued on \(name)")
                                 case .unknownDevice:
-                                    String(localized: "continued elsewhere")
+                                    String(localized: "Continued elsewhere")
                                 }
                             }())
                     }
 
                     Spacer(minLength: 0)
                 }
-                // Row padding lives on the label so the 44 pt hit frame
-                // next door cannot stretch the row height.
+                // The label owns a full-height tap target as rows grow with Dynamic Type.
                 .padding(.vertical, 8)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            // Explicit disconnect. Replaces the long-press context menu, whose
-            // system "lift" suppressed the sidebar's glass rendering over the
-            // live terminal. That suppression is now solvable — see the opaque
-            // backstop in FilesPanelView (armed on touch-down, released after
-            // dismissal) — so a context menu could return here if ever wanted;
-            // the tap-to-confirm button stays because it's also harder to
-            // fat-finger than a long-press.
-            RowActionButton(
-                systemName: "xmark",
-                tint: T.red,
-                accessibilityLabel: String(localized: "disconnect \(live.hostName)")
-            ) {
-                confirmingDisconnect = true
-            }
+
         }
-        .onReceive(session.sessionCommands.statePublisher) { sharedState = $0 }
+        .onReceive(session.sessionCommands.statePublisher) { if sharedState != $0 { sharedState = $0 } }
         .padding(.leading, 12)
-        // trailing 3: 12 minus the 9 pt the hit frame adds around the glyph.
-        .padding(.trailing, 3)
+        .padding(.trailing, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? T.inputBgSoft : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .sidebarRowSelection(isSelected)
         .padding(.vertical, 2)
-        .confirmationDialog(
-            "Disconnect \(live.hostName)?",
-            isPresented: $confirmingDisconnect,
-            titleVisibility: .visible
-        ) {
-            Button("Disconnect", role: .destructive) { onDisconnect() }
-            Button("Cancel", role: .cancel) {}
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive, action: onDisconnect) {
+                Label("Disconnect", systemImage: "xmark")
+            }
+            .accessibilityLabel(String(localized: "Disconnect \(live.hostName)"))
         }
+        .contextMenu {
+            Button(role: .destructive, action: onDisconnect) {
+                Label("Disconnect", systemImage: "xmark")
+            }
+            .accessibilityLabel(String(localized: "Disconnect \(live.hostName)"))
+        } preview: {
+            SidebarMenuPreview(title: live.hostName, onPresence: onMenuPresence)
+        }
+        .accessibilityAction(named: Text("Disconnect"), onDisconnect)
+        .stackBoundary()
     }
 }
 
@@ -482,8 +643,8 @@ private struct HostRow: View {
     let isSelected: Bool
     let action: () -> Void
     var onDelete: () -> Void = {}
+    var onMenuPresence: (Bool) -> Void = { _ in }
 
-    @State private var confirmingDelete = false
     @Environment(\.designTokens) private var T
 
     private var title: String {
@@ -496,7 +657,9 @@ private struct HostRow: View {
     }
 
     var body: some View {
-        // spacing 0: the delete button's 44 pt hit frame supplies the gap.
+        #if DEBUG
+        let _ = SidebarRenderLog.enabled ? Self._logChanges() : ()
+        #endif
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(alignment: .top, spacing: 0) {
@@ -506,80 +669,51 @@ private struct HostRow: View {
 
                     VStack(alignment: .leading, spacing: 2) {
                         Text(verbatim: title)
-                            .font(Typography.tesseraMono(size: 13))
+                            .font(host.name.isEmpty ? Typography.code(size: 13) : Typography.ui(size: 13))
                             .foregroundStyle(T.fg)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
 
                         Text(verbatim: subtitle)
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.code(size: 11))
                             .foregroundStyle(T.fgMuted)
-                            .lineLimit(1)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     Spacer(minLength: 0)
                 }
-                // Row padding lives on the label so the 44 pt hit frame
-                // next door cannot stretch the row height.
+                // The label owns a full-height tap target as rows grow with Dynamic Type.
                 .padding(.vertical, 8)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("sidebar-host-\(host.id.uuidString)")
-
-            RowActionButton(
-                systemName: "trash",
-                tint: T.red,
-                accessibilityLabel: String(localized: "delete \(title)")
-            ) {
-                confirmingDelete = true
-            }
         }
         .padding(.leading, 12)
-        // trailing 3: 12 minus the 9 pt the hit frame adds around the glyph.
-        .padding(.trailing, 3)
+        .padding(.trailing, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? T.inputBgSoft : Color.clear)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .contentShape(RoundedRectangle(cornerRadius: 8))
+        .sidebarRowSelection(isSelected)
         .padding(.vertical, 2)
-        .confirmationDialog(
-            "Delete \(title)?",
-            isPresented: $confirmingDelete,
-            titleVisibility: .visible
-        ) {
-            Button("Delete", role: .destructive) { onDelete() }
-            Button("Cancel", role: .cancel) {}
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive, action: onDelete) {
+                Label("Delete", systemImage: "trash")
+            }
+            .accessibilityLabel(String(localized: "Delete \(title)"))
+            Button(action: action) { Label("Edit", systemImage: "pencil") }
+                .tint(T.fgMuted)
         }
-    }
-}
-
-/// Small circular tinted icon button for in-row destructive actions
-/// (disconnect, delete). Clearly reads as a button: tinted fill + hairline
-/// ring around the glyph.
-private struct RowActionButton: View {
-    let systemName: String
-    let tint: Color
-    /// Resolved by the caller — every one of them names the row it acts on.
-    let accessibilityLabel: String
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(tint)
-                // 26 pt visual circle inside a 44 pt hit frame. The hit
-                // frame must not shrink below 44 pt: iPadOS 26 expands
-                // sub-44 pt targets itself and mis-assigns taps between
-                // adjacent controls (the row's select button would fire).
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(tint.opacity(0.14)))
-                .overlay(Circle().stroke(tint.opacity(0.35), lineWidth: 0.5))
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
+        .contextMenu {
+            Button(action: action) { Label("Edit", systemImage: "pencil") }
+            Button(role: .destructive, action: onDelete) {
+                Label("Delete", systemImage: "trash")
+            }
+            .accessibilityLabel(String(localized: "Delete \(title)"))
+        } preview: {
+            SidebarMenuPreview(title: title, onPresence: onMenuPresence)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAction(named: Text("Edit"), action)
+        .accessibilityAction(named: Text("Delete"), onDelete)
+        .stackBoundary()
     }
 }
 
@@ -628,45 +762,41 @@ enum AgentSidebarBadgeFactory {
     }
 }
 
-struct BottomNavigationRow: View {
+struct SidebarNavigationRow: View {
     let item: SidebarItem
     let systemName: String
     let label: LocalizedStringKey
     var badges: [BottomNavigationBadge] = []
+    var count: Int? = nil
     let isSelected: Bool
     let action: () -> Void
 
     @Environment(\.designTokens) private var T
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var attentionPulse = false
 
+    /// A system sidebar shows a row's count only when there is something
+    /// to count: an empty mailbox reads "Inbox", never "Inbox 0".
+    private var shownCount: Int? {
+        count.flatMap { $0 > 0 ? $0 : nil }
+    }
+
     var body: some View {
+        #if DEBUG
+        let _ = SidebarRenderLog.enabled ? Self._logChanges() : ()
+        #endif
         Button(action: action) {
-            HStack(spacing: 10) {
-                navIcon
-
-                Text(label)
-                    .font(Typography.tesseraMono(size: 13))
-                    .foregroundStyle(isSelected ? T.accent : T.fgMuted)
-                    .lineLimit(1)
-
-                Spacer(minLength: 0)
-
-                HStack(spacing: 4) {
-                    ForEach(badges) { badge in
-                        let tint = badgeTint(badge.tone)
-                        Text(verbatim: "\(badge.count)")
-                            .font(Typography.tesseraMono(size: 9, weight: .medium))
-                            .foregroundStyle(tint)
-                            .frame(minWidth: 17, minHeight: 17)
-                            .padding(.horizontal, badge.count > 9 ? 2 : 0)
-                            .background(tint.opacity(badge.tone == .neutral ? 0.06 : 0.12))
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(tint.opacity(0.38), lineWidth: 1))
-                            .opacity(
-                                badge.tone == .needsInput && attentionPulse ? 0.62 : 1
-                            )
-                            .accessibilityLabel(badge.accessibilityLabel)
-                            .accessibilityIdentifier("agent-sidebar-badge-\(badge.id)")
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: 8) {
+                        navigationLabel
+                        badgeCluster
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        navigationLabel
+                        Spacer(minLength: 0)
+                        badgeCluster
                     }
                 }
             }
@@ -674,19 +804,55 @@ struct BottomNavigationRow: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? T.inputBgSoft : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
+            .sidebarRowSelection(isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityValue(
-            badges.map(\.accessibilityLabel).joined(separator: ", ")
+            shownCount.map { String($0) } ?? badges.map(\.accessibilityLabel).joined(separator: ", ")
         )
         .accessibilityIdentifier(
             item == .agents ? "agent-sidebar-row" : "sidebar-navigation-\(item.identifier)"
         )
         .onAppear { updateAttentionPulse() }
         .onChange(of: badges) { _, _ in updateAttentionPulse() }
+        .stackBoundary()
+    }
+
+    private var navigationLabel: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            navIcon
+            Text(label)
+                .font(Typography.ui(size: 13))
+                .foregroundStyle(isSelected ? T.accent : T.fgMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var badgeCluster: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 4))
+        return layout {
+            if let count = shownCount {
+                Text(verbatim: "\(count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(badges) { badge in
+                let tint = badgeTint(badge.tone)
+                Text(verbatim: "\(badge.count)")
+                    .font(Typography.ui(size: 9, weight: .medium).monospacedDigit())
+                    .foregroundStyle(tint)
+                    .frame(minWidth: 17, minHeight: 17)
+                    .padding(.horizontal, badge.count > 9 ? 2 : 0)
+                    .background(tint.opacity(badge.tone == .neutral ? 0.06 : 0.12), in: Capsule())
+                    .overlay(Capsule().stroke(tint.opacity(0.38), lineWidth: 1))
+                    .opacity(badge.tone == .needsInput && attentionPulse ? 0.62 : 1)
+                    .accessibilityLabel(badge.accessibilityLabel)
+                    .accessibilityIdentifier("agent-sidebar-badge-\(badge.id)")
+            }
+        }
+        .stackBoundary()
     }
 
     private func updateAttentionPulse() {
@@ -719,6 +885,26 @@ struct BottomNavigationRow: View {
     }
 }
 
+private extension View {
+    /// A selected sidebar row's rounded fill: the system sidebar's, and the
+    /// same as the Settings category list drilled into this panel.
+    func sidebarRowSelection(_ isSelected: Bool) -> some View {
+        background(isSelected ? Color(uiColor: .tertiarySystemFill) : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+private struct SidebarHeaderTextButtonLabel: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .font(.subheadline)
+            .foregroundStyle(.tint)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+}
+
 private struct SidebarIconButton: View {
     let systemName: String
     let accessibilityLabel: LocalizedStringKey
@@ -728,17 +914,18 @@ private struct SidebarIconButton: View {
 
     var body: some View {
         Button(action: action) {
+            // Font-sized like every glyph on the top strip (`ChromeStrip`),
+            // not fitted to a box: a fitted `plus` and `sidebar.left` came out
+            // smaller than the Agents list's and the thread's glyphs.
             Image(systemName: systemName)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 14, height: 14)
+                .font(ChromeStrip.glyphFont)
                 .foregroundStyle(T.fgMuted)
                 // 26 pt visual box (press wash) inside a 44 pt hit frame. The
                 // hit frame must not shrink below 44 pt: iPadOS 26 expands
                 // sub-44 pt targets itself and mis-assigns taps between
                 // adjacent small controls (the `+` fired the chevron).
                 .frame(width: 26, height: 26)
-                .frame(width: 44, height: 44)
+                .frame(width: ChromeStrip.buttonSize, height: ChromeStrip.buttonSize)
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressableIconButtonStyle(cornerRadius: 6, washSize: 26))
@@ -793,5 +980,110 @@ enum SidebarItem: Hashable, Equatable {
         case .tunnels:          return "tunnels"
         case .settings:         return "settings"
         }
+    }
+}
+
+/// The preview lifecycle reports the whole menu interaction, including dismissal.
+private struct SidebarMenuPreview: View {
+    let title: String
+    let onPresence: (Bool) -> Void
+    @Environment(\.designTokens) private var T
+
+    var body: some View {
+        Text(verbatim: title)
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(16)
+            .frame(width: SessionSidebar.width - 24, alignment: .leading)
+            .background(T.isLight ? Color(rgbInt: 0xF2F2F7) : Color(rgbInt: 0x1C1C1E))
+            .onAppear { onPresence(true) }
+            .onDisappear { onPresence(false) }
+    }
+}
+
+/// FilesPanelView's touch-down → preview → delayed-dismissal backstop pattern.
+/// Only the surface observes these transitions, so arming it does not rebuild
+/// the row's live UIMenu and cancel tracking under the user's finger.
+@MainActor @Observable
+private final class SidebarMenuBackstop {
+    private(set) var isOn = false
+    private var touchActive = false
+    private var presentedMenus = 0
+    private var releaseTask: Task<Void, Never>?
+    private var failsafeTask: Task<Void, Never>?
+
+    func touchChanged(_ active: Bool) {
+        guard touchActive != active else { return }
+        touchActive = active
+        failsafeTask?.cancel()
+        if active {
+            releaseTask?.cancel()
+            isOn = true
+            failsafeTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled, presentedMenus == 0 else { return }
+                touchActive = false
+                scheduleRelease(after: 0)
+            }
+        } else if presentedMenus == 0 {
+            scheduleRelease(after: 0.8)
+        }
+    }
+
+    func menuPresenceChanged(_ present: Bool) {
+        presentedMenus = max(0, presentedMenus + (present ? 1 : -1))
+        if presentedMenus > 0 {
+            releaseTask?.cancel()
+            isOn = true
+        } else {
+            touchActive = false
+            scheduleRelease(after: 0.9)
+        }
+    }
+
+    private func scheduleRelease(after seconds: Double) {
+        releaseTask?.cancel()
+        releaseTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled, !touchActive, presentedMenus == 0 else { return }
+            isOn = false
+        }
+    }
+
+    func reset() {
+        releaseTask?.cancel()
+        failsafeTask?.cancel()
+        releaseTask = nil
+        failsafeTask = nil
+        touchActive = false
+        presentedMenus = 0
+        isOn = false
+    }
+}
+
+private struct SidebarPanelSurface: ViewModifier {
+    let backstop: SidebarMenuBackstop
+    @Environment(\.designTokens) private var T
+    @Environment(AppearancePreferences.self) private var appearance
+
+    func body(content: Content) -> some View {
+        let floats = appearance.chromeMaterial.resolved == .liquidGlass
+        let shape = RoundedRectangle(cornerRadius: floats ? SessionSidebar.glassCornerRadius : 0,
+                                     style: .continuous)
+        let floor = T.isLight ? Color(rgbInt: 0xF2F2F7) : Color(rgbInt: 0x1C1C1E)
+        content
+            .floatingGlass(appearance.chromeMaterial, tint: floats ? .clear : T.sidebarBg,
+                           solidFill: floor, in: shape)
+            // No permanent opaque floor: it would flatten the live glass.
+            .background {
+                shape.fill(T.isLight ? floor : .black)
+                    .opacity(backstop.isOn ? 1 : 0)
+                    .animation(backstop.isOn ? .easeIn(duration: 0.08) : .easeOut(duration: 0.5),
+                               value: backstop.isOn)
+            }
+            .overlay(alignment: .trailing) {
+                if !floats { Rectangle().fill(T.sidebarBorder).frame(width: 0.5) }
+            }
+            .stackBoundary()
     }
 }

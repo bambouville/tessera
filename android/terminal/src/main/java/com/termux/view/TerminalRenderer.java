@@ -2,8 +2,13 @@ package com.termux.view;
 
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
+import android.graphics.fonts.Font;
+import android.graphics.text.PositionedGlyphs;
+import android.graphics.text.TextRunShaper;
 
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalEmulator;
@@ -22,6 +27,100 @@ public final class TerminalRenderer {
     final int mTextSize;
     final Typeface mTypeface;
     private final Paint mTextPaint = new Paint();
+    private final Paint mSymbolsPaint = new Paint();
+    private final Paint mCoveragePaint = new Paint();
+    private final Font mSelectedFont;
+    private final Font mSymbolsFont;
+    private final float mSymbolsAscent;
+    private final float mSymbolsDescent;
+    private final TerminalSymbolCache<SymbolMetrics> mSymbolMetrics = new TerminalSymbolCache<>();
+    private final Path mSymbolPath = new Path();
+    private final RectF mSymbolBounds = new RectF();
+
+    private static final class DeferredRun {
+        int column, columns, index, length;
+        float advance;
+        long style;
+        boolean reverse, cursor, nextBlank;
+        SymbolMetrics symbol;
+    }
+    private DeferredRun[] mDeferredRuns = new DeferredRun[0];
+    private int mDeferredRunCount;
+    private int mForegroundPassCount;
+    private int mCursorReplayCount;
+    private boolean mCursorDeferred;
+    boolean cursorDeferredForTest() { return mCursorDeferred; }
+    int cursorReplayCountForTest() { return mCursorReplayCount; }
+    int foregroundPassCountForTest() { return mForegroundPassCount; }
+
+    private void paintOrDeferRun(Canvas canvas, char[] text, int[] palette, float y, int column, int columns,
+                                 int index, int length, float advance, long style, boolean reverse,
+                                 boolean cursor, int cursorShape, SymbolMetrics symbol, boolean nextBlank,
+                                 boolean deferForeground) {
+        final int color = cursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
+        final boolean inverted = cursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
+        drawTextRun(canvas, text, palette, y, column, columns, index, length, advance,
+            deferForeground ? 0 : color, cursorShape, style, reverse || inverted,
+            symbol != null, false, false, symbol, false, deferForeground);
+        if (!deferForeground) return;
+        if (mDeferredRunCount == mDeferredRuns.length) {
+            mDeferredRuns = java.util.Arrays.copyOf(mDeferredRuns, Math.max(8, mDeferredRunCount * 2));
+        }
+        DeferredRun run = mDeferredRuns[mDeferredRunCount];
+        if (run == null) mDeferredRuns[mDeferredRunCount] = run = new DeferredRun();
+        run.column = column; run.columns = columns; run.index = index; run.length = length;
+        run.advance = advance; run.style = style; run.reverse = reverse; run.cursor = cursor;
+        run.symbol = symbol; run.nextBlank = nextBlank;
+        mDeferredRunCount++;
+    }
+
+    private void paintDeferredForeground(Canvas canvas, char[] text, int[] palette, float y, int cursorShape) {
+        for (int i = 0; i < mDeferredRunCount; i++) {
+            DeferredRun run = mDeferredRuns[i];
+            final int cursor = run.cursor ? palette[TextStyle.COLOR_INDEX_CURSOR] : 0;
+            final boolean block = run.cursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK;
+            if (run.symbol == null) {
+                drawTextRun(canvas, text, palette, y, run.column, run.columns, run.index, run.length, run.advance,
+                    cursor, cursorShape, run.style, run.reverse || block, false, false, false, null, true, false);
+            } else {
+                // A block inverts only its own cell, never the borrowed part of an icon.
+                if (run.cursor && !block) paintSymbolCursor(canvas, palette, y, run, cursorShape);
+                drawTextRun(canvas, text, palette, y, run.column, run.columns, run.index, run.length, run.advance,
+                    0, cursorShape, run.style, run.reverse, true, true, run.nextBlank, run.symbol, true, false);
+                if (block) {
+                    paintSymbolCursor(canvas, palette, y, run, cursorShape);
+                    canvas.save();
+                    canvas.clipRect(run.column * mFontWidth, y - mFontLineSpacing,
+                        (run.column + run.columns) * mFontWidth, y);
+                    drawTextRun(canvas, text, palette, y, run.column, run.columns, run.index, run.length, run.advance,
+                        0, cursorShape, run.style, true, true, true, run.nextBlank, run.symbol, true, false);
+                    canvas.restore();
+                    mCursorReplayCount++;
+                }
+            }
+            run.symbol = null;
+            mForegroundPassCount++;
+        }
+    }
+
+    private void paintSymbolCursor(Canvas canvas, int[] palette, float y, DeferredRun run, int style) {
+        float left = run.column * mFontWidth;
+        float right = left + run.columns * mFontWidth;
+        float height = mFontLineSpacing;
+        if (style == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) height /= 4.f;
+        else if (style == TerminalEmulator.TERMINAL_CURSOR_STYLE_BAR) right = left + (right - left) / 4.f;
+        mTextPaint.setColor(palette[TextStyle.COLOR_INDEX_CURSOR]);
+        canvas.drawRect(left, y - height, right, y, mTextPaint);
+    }
+
+    private static final class SymbolMetrics {
+        final float advance, minX, minY, maxX, maxY;
+        SymbolMetrics(float advance, float minX, float minY, float maxX, float maxY) {
+            this.advance = advance;
+            this.minX = minX; this.minY = minY; this.maxX = maxX; this.maxY = maxY;
+        }
+    }
+    private static final SymbolMetrics MISSING_SYMBOL = new SymbolMetrics(0, 0, 0, 0, 0);
 
     /** The width of a single mono spaced character obtained by {@link Paint#measureText(String)} on a single 'X'. */
     final float mFontWidth;
@@ -43,13 +142,32 @@ public final class TerminalRenderer {
     /** Reusable substituted copy of the row being drawn. See {@link #presentationRow(char[])}. */
     private char[] presentationRowBuffer = new char[0];
 
-    public TerminalRenderer(int textSize, Typeface typeface) {
+    /** A null symbolsTypeface preserves the original terminal font chain. */
+    public TerminalRenderer(int textSize, Typeface typeface, Typeface symbolsTypeface) {
         mTextSize = textSize;
         mTypeface = typeface;
 
         mTextPaint.setTypeface(typeface);
         mTextPaint.setAntiAlias(true);
         mTextPaint.setTextSize(textSize);
+        mCoveragePaint.set(mTextPaint);
+        mSymbolsPaint.set(mTextPaint);
+        if (symbolsTypeface != null) {
+            mSymbolsPaint.setTypeface(symbolsTypeface);
+            mSymbolsPaint.setHinting(Paint.HINTING_OFF);
+            mSymbolsPaint.setSubpixelText(true);
+            mSelectedFont = TextRunShaper.shapeTextRun("X", 0, 1, 0, 1, 0, 0, false, mCoveragePaint).getFont(0);
+            // The symbols face has no ASCII; identify it with one of its icons.
+            mSymbolsFont = TextRunShaper.shapeTextRun("\uf09b", 0, 1, 0, 1, 0, 0, false, mSymbolsPaint).getFont(0);
+            Paint.FontMetrics metrics = new Paint.FontMetrics();
+            mSymbolsFont.getMetrics(mSymbolsPaint, metrics);
+            mSymbolsAscent = -metrics.ascent;
+            mSymbolsDescent = metrics.descent;
+        } else {
+            mSelectedFont = null;
+            mSymbolsFont = null;
+            mSymbolsAscent = mSymbolsDescent = 0;
+        }
 
         mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
         mFontAscent = (int) Math.ceil(mTextPaint.ascent());
@@ -71,6 +189,49 @@ public final class TerminalRenderer {
             char substitute = TextPresentation.substitute(i);
             textPresentation[i] = (!fitsItsCell(source) && fitsItsCell(substitute)) ? substitute : source;
         }
+    }
+
+    /** Allocates and probes once per distinct PUA scalar, never once per cell per frame. */
+    private SymbolMetrics symbolMetrics(int codePoint, int scalarCount) {
+        if (mSymbolsFont == null || !TerminalSymbolFallback.shouldSubstitute(codePoint, scalarCount, false, true)) return null;
+        SymbolMetrics metrics = mSymbolMetrics.get(codePoint);
+        if (metrics == null) {
+            String text = new String(Character.toChars(codePoint));
+            boolean ownFaceHasGlyph = hasOwnGlyph(mCoveragePaint, mSelectedFont, text);
+            boolean useSymbols = TerminalSymbolFallback.shouldSubstitute(codePoint, scalarCount, ownFaceHasGlyph,
+                !ownFaceHasGlyph && hasOwnGlyph(mSymbolsPaint, mSymbolsFont, text));
+            if (useSymbols) {
+                mSymbolPath.reset();
+                mSymbolsPaint.getTextPath(text, 0, text.length(), 0, 0, mSymbolPath);
+                // computeBounds includes off-curve controls. Approximate only on
+                // a cold probe, tightly enough to stay far below the half-pixel bleed.
+                float[] outline = mSymbolPath.approximate(0.001f);
+                mSymbolBounds.setEmpty();
+                for (int i = 0; i + 2 < outline.length; i += 3) {
+                    float x = outline[i + 1], y = outline[i + 2];
+                    if (i == 0) mSymbolBounds.set(x, y, x, y);
+                    else {
+                        mSymbolBounds.left = Math.min(mSymbolBounds.left, x);
+                        mSymbolBounds.top = Math.min(mSymbolBounds.top, y);
+                        mSymbolBounds.right = Math.max(mSymbolBounds.right, x);
+                        mSymbolBounds.bottom = Math.max(mSymbolBounds.bottom, y);
+                    }
+                }
+                // Paint paths use y down; the shared geometry uses y up from the baseline.
+                metrics = new SymbolMetrics(mSymbolsPaint.measureText(text), mSymbolBounds.left, -mSymbolBounds.bottom,
+                    mSymbolBounds.right, -mSymbolBounds.top);
+            } else { metrics = MISSING_SYMBOL; }
+            mSymbolMetrics.put(codePoint, metrics);
+        }
+        return metrics.advance > 0 ? metrics : null;
+    }
+
+    int symbolCacheSizeForTest() { return mSymbolMetrics.size(); }
+    boolean probeSymbolForTest(int codePoint) { return symbolMetrics(codePoint, 1) != null; }
+
+    private static boolean hasOwnGlyph(Paint paint, Font primary, String text) {
+        PositionedGlyphs glyphs = TextRunShaper.shapeTextRun(text, 0, text.length(), 0, text.length(), 0, 0, false, paint);
+        return glyphs.glyphCount() == 1 && glyphs.getGlyphId(0) != 0 && primary.equals(glyphs.getFont(0));
     }
 
     /**
@@ -122,6 +283,13 @@ public final class TerminalRenderer {
         return presentationRowBuffer;
     }
 
+    private static boolean isBlankCell(char[] text, int index, int used) {
+        if (index >= used) return true;
+        if (text[index] != 0 && text[index] != ' ') return false;
+        // A space with an attached mark is visible, just like a SwiftTerm grapheme cell.
+        return index + 1 >= used || WcWidth.width(text, index + 1) > 0;
+    }
+
     /** Render the terminal to a canvas with at a specified row scroll, and an optional rectangular selection. */
     public final void render(TerminalEmulator mEmulator, Canvas canvas, int topRow,
                              int selectionY1, int selectionY2, int selectionX1, int selectionX2) {
@@ -145,6 +313,9 @@ public final class TerminalRenderer {
         if (reverseVideo)
             canvas.drawColor(palette[TextStyle.COLOR_INDEX_FOREGROUND], PorterDuff.Mode.SRC);
 
+        mCursorDeferred = false;
+        mCursorReplayCount = 0;
+        mForegroundPassCount = 0;
         float heightOffset = mFontLineSpacingAndAscent - offsetPixels;
         for (int row = topRow; row < endRow; row++) {
             heightOffset += mFontLineSpacing;
@@ -160,12 +331,17 @@ public final class TerminalRenderer {
             final char[] line = presentationRow(lineObject.mText);
             final int charsUsedInLine = lineObject.getSpaceUsed();
 
+            mDeferredRunCount = 0;
+            boolean deferForeground = false;
+            int previousSymbolColumn = -2, previousSymbolCodePoint = 0;
+            SymbolMetrics previousSymbol = null;
             long lastRunStyle = 0;
             boolean lastRunInsideCursor = false;
             boolean lastRunInsideSelection = false;
             int lastRunStartColumn = -1;
             int lastRunStartIndex = 0;
             boolean lastRunFontWidthMismatch = false;
+            SymbolMetrics lastRunSymbol = null;
             int currentCharIndex = 0;
             float measuredWidthForRun = 0.f;
 
@@ -183,24 +359,50 @@ public final class TerminalRenderer {
                 // This could happen for some fonts which are not truly monospace, or for more exotic characters such as
                 // smileys which android font renders as wide.
                 // If this is detected, we draw this code point scaled to match what wcwidth() expects.
-                final float measuredCodePointWidth = (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
-                    currentCharIndex, charsForCodePoint);
+                int scalarCount = 1;
+                final boolean privateUse = mSymbolsFont != null && TerminalSymbolFallback.isPrivateUse(codePoint);
+                if (privateUse) {
+                    int end = currentCharIndex + charsForCodePoint;
+                    while (end < charsUsedInLine && WcWidth.width(line, end) <= 0) {
+                        scalarCount++;
+                        end += Character.isHighSurrogate(line[end]) ? 2 : 1;
+                    }
+                }
+                final SymbolMetrics symbol = privateUse ? symbolMetrics(codePoint, scalarCount) : null;
+                final boolean usesSymbols = symbol != null;
+                final float symbolsWidth = usesSymbols ? symbol.advance : 0;
+                final float measuredCodePointWidth = usesSymbols ? symbolsWidth
+                    : (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
+                        currentCharIndex, charsForCodePoint);
                 final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
-                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
+                if (insideCursor && mSymbolsFont != null) {
+                    boolean interacts = usesSymbols;
+                    if (!interacts && previousSymbol != null && previousSymbolColumn + WcWidth.width(previousSymbolCodePoint) == column
+                        && isBlankCell(line, currentCharIndex, charsUsedInLine)
+                        && !TerminalSymbolFallback.isSeparator(previousSymbolCodePoint)
+                        && (TextStyle.decodeEffect(lineObject.getStyle(previousSymbolColumn)) & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
+                        final double bleed = TerminalSymbolFallback.SEPARATOR_BLEED_DEVICE_PIXELS;
+                        final double fit = TerminalSymbolFallback.scaleX(previousSymbolCodePoint, 1, true, true,
+                            mFontWidth, previousSymbol.advance, previousSymbol.minX, previousSymbol.minY,
+                            previousSymbol.maxX, previousSymbol.maxY, bleed);
+                        final double origin = TerminalSymbolFallback.offsetX(previousSymbolCodePoint, fit,
+                            previousSymbol.minX, previousSymbol.minY, previousSymbol.maxX, previousSymbol.maxY, bleed);
+                        interacts = origin + previousSymbol.maxX * fit > mFontWidth;
+                    }
+                    mCursorDeferred = interacts;
+                }
+
+                if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch || usesSymbols || lastRunSymbol != null) {
                     if (column == 0) {
                         // Skip first column as there is nothing to draw, just record the current style.
                     } else {
                         final int columnWidthSinceLastRun = column - lastRunStartColumn;
                         final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-                        int cursorColor = lastRunInsideCursor ? mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] : 0;
-                        boolean invertCursorTextColor = false;
-                        if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
-                            invertCursorTextColor = true;
-                        }
-                        drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
-                            lastRunStartIndex, charsSinceLastRun, measuredWidthForRun,
-                            cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+                        paintOrDeferRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
+                            lastRunStartIndex, charsSinceLastRun, measuredWidthForRun, lastRunStyle,
+                            reverseVideo || lastRunInsideSelection, lastRunInsideCursor, cursorShape, lastRunSymbol,
+                            column < columns && isBlankCell(line, currentCharIndex, charsUsedInLine), deferForeground);
                     }
                     measuredWidthForRun = 0.f;
                     lastRunStyle = style;
@@ -209,8 +411,13 @@ public final class TerminalRenderer {
                     lastRunStartColumn = column;
                     lastRunStartIndex = currentCharIndex;
                     lastRunFontWidthMismatch = fontWidthMismatch;
+                    lastRunSymbol = symbol;
+                    // Earlier ordinary runs keep their base path. From the first
+                    // symbol onward, finish backgrounds before ordered foregrounds.
+                    if (usesSymbols) deferForeground = true;
                 }
                 measuredWidthForRun += measuredCodePointWidth;
+                final int symbolColumn = column;
                 column += codePointWcWidth;
                 currentCharIndex += charsForCodePoint;
                 while (currentCharIndex < charsUsedInLine && WcWidth.width(line, currentCharIndex) <= 0) {
@@ -218,23 +425,25 @@ public final class TerminalRenderer {
                     // instead of e.g. being considered inside the cursor in the next run.
                     currentCharIndex += Character.isHighSurrogate(line[currentCharIndex]) ? 2 : 1;
                 }
+                if (usesSymbols) {
+                    previousSymbolColumn = symbolColumn;
+                    previousSymbolCodePoint = codePoint;
+                    previousSymbol = symbol;
+                }
             }
 
             final int columnWidthSinceLastRun = columns - lastRunStartColumn;
             final int charsSinceLastRun = currentCharIndex - lastRunStartIndex;
-            int cursorColor = lastRunInsideCursor ? mEmulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_CURSOR] : 0;
-            boolean invertCursorTextColor = false;
-            if (lastRunInsideCursor && cursorShape == TerminalEmulator.TERMINAL_CURSOR_STYLE_BLOCK) {
-                invertCursorTextColor = true;
-            }
-            drawTextRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun, lastRunStartIndex, charsSinceLastRun,
-                measuredWidthForRun, cursorColor, cursorShape, lastRunStyle, reverseVideo || invertCursorTextColor || lastRunInsideSelection);
+            paintOrDeferRun(canvas, line, palette, heightOffset, lastRunStartColumn, columnWidthSinceLastRun,
+                lastRunStartIndex, charsSinceLastRun, measuredWidthForRun, lastRunStyle,
+                reverseVideo || lastRunInsideSelection, lastRunInsideCursor, cursorShape, lastRunSymbol, false, deferForeground);
+            if (deferForeground) paintDeferredForeground(canvas, line, palette, heightOffset, cursorShape);
         }
     }
 
     private void drawTextRun(Canvas canvas, char[] text, int[] palette, float y, int startColumn, int runWidthColumns,
                              int startCharIndex, int runWidthChars, float mes, int cursor, int cursorStyle,
-                             long textStyle, boolean reverseVideo) {
+                             long textStyle, boolean reverseVideo, boolean usesSymbols, boolean symbolsOnly, boolean nextBlank, SymbolMetrics symbol, boolean foregroundOnly, boolean backgroundOnly) {
         int foreColor = TextStyle.decodeForeColor(textStyle);
         final int effect = TextStyle.decodeEffect(textStyle);
         int backColor = TextStyle.decodeBackColor(textStyle);
@@ -265,23 +474,43 @@ public final class TerminalRenderer {
         float left = startColumn * mFontWidth;
         float right = left + runWidthColumns * mFontWidth;
 
+        final float naturalAdvance = mes;
         mes = mes / mFontWidth;
-        boolean savedMatrix = false;
-        if (Math.abs(mes - runWidthColumns) > 0.01) {
-            canvas.save();
-            canvas.scale(runWidthColumns / mes, 1.f);
+        float scaleX = 1.f, scaleY = 1.f, translateX = 0.f, translateY = 0.f;
+        final boolean savedMatrix = symbolsOnly || (!usesSymbols && Math.abs(mes - runWidthColumns) > 0.01);
+        if (symbolsOnly) {
+            final int codePoint = Character.codePointAt(text, startCharIndex, startCharIndex + runWidthChars);
+            final double bleed = TerminalSymbolFallback.SEPARATOR_BLEED_DEVICE_PIXELS;
+            scaleX = (float) TerminalSymbolFallback.scaleX(codePoint, runWidthColumns, true,
+                nextBlank, mFontWidth, naturalAdvance, symbol.minX, symbol.minY, symbol.maxX, symbol.maxY, bleed);
+            scaleY = (float) TerminalSymbolFallback.scaleY(codePoint, scaleX, mFontLineSpacing,
+                mSymbolsAscent, mSymbolsDescent, symbol.minX, symbol.minY, symbol.maxX, symbol.maxY, bleed);
+            final float baseline = (float) TerminalSymbolFallback.baseline(codePoint, scaleY, mFontLineSpacing,
+                mSymbolsAscent, mSymbolsDescent, symbol.minX, symbol.minY, symbol.maxX, symbol.maxY, bleed);
+            translateX = left + (float) TerminalSymbolFallback.offsetX(codePoint, scaleX,
+                symbol.minX, symbol.minY, symbol.maxX, symbol.maxY, bleed);
+            translateY = y - baseline;
+        } else if (savedMatrix) {
+            scaleX = runWidthColumns / mes;
             left *= mes / runWidthColumns;
             right *= mes / runWidthColumns;
-            savedMatrix = true;
+        }
+        if (savedMatrix) {
+            canvas.save();
+            if (symbolsOnly && TerminalSymbolFallback.isSeparator(Character.codePointAt(text, startCharIndex, startCharIndex + runWidthChars))) {
+                canvas.clipRect(left, y - mFontLineSpacing, right, y);
+            }
+            canvas.translate(translateX, translateY);
+            canvas.scale(scaleX, scaleY);
         }
 
-        if (backColor != palette[TextStyle.COLOR_INDEX_BACKGROUND]) {
+        if (!symbolsOnly && !foregroundOnly && backColor != palette[TextStyle.COLOR_INDEX_BACKGROUND]) {
             // Only draw non-default background.
             mTextPaint.setColor(backColor);
             canvas.drawRect(left, y - mFontLineSpacingAndAscent + mFontAscent, right, y, mTextPaint);
         }
 
-        if (cursor != 0) {
+        if (!symbolsOnly && cursor != 0) {
             mTextPaint.setColor(cursor);
             float cursorHeight = mFontLineSpacingAndAscent - mFontAscent;
             if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) cursorHeight /= 4.;
@@ -289,7 +518,7 @@ public final class TerminalRenderer {
             canvas.drawRect(left, y - cursorHeight, right, y, mTextPaint);
         }
 
-        if ((effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
+        if ((!usesSymbols || symbolsOnly) && (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0) {
             if (dim) {
                 int red = (0xFF & (foreColor >> 16));
                 int green = (0xFF & (foreColor >> 8));
@@ -309,10 +538,23 @@ public final class TerminalRenderer {
             mTextPaint.setColor(foreColor);
 
             // The text alignment is the default Paint.Align.LEFT.
-            canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mTextPaint);
+            if (!backgroundOnly) {
+                if (usesSymbols) {
+                    mSymbolsPaint.setColor(foreColor);
+                    canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars,
+                        0, 0, false, mSymbolsPaint);
+                } else {
+                    canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars,
+                        left, y - mFontLineSpacingAndAscent, false, mTextPaint);
+                }
+            }
         }
 
         if (savedMatrix) canvas.restore();
+        if (symbolsOnly && (effect & TextStyle.CHARACTER_ATTRIBUTE_INVISIBLE) == 0 && (underline || strikeThrough)) {
+            // Keep Paint's ordinary terminal decoration metrics outside the glyph transform.
+            canvas.drawText(" ", startColumn * mFontWidth, y - mFontLineSpacingAndAscent, mTextPaint);
+        }
     }
 
     public float getFontWidth() {

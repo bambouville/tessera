@@ -7,6 +7,7 @@
     <string name="host_add_compact">新增主機</string>
     <string name="host_import_compact">匯入</string>
     <string name="host_import_failed">主機匯入失敗</string>
+    <string name="host_save_failed">無法儲存此主機。</string>
     <string name="host_export">匯出主機</string>
     <string name="host_export_title">匯出 Tessera 主機</string>
     <string name="host_search">搜尋主機</string>
@@ -58,7 +59,7 @@
     <string name="host_tmux_label">工作階段模式</string>
     <string name="host_transport_label">傳輸方式</string>
     <string name="host_transport_ssh">單條 SSH 連線；tmux 標籤停留在主工作階段上。</string>
-    <string name="host_transport_mosh">基於 UDP 的 mosh 終端機；tmux 標籤使用第二條 SSH 側通道。</string>
+    <string name="host_transport_mosh">基於 UDP 的 Mosh 終端機；tmux 標籤使用第二條 SSH 側通道。</string>
     <string name="host_tmux_automatic">tmux 自動</string>
     <string name="host_tmux_pinned">固定的 tmux 工作階段</string>
     <string name="host_tmux_target">tmux 工作階段名稱</string>
@@ -121,7 +122,7 @@
     <string name="hosts_known_import_failed">匯入失敗</string>
     <string name="hosts_known_import_result_title">匯入</string>
     <string name="hosts_known_file_unavailable">所選 known hosts 檔案無法使用</string>
-    <string name="hosts_known_import_too_large">known hosts 匯入資料過大</string>
+    <string name="hosts_known_import_too_large">Known hosts 匯入資料過大</string>
     <string name="hosts_known_import_no_keys">該檔案不包含任何主機金鑰。</string>
     <string name="hosts_known_import_failed_fallback">無法匯入已知主機</string>
     <string name="hosts_known_review_title">審閱匯入</string>
@@ -135,7 +136,7 @@
     <string name="hosts_known_reject_empty_host">主機清單中有空主機</string>
     <string name="hosts_known_reject_hashed">雜湊化的主機無法對應回端點</string>
     <string name="hosts_known_reject_pattern">模式和否定不是精確的固定項</string>
-    <string name="hosts_known_reject_bracketed">[host]:port 格式錯誤</string>
+    <string name="hosts_known_reject_bracketed">[Host]:port 格式錯誤</string>
     <string name="hosts_known_reject_out_of_range">主機或連接埠超出範圍</string>
     <string name="hosts_known_reject_ambiguous">同一端點有兩個不同的金鑰</string>
     <string name="hosts_known_reject_unnormalizable">主機名稱沒有可用的形式</string>
@@ -167,4 +168,7 @@
     <plurals name="hosts_known_import_skipped">
         <item quantity="other">有 %d 項因計畫產生後已儲存的金鑰變更而被略過。</item>
     </plurals>
+    <string name="hosts_known_forget_body">移除 %1$s 已儲存的信任記錄？Tessera 將要求你重新驗證此主機。</string>
+
+    <string name="host_disconnect">中斷連線</string>
 </resources>

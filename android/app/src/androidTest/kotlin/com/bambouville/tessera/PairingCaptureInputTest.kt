@@ -57,19 +57,19 @@ class PairingCaptureInputTest {
             check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             SystemClock.sleep(350)
         }
-        click("settings")
-        click("sync & continuity")
-        click("pair another device")
+        click("Settings")
+        click("Sync & continuity")
+        click("Pair another device")
         val entry = awaitNode {
-            it.text?.toString() in setOf("start a fresh verified pairing", "enter code instead")
+            it.text?.toString() in setOf("Start a fresh verified pairing", "Enter code instead")
         }
-        if (entry.text?.toString() == "start a fresh verified pairing") click("start a fresh verified pairing")
+        if (entry.text?.toString() == "Start a fresh verified pairing") click("Start a fresh verified pairing")
         if (camera) {
-            click("scan pairing code")
+            click("Scan pairing code")
             awaitNode(attempts = 600, scroll = false) { it.text?.toString() == "Do the codes match?" }
             println("CAMERA_SCAN_VERIFIED: real scanner reached authenticated comparison without text injection")
         } else {
-            click("enter code instead")
+            click("Enter code instead")
             val editor = awaitNode { it.isEditable }
             check(editor.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, code)
@@ -77,7 +77,7 @@ class PairingCaptureInputTest {
             SystemClock.sleep(500)
             // Compose exposes only the visible single-line text to accessibility.
             // The subsequent authenticated handshake is the full-code oracle.
-            click("use pairing code")
+            click("Use pairing code")
         }
         // Keep the instrumentation process alive while both screens are captured
         // and the human-visible comparison/consent is exercised externally.

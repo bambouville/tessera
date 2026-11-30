@@ -1,0 +1,170 @@
+{
+  "Comments aren't available for files over 256 KB": {
+    "de": "Kommentare sind für Dateien über 256 KB nicht verfügbar",
+    "es": "Los comentarios no están disponibles para archivos de más de 256 KB",
+    "fr": "Les commentaires ne sont pas disponibles pour les fichiers de plus de 256 Ko",
+    "ja": "256 KBを超えるファイルにはコメントできません",
+    "zh-Hans": "超过 256 KB 的文件无法添加评论",
+    "zh-Hant": "超過 256 KB 的檔案無法加入評論"
+  },
+  "This document is too long to comment on": {
+    "de": "Dieses Dokument ist zu lang zum Kommentieren",
+    "es": "Este documento es demasiado largo para comentarlo",
+    "fr": "Ce document est trop long pour être commenté",
+    "ja": "この書類は長すぎるためコメントできません",
+    "zh-Hans": "此文稿太长，无法添加评论",
+    "zh-Hant": "此文件太長，無法加入評論"
+  },
+  "This document couldn't be read for comments": {
+    "de": "Dieses Dokument konnte für Kommentare nicht gelesen werden",
+    "es": "No se ha podido leer este documento para comentarlo",
+    "fr": "Impossible de lire ce document pour les commentaires",
+    "ja": "コメント用にこの書類を読み込めませんでした",
+    "zh-Hans": "无法读取此文稿以添加评论",
+    "zh-Hant": "無法讀取此文件以加入評論"
+  },
+  "this host": {
+    "de": "diesem Host",
+    "es": "este host",
+    "fr": "cet hôte",
+    "ja": "このホスト",
+    "zh-Hans": "此主机",
+    "zh-Hant": "此主機"
+  },
+  "Git isn't installed on %@, or isn't on the PATH for non-interactive SSH": {
+    "de": "Git ist auf %@ nicht installiert oder nicht im PATH für nicht interaktives SSH",
+    "es": "Git no está instalado en %@ o no está en el PATH de SSH no interactivo",
+    "fr": "Git n’est pas installé sur %@ ou ne figure pas dans le PATH du SSH non interactif",
+    "ja": "%@にGitがインストールされていないか、非対話型SSHのPATHに含まれていません",
+    "zh-Hans": "%@ 上未安装 Git，或 Git 不在非交互式 SSH 的 PATH 中",
+    "zh-Hant": "%@ 上未安裝 Git，或 Git 不在非互動式 SSH 的 PATH 中"
+  },
+  "Change review needs Git 2.36 or later on %@": {
+    "de": "Die Änderungsprüfung benötigt Git 2.36 oder neuer auf %@",
+    "es": "La revisión de cambios requiere Git 2.36 o posterior en %@",
+    "fr": "La revue des modifications nécessite Git 2.36 ou ultérieur sur %@",
+    "ja": "変更のレビューには%@にGit 2.36以降が必要です",
+    "zh-Hans": "更改审阅需要 %@ 上安装 Git 2.36 或更高版本",
+    "zh-Hant": "變更審閱需要 %@ 上安裝 Git 2.36 或以上版本"
+  },
+  "Change review needs Git 2.36 or later on %@ (installed version %@)": {
+    "de": "Die Änderungsprüfung benötigt Git 2.36 oder neuer auf %1$@ (installierte Version %2$@)",
+    "es": "La revisión de cambios requiere Git 2.36 o posterior en %1$@ (versión instalada %2$@)",
+    "fr": "La revue des modifications nécessite Git 2.36 ou ultérieur sur %1$@ (version installée %2$@)",
+    "ja": "変更のレビューには%1$@にGit 2.36以降が必要です（インストール済みのバージョン: %2$@）",
+    "zh-Hans": "更改审阅需要 %1$@ 上安装 Git 2.36 或更高版本（已安装版本 %2$@）",
+    "zh-Hant": "變更審閱需要 %1$@ 上安裝 Git 2.36 或以上版本（已安裝版本 %2$@）"
+  },
+  "Reading changes timed out on %@": {
+    "de": "Zeitüberschreitung beim Lesen der Änderungen auf %@",
+    "es": "Se ha agotado el tiempo al leer los cambios en %@",
+    "fr": "La lecture des modifications sur %@ a expiré",
+    "ja": "%@で変更の読み込みがタイムアウトしました",
+    "zh-Hans": "读取 %@ 上的更改超时",
+    "zh-Hant": "讀取 %@ 上的變更逾時"
+  },
+  "The host's answer could not be read; retry": {
+    "de": "Die Antwort des Hosts konnte nicht gelesen werden; erneut versuchen",
+    "es": "No se ha podido leer la respuesta del host; vuelve a intentarlo",
+    "fr": "Impossible de lire la réponse de l’hôte ; réessayez",
+    "ja": "ホストの応答を読み取れませんでした。もう一度お試しください",
+    "zh-Hans": "无法读取主机的响应，请重试",
+    "zh-Hant": "無法讀取主機的回應，請再試一次"
+  },
+  "Review file: %@": {
+    "de": "Prüfdatei: %@",
+    "es": "Archivo de revisión: %@",
+    "fr": "Fichier de revue : %@",
+    "ja": "レビューファイル：%@",
+    "zh-Hans": "审阅文件：%@",
+    "zh-Hant": "審閱檔案：%@"
+  },
+  "1 more file not shown": {
+    "de": "1 weitere Datei nicht angezeigt",
+    "es": "1 archivo más no se muestra",
+    "fr": "1 fichier supplémentaire non affiché",
+    "ja": "ほか1個のファイルは表示されていません",
+    "zh-Hans": "另有 1 个文件未显示",
+    "zh-Hant": "另有 1 個檔案未顯示"
+  },
+  "%lld more files not shown": {
+    "de": "%lld weitere Dateien nicht angezeigt",
+    "es": "%lld archivos más no se muestran",
+    "fr": "%lld fichiers supplémentaires non affichés",
+    "ja": "ほか%lld個のファイルは表示されていません",
+    "zh-Hans": "另有 %lld 个文件未显示",
+    "zh-Hant": "另有 %lld 個檔案未顯示"
+  },
+  "%lld of %lld files": {
+    "de": "%1$lld von %2$lld Dateien",
+    "es": "%1$lld de %2$lld archivos",
+    "fr": "%1$lld sur %2$lld fichiers",
+    "ja": "%2$lld個中%1$lld個のファイル",
+    "zh-Hans": "%1$lld 个文件，共 %2$lld 个",
+    "zh-Hant": "%1$lld 個檔案，共 %2$lld 個"
+  },
+  "Loading": {
+    "de": "Wird geladen",
+    "es": "Cargando",
+    "fr": "Chargement",
+    "ja": "読み込み中",
+    "zh-Hans": "正在载入",
+    "zh-Hant": "正在載入"
+  },
+  "Record %@": {
+    "de": "%@ aufnehmen",
+    "es": "Grabar %@",
+    "fr": "Enregistrer %@",
+    "ja": "%@を記録",
+    "zh-Hans": "录制%@",
+    "zh-Hant": "錄製%@"
+  },
+  "Reset %@": {
+    "de": "%@ zurücksetzen",
+    "es": "Restablecer %@",
+    "fr": "Réinitialiser %@",
+    "ja": "%@をリセット",
+    "zh-Hans": "重置%@",
+    "zh-Hant": "重設%@"
+  },
+  "Unbind %@": {
+    "de": "Zuweisung für %@ entfernen",
+    "es": "Desasignar %@",
+    "fr": "Dissocier %@",
+    "ja": "%@の割り当てを解除",
+    "zh-Hans": "取消绑定%@",
+    "zh-Hant": "取消綁定%@"
+  },
+  "This comment is too long. Shorten it to 16 KB or less.": {
+    "de": "Dieser Kommentar ist zu lang. Kürze ihn auf höchstens 16 KB.",
+    "es": "Este comentario es demasiado largo. Acórtalo a 16 KB o menos.",
+    "fr": "Ce commentaire est trop long. Raccourcissez-le à 16 Ko ou moins.",
+    "ja": "このコメントは長すぎます。16 KB 以下に短くしてください。",
+    "zh-Hans": "此评论过长。请缩短到 16 KB 以内。",
+    "zh-Hant": "此評論過長。請縮短至 16 KB 以內。"
+  },
+  "Can't comment on text inside an embedded frame.": {
+    "de": "Text in einem eingebetteten Frame kann nicht kommentiert werden.",
+    "es": "No se puede comentar texto dentro de un marco incrustado.",
+    "fr": "Impossible de commenter du texte dans un cadre intégré.",
+    "ja": "埋め込みフレーム内のテキストにはコメントできません。",
+    "zh-Hans": "无法评论嵌入框架中的文本。",
+    "zh-Hant": "無法評論嵌入框架中的文字。"
+  },
+  "Unsent comments are kept until the file is small enough to send them": {
+    "de": "Nicht gesendete Kommentare bleiben erhalten, bis die Datei klein genug zum Senden ist",
+    "es": "Los comentarios sin enviar se conservan hasta que el archivo sea lo bastante pequeño para enviarlos",
+    "fr": "Les commentaires non envoyés sont conservés jusqu’à ce que le fichier soit assez petit pour les envoyer",
+    "ja": "未送信のコメントは、ファイルを送信できるサイズになるまで保持されます",
+    "zh-Hans": "未发送的评论会保留，直到文件小到可以发送",
+    "zh-Hant": "未傳送的評論會保留，直到檔案小到可以傳送"
+  },
+  "Comments Reloaded · Send Again": {
+    "de": "Kommentare neu geladen · Erneut senden",
+    "es": "Comentarios recargados · Enviar de nuevo",
+    "fr": "Commentaires rechargés · Renvoyer",
+    "ja": "コメントを再読み込みしました · もう一度送信",
+    "zh-Hans": "评论已重新加载 · 再次发送",
+    "zh-Hant": "評論已重新載入 · 再次傳送"
+  }
+}

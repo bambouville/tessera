@@ -1,6 +1,7 @@
 #pragma once
 #include "BoundedJson.h"
 #include "Normalize.h"
+#include <atomic>
 #include <chrono>
 #include <iterator>
 #include <list>
@@ -81,19 +82,61 @@ public:
         JsonlContinuation* previous_;
     };
     static JsonlContinuation* active() { return active_; }
-    void beginSlice(uint64_t observationToken = 0) {
+    void beginSlice(uint64_t observationToken = 0, Clock::duration* indexTime = nullptr) {
         consumed_ = 0; sliceStarted_ = Clock::now(); observationToken_ = observationToken;
+        indexTime_ = indexTime; interrupt_ = nullptr;
     }
+    static constexpr uint64_t warmSlice = 8 * 1024 * 1024, warmPassBytes = 768 * 1024 * 1024;
+    void beginWarm(uint64_t token, const std::atomic_bool& interrupt, Clock::time_point expires, uint64_t previousBytes = 0) {
+        beginSlice(token); warmSliceBytes_ = warmSlice; interrupt_ = &interrupt; expires_ = expires; bytesRead_ = previousBytes;
+    }
+    static JsonlContinuation* warmContext() { return active_ && active_->interrupt_ ? active_ : nullptr; }
+    // Refresh calls can nest. Charge the outermost interval, including unwinding a yield.
+    class IndexTimer {
+    public:
+        IndexTimer() : context_(active_), elapsed_(context_ ? context_->indexTime_ : nullptr) {
+            if (elapsed_) { context_->indexTime_ = nullptr; started_ = Clock::now(); }
+        }
+        ~IndexTimer() {
+            if (elapsed_) { *elapsed_ += Clock::now() - started_; context_->indexTime_ = elapsed_; }
+        }
+    private:
+        JsonlContinuation* context_;
+        Clock::duration* elapsed_;
+        Clock::time_point started_{};
+    };
+#ifdef TESSERA_CONTINUATION_TESTING
+    // Drive the real readPending path at fixed work points, independent of load.
+    void testSliceDeadline(bool expired) {
+        sliceStarted_ = expired ? Clock::now() - std::chrono::milliseconds(250) : Clock::time_point::max();
+    }
+    void testWarmSliceBytes(uint64_t bytes) { warmSliceBytes_ = bytes; }
+    bool testPendingRecord() const {
+        for (const auto& state : records_) if (!state.complete) return true;
+        return false;
+    }
+#endif
     uint64_t observationToken() const { return observationToken_; }
     void check(size_t bytes, bool witness) const {
+        if (interrupt_) {
+            if (bytes > warmPassBytes - bytesRead_ || Clock::now() >= expires_)
+                throw std::runtime_error("warmLimit");
+            if (bytes > warmSliceBytes_ - consumed_ || (!witness && (interrupt_->load() ||
+                Clock::now() - sliceStarted_ >= std::chrono::milliseconds(50))))
+                throw std::runtime_error("readPending");
+            return;
+        }
         // Witnesses are <=64 bytes, crossing at most two 64 KiB blocks. They
         // must be allowed to commit the last admitted metadata page at yield.
         if (!witness && (consumed_ + bytes > sliceLimit ||
             (consumed_ && Clock::now() - sliceStarted_ >= std::chrono::milliseconds(250))))
             throw std::runtime_error("readPending");
     }
-    void charge(size_t bytes) { consumed_ += bytes; }
+    void charge(size_t bytes) { consumed_ += bytes; bytesRead_ += bytes; }
     uint64_t consumed() const { return consumed_; }
+    uint64_t bytesRead() const { return bytesRead_; }
+    uint64_t recordsDecoded() const { return recordsDecoded_; }
+    void decodedRecord() { ++recordsDecoded_; }
     Record* find(const Source& source, uint64_t start, uint64_t end, bool locateEnd) {
         const auto now = Clock::now();
         for (auto it = records_.begin(); it != records_.end();) {
@@ -108,6 +151,10 @@ public:
         return nullptr;
     }
     Record& retain(Record record) {
+        if (interrupt_) {
+            records_.remove_if([](const auto& value) { return value.complete; });
+            if (!records_.empty()) throw std::runtime_error("warmLimit");
+        }
         if (records_.size() >= 4) {
             auto oldest = records_.end();
             for (auto it = records_.begin(); it != records_.end(); ++it)
@@ -120,6 +167,7 @@ public:
     void validateBudget() {
         size_t bytes = 128 * 1024; // source keys, scan list and allocator overhead
         for (const auto& record : records_) bytes += record.bounded.retainedBytes() + record.raw.capacity();
+        if (interrupt_ && bytes > 2 * 1024 * 1024) throw std::runtime_error("warmLimit");
         if (bytes > 8 * 1024 * 1024) {
             // No staged DOM or partially validated projection is publishable.
             // Release this bounded lane cache on failure, never retain an
@@ -164,9 +212,11 @@ public:
         return found;
     }
     void remember(const Source& source, uint64_t start, uint64_t end, const NormalizedRecord& value, const std::string& kind = {}) {
-        const auto bytes = 256 + value.json.size() + value.sourceType.size() + value.disposition.size() +
+        auto bytes = 256 + sizeof(value.chainMessageID) + sizeof(value.chainToolUses) + sizeof(value.chainToolResults) + value.json.size() + value.sourceType.size() + value.disposition.size() +
             value.providerID.size() + value.parentID.size() + value.turnID.size() + value.chainID.size() + value.chainParentID.size() +
-            value.chainLogicalParentID.size() + value.legacyMatchText.size() + value.legacyMatchRole.size();
+            value.chainLogicalParentID.size() + value.legacyMatchText.size() + value.legacyMatchRole.size() + value.chainMessageID.capacity() +
+            (value.chainToolUses.capacity() + value.chainToolResults.capacity()) * sizeof(std::string);
+        for (const auto* ids : {&value.chainToolUses, &value.chainToolResults}) for (const auto& id : *ids) bytes += id.capacity();
         if (bytes > resultBudget / 16) return;
         while (!results_.empty() && (results_.size() >= resultLimit || resultBytes_ + bytes > resultBudget))
             forget(results_.begin());
@@ -191,8 +241,12 @@ public:
     }
 private:
     inline static thread_local JsonlContinuation* active_ = nullptr;
-    uint64_t consumed_ = 0;
+    uint64_t consumed_ = 0, bytesRead_ = 0, recordsDecoded_ = 0;
+    uint64_t warmSliceBytes_ = warmSlice;
     uint64_t observationToken_ = 0;
+    const std::atomic_bool* interrupt_ = nullptr;
+    Clock::time_point expires_{};
+    Clock::duration* indexTime_ = nullptr;
     Clock::time_point sliceStarted_ = Clock::now();
     struct Result {
         Source source;

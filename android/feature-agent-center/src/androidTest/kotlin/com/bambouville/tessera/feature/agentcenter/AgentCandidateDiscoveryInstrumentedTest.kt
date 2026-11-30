@@ -32,6 +32,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -62,7 +63,7 @@ class AgentCandidateDiscoveryInstrumentedTest {
         suspend fun <T> step(name: String, block: suspend () -> T): T = withTimeoutOrNull(10_000) { block() }
             ?: throw AssertionError("$name timed out; rows=${presenter.state.value.threads.map { it.providerSessionID }} logs=$logs")
         try {
-            withContext(Dispatchers.Main) { presenter.setEnabled(true) }
+            withContext(Dispatchers.Main) { presenter.openSurface(); presenter.setEnabled(true) }
             // The feed has no replay: a frame emitted before the presenter
             // subscribes is dropped.
             step("lifecycle subscription") { endpoint.lifecycleFrames.subscriptionCount.first { it > 0 } }
@@ -77,10 +78,15 @@ class AgentCandidateDiscoveryInstrumentedTest {
             endpoint.lifecycleFrames.emit(frame("", null, "WrapperExit"))
             endpoint.processes = listOf(AgentDiscoveredProcess(2, 42, "/usr/local/bin/claude", true))
             endpoint.lifecycleFrames.emit(frame("field-B", 2, "SessionStart"))
-            val kept = step("field-B only") { presenter.state.first { it.threads.map { row -> row.providerSessionID } == listOf("field-B") } }
-            assertTrue(kept.candidates.isEmpty())
-            assertTrue(logs.any { it.first == "agent_route_retired" && it.second["pid"] == "95076" })
-            assertTrue(logs.any { it.first == "agent_lifecycle_refused" && it.second["detail"].orEmpty().contains("blank-session-id") })
+            // Snapshots, retirements and the discovery sweep arrive as separate
+            // events: wait for the settled state, not the first field-B row.
+            step("field-B only and the orphan's candidate swept") { presenter.state.first {
+                it.threads.map { row -> row.providerSessionID } == listOf("field-B") && it.candidates.isEmpty() } }
+            // The row can leave with a Snapshot event before the RoutesRetired
+            // event that logs the retirement is handled: wait for each log.
+            step("field-A retired") { while (logs.none { it.first == "agent_route_retired" && it.second["pid"] == "95076" }) delay(10) }
+            step("blank WrapperExit refused") { while (logs.none { it.first == "agent_lifecycle_refused" &&
+                it.second["detail"].orEmpty().contains("blank-session-id") }) delay(10) }
         } finally {
             withContext(Dispatchers.Main) { presenter.close() }
             registration.close(); integration.close(); coordinator.close(); scope.cancel()
@@ -110,11 +116,14 @@ class AgentCandidateDiscoveryInstrumentedTest {
                     AgentListPane(state, {}, {}, {}, {}, Modifier.fillMaxSize().safeDrawingPadding())
                 }
             }
+            assertFalse(presenter.hasDiscoveredAgent.value)
             withContext(Dispatchers.Main) { presenter.setEnabled(true) }
             withTimeout(10_000) { presenter.state.first { it.candidates.size >= expected } }
             delay(300) // Allow both queued native registration snapshots to reach Compose.
             compose.waitForIdle()
             assertEquals(expected, presenter.state.value.candidates.size)
+            assertTrue(presenter.state.value.threads.isEmpty())
+            assertTrue(presenter.hasDiscoveredAgent.value)
             compose.onAllNodesWithText("Claude Code terminal").assertCountEquals(expected)
             delay(800) // Let the emulator compositor present the asserted Compose frame.
             val shot = requireNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())

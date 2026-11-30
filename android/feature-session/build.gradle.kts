@@ -47,6 +47,7 @@ dependencies {
     // Test-only: the Agent Center rig drives the production presenter over a
     // real controller. Production direction stays feature-session -> nothing.
     androidTestImplementation(project(":feature-agent-center"))
+    androidTestImplementation(project(":feature-artifacts"))
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)

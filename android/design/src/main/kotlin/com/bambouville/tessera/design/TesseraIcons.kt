@@ -58,6 +58,20 @@ object TesseraIcons {
         }
     }
     val Check by lazy { line("Check") { moveTo(4.5f, 12.5f); lineTo(9.5f, 17.5f); lineTo(19.5f, 6.5f) } }
+    val Exclamation by lazy {
+        line("Exclamation") {
+            moveTo(12f, 4.5f); lineTo(12f, 14f)
+            moveTo(12f, 19f); lineTo(12f, 19.5f)
+        }
+    }
+
+    /** Shared by session attention counts and the status legend. */
+    fun agentCountMark(kind: String): ImageVector = when (kind) {
+        "waiting" -> Exclamation
+        "failed" -> Close
+        else -> Check
+    }
+
     val Search by lazy {
         line("Search") {
             circle(11f, 11f, 6.5f)
@@ -79,8 +93,40 @@ object TesseraIcons {
             moveTo(9.9f, 2.9f); lineTo(12f, 5f); lineTo(9.9f, 7.1f)
         }
     }
+    val More by lazy {
+        dots("More", 1.6f, listOf(5.4f to 12f, 12f to 12f, 18.6f to 12f))
+    }
     val MoreVertical by lazy {
         dots("MoreVertical", 1.6f, listOf(12f to 5.4f, 12f to 12f, 12f to 18.6f))
+    }
+
+    val MoreHorizontal by lazy {
+        dots("MoreHorizontal", 1.6f, listOf(5.4f to 12f, 12f to 12f, 18.6f to 12f))
+    }
+    val Info by lazy {
+        line("Info") {
+            circle(12f, 12f, 8f)
+            moveTo(12f, 11f); lineTo(12f, 16f)
+            moveTo(12f, 7.5f); lineTo(12f, 7.6f)
+        }
+    }
+    val Help by lazy {
+        line("Help") {
+            circle(12f, 12f, 8f)
+            moveTo(9.6f, 9.7f)
+            curveTo(9.6f, 8.3f, 10.7f, 7.4f, 12f, 7.4f)
+            curveTo(13.3f, 7.4f, 14.4f, 8.3f, 14.4f, 9.6f)
+            curveTo(14.4f, 11.1f, 12f, 11.4f, 12f, 13.3f)
+            moveTo(12f, 16.3f); lineTo(12f, 16.4f)
+        }
+    }
+    val Changes by lazy {
+        line("Changes") {
+            moveTo(14f, 4.5f); lineTo(10f, 19.5f)
+            moveTo(4f, 8f); lineTo(10f, 8f)
+            moveTo(7f, 5f); lineTo(7f, 11f)
+            moveTo(14f, 16f); lineTo(20f, 16f)
+        }
     }
 
     // Root destinations
@@ -197,6 +243,63 @@ object TesseraIcons {
             moveTo(6f, 11f); lineTo(12f, 5f); lineTo(18f, 11f)
         }
     }
+    /** Return to latest: the counterpart of SF Symbols' arrow.down. */
+    val ArrowDown by lazy {
+        line("ArrowDown") {
+            moveTo(12f, 4.5f); lineTo(12f, 19f)
+            moveTo(6f, 13f); lineTo(12f, 19f); lineTo(18f, 13f)
+        }
+    }
+    /** Grouping and filtering menus: three shortening rules (line.3.horizontal.decrease). */
+    /** A list of entries (list.bullet): the prompt bar's list of prompts. */
+    val ListBullet by lazy {
+        mixed("ListBullet", stroke = {
+            moveTo(9f, 6.5f); lineTo(19.5f, 6.5f)
+            moveTo(9f, 12f); lineTo(19.5f, 12f)
+            moveTo(9f, 17.5f); lineTo(19.5f, 17.5f)
+        }, fill = {
+            circle(5.2f, 6.5f, 1.25f); circle(5.2f, 12f, 1.25f); circle(5.2f, 17.5f, 1.25f)
+        })
+    }
+    /** A picture attached to a prompt (photo). */
+    val Photo by lazy {
+        line("Photo") {
+            moveTo(4f, 5.5f); lineTo(20f, 5.5f); lineTo(20f, 18.5f); lineTo(4f, 18.5f); close()
+            moveTo(4f, 16f); lineTo(9f, 11.5f); lineTo(13f, 15f); lineTo(15.5f, 12.8f); lineTo(20f, 16.5f)
+            circle(15.5f, 9.2f, 1.4f)
+        }
+    }
+    val Filter by lazy {
+        line("Filter") {
+            moveTo(4f, 7f); lineTo(20f, 7f)
+            moveTo(7f, 12f); lineTo(17f, 12f)
+            moveTo(10f, 17f); lineTo(14f, 17f)
+        }
+    }
+    /** A generic tool call in a transcript (wrench.adjustable). */
+    val Tool by lazy {
+        line("Tool") {
+            moveTo(4.5f, 19.5f); lineTo(11.6f, 12.4f)
+            moveTo(11.6f, 12.4f)
+            curveTo(10.4f, 9.6f, 12.2f, 5.5f, 16f, 5.2f)
+            lineTo(14f, 8.6f); lineTo(15.4f, 10.4f); lineTo(19f, 9f)
+            curveTo(18.6f, 12.4f, 14.8f, 14f, 11.6f, 12.4f)
+        }
+    }
+    /** An agent's thinking, collapsed (ellipsis.bubble). */
+    val Thought by lazy {
+        mixed("Thought", stroke = commentBubble, fill = {
+            circle(8.5f, 10.8f, 1.1f); circle(12f, 10.8f, 1.1f); circle(15.5f, 10.8f, 1.1f)
+        })
+    }
+    /** A new thread or message (square.and.pencil). */
+    val Compose by lazy {
+        line("Compose") {
+            moveTo(11f, 4.5f); lineTo(6.5f, 4.5f); quadTo(4.5f, 4.5f, 4.5f, 6.5f); lineTo(4.5f, 17.5f)
+            quadTo(4.5f, 19.5f, 6.5f, 19.5f); lineTo(17.5f, 19.5f); quadTo(19.5f, 19.5f, 19.5f, 17.5f); lineTo(19.5f, 13f)
+            moveTo(10f, 14f); lineTo(10.5f, 11f); lineTo(17.5f, 4f); lineTo(20f, 6.5f); lineTo(13f, 13.5f); close()
+        }
+    }
 
     val Microphone by lazy {
         line("Microphone") {
@@ -208,6 +311,10 @@ object TesseraIcons {
     }
 
     // Actions
+    /** Document review's comment mode: a speech bubble, the counterpart of SF Symbols' bubble.left. */
+    val Comment by lazy { line("Comment", commentBubble) }
+    /** Comment mode switched on, the counterpart of bubble.left.fill. */
+    val CommentFilled by lazy { mixed("CommentFilled", stroke = commentBubble, fill = commentBubble) }
     val Share by lazy {
         mixed(
             "Share",
@@ -299,6 +406,14 @@ object TesseraIcons {
         }
     }
 
+    val Terminal by lazy {
+        line("Terminal") {
+            roundRect(3f, 4.5f, 21f, 19.5f, 2f)
+            moveTo(7f, 9f); lineTo(10f, 12f); lineTo(7f, 15f)
+            moveTo(13f, 15f); lineTo(17f, 15f)
+        }
+    }
+
     // Terminal and tmux
     val PanelRight by lazy {
         line("PanelRight") {
@@ -337,6 +452,12 @@ object TesseraIcons {
 }
 
 private const val STROKE = 1.75f
+
+private val commentBubble: PathBuilder.() -> Unit = {
+    moveTo(6.5f, 4.5f); lineTo(17.5f, 4.5f); quadTo(20.5f, 4.5f, 20.5f, 7.5f); lineTo(20.5f, 14f)
+    quadTo(20.5f, 17f, 17.5f, 17f); lineTo(10.5f, 17f); lineTo(7f, 20.5f); lineTo(7f, 17f); lineTo(6.5f, 17f)
+    quadTo(3.5f, 17f, 3.5f, 14f); lineTo(3.5f, 7.5f); quadTo(3.5f, 4.5f, 6.5f, 4.5f); close()
+}
 
 private fun line(name: String, block: PathBuilder.() -> Unit): ImageVector =
     ImageVector.Builder(

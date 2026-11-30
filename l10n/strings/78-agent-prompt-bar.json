@@ -1,0 +1,162 @@
+{
+  "%@ prompts listed. Older ones aren't: scroll the conversation up to read them.": {
+    "fr": "%@ prompts listés. Les plus anciens ne le sont pas : faites défiler la conversation vers le haut pour les lire.",
+    "de": "%@ Prompts aufgelistet. Ältere fehlen: Scrolle in der Konversation nach oben, um sie zu lesen.",
+    "es": "%@ prompts en la lista. Los más antiguos no aparecen: desplaza la conversación hacia arriba para leerlos.",
+    "ja": "%@ 件のプロンプトを表示しています。それより前のものは表示されません。会話を上にスクロールして読んでください。",
+    "zh-Hans": "已列出 %@ 条提示词。更早的未列出：向上滚动对话即可阅读。",
+    "zh-Hant": "已列出 %@ 則提示詞。更早的未列出：向上捲動對話即可閱讀。"
+  },
+  "%@/%@ loaded": {
+    "fr": "%@/%@ chargés",
+    "de": "%@/%@ geladen",
+    "es": "%@/%@ cargados",
+    "ja": "%@/%@（読み込み済み）",
+    "zh-Hans": "%@/%@（已加载）",
+    "zh-Hant": "%@/%@（已載入）"
+  },
+  "All Prompts": {
+    "fr": "Tous les prompts",
+    "de": "Alle Prompts",
+    "es": "Todos los prompts",
+    "ja": "すべてのプロンプト",
+    "zh-Hans": "所有提示词",
+    "zh-Hant": "所有提示詞"
+  },
+  "All prompts": {
+    "fr": "Tous les prompts",
+    "de": "Alle Prompts",
+    "es": "Todos los prompts",
+    "ja": "すべてのプロンプト",
+    "zh-Hans": "所有提示词",
+    "zh-Hant": "所有提示詞"
+  },
+  "Copy Prompt": {
+    "fr": "Copier le prompt",
+    "de": "Prompt kopieren",
+    "es": "Copiar prompt",
+    "ja": "プロンプトをコピー",
+    "zh-Hans": "复制提示词",
+    "zh-Hant": "複製提示詞"
+  },
+  "Earlier prompts appear as history loads. Update the Agent Host to list the whole session.": {
+    "fr": "Les prompts plus anciens apparaissent à mesure que l'historique se charge. Mettez à jour Agent Host pour lister toute la session.",
+    "de": "Frühere Prompts erscheinen, während der Verlauf lädt. Aktualisiere den Agent Host, um die ganze Sitzung aufzulisten.",
+    "es": "Los prompts anteriores aparecen a medida que se carga el historial. Actualiza el Agent Host para ver toda la sesión.",
+    "ja": "以前のプロンプトは履歴の読み込みに合わせて表示されます。セッション全体を一覧にするには Agent Host をアップデートしてください。",
+    "zh-Hans": "更早的提示词会随历史记录加载而显示。更新 Agent Host 即可列出整个会话。",
+    "zh-Hant": "更早的提示詞會隨歷史記錄載入而顯示。更新 Agent Host 即可列出整個工作階段。"
+  },
+  "Filter prompts": {
+    "fr": "Filtrer les prompts",
+    "de": "Prompts filtern",
+    "es": "Filtrar prompts",
+    "ja": "プロンプトを絞り込む",
+    "zh-Hans": "筛选提示词",
+    "zh-Hant": "篩選提示詞"
+  },
+  "Loading earlier prompts": {
+    "fr": "Chargement des prompts plus anciens",
+    "de": "Frühere Prompts werden geladen",
+    "es": "Cargando prompts anteriores",
+    "ja": "以前のプロンプトを読み込み中",
+    "zh-Hans": "正在加载更早的提示词",
+    "zh-Hant": "正在載入更早的提示詞"
+  },
+  "Next prompt": {
+    "fr": "Prompt suivant",
+    "de": "Nächster Prompt",
+    "es": "Siguiente prompt",
+    "ja": "次のプロンプト",
+    "zh-Hans": "下一条提示词",
+    "zh-Hant": "下一則提示詞"
+  },
+  "Previous prompt": {
+    "fr": "Prompt précédent",
+    "de": "Vorheriger Prompt",
+    "es": "Prompt anterior",
+    "ja": "前のプロンプト",
+    "zh-Hans": "上一条提示词",
+    "zh-Hant": "上一則提示詞"
+  },
+  "Prompt %@ of %@ loaded: %@": {
+    "fr": "Prompt %@ sur %@ chargés : %@",
+    "de": "Prompt %@ von %@ geladenen: %@",
+    "es": "Prompt %@ de %@ cargados: %@",
+    "ja": "プロンプト %@（読み込み済み %@ 件中）：%@",
+    "zh-Hans": "第 %@ 条提示词，已加载 %@ 条：%@",
+    "zh-Hant": "第 %@ 則提示詞，已載入 %@ 則：%@"
+  },
+  "Prompt %@ of %@ or more: %@": {
+    "fr": "Prompt %@ sur au moins %@ : %@",
+    "de": "Prompt %@ von mindestens %@: %@",
+    "es": "Prompt %@ de al menos %@: %@",
+    "ja": "プロンプト %@（%@ 件以上中）：%@",
+    "zh-Hans": "第 %@ 条提示词，至少 %@ 条：%@",
+    "zh-Hant": "第 %@ 則提示詞，至少 %@ 則：%@"
+  },
+  "Prompt %@ of %@: %@": {
+    "fr": "Prompt %@ sur %@ : %@",
+    "de": "Prompt %@ von %@: %@",
+    "es": "Prompt %@ de %@: %@",
+    "ja": "プロンプト %@（全 %@ 件）：%@",
+    "zh-Hans": "第 %@ 条提示词，共 %@ 条：%@",
+    "zh-Hant": "第 %@ 則提示詞，共 %@ 則：%@"
+  },
+  "Prompt %@: %@": {
+    "fr": "Prompt %@ : %@",
+    "de": "Prompt %@: %@",
+    "es": "Prompt %@: %@",
+    "ja": "プロンプト %@：%@",
+    "zh-Hans": "提示词 %@：%@",
+    "zh-Hant": "提示詞 %@：%@"
+  },
+  "Prompts": {
+    "fr": "Prompts",
+    "de": "Prompts",
+    "es": "Prompts",
+    "ja": "プロンプト",
+    "zh-Hans": "提示词",
+    "zh-Hant": "提示詞"
+  },
+  "Show Less": {
+    "fr": "Afficher moins",
+    "de": "Weniger anzeigen",
+    "es": "Mostrar menos",
+    "ja": "表示を減らす",
+    "zh-Hans": "显示更少",
+    "zh-Hant": "顯示較少"
+  },
+  "Show the Whole Prompt": {
+    "fr": "Afficher le prompt entier",
+    "de": "Ganzen Prompt anzeigen",
+    "es": "Mostrar el prompt completo",
+    "ja": "プロンプト全体を表示",
+    "zh-Hans": "显示完整提示词",
+    "zh-Hant": "顯示完整提示詞"
+  },
+  "Shows this prompt in the conversation.": {
+    "fr": "Affiche ce prompt dans la conversation.",
+    "de": "Zeigt diesen Prompt in der Konversation.",
+    "es": "Muestra este prompt en la conversación.",
+    "ja": "会話内でこのプロンプトを表示します。",
+    "zh-Hans": "在对话中显示此提示词。",
+    "zh-Hant": "在對話中顯示此提示詞。"
+  },
+  "Some earlier prompts couldn't be listed. Scroll the conversation up to read them.": {
+    "fr": "Certains prompts plus anciens n'ont pas pu être listés. Faites défiler la conversation vers le haut pour les lire.",
+    "de": "Einige frühere Prompts konnten nicht aufgelistet werden. Scrolle in der Konversation nach oben, um sie zu lesen.",
+    "es": "No se pudieron mostrar algunos prompts anteriores. Desplaza la conversación hacia arriba para leerlos.",
+    "ja": "以前のプロンプトの一部を一覧にできませんでした。会話を上にスクロールして読んでください。",
+    "zh-Hans": "部分更早的提示词无法列出。向上滚动对话即可阅读。",
+    "zh-Hant": "部分更早的提示詞無法列出。向上捲動對話即可閱讀。"
+  },
+  "Tap to read the whole prompt in the conversation.": {
+    "fr": "Touchez pour lire le prompt entier dans la conversation.",
+    "de": "Tippe, um den ganzen Prompt in der Konversation zu lesen.",
+    "es": "Toca para leer el prompt completo en la conversación.",
+    "ja": "タップすると、会話内でプロンプト全体を読めます。",
+    "zh-Hans": "轻点即可在对话中阅读完整提示词。",
+    "zh-Hant": "點一下即可在對話中閱讀完整提示詞。"
+  }
+}

@@ -10,6 +10,8 @@ import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.bambouville.tessera.core.bridge.SharedSessionBarFit
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.verticalScroll
@@ -55,6 +57,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -92,6 +98,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -111,6 +118,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
@@ -156,12 +164,15 @@ import com.bambouville.tessera.agent.platform.AgentSessionIntegrationActionReque
 import com.bambouville.tessera.agent.platform.AgentEndpointBinding
 import com.bambouville.tessera.agent.platform.AgentSessionIntegrationCoordinator
 import com.bambouville.tessera.agent.platform.AgentSessionIntegrationStatus
+import com.bambouville.tessera.agent.platform.AgentPaneThread
+import com.bambouville.tessera.core.bridge.SharedPaneThreadChip
 import com.bambouville.tessera.agent.platform.AgentSessionKey
 import com.bambouville.tessera.agent.platform.LiveAgentSessionRegistry
 import com.bambouville.tessera.data.TmuxModes
 import com.bambouville.tessera.data.TransportKinds
 import com.bambouville.tessera.data.AccessoryBarKey
 import com.bambouville.tessera.data.accessoryBarDefaults
+import com.bambouville.tessera.terminal.TerminalLinkPane
 import com.bambouville.tessera.terminal.TermuxTerminalSurface
 import com.bambouville.tessera.terminal.TerminalFont
 import com.bambouville.tessera.terminal.TerminalTheme
@@ -175,6 +186,7 @@ import com.bambouville.tessera.terminal.TerminalBackgroundImage
 import com.bambouville.tessera.terminal.TerminalBackgroundImageStore
 import com.bambouville.tessera.files.PendingShareUpload
 import com.bambouville.tessera.files.RemoteFileKind
+import com.bambouville.tessera.files.RemoteFilesConstants
 import com.bambouville.tessera.files.RemoteFilesController
 import com.bambouville.tessera.files.RemoteFilesScreen
 import com.bambouville.tessera.files.RemoteSelectionPathResolver
@@ -240,7 +252,7 @@ internal fun selectedArtifactLinkRoute(
     classifyLink: (String) -> SharedArtifactsLinkClass = SharedArtifacts::classifyLink,
 ): SelectedArtifactLinkRoute {
     if (action != TerminalSelectionPathAction.QuickOpen) return SelectedArtifactLinkRoute.Default
-    return SelectedArtifactLinks.route(selection, hostId, sessionHint, openerAvailable, classifyLink)
+    return SelectedArtifactLinks.route(selection, hostId, sessionHint, openerAvailable, webPolicy = { com.bambouville.tessera.core.bridge.SharedArtifactsWebPolicy(com.bambouville.tessera.terminal.TerminalLinkDetector.validate(it) != null, false) }, classifyLink = classifyLink)
 }
 
 /**
@@ -373,6 +385,8 @@ fun SshSessionScreen(
     terminalBackgroundFillMode: String = "fill",
     smoothScrollingEnabled: Boolean = true,
     smoothScrollingSpeed: Float = 0.5f,
+    /** Days a pasted or temporary upload survives on the host; 0 turns the reaper off. */
+    filesReaperDays: Int = RemoteFilesConstants.DEFAULT_REAPER_DAYS,
     onTerminalTextSizeChanged: (Int) -> Unit = {},
     isPresented: Boolean = true,
     programStatusCenter: ProgramStatusCenter? = null,
@@ -391,6 +405,8 @@ fun SshSessionScreen(
     onOpenAgentCenter: (() -> Unit)? = null,
     /** Verified providers supplied by app wiring; keyed by exact live carrier and pane. */
     paneAgentProviders: Map<AgentSessionKey, Map<Int, String>> = emptyMap(),
+    paneThreads: Map<AgentSessionKey, Map<Int?, AgentPaneThread>> = emptyMap(),
+    onOpenPaneThread: (AgentSessionKey, Int?) -> Unit = { _, _ -> },
     initialTmuxSelection: String? = null,
     /**
      * A share the ingress sheet already routed to this host. Runs once the
@@ -471,6 +487,7 @@ fun SshSessionScreen(
         terminalBackgroundFillMode = terminalBackgroundFillMode,
         smoothScrollingEnabled = smoothScrollingEnabled,
         smoothScrollingSpeed = smoothScrollingSpeed,
+        filesReaperDays = filesReaperDays,
         onTerminalTextSizeChanged = onTerminalTextSizeChanged,
         isPresented = isPresented,
         programStatusCenter = programStatusCenter,
@@ -482,6 +499,8 @@ fun SshSessionScreen(
         onTranscriptSelectionOutcome = onTranscriptSelectionOutcome,
         onOpenAgentCenter = onOpenAgentCenter,
         paneAgentProviders = paneAgentProviders,
+        paneThreads = paneThreads,
+        onOpenPaneThread = onOpenPaneThread,
         initialTmuxSelection = initialTmuxSelection,
         shareUpload = shareUpload,
         onShareUploadConsumed = onShareUploadConsumed,
@@ -544,6 +563,7 @@ private fun SshSessionScreenBody(
     terminalBackgroundFillMode: String,
     smoothScrollingEnabled: Boolean,
     smoothScrollingSpeed: Float,
+    filesReaperDays: Int,
     onTerminalTextSizeChanged: (Int) -> Unit,
     isPresented: Boolean,
     programStatusCenter: ProgramStatusCenter?,
@@ -555,6 +575,8 @@ private fun SshSessionScreenBody(
     onTranscriptSelectionOutcome: (TranscriptSelectionPathRequest, TranscriptSelectionPathOutcome) -> Unit,
     onOpenAgentCenter: (() -> Unit)?,
     paneAgentProviders: Map<AgentSessionKey, Map<Int, String>>,
+    paneThreads: Map<AgentSessionKey, Map<Int?, AgentPaneThread>>,
+    onOpenPaneThread: (AgentSessionKey, Int?) -> Unit,
     initialTmuxSelection: String?,
     shareUpload: PendingShareUpload?,
     onShareUploadConsumed: () -> Unit,
@@ -871,6 +893,7 @@ private fun SshSessionScreenBody(
             state is SshSessionUiState.AwaitingOwnerAuthorization
         )
     val artifactOpener by rememberUpdatedState(LocalArtifactOpener.current)
+    val latestReaperDays by rememberUpdatedState(filesReaperDays)
     val filesController = remember(host.id, controller, liveSessionId) {
         RemoteFilesController(
             context = context.applicationContext,
@@ -880,6 +903,9 @@ private fun SshSessionScreenBody(
             keyAuthorizationProvider = SshKeyAuthorizationProvider(controller::fileKeyAuthorization),
             liveConnection = controller::openLiveFileChannel,
             recordDiagnostic = diagnostics::record,
+            // Read when the reaper starts: Settings > Files can turn it off
+            // while this session stays mounted.
+            currentReaperDays = { latestReaperDays },
             hostId = host.id,
             sessionHint = liveSessionId,
             artifactOpener = { artifactOpener },
@@ -917,6 +943,8 @@ private fun SshSessionScreenBody(
                     keyAuthorizationProvider = SshKeyAuthorizationProvider { error("An attachment cannot reconnect") },
                     liveConnection = { originalRoute.openFiles() },
                     recordDiagnostic = diagnostics::record,
+                    // An attachment upload reaps too: the user's setting, not the default.
+                    currentReaperDays = { latestReaperDays },
                 )
                 activeUploads += transfer
                 try {
@@ -981,12 +1009,49 @@ private fun SshSessionScreenBody(
             filesOutboundExcursion(false)
         }
     }
+    val currentOpenTerminalLink by rememberUpdatedState<(String) -> Unit> { link ->
+        val opener = artifactOpener
+        when (val route = terminalLinkRoute(link, host.id, liveSessionId, opener != null)) {
+            is TerminalLinkRoute.Web -> {
+                (paneSurfaces.values + overlaySurfaces.values + listOfNotNull(terminal, moshFindOverlaySurface)).distinct().forEach { it.view.hideSoftwareKeyboard() }
+                opener?.open(route.request)
+            }
+            is TerminalLinkRoute.Page -> {
+                (paneSurfaces.values + overlaySurfaces.values + listOfNotNull(terminal, moshFindOverlaySurface))
+                    .distinct().forEach { it.view.hideSoftwareKeyboard() }
+                opener?.open(route.request)
+            }
+            is TerminalLinkRoute.External -> {
+                try {
+                    context.startActivity(android.content.Intent(
+                        android.content.Intent.ACTION_VIEW, route.target.toUri(),
+                    ))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    terminalToast = resources.getString(R.string.session_link_not_opened)
+                } catch (_: SecurityException) {
+                    terminalToast = resources.getString(R.string.session_link_not_opened)
+                }
+            }
+            TerminalLinkRoute.Refused -> terminalToast = resources.getString(R.string.session_link_not_opened)
+        }
+    }
+    // Include parked mosh readers and the transient history/find surface as
+    // well as every split pane; each menu keeps its own press-start target.
+    val linkSurfaces = (paneSurfaces.values + overlaySurfaces.values + listOfNotNull(terminal, moshFindOverlaySurface)).distinct()
+    DisposableEffect(linkSurfaces) {
+        linkSurfaces.forEach { surface -> surface.onOpenLink = { currentOpenTerminalLink(it) } }
+        onDispose { linkSurfaces.forEach { it.onOpenLink = null } }
+    }
     val currentSelectionPathAction by rememberUpdatedState<(TerminalSelectionPathAction, String) -> Unit> selectionAction@ {
             action, selection ->
         val opener = artifactOpener
         when (val route = selectedArtifactLinkRoute(action, selection, host.id, liveSessionId, opener != null)) {
             SelectedArtifactLinkRoute.Refused -> {
                 terminalToast = resources.getString(R.string.session_link_not_opened)
+                return@selectionAction
+            }
+            is SelectedArtifactLinkRoute.Web -> {
+                opener?.open(route.request)
                 return@selectionAction
             }
             is SelectedArtifactLinkRoute.Page -> {
@@ -1300,6 +1365,38 @@ private fun SshSessionScreenBody(
     val findBarVisible = findOpen && state == SshSessionUiState.Connected &&
         !filesOpen && !forwardingOpen
 
+    val sidePanelVisible = forwardingPanelVisible || filesPanelVisible
+    val panelKeyboard = remember(controller) { SessionPanelKeyboard() }
+    var keyboardOwed by remember(controller) { mutableStateOf(false) }
+    val sessionView = LocalView.current
+    // Sampled during composition, before the panel replaces the terminal's
+    // AndroidView and its focus goes. Find's field counts: it leaves with the
+    // terminal and would orphan its keyboard the same way.
+    val sessionHasKeyboard = softwareKeyboardVisible &&
+        (sessionHoldsFocus || (paneSurfaces.values + terminal).any { it.view.hasFocus() })
+    LaunchedEffect(state, isPresented, sidePanelVisible) {
+        val action = panelKeyboard.update(
+            connected = state == SshSessionUiState.Connected,
+            presented = isPresented,
+            panelVisible = sidePanelVisible,
+            sessionHasKeyboard = sessionHasKeyboard,
+        )
+        if (action.withdraw) {
+            keyboardOwed = false
+            (paneSurfaces.values + terminal).forEach { it.withdrawSoftwareKeyboardRequest() }
+        }
+        if (action.hide) sessionView.hideSoftwareKeyboard()
+        if (action.show) keyboardOwed = true
+    }
+    // A tmux grid remounts its pane surfaces after the panel leaves; until the
+    // input pane registers, `inputTerminal` is the primary terminal, which a
+    // grid never shows, so a request made then would never be seen.
+    LaunchedEffect(keyboardOwed, inputTerminal, usesTmuxPaneGrid) {
+        if (!keyboardOwed || (usesTmuxPaneGrid && inputTerminal === terminal)) return@LaunchedEffect
+        keyboardOwed = false
+        inputTerminal.requestSoftwareKeyboard()
+    }
+
     val presentedPrograms = presentedProgramStatusTerminals(
         isPresented = isPresented,
         tmuxActive = host.tmuxMode != TmuxModes.OFF && state == SshSessionUiState.Connected,
@@ -1383,8 +1480,20 @@ private fun SshSessionScreenBody(
         }
     }
     Scaffold(
-        modifier = modifier.onFocusChanged { sessionHoldsFocus = it.hasFocus },
-        containerColor = Color.Black,
+        modifier = modifier.onFocusChanged { sessionHoldsFocus = it.hasFocus }.onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            if (!isPresented || !isPaneThreadShortcut(key.keyCode, key.action, key.isMetaPressed,
+                    key.isShiftPressed, key.isCtrlPressed, key.isAltPressed, key.repeatCount)) false
+            else if (onOpenAgentCenter == null) false
+            else {
+                val pane = if (host.tmuxMode == TmuxModes.OFF) null else locallyFocusedTmuxPaneId ?: tmuxSnapshot?.activePaneId
+                val route = exactAgentBinding?.key
+                if (route != null && paneThreads[route]?.get(pane) != null) onOpenPaneThread(route, pane)
+                else onOpenAgentCenter()
+                true
+            }
+        },
+        containerColor = if (sidePanelVisible) LocalTesseraTokens.current.bg else Color.Black,
         // The session owns its own bottom inset. Its bottom-most surface is the
         // accessory bar, whose material has to reach behind the gesture pill,
         // and the keyboard lift below is measured from the true window bottom —
@@ -1401,10 +1510,15 @@ private fun SshSessionScreenBody(
                     states = forwardingStates,
                     panelOpen = forwardingOpen,
                 ),
-                compact = compactTmux,
+                compact = compactTmux || LocalConfiguration.current.smallestScreenWidthDp < 600,
                 programStatusCenter = programStatusCenter,
                 programStatusAgents = programStatusAgents,
                 onOpenAgentCenter = onOpenAgentCenter,
+                paneThread = exactAgentBinding?.key?.let(paneThreads::get)?.get(
+                    if (host.tmuxMode == TmuxModes.OFF) null else locallyFocusedTmuxPaneId ?: tmuxSnapshot?.activePaneId),
+                programHostId = host.id,
+                animates = sessionAnimates,
+                onOpenPaneThread = { pane -> exactAgentBinding?.key?.let { onOpenPaneThread(it, pane) } },
                 tmuxEnabled = host.tmuxMode != TmuxModes.OFF,
                 integrationStatus = integrationStatus,
                 integrationWarningVisible = integrationWarningVisible,
@@ -1576,6 +1690,7 @@ private fun SshSessionScreenBody(
                 } else if (filesPanelVisible) {
                     RemoteFilesScreen(
                         controller = filesController,
+                        changesetHostId = host.id,
                         onOpenPath = filesController::quickOpenPath,
                         onSystemPickerActiveChanged = filesPickerExcursion,
                         onOutboundPresentationActiveChanged = filesOutboundExcursion,
@@ -1616,12 +1731,16 @@ private fun SshSessionScreenBody(
                     ) {
                         if (host.tmuxMode != TmuxModes.OFF && state == SshSessionUiState.Connected) {
                             TmuxPresentation(
+                                animates = sessionAnimates,
                                 snapshot = tmuxSnapshot,
                                 onNavigate = { programStatusNavigationEpoch += 1 },
                                 programSessions = programSessions,
                                 programHostId = host.id,
                                 programStatusAgents = programStatusAgents,
                                 agentProvider = { paneId -> exactAgentBinding?.key?.let(paneAgentProviders::get)?.get(paneId) },
+                                paneThread = { pane -> exactAgentBinding?.key?.let(paneThreads::get)?.get(pane) },
+                                agentGlyphsEnabled = onOpenAgentCenter != null,
+                                onOpenThread = { pane -> exactAgentBinding?.key?.let { onOpenPaneThread(it, pane) } },
                                 tmuxRenderHistory = tmuxRenderHistory,
                                 pendingMoshFindPaneId = pendingMoshFindSurfaceId?.substringAfter("overlay:")?.toIntOrNull(),
                                 primaryTerminal = terminal,
@@ -1874,6 +1993,9 @@ private fun SshSessionScreenBody(
             tmuxWindowMutationState = tmuxWindowMutationState,
             exactAgentBinding = exactAgentBinding,
             paneAgentProviders = paneAgentProviders,
+            paneThreads = paneThreads,
+            onOpenPaneThread = onOpenPaneThread,
+            agentGlyphsEnabled = onOpenAgentCenter != null,
             integrationStatus = integrationStatus,
             integrationWarningVisible = integrationWarningVisible,
             switcherSessions = switcherSessions,
@@ -2250,7 +2372,10 @@ private fun SessionStateEffects(
         // side panel replaces it). A presented session covers the app, so a
         // keyboard on this window is its own: take it down before the host
         // drops the session.
-        if (state == SshSessionUiState.Terminated && isPresented) sessionView.hideSoftwareKeyboard()
+        if (state == SshSessionUiState.Terminated) {
+            (paneSurfaces.values + terminal).forEach { it.withdrawSoftwareKeyboardRequest() }
+            if (isPresented) sessionView.hideSoftwareKeyboard()
+        }
         onStateChanged(state)
         if (terminal.hasRenderedOutput || paneSurfaces.values.any { it.hasRenderedOutput }) reportRenderedReady()
     }
@@ -2377,12 +2502,17 @@ private fun ArtifactLiveRegistrations(
     forwardingStates: Map<UUID, PortForwardingState>,
 ) {
     DisposableEffect(filesController, controller, host.id, liveSessionId) {
+        val changes = com.bambouville.tessera.files.ChangesetExecRegistry.register(
+            host.id, { controller.hasChangesetExec }, controller::changesetExec, controller::documentReviewExec,
+            routeKey = { controller.documentReviewRouteKey },
+        )
         val registration = com.bambouville.tessera.files.ArtifactLiveFilesRegistry.register(
             host.id, liveSessionId, filesController,
             sessionLive = { controller.hasLiveArtifactFilesOwner },
             channelOpenable = { controller.canOpenArtifactFilesChannel },
         )
         onDispose {
+            changes.close()
             registration.close()
             filesController.close()
         }
@@ -2429,6 +2559,7 @@ private fun SessionLifecycleEffects(
     var selectedPathPresentationActive by hostState.selectedPathPresentationActive
     var pairingAutoConnectConsumed by remember(host.id, pairingAttemptId) { mutableStateOf(false) }
     val sessionView = LocalView.current
+    val contextForAgent = LocalContext.current
     val focusManager = LocalFocusManager.current
     LaunchedEffect(controller, isPresented) {
         // A session leaving the screen takes down the keyboard its own editor
@@ -2470,6 +2601,7 @@ private fun SessionLifecycleEffects(
                         quickOpenExcursion(false)
                     }
                 }
+                Lifecycle.Event.ON_PAUSE -> controller.forwardedAgent.cancel()
                 Lifecycle.Event.ON_STOP -> {
                     appForeground = false
                     controller.setAppForeground(false)
@@ -2477,9 +2609,14 @@ private fun SessionLifecycleEffects(
                 else -> Unit
             }
         }
+        controller.forwardedAgent.setDeviceReadiness {
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                contextForAgent.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceLocked == false
+        }
         lifecycleOwner.lifecycle.addObserver(observer)
         controller.setAppForeground(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
         onDispose {
+            controller.forwardedAgent.setDeviceReadiness(null)
             lifecycleOwner.lifecycle.removeObserver(observer)
             if (selectedPathPresentationActive) {
                 selectedPathPresentationActive = false
@@ -2531,13 +2668,15 @@ private fun SessionConnectEffects(
     }
     LaunchedEffect(reconnectOnMount) {
         if (reconnectOnMount && !reconnectOnMountConsumed) {
+            controller.awaitReconnectUnlock()
             reconnectOnMountConsumed = true
             diagnostics.record("restore_reconnect_start", mapOf("transport" to host.transportKind))
-            controller.connect()
+            controller.reconnectForRestore()
         }
     }
     LaunchedEffect(restoreReconnectRequest) {
         if (restoreReconnectRequest > consumedRestoreReconnectRequest) {
+            controller.awaitReconnectUnlock()
             consumedRestoreReconnectRequest = restoreReconnectRequest
             diagnostics.record("restore_window_reconnect", mapOf("transport" to host.transportKind))
             controller.reconnectForRestore()
@@ -2649,11 +2788,6 @@ private fun TerminalSurfaceEffects(
         }
     }
 
-    LaunchedEffect(state, isPresented) {
-        if (state == SshSessionUiState.Connected && isPresented) {
-            inputTerminal.requestSoftwareKeyboard()
-        }
-    }
     LaunchedEffect(state) {
         if (state == SshSessionUiState.Disconnected || state == SshSessionUiState.Terminated ||
             state is SshSessionUiState.Failed
@@ -2822,6 +2956,29 @@ private fun SessionNoticeEffects(
     context: Context,
     resources: Resources,
 ) {
+    val agentPrompt by controller.forwardedAgent.prompt.collectAsStateWithLifecycle()
+    LaunchedEffect(agentPrompt?.id, isPresented) {
+        val prompt = agentPrompt ?: return@LaunchedEffect
+        if (!isPresented || !controller.forwardedAgent.canPresent()) {
+            prompt.decision.complete(false); return@LaunchedEffect
+        }
+        val description = prompt.lines.joinToString("\n") { line ->
+            when (line.kind) {
+                "host" -> resources.getString(R.string.agent_prompt_host, line.name.orEmpty(), line.address.orEmpty())
+                "key" -> resources.getString(R.string.agent_prompt_key, line.name.orEmpty())
+                else -> {
+                    val purpose = when (line.purpose) {
+                        "userAuthentication" -> resources.getString(R.string.agent_sign_in, line.peerText.orEmpty())
+                        "sshSignature" -> resources.getString(R.string.agent_sign_data, line.peerText.orEmpty())
+                        else -> resources.getString(R.string.agent_sign_unknown)
+                    }
+                    resources.getString(R.string.agent_prompt_claim, purpose)
+                }
+            }
+        }
+        prompt.decision.complete(confirmDeviceOwner(context,
+            resources.getString(R.string.agent_approval_title), description))
+    }
     var terminalToast by hostState.terminalToast
     var integrationWarningOpen by integrationPrompts.integrationWarningOpen
     var integrationHelpOpen by integrationPrompts.integrationHelpOpen
@@ -3010,11 +3167,12 @@ private fun SessionDialogs(
                 onDismissRequest = { integrationWarningOpen = false },
                 actions = {
                     TesseraButton(stringResource(R.string.session_help), onClick = { integrationHelpOpen = true }, compact = true)
+                    // The warning's own action is the one filled button when it has one.
                     TesseraButton(
                         stringResource(R.string.session_close),
                         onClick = { integrationWarningOpen = false },
                         compact = true,
-                        style = TesseraButtonStyle.Primary,
+                        style = if (presentation.action == null) TesseraButtonStyle.Primary else TesseraButtonStyle.Default,
                     )
                 },
             ) {
@@ -3151,6 +3309,9 @@ private fun SessionTmuxSwitcher(
     tmuxWindowMutationState: TmuxWindowMutationState,
     exactAgentBinding: AgentEndpointBinding?,
     paneAgentProviders: Map<AgentSessionKey, Map<Int, String>>,
+    paneThreads: Map<AgentSessionKey, Map<Int?, AgentPaneThread>>,
+    onOpenPaneThread: (AgentSessionKey, Int?) -> Unit,
+    agentGlyphsEnabled: Boolean,
     integrationStatus: AgentSessionIntegrationStatus?,
     integrationWarningVisible: Boolean,
     switcherSessions: List<SessionSwitcherSession>,
@@ -3172,6 +3333,12 @@ private fun SessionTmuxSwitcher(
     var programStatusNavigationEpoch by programStatusNavigation
     val switcherNotice = integrationStatus?.takeIf { integrationWarningVisible }?.presentation()
     SessionSwitcherSheet(
+        paneThreads = exactAgentBinding?.key?.let(paneThreads::get).orEmpty().values.toList(),
+        agentGlyphsEnabled = agentGlyphsEnabled,
+        onOpenThread = { pane ->
+            tmuxSwitcherOpen = false
+            exactAgentBinding?.key?.let { onOpenPaneThread(it, pane) }
+        },
         windows = tmuxSnapshot?.switcherWindows { paneId ->
             exactAgentBinding?.key?.let(paneAgentProviders::get)?.get(paneId)
         }.orEmpty(),
@@ -3189,6 +3356,7 @@ private fun SessionTmuxSwitcher(
         currentSessionTitle = host.displayName,
         programStatusCenter = programStatusCenter,
         programHostId = host.id,
+        changesetHostId = host.id,
         programStatusAgents = programStatusAgents,
         unreadWindowIds = if (bellPreferences.visualEnabled) {
             bellUnread.tmuxWindowIdsBySession[host.id].orEmpty()
@@ -3561,6 +3729,11 @@ internal fun SessionChrome(
     programStatusAgents: ProgramStatusAgentInput = ProgramStatusAgentInput.NONE,
     onOpenAgentCenter: (() -> Unit)? = null,
     programAttentionInitiallyOpen: Boolean = false,
+    paneReducedMotionForCapture: Boolean = false,
+    paneThread: AgentPaneThread? = null,
+    programHostId: String = "",
+    animates: Boolean = true,
+    onOpenPaneThread: (Int?) -> Unit = {},
     integrationStatus: AgentSessionIntegrationStatus? = null,
     /** Already held for Core's presentation delay by the caller. */
     integrationWarningVisible: Boolean = false,
@@ -3588,6 +3761,7 @@ internal fun SessionChrome(
     // Green only while something answers behind a tunnel; a listener that is
     // merely up, unconfirmed, or refused keeps the plain glyph colour. The
     // selected highlight is the open panel alone.
+    val forwardingLabel = forwarding.localizedAccessibilityLabel()
     val forwardingGlyphTint = if (forwarding.serving) tokens.green else tokens.fgMuted
     val dot = when (state) {
         SshSessionUiState.Connected -> tokens.green
@@ -3598,6 +3772,25 @@ internal fun SessionChrome(
         is SshSessionUiState.Failed -> tokens.red
         SshSessionUiState.Disconnected, SshSessionUiState.Terminated -> tokens.fgDim
     }
+    val sessions = programStatusCenter?.sessions?.collectAsState()?.value.orEmpty()
+    val totals = ProgramStatusQueries.counts(sessions, programStatusAgents)
+    val terminal = ProgramStatusQueries.mergedTerminals(sessions, programHostId, programStatusAgents).firstOrNull { it.paneId == paneThread?.paneId }
+    val reduceMotion = rememberPaneChipReducedMotion() || paneReducedMotionForCapture
+    val agentChip = SharedPaneThreadChip.project(SharedPaneThreadChip.Input(
+        status = paneThread?.status, attention = paneThread?.attention ?: "none",
+        lifecycleEvents = paneThread?.lifecycleEvents.orEmpty(),
+        programState = terminal?.program?.entries?.firstOrNull {
+            !it.isHistorical && it.idPath.isEmpty() && it.app == paneThread?.provider
+        }?.state?.wireValue,
+        ownTone = terminal?.attention?.tone?.let { when (it) {
+            ProgramAttentionTone.NEEDS_INPUT -> "waiting"
+            ProgramAttentionTone.FAILED -> "failed"
+            ProgramAttentionTone.FINISHED -> "finished"
+        } },
+        agentWaiting = ProgramStatusQueries.counts(sessions, programStatusAgents, agentsOnly = true).needsInput,
+        waiting = totals.needsInput, failed = totals.failed, finished = totals.finished,
+        compact = compact, reduceMotion = reduceMotion, active = rememberPaneChipActive(animates),
+    ))
     if (compact) {
         Surface(
             modifier = Modifier
@@ -3608,58 +3801,100 @@ internal fun SessionChrome(
             color = tokens.panelBg,
             border = androidx.compose.foundation.BorderStroke(1.dp, tokens.border),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                SessionIconButton(TesseraIcons.ChevronLeft, stringResource(R.string.session_back), onBack)
-                // Always live. The switcher carries this client's other host
-                // sessions and the way back to the tab bar, not only tmux
-                // targets, so a session that is failing or has no tmux at all
-                // still has somewhere to go.
-                SessionSwitcherTarget(
-                    title = host.displayName,
-                    dot = dot,
-                    attention = integrationAttention,
-                    label = switcherLabel,
-                    minHeight = 40.dp,
-                    horizontalPadding = 3.dp,
-                    titlePadding = PaddingValues(start = 7.dp),
-                    onClick = onOpenSwitcher,
-                )
-                when (state) {
-                    SshSessionUiState.Disconnected -> SessionIconButton(
-                        TesseraIcons.Power, stringResource(R.string.session_connect), onConnect, selected = true,
-                    )
-                    SshSessionUiState.Connected -> {
-                        if (tmuxEnabled) {
-                            SessionIconButton(TesseraIcons.Plus, stringResource(R.string.session_new_tmux_window), onNewTmuxWindow)
-                        }
-                        SessionIconButton(TesseraIcons.Search, stringResource(R.string.session_find_in_terminal), onSearch)
-                        SessionIconButton(
-                            TesseraIcons.Folder,
-                            if (filesOpen) stringResource(R.string.session_terminal) else stringResource(R.string.session_files),
-                            onToggleFiles,
-                            selected = filesOpen,
-                        )
-                        if (forwarding.visible) {
-                            SessionIconButton(
-                                TesseraIcons.Tunnels,
-                                forwarding.localizedAccessibilityLabel(),
-                                onToggleForwarding,
-                                modifier = Modifier.testTag("session-forwarding-button"),
-                                selected = forwardingOpen,
-                                tint = forwardingGlyphTint,
-                            )
-                        }
-                        SessionIconButton(
-                            TesseraIcons.Copy,
-                            stringResource(R.string.session_continue_on_another_device),
-                            onContinueOnAnotherDevice,
-                        )
-                        SessionIconButton(TesseraIcons.Close, stringResource(R.string.session_disconnect), onCloseSession, danger = true)
+            BoxWithConstraints {
+                val portrait = LocalConfiguration.current.orientation != android.content.res.Configuration.ORIENTATION_LANDSCAPE
+                val connected = state == SshSessionUiState.Connected
+                val controls = buildList {
+                    add(SharedSessionBarFit.Control("back", 48.0, true))
+                    add(SharedSessionBarFit.Control("session", 160.0, true))
+                    if (connected) {
+                        if (tmuxEnabled) add(SharedSessionBarFit.Control("new", 48.0))
+                        add(SharedSessionBarFit.Control("find", 48.0, true))
+                        // Reserve a slot only when the shared chip actually renders.
+                        if (portrait && agentChip.visible) add(SharedSessionBarFit.Control("agent", 48.0, true))
+                        add(SharedSessionBarFit.Control("files", 48.0, true))
+                        if (!portrait && agentChip.visible) add(SharedSessionBarFit.Control("agent", 48.0, true))
+                        if (forwarding.visible) add(SharedSessionBarFit.Control("tunnels", 48.0))
+                        add(SharedSessionBarFit.Control("continue", 48.0))
+                        add(SharedSessionBarFit.Control("disconnect", 48.0))
                     }
-                    else -> Unit
+                }
+                val available = if (portrait) controls.filter { it.pinned }.sumOf { it.width } + 48.0
+                    else (maxWidth.value - 4).toDouble()
+                val fit = remember(available, controls) { SharedSessionBarFit.project(available, controls, 48.0) }
+                var moreOpen by remember { mutableStateOf(false) }
+                LaunchedEffect(fit.overflow) { moreOpen = false }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 2.dp)
+                    .testTag("session-phone-bar"), verticalAlignment = Alignment.CenterVertically) {
+                    fit.bar.forEach { id ->
+                        when (id) {
+                            "back" -> PhoneSessionIconButton(TesseraIcons.ChevronLeft, stringResource(R.string.session_back), onBack,
+                                modifier = Modifier.testTag("session-back"))
+                            "session" -> SessionSwitcherTarget(title = host.displayName, dot = dot,
+                                attention = integrationAttention, label = switcherLabel, minHeight = 48.dp,
+                                horizontalPadding = 3.dp, titlePadding = PaddingValues(start = 7.dp), onClick = onOpenSwitcher)
+                            "new" -> PhoneSessionIconButton(TesseraIcons.Plus, stringResource(R.string.session_bar_new_window), onNewTmuxWindow)
+                            "find" -> PhoneSessionIconButton(TesseraIcons.Search, stringResource(R.string.session_bar_find), onSearch,
+                                modifier = Modifier.testTag("session-find"))
+                            "files" -> PhoneSessionIconButton(TesseraIcons.Folder,
+                                if (filesOpen) stringResource(R.string.session_terminal) else stringResource(R.string.session_files),
+                                onToggleFiles, modifier = Modifier.testTag("session-files"), selected = filesOpen)
+                            "agent" -> ProgramStatusAttentionChip(programStatusCenter, programStatusAgents, onOpenAgentCenter,
+                                programAttentionInitiallyOpen, paneThread, programHostId, true, agentChip, onOpenPaneThread)
+                            "tunnels" -> PhoneSessionIconButton(TesseraIcons.Tunnels, forwarding.localizedAccessibilityLabel(), onToggleForwarding,
+                                modifier = Modifier.testTag("session-forwarding-button"), selected = forwardingOpen, tint = forwardingGlyphTint)
+                            "continue" -> PhoneSessionIconButton(TesseraIcons.Copy, stringResource(R.string.session_continue_on_another_device), onContinueOnAnotherDevice)
+                            // Neutral like its neighbours: a bar keeps no permanent red control.
+                            "disconnect" -> PhoneSessionIconButton(TesseraIcons.Close, stringResource(R.string.session_bar_disconnect), onCloseSession, modifier = Modifier.testTag("session-disconnect"))
+                        }
+                    }
+                    if (state == SshSessionUiState.Disconnected) PhoneSessionIconButton(
+                        TesseraIcons.Power, stringResource(R.string.session_connect), onConnect, selected = true)
+                    if (fit.overflow.isNotEmpty()) Box {
+                        PhoneSessionIconButton(TesseraIcons.MoreVertical, stringResource(R.string.session_bar_more), { moreOpen = true },
+                            modifier = Modifier.testTag("session-more"))
+                        if ("tunnels" in fit.overflow && forwarding.serving) Box(
+                            Modifier.align(Alignment.TopEnd).offset(x = (-8).dp, y = 8.dp).size(5.dp)
+                                .background(tokens.green, RoundedCornerShape(50)).testTag("session-more-serving-pip"))
+                        DropdownMenu(expanded = moreOpen, onDismissRequest = { moreOpen = false },
+                            modifier = Modifier.testTag("session-more-menu")) {
+                            fit.overflow.forEach { id ->
+                                if (id == "disconnect") HorizontalDivider()
+                                val title = stringResource(when (id) {
+                                    "new" -> R.string.session_bar_new_window
+                                    "find" -> R.string.session_bar_find
+                                    "tunnels" -> R.string.session_bar_tunnels
+                                    "continue" -> R.string.session_bar_continue
+                                    else -> R.string.session_bar_disconnect
+                                })
+                                val icon = when (id) {
+                                    "new" -> TesseraIcons.Plus
+                                    "find" -> TesseraIcons.Search
+                                    "tunnels" -> TesseraIcons.Tunnels
+                                    "continue" -> TesseraIcons.Copy
+                                    else -> TesseraIcons.Close
+                                }
+                                DropdownMenuItem(text = { Column {
+                                    Text(title)
+                                    if (id == "tunnels" && forwarding.serving) Text(
+                                        androidx.compose.ui.res.pluralStringResource(R.plurals.session_bar_serving, forwarding.servingCount, forwarding.servingCount),
+                                        style = TesseraType.rowMicro, color = tokens.green)
+                                } }, leadingIcon = { Icon(icon, null,
+                                    tint = if (id == "tunnels") forwardingGlyphTint else tokens.fgMuted,
+                                    modifier = Modifier.size(21.dp)) }, onClick = {
+                                    moreOpen = false
+                                    when (id) {
+                                        "new" -> onNewTmuxWindow()
+                                        "find" -> onSearch()
+                                        "tunnels" -> onToggleForwarding()
+                                        "continue" -> onContinueOnAnotherDevice()
+                                        "disconnect" -> onCloseSession()
+                                    }
+                                }, modifier = Modifier.heightIn(min = 48.dp).testTag("session-more-$id")
+                                    .semantics { contentDescription = if (id == "tunnels") forwardingLabel else title })
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -3702,6 +3937,8 @@ internal fun SessionChrome(
                 agents = programStatusAgents,
                 onOpenAgentCenter = onOpenAgentCenter,
                 initiallyOpen = programAttentionInitiallyOpen,
+                paneThread = paneThread, hostId = programHostId, compact = false,
+                chip = agentChip, onOpenThread = onOpenPaneThread,
             )
             when (state) {
                 SshSessionUiState.Disconnected -> TesseraIconButton(
@@ -3711,15 +3948,6 @@ internal fun SessionChrome(
                     selected = true,
                 )
                 SshSessionUiState.Connected -> {
-                    TesseraIconButton(
-                        icon = TesseraIcons.Share,
-                        contentDescription = if (host.tmuxMode == TmuxModes.OFF) {
-                            stringResource(R.string.session_reconnect_on_another_device)
-                        } else {
-                            stringResource(R.string.session_continue_on_another_device_lower)
-                        },
-                        onClick = onContinueOnAnotherDevice,
-                    )
                     if (!filesOpen) {
                         TesseraIconButton(
                             icon = TesseraIcons.Search,
@@ -3752,15 +3980,53 @@ internal fun SessionChrome(
                             tint = forwardingGlyphTint,
                         )
                     }
-                    TesseraIconButton(
-                        icon = TesseraIcons.Power,
-                        contentDescription = stringResource(R.string.session_disconnect),
-                        onClick = onCloseSession,
-                        danger = true,
+                    // The terminal's own actions stay on the bar; handing the
+                    // session on and closing it are secondary, behind More.
+                    WideSessionMoreButton(
+                        continueLabel = if (host.tmuxMode == TmuxModes.OFF) {
+                            stringResource(R.string.session_reconnect_on_another_device)
+                        } else {
+                            stringResource(R.string.session_continue_on_another_device_lower)
+                        },
+                        onContinueOnAnotherDevice = onContinueOnAnotherDevice,
+                        onCloseSession = onCloseSession,
                     )
                 }
                 else -> Unit
             }
+        }
+    }
+}
+
+/** The wide session bar's overflow: Continue on another device, then Close session. */
+@Composable
+private fun WideSessionMoreButton(
+    continueLabel: String,
+    onContinueOnAnotherDevice: () -> Unit,
+    onCloseSession: () -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TesseraIconButton(
+            icon = TesseraIcons.MoreVertical,
+            contentDescription = stringResource(R.string.session_bar_more),
+            onClick = { open = true },
+            modifier = Modifier.testTag("session-more"),
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.testTag("session-more-menu")) {
+            DropdownMenuItem(
+                text = { Text(continueLabel) },
+                leadingIcon = { Icon(TesseraIcons.Share, contentDescription = null) },
+                onClick = { open = false; onContinueOnAnotherDevice() },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("session-more-continue"),
+            )
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.session_disconnect)) },
+                leadingIcon = { Icon(TesseraIcons.Power, contentDescription = null) },
+                onClick = { open = false; onCloseSession() },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("session-more-disconnect"),
+            )
         }
     }
 }
@@ -3816,30 +4082,61 @@ private fun ProgramStatusAttentionChip(
     agents: ProgramStatusAgentInput,
     onOpenAgentCenter: (() -> Unit)?,
     initiallyOpen: Boolean,
+    paneThread: AgentPaneThread?,
+    hostId: String,
+    compact: Boolean,
+    chip: SharedPaneThreadChip.Presentation,
+    onOpenThread: (Int?) -> Unit,
 ) {
+    if (!chip.visible) return
     val sessions = center?.sessions?.collectAsState()?.value.orEmpty()
-    val items = ProgramStatusQueries.programItems(sessions, agents)
-    val counts = ProgramStatusQueries.counts(sessions, agents)
-    if (counts.total == 0) return
+    val allItems = ProgramStatusQueries.programItems(sessions, agents)
+    val counts = ProgramAttentionCounts(chip.waiting, chip.failed, chip.finished)
+    val items = allItems.filterNot { paneThread != null && it.hostId == hostId &&
+        ((it.terminal as? SharedProgramStatusTerminal.Pane)?.paneId) == paneThread.paneId }
     val tokens = LocalTesseraTokens.current
-    val tint = programStatusToneColor(counts.tone)
-    val summary = programStatusCountSummary(counts)
+    val summary = chip.countGlyphs.map { glyph ->
+        when (glyph.kind) {
+            "waiting" -> androidx.compose.ui.res.pluralStringResource(R.plurals.pane_thread_waiting_count, glyph.count, glyph.count)
+            "failed" -> androidx.compose.ui.res.pluralStringResource(R.plurals.program_status_count_failed, glyph.count, glyph.count)
+            else -> androidx.compose.ui.res.pluralStringResource(R.plurals.program_status_count_finished, glyph.count, glyph.count)
+        }
+    }.joinToString(", ")
+    val ownLabel = chip.state?.let { paneThreadStateLabel(it, paneThread?.provider.orEmpty()) }
+    val label = if (ownLabel == null) summary else if (summary.isEmpty()) ownLabel
+        else stringResource(R.string.pane_thread_attention_label, ownLabel, summary)
     // Agents without a live pane row are counted too; the footer reaches them.
     val hasAgents = agents.waiting + agents.finished > 0 || items.any { it.hasAgent }
+    val tint = if (chip.state != null || hasAgents) paneThreadToneColor(chip.glyphTone) else programStatusToneColor(counts.tone)
     var open by remember(center) { mutableStateOf(initiallyOpen) }
     Box {
-        Row(
-            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
-                .background(tokens.inputBg).border(1.dp, tint.copy(alpha = 0.36f), RoundedCornerShape(24.dp))
-                .clickable { open = true }.semantics { contentDescription = summary }
-                .padding(horizontal = 12.dp).testTag("program-attention-summary"),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(if (hasAgents) TesseraIcons.Agents else TesseraIcons.Sessions,
-                contentDescription = null, tint = tokens.fgMuted, modifier = Modifier.size(14.dp))
-            Text(summary, style = TesseraType.rowMicro, color = tint,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 280.dp).clearAndSetSemantics {})
+        PaneThreadHoverHelp(paneThreadHoverText(paneThread?.provider.orEmpty(), chip.state, summary, focused = true)) {
+            Row(
+                Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp).clip(RoundedCornerShape(24.dp))
+                    .background(if (counts.total > 0) tokens.inputBg else Color.Transparent)
+                    .border(1.dp, if (counts.total > 0) tint.copy(alpha = 0.36f) else Color.Transparent, RoundedCornerShape(24.dp))
+                    .clickable { if (chip.route == "thread") onOpenThread(paneThread?.paneId) else open = true }
+                    .testTag("program-attention-summary")
+                    .clearAndSetSemantics {
+                        contentDescription = label
+                        onClick {
+                            if (chip.route == "thread") onOpenThread(paneThread?.paneId) else open = true
+                            true
+                        }
+                    }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (chip.state != null || hasAgents) PaneThreadGlyph(chip, paneThread?.provider.orEmpty(), glyphSize = if (compact) 21.dp else 22.dp)
+                else if (!hasAgents) Icon(TesseraIcons.Sessions,
+                    contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+                if (counts.total > 0) {
+                    if (chip.state != null || hasAgents) PaneThreadCountGlyphs(chip.countGlyphs)
+                    else Text(programStatusCountSummary(counts), style = TesseraType.rowMicro, color = tint,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 280.dp))
+                }
+            }
         }
         DropdownMenu(
             expanded = open,
@@ -3856,7 +4153,20 @@ private fun ProgramStatusAttentionChip(
                 Text(stringResource(R.string.program_status_visit_checks),
                     style = TesseraType.rowMicro, color = tokens.fgDim,
                     modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
-                if (items.isEmpty() && !hasAgents) {
+                if (paneThread != null) {
+                    Text(stringResource(R.string.pane_thread_this_pane), style = TesseraType.rowMicro, color = tokens.fgDim)
+                    DropdownMenuItem(
+                        text = { Column {
+                            Text(paneThread.title, style = TesseraType.rowMeta, color = tokens.fg)
+                            Text(paneThread.provider, style = TesseraType.rowMicro, color = tokens.fgMuted)
+                        } },
+                        trailingIcon = { Icon(TesseraIcons.ChevronRight, null, tint = tokens.fgMuted) },
+                        onClick = { open = false; onOpenThread(paneThread.paneId) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("pane-thread-this-pane"),
+                    )
+                    TesseraHairline(Modifier.padding(vertical = 8.dp))
+                }
+                if (items.isEmpty() && !hasAgents && paneThread == null) {
                     Text(stringResource(R.string.program_status_all_caught_up),
                         style = TesseraType.rowMicro, color = tokens.fgMuted)
                 }
@@ -3880,6 +4190,26 @@ private fun ProgramStatusAttentionChip(
                         modifier = Modifier.heightIn(min = 48.dp).testTag("program-attention-open-agent-center"),
                     )
                 }
+            }
+        }
+    }
+}
+
+/** Static status marks sit on the digit baseline; only the identity sparkle animates. */
+@Composable
+private fun PaneThreadCountGlyphs(glyphs: List<SharedPaneThreadChip.CountGlyph>) {
+    val tokens = LocalTesseraTokens.current
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        glyphs.forEach { glyph ->
+            Row(Modifier.testTag("pane-thread-count-${glyph.kind}"),
+                horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                val mark = TesseraIcons.agentCountMark(glyph.kind)
+                Icon(mark, contentDescription = null, tint = paneThreadToneColor(glyph.tone),
+                    // The vectors' ink ends at y=19.5 on their 24-unit grid.
+                    modifier = Modifier.size(12.dp).alignBy { (it.measuredHeight * 19.5f / 24f).roundToInt() }
+                        .testTag("pane-thread-count-mark-${glyph.kind}-${mark.name}"))
+                Text(java.text.NumberFormat.getIntegerInstance().format(glyph.count), style = TesseraType.rowMicro,
+                    color = tokens.fg, maxLines = 1, modifier = Modifier.alignByBaseline())
             }
         }
     }
@@ -4047,6 +4377,13 @@ internal fun TerminalFindBar(
 }
 
 @Composable
+private fun PhoneSessionIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector, contentDescription: String,
+    onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false,
+    danger: Boolean = false, tint: Color? = null,
+) = SessionIconButton(icon, contentDescription, onClick, modifier, selected, danger, tint, targetSize = 48.dp)
+
+@Composable
 private fun SessionIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
@@ -4056,6 +4393,7 @@ private fun SessionIconButton(
     danger: Boolean = false,
     /** Overrides the glyph colour; see `TesseraIconButton`'s `tint`. */
     tint: Color? = null,
+    targetSize: Dp = 40.dp,
 ) {
     val tokens = LocalTesseraTokens.current
     val iconTint = when {
@@ -4064,13 +4402,15 @@ private fun SessionIconButton(
         selected -> tokens.accent
         else -> tokens.fgMuted
     }
-    Box(
-        modifier = modifier
-            .size(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) tokens.accentSoft else Color.Transparent)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
+    // A Material icon button held to the bar's own target size, so the bar
+    // and the terminal below it keep their geometry.
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(targetSize),
+        colors = IconButtonDefaults.iconButtonColors(
+            containerColor = if (selected) tokens.accentSoft else Color.Transparent,
+            contentColor = iconTint,
+        ),
     ) {
         Icon(icon, contentDescription, tint = iconTint, modifier = Modifier.size(21.dp))
     }
@@ -4094,11 +4434,15 @@ internal fun MoshOutageAnnouncement(text: String?, modifier: Modifier = Modifier
 @Composable
 @SuppressLint("ModifierParameter")
 private fun TmuxPresentation(
+    animates: Boolean,
     snapshot: com.bambouville.tessera.core.bridge.SharedTmuxSnapshot?,
     programSessions: Map<String, ProgramStatusSessionState>,
     programHostId: String,
     programStatusAgents: ProgramStatusAgentInput,
     agentProvider: (Int) -> String?,
+    paneThread: (Int) -> AgentPaneThread?,
+    agentGlyphsEnabled: Boolean,
+    onOpenThread: (Int?) -> Unit,
     tmuxRenderHistory: Map<String, TmuxRenderHistoryReady>,
     pendingMoshFindPaneId: Int?,
     primaryTerminal: TermuxTerminalSurface,
@@ -4155,6 +4499,18 @@ private fun TmuxPresentation(
             }
         }
     }
+    val linkPanes = if (tmuxWindowIsPaintedWhole && !moshPrimaryHistoryVisible &&
+        layout != null && layout.width == moshCanvasSize?.columns && layout.height == moshCanvasSize?.rows
+    ) activeWindow?.panes.orEmpty().mapNotNull { pane ->
+        val rect = moshPaneContentRects[pane.id] ?: layout.findPaneForPresentation(pane.id)?.let {
+            SharedTmuxCellRect(it.width, it.height, it.x, it.y)
+        }
+        rect?.let { TerminalLinkPane(it.x, it.y, it.columns, it.rows) }
+    } else emptyList()
+    SideEffect { primaryTerminal.linkPanes = linkPanes }
+    DisposableEffect(primaryTerminal) {
+        onDispose { primaryTerminal.linkPanes = emptyList() }
+    }
     val focus = layout?.findPaneForPresentation(snapshot.activePaneId)
     val moshNotificationCropped = layout != null && moshCanvasSize != null && focus != null &&
         layout.width == moshCanvasSize?.columns && layout.height == moshCanvasSize?.rows &&
@@ -4177,11 +4533,14 @@ private fun TmuxPresentation(
     var closePane by remember { mutableStateOf<Int?>(null) }
     Column(modifier) {
         if (!compact) TmuxChrome(
+            animates = animates,
             windows = snapshot?.windows.orEmpty(),
             programSessions = programSessions,
             programHostId = programHostId,
             programStatusAgents = programStatusAgents,
             agentProvider = agentProvider,
+            paneThread = paneThread, onOpenThread = onOpenThread,
+            agentGlyphsEnabled = agentGlyphsEnabled,
             activeWindowId = snapshot?.activeWindowId,
             activeWindow = activeWindow,
             unreadWindowIds = unreadWindowIds,
@@ -4529,6 +4888,7 @@ internal fun SharedTmuxLayoutNode.findPaneForPresentation(paneId: Int?): SharedT
  */
 @Composable
 internal fun TmuxChrome(
+    animates: Boolean = true,
     windows: List<SharedTmuxWindow>,
     activeWindowId: Int?,
     activeWindow: SharedTmuxWindow?,
@@ -4536,6 +4896,9 @@ internal fun TmuxChrome(
     programHostId: String = "",
     programStatusAgents: ProgramStatusAgentInput = ProgramStatusAgentInput.NONE,
     agentProvider: (Int) -> String? = { null },
+    paneThread: (Int) -> AgentPaneThread? = { null },
+    agentGlyphsEnabled: Boolean = false,
+    onOpenThread: (Int?) -> Unit = {},
     unreadWindowIds: Set<Int> = emptySet(),
     glowingWindowId: Int? = null,
     onSelectWindow: (Int) -> Unit,
@@ -4659,7 +5022,15 @@ internal fun TmuxChrome(
                             } else Modifier,
                         ),
                 ) {
+                    val commands = window.panes.mapNotNull { it.currentCommand?.takeIf { command -> command.isNotBlank() && command.length <= 256 } }
+                    val processAgent = remember(commands, agentGlyphsEnabled) {
+                        agentGlyphsEnabled && commands.any {
+                            com.bambouville.tessera.core.bridge.SharedAgentProviderClassification.classify(
+                                listOf(com.bambouville.tessera.core.bridge.SharedAgentProcessDescriptor(it))).isNotEmpty()
+                        }
+                    }
                     val cue = ProgramStatusQueries.windowCue(programSessions, programHostId, window.id, programStatusAgents)
+                        .let { it.copy(hasAgent = it.hasAgent || processAgent) }
                     val status = ProgramStatusQueries.windowStatus(programSessions, programHostId, window.id, programStatusAgents)
                     val statusText = status?.let { programStatusWordsLine(it) }
                     val position = index + 1
@@ -4708,6 +5079,9 @@ internal fun TmuxChrome(
                         enabled = allowsWindowOrdering,
                         orderedIds = orderedIds,
                         window = window,
+                        hostId = programHostId,
+                        threads = window.panes.mapNotNull { paneThread(it.id) },
+                        onOpenThread = onOpenThread,
                         onDismiss = { if (menuWindowId == window.id) menuWindowId = null },
                         onRename = { onRenameWindow(window.id) },
                         onMove = { action ->
@@ -4776,6 +5150,11 @@ internal fun TmuxChrome(
                         label = label,
                         selected = pane.id == activePane,
                         tone = status?.tone,
+                        paneThread = paneThread(pane.id),
+                        animates = animates,
+                        paneProgramState = programSessions[programHostId]?.snapshot?.pane(pane.id)?.entries?.firstOrNull {
+                            !it.isHistorical && it.idPath.isEmpty() && it.app == paneThread(pane.id)?.provider
+                        }?.state?.wireValue,
                         accessibilityLabel = listOfNotNull(label, statusText).joinToString(", "),
                         onClick = { onSelectPane(pane.id) },
                     )
@@ -4785,7 +5164,6 @@ internal fun TmuxChrome(
                         icon = TesseraIcons.Close,
                         contentDescription = stringResource(R.string.session_tmux_close_pane_description),
                         onClick = { onClosePane(paneId) },
-                        danger = true,
                     )
                 }
             }
@@ -4793,7 +5171,6 @@ internal fun TmuxChrome(
                 icon = TesseraIcons.Trash,
                 contentDescription = stringResource(R.string.session_tmux_close_window_description),
                 onClick = { onCloseWindow(window.id) },
-                danger = true,
             )
         }
         TesseraHairline()
@@ -4802,10 +5179,13 @@ internal fun TmuxChrome(
 
 @Composable
 private fun TmuxWindowChipMenu(
+    hostId: String,
     expanded: Boolean,
     enabled: Boolean,
     orderedIds: List<Int>,
     window: SharedTmuxWindow,
+    threads: List<AgentPaneThread>,
+    onOpenThread: (Int?) -> Unit,
     onDismiss: () -> Unit,
     onRename: () -> Unit,
     onMove: (TmuxWindowMoveAction) -> Unit,
@@ -4815,6 +5195,12 @@ private fun TmuxWindowChipMenu(
 ) {
     val tokens = LocalTesseraTokens.current
     DropdownMenu(expanded = expanded && enabled, onDismissRequest = onDismiss) {
+        PaneThreadMenuItems(threads, paneLabels = window.panes.associate { it.id to
+            (it.title?.takeUnless { title -> it.titleIsDefault || title.isBlank() } ?: it.currentCommand.orEmpty()) }) {
+            pane -> onDismiss(); onOpenThread(pane)
+        }
+        if (expanded && enabled) com.bambouville.tessera.files.ChangesetFolderEntry(hostId,
+            window.panes.firstOrNull { it.id == window.activePaneId }?.currentPath, menu = true, onOpened = onDismiss)
         if (onSplit != null) TmuxWindowSplitMenuItems { option -> onDismiss(); onSplit(option) }
         DropdownMenuItem(text = { Text(stringResource(R.string.session_tmux_rename)) }, onClick = { onDismiss(); onRename() })
         TmuxWindowMoveAction.entries.forEach { action ->
@@ -4852,6 +5238,9 @@ internal fun TmuxChip(
     glowing: Boolean = false,
     tone: ProgramAttentionTone? = null,
     hasAgent: Boolean = false,
+    paneThread: AgentPaneThread? = null,
+    paneProgramState: String? = null,
+    animates: Boolean = true,
     titleTone: ProgramAttentionTone? = tone?.takeIf { !selected && it != ProgramAttentionTone.NEEDS_INPUT },
     accessibilityLabel: String = label,
     onClick: () -> Unit,
@@ -4875,7 +5264,17 @@ internal fun TmuxChip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        if (hasAgent) Icon(TesseraIcons.Agents, contentDescription = null,
+        if (paneThread != null) {
+            val chip = SharedPaneThreadChip.project(SharedPaneThreadChip.Input(
+                status = paneThread.status, attention = paneThread.attention, lifecycleEvents = paneThread.lifecycleEvents,
+                programState = paneProgramState,
+                reduceMotion = rememberPaneChipReducedMotion(), active = rememberPaneChipActive(animates),
+            ))
+            PaneThreadHoverHelp(paneThreadHoverText(paneThread.provider, chip.state, focused = selected)) {
+                PaneThreadGlyph(chip, paneThread.provider, glyphSize = 16.dp)
+            }
+        }
+        else if (hasAgent) Icon(TesseraIcons.Agents, contentDescription = null,
             tint = if (tone != null) tint else tokens.fgMuted, modifier = Modifier.size(12.dp))
         // The label is a live pane title now, not a short tmux window name, so
         // it has to be bounded: "vim /some/long/path.swift" would otherwise
@@ -5225,7 +5624,7 @@ internal fun HostKeyDialog(
                 challenge.changed -> R.string.host_key_changed
                 else -> R.string.host_key_unknown
             },
-        ).lowercase(),
+        ),
         onDismissRequest = { onDecision(false) },
         dismissOnClickOutside = false,
         actions = {

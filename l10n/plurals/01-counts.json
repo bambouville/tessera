@@ -53,11 +53,11 @@
     "zh-Hans": { "other": "%lld 项已不同于默认值" },
     "zh-Hant": { "other": "%lld 項已不同於預設值" }
   },
-  "restore %lld changed": {
-    "en": { "one": "restore %lld changed", "other": "restore %lld changed" },
+  "Restore %lld Changed": {
+    "en": { "one": "Restore %lld Changed", "other": "Restore %lld Changed" },
     "de": { "one": "%lld geänderte Einstellung zurücksetzen", "other": "%lld geänderte Einstellungen zurücksetzen" },
-    "es": { "one": "restaurar %lld cambio", "other": "restaurar %lld cambios" },
-    "fr": { "one": "restaurer %lld modification", "other": "restaurer %lld modifications" },
+    "es": { "one": "Restaurar %lld cambio", "other": "Restaurar %lld cambios" },
+    "fr": { "one": "Restaurer %lld modification", "other": "Restaurer %lld modifications" },
     "ja": { "other": "変更した %lld 件を戻す" },
     "zh-Hans": { "other": "还原已更改的 %lld 项" },
     "zh-Hant": { "other": "還原已更改的 %lld 項" }
@@ -98,11 +98,11 @@
     "zh-Hans": { "other": "%lld 个孤立的钥匙串项目" },
     "zh-Hant": { "other": "%lld 個孤立的鑰匙圈項目" }
   },
-  "delete %lld orphaned items": {
-    "en": { "one": "delete %lld orphaned item", "other": "delete %lld orphaned items" },
+  "Delete %lld Orphaned Items": {
+    "en": { "one": "Delete %lld Orphaned Item", "other": "Delete %lld Orphaned Items" },
     "de": { "one": "%lld verwaistes Objekt löschen", "other": "%lld verwaiste Objekte löschen" },
-    "es": { "one": "eliminar %lld ítem huérfano", "other": "eliminar %lld ítems huérfanos" },
-    "fr": { "one": "supprimer %lld élément orphelin", "other": "supprimer %lld éléments orphelins" },
+    "es": { "one": "Eliminar %lld ítem huérfano", "other": "Eliminar %lld ítems huérfanos" },
+    "fr": { "one": "Supprimer %lld élément orphelin", "other": "Supprimer %lld éléments orphelins" },
     "ja": { "other": "孤立した %lld 件を削除" },
     "zh-Hans": { "other": "删除 %lld 个孤立项目" },
     "zh-Hant": { "other": "刪除 %lld 個孤立項目" }
@@ -116,26 +116,26 @@
     "zh-Hans": { "other": "Tessera 发现 %lld 个没有对应密钥元数据的钥匙串项目。它们无法被选择、用于认证、导出或关联到主机。此操作只会移除这些无法访问的孤立项目。" },
     "zh-Hant": { "other": "Tessera 發現 %lld 個沒有對應金鑰中繼資料的鑰匙圈項目。它們無法被選擇、用於驗證、輸出或關聯到主機。此操作只會移除這些無法存取的孤立項目。" }
   },
-  "revoke on %lld tracked hosts & delete": {
-    "en": { "one": "revoke on %lld tracked host & delete", "other": "revoke on %lld tracked hosts & delete" },
+  "Revoke on %lld Tracked Hosts & Delete": {
+    "en": { "one": "Revoke on %lld Tracked Host & Delete", "other": "Revoke on %lld Tracked Hosts & Delete" },
     "de": { "one": "Auf %lld erfassten Host widerrufen und löschen", "other": "Auf %lld erfassten Hosts widerrufen und löschen" },
-    "es": { "one": "revocar en %lld host registrado y eliminar", "other": "revocar en %lld hosts registrados y eliminar" },
-    "fr": { "one": "révoquer sur %lld hôte suivi et supprimer", "other": "révoquer sur %lld hôtes suivis et supprimer" },
+    "es": { "one": "Revocar en %lld host registrado y eliminar", "other": "Revocar en %lld hosts registrados y eliminar" },
+    "fr": { "one": "Révoquer sur %lld hôte suivi et supprimer", "other": "Révoquer sur %lld hôtes suivis et supprimer" },
     "ja": { "other": "記録済みの %lld 台のホストで失効させて削除" },
     "zh-Hans": { "other": "在 %lld 台已记录的主机上吊销并删除" },
     "zh-Hant": { "other": "在 %lld 台已記錄的主機上撤銷並刪除" }
   },
-  "local private key deleted after revoking %lld tracked remote authorizations": {
-    "en": { "one": "local private key deleted after revoking %lld tracked remote authorization", "other": "local private key deleted after revoking %lld tracked remote authorizations" },
+  "Local private key deleted after revoking %lld tracked remote authorizations": {
+    "en": { "one": "Local private key deleted after revoking %lld tracked remote authorization", "other": "Local private key deleted after revoking %lld tracked remote authorizations" },
     "de": { "one": "Lokaler privater Key gelöscht, nachdem %lld erfasste entfernte Autorisierung widerrufen wurde", "other": "Lokaler privater Key gelöscht, nachdem %lld erfasste entfernte Autorisierungen widerrufen wurden" },
-    "es": { "one": "clave privada local eliminada tras revocar %lld autorización remota registrada", "other": "clave privada local eliminada tras revocar %lld autorizaciones remotas registradas" },
-    "fr": { "one": "clé privée locale supprimée après révocation de %lld autorisation distante suivie", "other": "clé privée locale supprimée après révocation de %lld autorisations distantes suivies" },
+    "es": { "one": "Clave privada local eliminada tras revocar %lld autorización remota registrada", "other": "Clave privada local eliminada tras revocar %lld autorizaciones remotas registradas" },
+    "fr": { "one": "Clé privée locale supprimée après révocation de %lld autorisation distante suivie", "other": "Clé privée locale supprimée après révocation de %lld autorisations distantes suivies" },
     "ja": { "other": "記録済みのリモート認可 %lld 件を失効させたうえで、ローカルの秘密鍵を削除しました" },
     "zh-Hans": { "other": "已吊销 %lld 项已记录的远程授权，并删除了本地私钥" },
     "zh-Hant": { "other": "已撤銷 %lld 項已記錄的遠端授權，並刪除了本機私密金鑰" }
   },
-  "Close all %lld panes": {
-    "en": { "one": "Close %lld pane", "other": "Close all %lld panes" },
+  "Close All %lld Panes": {
+    "en": { "one": "Close %lld Pane", "other": "Close All %lld Panes" },
     "de": { "one": "%lld Bereich schließen", "other": "Alle %lld Bereiche schließen" },
     "es": { "one": "Cerrar %lld panel", "other": "Cerrar los %lld paneles" },
     "fr": { "one": "Fermer %lld volet", "other": "Fermer les %lld volets" },
@@ -152,8 +152,8 @@
     "zh-Hans": { "other": "继续路由包含 %lld 台跳板主机。" },
     "zh-Hant": { "other": "繼續路由包含 %lld 台跳板主機。" }
   },
-  "Show all options, %lld more": {
-    "en": { "one": "Show all options, %lld more", "other": "Show all options, %lld more" },
+  "Show All Options, %lld More": {
+    "en": { "one": "Show All Options, %lld More", "other": "Show All Options, %lld More" },
     "de": { "one": "Alle Optionen anzeigen, %lld weitere", "other": "Alle Optionen anzeigen, %lld weitere" },
     "es": { "one": "Mostrar todas las opciones, %lld más", "other": "Mostrar todas las opciones, %lld más" },
     "fr": { "one": "Afficher toutes les options, %lld de plus", "other": "Afficher toutes les options, %lld de plus" },
@@ -215,14 +215,14 @@
     "zh-Hans": { "other": "使用代码 %2$@ 批准设置和 %1$lld 项主机密钥授权" },
     "zh-Hant": { "other": "使用代碼 %2$@ 核准設定和 %1$lld 項主機金鑰授權" }
   },
-  "free tessera remembers one host. this nearby setup offered %lld hosts — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything.": {
-    "en": { "one": "free tessera remembers one host. this nearby setup offered %lld host — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything.", "other": "free tessera remembers one host. this nearby setup offered %lld hosts — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything." },
+  "Free Tessera remembers one host. This nearby setup offered %lld hosts — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything.": {
+    "en": { "one": "Free Tessera remembers one host. This nearby setup offered %lld host — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything.", "other": "Free Tessera remembers one host. This nearby setup offered %lld hosts — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything." },
     "de": { "one": "Das kostenlose Tessera merkt sich einen Host. Diese Übertragung bietet %lld Host an — wähle eine Route, um im kostenlosen Rahmen zu bleiben, oder schalte unbegrenzte Hosts frei, um alles zu behalten.", "other": "Das kostenlose Tessera merkt sich einen Host. Diese Übertragung bietet %lld Hosts an — wähle eine Route, um im kostenlosen Rahmen zu bleiben, oder schalte unbegrenzte Hosts frei, um alles zu behalten." },
-    "es": { "one": "tessera gratis recuerda un host. esta configuración cercana ofreció %lld host: elige una ruta para no superar el límite gratuito, o desbloquea hosts ilimitados para conservarlo todo.", "other": "tessera gratis recuerda un host. esta configuración cercana ofreció %lld hosts: elige una ruta para no superar el límite gratuito, o desbloquea hosts ilimitados para conservarlo todo." },
-    "fr": { "one": "tessera gratuit retient un hôte. cette configuration à proximité en proposait %lld — choisissez une route pour rester dans la limite gratuite, ou débloquez les hôtes illimités pour tout conserver.", "other": "tessera gratuit retient un hôte. cette configuration à proximité en proposait %lld — choisissez une route pour rester dans la limite gratuite, ou débloquez les hôtes illimités pour tout conserver." },
-    "ja": { "other": "無料版の tessera が記憶できるホストは 1 台です。この近くのセットアップでは %lld 台が提示されました。無料の上限内に収めるには経路を 1 つ選ぶか、ホスト数無制限を解除してすべて残してください。" },
-    "zh-Hans": { "other": "免费版 tessera 只记住一台主机。此次附近设置提供了 %lld 台 —— 请选择一条路由以符合免费上限，或解锁无限主机以保留全部。" },
-    "zh-Hant": { "other": "免費版 tessera 只記住一台主機。此次鄰近設定提供了 %lld 台 —— 請選擇一條路由以符合免費上限，或解鎖無限主機以保留全部。" }
+    "es": { "one": "Tessera gratis recuerda un host. Esta configuración cercana ofreció %lld host: elige una ruta para no superar el límite gratuito, o desbloquea hosts ilimitados para conservarlo todo.", "other": "Tessera gratis recuerda un host. Esta configuración cercana ofreció %lld hosts: elige una ruta para no superar el límite gratuito, o desbloquea hosts ilimitados para conservarlo todo." },
+    "fr": { "one": "Tessera gratuit retient un hôte. Cette configuration à proximité en proposait %lld — choisissez une route pour rester dans la limite gratuite, ou débloquez les hôtes illimités pour tout conserver.", "other": "Tessera gratuit retient un hôte. Cette configuration à proximité en proposait %lld — choisissez une route pour rester dans la limite gratuite, ou débloquez les hôtes illimités pour tout conserver." },
+    "ja": { "other": "無料版の Tessera が記憶できるホストは 1 台です。この近くのセットアップでは %lld 台が提示されました。無料の上限内に収めるには経路を 1 つ選ぶか、ホスト数無制限を解除してすべて残してください。" },
+    "zh-Hans": { "other": "免费版 Tessera 只记住一台主机。此次附近设置提供了 %lld 台 —— 请选择一条路由以符合免费上限，或解锁无限主机以保留全部。" },
+    "zh-Hant": { "other": "免費版 Tessera 只記住一台主機。此次鄰近設定提供了 %lld 台 —— 請選擇一條路由以符合免費上限，或解鎖無限主機以保留全部。" }
   },
   "Bootstrap manifest contains too many hosts (%lld).": {
     "en": { "one": "Bootstrap manifest contains too many hosts (%lld).", "other": "Bootstrap manifest contains too many hosts (%lld)." },

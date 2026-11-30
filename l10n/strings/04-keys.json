@@ -1,224 +1,200 @@
 {
-  "+ generate": {
-    "de": "+ erzeugen",
-    "es": "+ generar",
-    "fr": "+ générer",
+  "+ Generate": {
+    "de": "+ Erzeugen",
+    "es": "+ Generar",
+    "fr": "+ Générer",
     "ja": "+ 生成",
     "zh-Hans": "+ 生成",
     "zh-Hant": "+ 產生"
   },
-  "import": {
-    "de": "importieren",
-    "es": "importar",
-    "fr": "importer",
+  "Import": {
+    "de": "Importieren",
+    "es": "Importar",
+    "fr": "Importer",
     "ja": "読み込む",
     "zh-Hans": "导入",
     "zh-Hant": "輸入"
   },
-  "search": {
-    "de": "suchen",
-    "es": "buscar",
-    "fr": "rechercher",
+  "Search": {
+    "de": "Suchen",
+    "es": "Buscar",
+    "fr": "Rechercher",
     "ja": "検索",
     "zh-Hans": "搜索",
     "zh-Hant": "搜尋"
   },
-  "restore": {
-    "de": "wiederherstellen",
-    "es": "restaurar",
-    "fr": "restaurer",
+  "Restore": {
+    "de": "Wiederherstellen",
+    "es": "Restaurar",
+    "fr": "Restaurer",
     "ja": "復元",
     "zh-Hans": "恢复",
     "zh-Hant": "回復"
   },
-  "verify": {
-    "de": "prüfen",
-    "es": "verificar",
-    "fr": "vérifier",
-    "ja": "検証",
-    "zh-Hans": "验证",
-    "zh-Hant": "驗證"
-  },
-  "revoke": {
-    "de": "widerrufen",
-    "es": "revocar",
-    "fr": "révoquer",
+  "Revoke": {
+    "de": "Widerrufen",
+    "es": "Revocar",
+    "fr": "Révoquer",
     "ja": "失効",
     "zh-Hans": "吊销",
     "zh-Hant": "撤銷"
   },
-  "revoking…": {
-    "de": "wird widerrufen…",
-    "es": "revocando…",
-    "fr": "révocation…",
+  "Revoking…": {
+    "de": "Wird widerrufen…",
+    "es": "Revocando…",
+    "fr": "Révocation…",
     "ja": "失効中…",
     "zh-Hans": "正在吊销…",
     "zh-Hant": "正在撤銷…"
   },
-  "share": {
-    "de": "teilen",
-    "es": "compartir",
-    "fr": "partager",
+  "Share": {
+    "de": "Teilen",
+    "es": "Compartir",
+    "fr": "Partager",
     "ja": "共有",
     "zh-Hans": "共享",
     "zh-Hant": "共享"
   },
-  "type": {
+  "Type": {
     "de": "Typ",
-    "es": "tipo",
-    "fr": "type",
+    "es": "Tipo",
+    "fr": "Type",
     "ja": "種類",
     "zh-Hans": "类型",
     "zh-Hant": "類型"
   },
-  "used by": {
-    "de": "verwendet von",
-    "es": "usada por",
-    "fr": "utilisée par",
-    "ja": "使用元",
-    "zh-Hans": "使用者",
-    "zh-Hant": "使用者"
-  },
-  "recovery": {
+  "Recovery": {
     "de": "Wiederherstellung",
-    "es": "recuperación",
-    "fr": "récupération",
+    "es": "Recuperación",
+    "fr": "Récupération",
     "ja": "復旧",
     "zh-Hans": "恢复",
     "zh-Hant": "回復"
   },
-  "public key": {
+  "Public Key": {
     "de": "Public Key",
-    "es": "clave pública",
-    "fr": "clé publique",
+    "es": "Clave pública",
+    "fr": "Clé publique",
     "ja": "公開鍵",
     "zh-Hans": "公钥",
     "zh-Hant": "公開金鑰"
   },
-  "fingerprint (sha256)": {
-    "de": "Fingerabdruck (sha256)",
-    "es": "huella (sha256)",
-    "fr": "empreinte (sha256)",
-    "ja": "フィンガープリント (sha256)",
-    "zh-Hans": "指纹 (sha256)",
-    "zh-Hant": "指紋 (sha256)"
+  "Fingerprint (SHA256)": {
+    "de": "Fingerabdruck (SHA256)",
+    "es": "Huella (SHA256)",
+    "fr": "Empreinte (SHA256)",
+    "ja": "フィンガープリント (SHA256)",
+    "zh-Hans": "指纹 (SHA256)",
+    "zh-Hant": "指紋 (SHA256)"
   },
-  "device access": {
+  "Device Access": {
     "de": "Gerätezugriff",
-    "es": "acceso al dispositivo",
-    "fr": "accès à l'appareil",
+    "es": "Acceso al dispositivo",
+    "fr": "Accès à l'appareil",
     "ja": "デバイスアクセス",
     "zh-Hans": "设备访问",
     "zh-Hant": "裝置存取"
   },
-  "user presence": {
+  "User Presence": {
     "de": "Anwesenheit des Nutzers",
-    "es": "presencia del usuario",
-    "fr": "présence de l'utilisateur",
+    "es": "Presencia del usuario",
+    "fr": "Présence de l'utilisateur",
     "ja": "ユーザーの存在確認",
     "zh-Hans": "用户在场验证",
     "zh-Hant": "使用者在場驗證"
   },
-  "device-bound key": {
-    "de": "gerätegebundener Key",
-    "es": "clave vinculada al dispositivo",
-    "fr": "clé liée à l'appareil",
+  "Device-Bound Key": {
+    "de": "Gerätegebundener Key",
+    "es": "Clave vinculada al dispositivo",
+    "fr": "Clé liée à l'appareil",
     "ja": "デバイス固定キー",
     "zh-Hans": "设备绑定密钥",
     "zh-Hant": "裝置綁定金鑰"
   },
-  "secure enclave": {
-    "de": "secure enclave",
-    "es": "secure enclave",
-    "fr": "secure enclave",
-    "ja": "secure enclave",
-    "zh-Hans": "secure enclave",
-    "zh-Hant": "secure enclave"
+  "Secure Enclave": {
+    "de": "Secure Enclave",
+    "es": "Secure Enclave",
+    "fr": "Secure Enclave",
+    "ja": "Secure Enclave",
+    "zh-Hans": "Secure Enclave",
+    "zh-Hant": "Secure Enclave"
   },
-  "enforced": {
-    "de": "erzwungen",
-    "es": "obligatorio",
-    "fr": "imposé",
+  "Enforced": {
+    "de": "Erzwungen",
+    "es": "Obligatorio",
+    "fr": "Imposé",
     "ja": "必須",
     "zh-Hans": "已强制",
     "zh-Hant": "已強制"
   },
-  "disabled": {
-    "de": "deaktiviert",
-    "es": "desactivado",
-    "fr": "désactivé",
+  "Disabled": {
+    "de": "Deaktiviert",
+    "es": "Desactivado",
+    "fr": "Désactivé",
     "ja": "無効",
     "zh-Hans": "已停用",
     "zh-Hant": "已停用"
   },
-  "missing": {
-    "de": "fehlt",
-    "es": "falta",
-    "fr": "manquante",
+  "Missing": {
+    "de": "Fehlt",
+    "es": "Falta",
+    "fr": "Manquante",
     "ja": "見つかりません",
     "zh-Hans": "缺失",
     "zh-Hant": "缺失"
   },
-  "rejected": {
-    "de": "abgelehnt",
-    "es": "rechazada",
-    "fr": "rejetée",
+  "Rejected": {
+    "de": "Abgelehnt",
+    "es": "Rechazada",
+    "fr": "Rejetée",
     "ja": "拒否",
     "zh-Hans": "已拒绝",
     "zh-Hant": "已拒絕"
   },
-  "unavailable": {
-    "de": "nicht verfügbar",
-    "es": "no disponible",
-    "fr": "indisponible",
+  "Unavailable": {
+    "de": "Nicht verfügbar",
+    "es": "No disponible",
+    "fr": "Indisponible",
     "ja": "利用できません",
     "zh-Hans": "不可用",
     "zh-Hant": "不可用"
   },
-  "no keys yet": {
-    "de": "noch keine Keys",
-    "es": "aún no hay claves",
-    "fr": "aucune clé pour l'instant",
+  "No keys yet": {
+    "de": "Noch keine Keys",
+    "es": "Aún no hay claves",
+    "fr": "Aucune clé pour l'instant",
     "ja": "キーはまだありません",
     "zh-Hans": "还没有密钥",
     "zh-Hant": "還沒有金鑰"
   },
-  "no matching keys": {
-    "de": "keine passenden Keys",
-    "es": "no hay claves coincidentes",
-    "fr": "aucune clé correspondante",
+  "No matching keys": {
+    "de": "Keine passenden Keys",
+    "es": "No hay claves coincidentes",
+    "fr": "Aucune clé correspondante",
     "ja": "一致するキーがありません",
     "zh-Hans": "没有匹配的密钥",
     "zh-Hant": "沒有相符的金鑰"
   },
-  "no hosts use this key yet": {
-    "de": "noch nutzt kein Host diesen Key",
-    "es": "todavía ningún host usa esta clave",
-    "fr": "aucun hôte n'utilise encore cette clé",
+  "No hosts use this key yet": {
+    "de": "Noch nutzt kein Host diesen Key",
+    "es": "Todavía ningún host usa esta clave",
+    "fr": "Aucun hôte n'utilise encore cette clé",
     "ja": "このキーを使用しているホストはまだありません",
     "zh-Hans": "还没有主机使用此密钥",
     "zh-Hant": "還沒有主機使用此金鑰"
   },
-  "back to keys": {
-    "de": "zurück zu den Keys",
-    "es": "volver a claves",
-    "fr": "retour aux clés",
-    "ja": "キー一覧に戻る",
-    "zh-Hans": "返回密钥",
-    "zh-Hant": "返回金鑰"
-  },
-  "copy public key": {
+  "Copy Public Key": {
     "de": "Public Key kopieren",
-    "es": "copiar clave pública",
-    "fr": "copier la clé publique",
+    "es": "Copiar clave pública",
+    "fr": "Copier la clé publique",
     "ja": "公開鍵をコピー",
     "zh-Hans": "拷贝公钥",
     "zh-Hant": "拷貝公開金鑰"
   },
-  "share public key": {
+  "Share Public Key": {
     "de": "Public Key teilen",
-    "es": "compartir clave pública",
-    "fr": "partager la clé publique",
+    "es": "Compartir clave pública",
+    "fr": "Partager la clé publique",
     "ja": "公開鍵を共有",
     "zh-Hans": "共享公钥",
     "zh-Hant": "共享公開金鑰"
@@ -239,42 +215,42 @@
     "zh-Hans": "仅共享公开部分",
     "zh-Hant": "僅共享公開部分"
   },
-  "copy to host…": {
-    "de": "auf Host kopieren…",
-    "es": "copiar al host…",
-    "fr": "copier vers l'hôte…",
+  "Copy to Host…": {
+    "de": "Auf Host kopieren…",
+    "es": "Copiar al host…",
+    "fr": "Copier vers l'hôte…",
     "ja": "ホストにコピー…",
     "zh-Hans": "拷贝到主机…",
     "zh-Hant": "拷貝到主機…"
   },
-  "confirm passphrase": {
+  "Confirm Passphrase": {
     "de": "Passphrase bestätigen",
-    "es": "confirmar la frase de contraseña",
-    "fr": "confirmer la phrase secrète",
+    "es": "Confirmar la frase de contraseña",
+    "fr": "Confirmer la phrase secrète",
     "ja": "パスフレーズを確認",
     "zh-Hans": "确认密码短语",
     "zh-Hant": "確認密碼短語"
   },
-  "recovery-file passphrase": {
+  "Recovery-File Passphrase": {
     "de": "Passphrase der Wiederherstellungsdatei",
-    "es": "frase de contraseña del archivo de recuperación",
-    "fr": "phrase secrète du fichier de récupération",
+    "es": "Frase de contraseña del archivo de recuperación",
+    "fr": "Phrase secrète du fichier de récupération",
     "ja": "復旧ファイルのパスフレーズ",
     "zh-Hans": "恢复文件的密码短语",
     "zh-Hant": "回復檔案的密碼短語"
   },
-  "biometrics or passcode": {
+  "Biometrics or Passcode": {
     "de": "Biometrie oder Code",
-    "es": "datos biométricos o código",
-    "fr": "biométrie ou code",
+    "es": "Datos biométricos o código",
+    "fr": "Biométrie ou code",
     "ja": "生体認証またはパスコード",
     "zh-Hans": "生物识别或密码",
     "zh-Hant": "生物辨識或密碼"
   },
-  "require biometrics or passcode": {
+  "Require Biometrics or Passcode": {
     "de": "Biometrie oder Code verlangen",
-    "es": "exigir datos biométricos o código",
-    "fr": "exiger la biométrie ou le code",
+    "es": "Exigir datos biométricos o código",
+    "fr": "Exiger la biométrie ou le code",
     "ja": "生体認証またはパスコードを要求",
     "zh-Hans": "要求生物识别或密码",
     "zh-Hant": "要求生物辨識或密碼"
@@ -311,34 +287,34 @@
     "zh-Hans": "要更改认证方式，需要轮换此较早的 Secure Enclave 密钥",
     "zh-Hant": "要更改驗證方式，需要輪換此較早的 Secure Enclave 金鑰"
   },
-  "key protection on": {
+  "Key protection on": {
     "de": "Key-Schutz an",
-    "es": "protección de la clave activada",
-    "fr": "protection de la clé activée",
+    "es": "Protección de la clave activada",
+    "fr": "Protection de la clé activée",
     "ja": "キー保護をオンにしました",
     "zh-Hans": "已开启密钥保护",
     "zh-Hant": "已開啟金鑰保護"
   },
-  "key protection off - future key use will not require authentication": {
+  "Key protection off - future key use will not require authentication": {
     "de": "Key-Schutz aus – künftige Nutzung dieses Keys verlangt keine Authentifizierung",
-    "es": "protección de la clave desactivada: usarla en el futuro no requerirá autenticación",
-    "fr": "protection de la clé désactivée — les prochaines utilisations ne demanderont pas d'authentification",
+    "es": "Protección de la clave desactivada: usarla en el futuro no requerirá autenticación",
+    "fr": "Protection de la clé désactivée — les prochaines utilisations ne demanderont pas d'authentification",
     "ja": "キー保護をオフにしました。今後このキーを使うときに認証は求められません",
     "zh-Hans": "已关闭密钥保护 —— 今后使用此密钥将不再需要认证",
     "zh-Hant": "已關閉金鑰保護 —— 今後使用此金鑰將不再需要驗證"
   },
-  "key authentication on": {
+  "Key authentication on": {
     "de": "Key-Authentifizierung an",
-    "es": "autenticación de la clave activada",
-    "fr": "authentification de la clé activée",
+    "es": "Autenticación de la clave activada",
+    "fr": "Authentification de la clé activée",
     "ja": "キー認証をオンにしました",
     "zh-Hans": "已开启密钥认证",
     "zh-Hant": "已開啟金鑰驗證"
   },
-  "key authentication off - future key use will not require authentication": {
+  "Key authentication off - future key use will not require authentication": {
     "de": "Key-Authentifizierung aus – künftige Nutzung dieses Keys verlangt keine Authentifizierung",
-    "es": "autenticación de la clave desactivada: usarla en el futuro no requerirá autenticación",
-    "fr": "authentification de la clé désactivée — les prochaines utilisations ne demanderont pas d'authentification",
+    "es": "Autenticación de la clave desactivada: usarla en el futuro no requerirá autenticación",
+    "fr": "Authentification de la clé désactivée — les prochaines utilisations ne demanderont pas d'authentification",
     "ja": "キー認証をオフにしました。今後このキーを使うときに認証は求められません",
     "zh-Hans": "已关闭密钥认证 —— 今后使用此密钥将不再需要认证",
     "zh-Hant": "已關閉金鑰驗證 —— 今後使用此金鑰將不再需要驗證"
@@ -391,114 +367,122 @@
     "zh-Hans": "此密钥仍受 iOS 保护。确认一次即可完成关闭保护，之后 Tessera 无需认证即可使用它。",
     "zh-Hant": "此金鑰仍受 iOS 保護。確認一次即可完成關閉保護，之後 Tessera 無需驗證即可使用它。"
   },
-  "finish turning protection off…": {
+  "Finish Turning Protection Off…": {
     "de": "Schutz endgültig deaktivieren…",
-    "es": "terminar de desactivar la protección…",
-    "fr": "terminer la désactivation de la protection…",
+    "es": "Terminar de desactivar la protección…",
+    "fr": "Terminer la désactivation de la protection…",
     "ja": "保護の解除を完了…",
     "zh-Hans": "完成关闭保护…",
     "zh-Hant": "完成關閉保護…"
   },
-  "export private key…": {
-    "de": "privaten Key exportieren…",
-    "es": "exportar la clave privada…",
-    "fr": "exporter la clé privée…",
+  "Export Private Key…": {
+    "de": "Privaten Key exportieren…",
+    "es": "Exportar la clave privada…",
+    "fr": "Exporter la clé privée…",
     "ja": "秘密鍵を書き出す…",
     "zh-Hans": "导出私钥…",
     "zh-Hant": "輸出私密金鑰…"
   },
-  "export encrypted file…": {
-    "de": "verschlüsselte Datei exportieren…",
-    "es": "exportar archivo cifrado…",
-    "fr": "exporter le fichier chiffré…",
+  "Export Encrypted File…": {
+    "de": "Verschlüsselte Datei exportieren…",
+    "es": "Exportar archivo cifrado…",
+    "fr": "Exporter le fichier chiffré…",
     "ja": "暗号化ファイルを書き出す…",
     "zh-Hans": "导出加密文件…",
     "zh-Hant": "輸出加密檔案…"
   },
-  "export a new copy…": {
-    "de": "neue Kopie exportieren…",
-    "es": "exportar una copia nueva…",
-    "fr": "exporter une nouvelle copie…",
+  "Export a New Copy…": {
+    "de": "Neue Kopie exportieren…",
+    "es": "Exportar una copia nueva…",
+    "fr": "Exporter une nouvelle copie…",
     "ja": "新しいコピーを書き出す…",
     "zh-Hans": "导出新副本…",
     "zh-Hant": "輸出新副本…"
   },
-  "export recovery first": {
-    "de": "erst Wiederherstellungsdatei exportieren",
-    "es": "exporta primero la recuperación",
-    "fr": "exportez d'abord la récupération",
+  "Export Recovery First": {
+    "de": "Erst Wiederherstellungsdatei exportieren",
+    "es": "Exporta primero la recuperación",
+    "fr": "Exportez d'abord la récupération",
     "ja": "先に復旧ファイルを書き出してください",
     "zh-Hans": "请先导出恢复文件",
     "zh-Hant": "請先輸出回復檔案"
   },
-  "protect recovery key…": {
+  "Protect Recovery Key…": {
     "de": "Wiederherstellungs-Key schützen…",
-    "es": "proteger la clave de recuperación…",
-    "fr": "protéger la clé de récupération…",
+    "es": "Proteger la clave de recuperación…",
+    "fr": "Protéger la clé de récupération…",
     "ja": "復旧キーを保護…",
     "zh-Hans": "保护恢复密钥…",
     "zh-Hant": "保護回復金鑰…"
   },
-  "verify recovery file…": {
+  "Verify Recovery File…": {
     "de": "Wiederherstellungsdatei prüfen…",
-    "es": "verificar el archivo de recuperación…",
-    "fr": "vérifier le fichier de récupération…",
+    "es": "Verificar el archivo de recuperación…",
+    "fr": "Vérifier le fichier de récupération…",
     "ja": "復旧ファイルを検証…",
     "zh-Hans": "验证恢复文件…",
     "zh-Hant": "驗證回復檔案…"
   },
-  "restore from recovery file…": {
-    "de": "aus Wiederherstellungsdatei wiederherstellen…",
-    "es": "restaurar desde el archivo de recuperación…",
-    "fr": "restaurer depuis le fichier de récupération…",
+  "Restore from Recovery File…": {
+    "de": "Aus Wiederherstellungsdatei wiederherstellen…",
+    "es": "Restaurar desde el archivo de recuperación…",
+    "fr": "Restaurer depuis le fichier de récupération…",
     "ja": "復旧ファイルから復元…",
     "zh-Hans": "从恢复文件恢复…",
     "zh-Hant": "從回復檔案回復…"
   },
-  "repair from matching recovery file…": {
-    "de": "aus passender Wiederherstellungsdatei reparieren…",
-    "es": "reparar desde el archivo de recuperación correspondiente…",
-    "fr": "réparer depuis le fichier de récupération correspondant…",
+  "Repair from Matching Recovery File…": {
+    "de": "Aus passender Wiederherstellungsdatei reparieren…",
+    "es": "Reparar desde el archivo de recuperación correspondiente…",
+    "fr": "Réparer depuis le fichier de récupération correspondant…",
     "ja": "対応する復旧ファイルから修復…",
     "zh-Hans": "从匹配的恢复文件修复…",
     "zh-Hant": "從相符的回復檔案修復…"
   },
-  "recovery not exported": {
+  "Recovery not exported": {
     "de": "Wiederherstellung nicht exportiert",
-    "es": "recuperación no exportada",
-    "fr": "récupération non exportée",
+    "es": "Recuperación no exportada",
+    "fr": "Récupération non exportée",
     "ja": "復旧ファイルは未書き出し",
     "zh-Hans": "尚未导出恢复文件",
     "zh-Hant": "尚未輸出回復檔案"
   },
-  "recovery file verified": {
+  "Recovery Not Exported": {
+    "de": "Wiederherstellung nicht exportiert",
+    "es": "Recuperación no exportada",
+    "fr": "Récupération non exportée",
+    "ja": "復旧ファイルは未書き出し",
+    "zh-Hans": "尚未导出恢复文件",
+    "zh-Hant": "尚未輸出回復檔案"
+  },
+  "Recovery file verified": {
     "de": "Wiederherstellungsdatei geprüft",
-    "es": "archivo de recuperación verificado",
-    "fr": "fichier de récupération vérifié",
+    "es": "Archivo de recuperación verificado",
+    "fr": "Fichier de récupération vérifié",
     "ja": "復旧ファイルを検証しました",
     "zh-Hans": "恢复文件已验证",
     "zh-Hant": "回復檔案已驗證"
   },
-  "encrypted recovery file exported": {
-    "de": "verschlüsselte Wiederherstellungsdatei exportiert",
-    "es": "archivo de recuperación cifrado exportado",
-    "fr": "fichier de récupération chiffré exporté",
+  "Encrypted recovery file exported": {
+    "de": "Verschlüsselte Wiederherstellungsdatei exportiert",
+    "es": "Archivo de recuperación cifrado exportado",
+    "fr": "Fichier de récupération chiffré exporté",
     "ja": "暗号化された復旧ファイルを書き出しました",
     "zh-Hans": "已导出加密的恢复文件",
     "zh-Hant": "已輸出加密的回復檔案"
   },
-  "recovery operation hidden": {
+  "Recovery operation hidden": {
     "de": "Wiederherstellungsvorgang ausgeblendet",
-    "es": "operación de recuperación oculta",
-    "fr": "opération de récupération masquée",
+    "es": "Operación de recuperación oculta",
+    "fr": "Opération de récupération masquée",
     "ja": "復旧操作を非表示にしました",
     "zh-Hans": "已隐藏恢复操作",
     "zh-Hant": "已隱藏回復操作"
   },
-  "private key restored": {
-    "de": "privater Key wiederhergestellt",
-    "es": "clave privada restaurada",
-    "fr": "clé privée restaurée",
+  "Private key restored": {
+    "de": "Privater Key wiederhergestellt",
+    "es": "Clave privada restaurada",
+    "fr": "Clé privée restaurée",
     "ja": "秘密鍵を復元しました",
     "zh-Hans": "已恢复私钥",
     "zh-Hant": "已回復私密金鑰"
@@ -559,23 +543,23 @@
     "zh-Hans": "此 Secure Enclave 密钥在设备丢失后永远无法恢复。远程安装前，请在该主机上保留第二个可恢复的凭据。",
     "zh-Hant": "此 Secure Enclave 金鑰在裝置遺失後永遠無法回復。遠端安裝前，請在該主機上保留第二個可回復的憑證。"
   },
-  "acknowledge device-loss risk…": {
+  "Acknowledge Device-Loss Risk…": {
     "de": "Risiko bei Geräteverlust bestätigen…",
-    "es": "aceptar el riesgo de pérdida del dispositivo…",
-    "fr": "accepter le risque de perte de l'appareil…",
+    "es": "Aceptar el riesgo de pérdida del dispositivo…",
+    "fr": "Accepter le risque de perte de l'appareil…",
     "ja": "デバイス紛失のリスクを承諾…",
     "zh-Hans": "确认设备丢失风险…",
     "zh-Hant": "確認裝置遺失風險…"
   },
-  "acknowledge risk before remote use…": {
+  "Acknowledge Risk Before Remote Use…": {
     "de": "Risiko vor entfernter Nutzung bestätigen…",
-    "es": "aceptar el riesgo antes del uso remoto…",
-    "fr": "accepter le risque avant l'utilisation à distance…",
+    "es": "Aceptar el riesgo antes del uso remoto…",
+    "fr": "Accepter le risque avant l'utilisation à distance…",
     "ja": "リモートで使う前にリスクを承諾…",
     "zh-Hans": "远程使用前确认风险…",
     "zh-Hant": "遠端使用前確認風險…"
   },
-  "I understand · continue": {
+  "I Understand · Continue": {
     "de": "Verstanden · fortfahren",
     "es": "Entendido · continuar",
     "fr": "J'ai compris · continuer",
@@ -671,18 +655,18 @@
     "zh-Hans": "安装前请先修复被拒绝的私密材料",
     "zh-Hant": "安裝前請先修復被拒絕的私密材料"
   },
-  "delete orphaned private material": {
-    "de": "verwaistes privates Material löschen",
-    "es": "eliminar el material privado huérfano",
-    "fr": "supprimer le matériel privé orphelin",
+  "Delete Orphaned Private Material": {
+    "de": "Verwaistes privates Material löschen",
+    "es": "Eliminar el material privado huérfano",
+    "fr": "Supprimer le matériel privé orphelin",
     "ja": "孤立した秘密情報を削除",
     "zh-Hans": "删除孤立的私密材料",
     "zh-Hant": "刪除孤立的私密材料"
   },
-  "orphaned private material deleted": {
-    "de": "verwaistes privates Material gelöscht",
-    "es": "material privado huérfano eliminado",
-    "fr": "matériel privé orphelin supprimé",
+  "Orphaned private material deleted": {
+    "de": "Verwaistes privates Material gelöscht",
+    "es": "Material privado huérfano eliminado",
+    "fr": "Matériel privé orphelin supprimé",
     "ja": "孤立した秘密情報を削除しました",
     "zh-Hans": "已删除孤立的私密材料",
     "zh-Hant": "已刪除孤立的私密材料"
@@ -695,34 +679,34 @@
     "zh-Hans": "部分孤立的钥匙串项目无法删除",
     "zh-Hant": "部分孤立的鑰匙圈項目無法刪除"
   },
-  "review cleanup…": {
+  "Review Cleanup…": {
     "de": "Bereinigung prüfen…",
-    "es": "revisar la limpieza…",
-    "fr": "vérifier le nettoyage…",
+    "es": "Revisar la limpieza…",
+    "fr": "Vérifier le nettoyage…",
     "ja": "クリーンアップを確認…",
     "zh-Hans": "查看清理…",
     "zh-Hant": "查看清理…"
   },
-  "delete local private key": {
-    "de": "lokalen privaten Key löschen",
-    "es": "eliminar la clave privada local",
-    "fr": "supprimer la clé privée locale",
+  "Delete Local Private Key": {
+    "de": "Lokalen privaten Key löschen",
+    "es": "Eliminar la clave privada local",
+    "fr": "Supprimer la clé privée locale",
     "ja": "ローカルの秘密鍵を削除",
     "zh-Hans": "删除本地私钥",
     "zh-Hant": "刪除本機私密金鑰"
   },
-  "delete local private key…": {
-    "de": "lokalen privaten Key löschen…",
-    "es": "eliminar la clave privada local…",
-    "fr": "supprimer la clé privée locale…",
+  "Delete Local Private Key…": {
+    "de": "Lokalen privaten Key löschen…",
+    "es": "Eliminar la clave privada local…",
+    "fr": "Supprimer la clé privée locale…",
     "ja": "ローカルの秘密鍵を削除…",
     "zh-Hans": "删除本地私钥…",
     "zh-Hant": "刪除本機私密金鑰…"
   },
-  "local delete only": {
-    "de": "nur lokal löschen",
-    "es": "eliminar solo en local",
-    "fr": "suppression locale seulement",
+  "Local Delete Only": {
+    "de": "Nur lokal löschen",
+    "es": "Eliminar solo en local",
+    "fr": "Suppression locale seulement",
     "ja": "ローカルの削除のみ",
     "zh-Hans": "仅本地删除",
     "zh-Hant": "僅本機刪除"
@@ -735,18 +719,18 @@
     "zh-Hans": "已知的远程安装数：%lld。在本地删除不会吊销任何 authorized_keys 条目；请分别从每台远程主机移除此公钥。",
     "zh-Hant": "已知的遠端安裝數：%lld。在本機刪除不會撤銷任何 authorized_keys 項目；請分別從每台遠端主機移除此公開金鑰。"
   },
-  "local private key deleted; remote authorizations were not revoked": {
-    "de": "lokaler privater Key gelöscht; entfernte Autorisierungen wurden nicht widerrufen",
-    "es": "clave privada local eliminada; las autorizaciones remotas no se revocaron",
-    "fr": "clé privée locale supprimée ; les autorisations distantes n'ont pas été révoquées",
+  "Local private key deleted; remote authorizations were not revoked": {
+    "de": "Lokaler privater Key gelöscht; entfernte Autorisierungen wurden nicht widerrufen",
+    "es": "Clave privada local eliminada; las autorizaciones remotas no se revocaron",
+    "fr": "Clé privée locale supprimée ; les autorisations distantes n'ont pas été révoquées",
     "ja": "ローカルの秘密鍵を削除しました。リモートの認可は失効していません",
     "zh-Hans": "已删除本地私钥；远程授权未被吊销",
     "zh-Hant": "已刪除本機私密金鑰；遠端授權未被撤銷"
   },
-  "local private key deleted; earlier tracked remote revocation was preserved": {
-    "de": "lokaler privater Key gelöscht; ein früher erfasster entfernter Widerruf blieb erhalten",
-    "es": "clave privada local eliminada; se conservó la revocación remota registrada anteriormente",
-    "fr": "clé privée locale supprimée ; la révocation distante précédemment suivie a été conservée",
+  "Local private key deleted; earlier tracked remote revocation was preserved": {
+    "de": "Lokaler privater Key gelöscht; ein früher erfasster entfernter Widerruf blieb erhalten",
+    "es": "Clave privada local eliminada; se conservó la revocación remota registrada anteriormente",
+    "fr": "Clé privée locale supprimée ; la révocation distante précédemment suivie a été conservée",
     "ja": "ローカルの秘密鍵を削除しました。以前に記録したリモートの失効は保持されています",
     "zh-Hans": "已删除本地私钥；先前记录的远程吊销已保留",
     "zh-Hant": "已刪除本機私密金鑰；先前記錄的遠端撤銷已保留"
@@ -775,18 +759,18 @@
     "zh-Hans": "吊销失败：%@",
     "zh-Hant": "撤銷失敗：%@"
   },
-  "device access revoked on %@": {
+  "Device access revoked on %@": {
     "de": "Gerätezugriff auf %@ widerrufen",
-    "es": "acceso del dispositivo revocado en %@",
-    "fr": "accès de l'appareil révoqué sur %@",
+    "es": "Acceso del dispositivo revocado en %@",
+    "fr": "Accès de l'appareil révoqué sur %@",
     "ja": "%@ でデバイスアクセスを失効させました",
     "zh-Hans": "已在 %@ 上吊销设备访问权限",
     "zh-Hant": "已在 %@ 上撤銷裝置存取權限"
   },
-  "remote state uncertain · retry revoke or verify manually": {
-    "de": "entfernter Zustand unklar · Widerruf erneut versuchen oder manuell prüfen",
-    "es": "estado remoto incierto · reintenta la revocación o verifícalo manualmente",
-    "fr": "état distant incertain · réessayez la révocation ou vérifiez manuellement",
+  "Remote state uncertain · retry revoke or verify manually": {
+    "de": "Entfernter Zustand unklar · Widerruf erneut versuchen oder manuell prüfen",
+    "es": "Estado remoto incierto · reintenta la revocación o verifícalo manualmente",
+    "fr": "État distant incertain · réessayez la révocation ou vérifiez manuellement",
     "ja": "リモートの状態が不確かです · 失効を再試行するか手動で確認してください",
     "zh-Hans": "远程状态不确定 · 请重试吊销或手动核对",
     "zh-Hant": "遠端狀態不確定 · 請重試撤銷或手動核對"

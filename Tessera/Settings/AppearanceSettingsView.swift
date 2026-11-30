@@ -1,425 +1,174 @@
-// Tessera/Settings/AppearanceSettingsView.swift
-// Mode (system/dark/light), accent, font size slider, top bar height.
-// All wired to AppearancePreferences.
+// Grouped Settings pages own their scrolling; the host owns navigation titles.
 import SwiftUI
 import UIKit
 
 struct AppearanceSettingsView: View {
     @Environment(AppearancePreferences.self) private var appearance
-    @Environment(\.designTokens) private var T
     @Environment(\.colorScheme) private var systemColorScheme
 
-    private let modes: [AppearanceModeOption] = [.system, .dark, .light]
-
-    private var isPhone: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone
-    }
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     var body: some View {
         @Bindable var appearance = appearance
-
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsH("appearance")
-
-            Field(label: "mode", sub: "affects app chrome — terminal uses its own theme") {
-                HStack(spacing: 10) {
-                    ForEach(modes, id: \.rawValue) { mode in
-                        modeCard(
-                            mode,
-                            selected: appearance.mode == mode
-                        ) {
-                            appearance.mode = mode
-                        }
-                    }
+        Form {
+            Section {
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 12) { modeOptions }
+                    VStack(spacing: 16) { modeOptions }
                 }
+            } header: {
+                Text("Mode")
+            } footer: {
+                Text("Affects app chrome — terminal uses its own theme")
             }
-
-            Field(
-                label: "chrome material",
-                sub: "sidebar, top bar, and accessory bar surface — options the device can't render are hidden"
-            ) {
-                HStack(spacing: 10) {
-                    ForEach(ChromeMaterial.supportedCases) { mat in
-                        materialCard(
-                            mat,
-                            selected: appearance.chromeMaterial == mat
-                        ) {
-                            appearance.chromeMaterial = mat
-                        }
-                    }
-                }
-            }
-
-            Field(label: "accent color") {
-                HStack(spacing: 10) {
-                    ForEach(AccentName.allCases, id: \.rawValue) { accent in
-                        accentCard(
-                            accent,
-                            selected: appearance.accent == accent
-                        ) {
-                            appearance.accent = accent
-                        }
-                    }
-                }
-            }
-
-            Field(
-                label: "terminal font",
-                sub: "applies to the terminal grid only — app chrome keeps its own face"
-            ) {
-                VStack(spacing: 6) {
-                    ForEach(TerminalFontCatalog.all) { option in
-                        fontRow(option, selected: appearance.terminalFontID == option.id) {
-                            appearance.terminalFontID = option.id
-                        }
-                    }
-                }
-            }
-
-            Field(label: "terminal font size · \(Int(appearance.fontSize)) pt") {
-                VStack(alignment: .leading, spacing: 12) {
-                    fontSizePreview
-
-                    Slider(value: $appearance.fontSize, in: 10...20, step: 1)
-                        .tint(T.accent)
-                }
-            }
-
+            chromeSection
+            TerminalFontSettingsSection()
             if isPhone {
-                Field(
-                    label: "terminal color theme",
-                    sub: "the full theme preview gallery remains available on iPad"
-                ) {
-                    Menu {
-                        Button {
-                            appearance.terminalThemeSelection = TerminalTheme.automaticID
-                        } label: {
-                            if appearance.terminalThemeSelection == TerminalTheme.automaticID {
-                                Label("automatic", systemImage: "checkmark")
-                            } else {
-                                Text("automatic")
-                            }
-                            Text("follows light and dark mode")
-                        }
-                        Divider()
+                Section("Terminal Color Theme") {
+                    Picker("Terminal Color Theme", selection: $appearance.terminalThemeSelection) {
+                        Text("Automatic").tag(TerminalTheme.automaticID)
                         ForEach(TerminalTheme.all) { theme in
-                            Button {
-                                appearance.terminalThemeSelection = theme.id
-                            } label: {
-                                if appearance.terminalThemeSelection == theme.id {
-                                    Label(theme.name, systemImage: "checkmark")
-                                } else {
-                                    Text(theme.name)
-                                }
-                            }
+                            Text(verbatim: theme.name).tag(theme.id)
                         }
-                    } label: {
-                        HStack {
-                            if appearance.terminalThemeSelection == TerminalTheme.automaticID {
-                                Text("automatic")
-                                    .font(Typography.tesseraMono(size: 13))
-                                    .foregroundStyle(T.fg)
-                                Text(verbatim: TerminalTheme.find(id: appearance.terminalThemeID).name)
-                                    .font(Typography.tesseraMono(size: 13))
-                                    .foregroundStyle(T.fgDim)
-                            } else {
-                                Text(TerminalTheme.find(id: appearance.terminalThemeID).name)
-                                    .font(Typography.tesseraMono(size: 13))
-                                    .foregroundStyle(T.fg)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(T.fgMuted)
-                        }
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, 12)
-                        .background(T.inputBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(T.border, lineWidth: 1)
-                        )
                     }
-                    .buttonStyle(.plain)
+                    .pickerStyle(.menu)
                 }
             } else {
-                Field(
-                    label: "top bar height · \(Int(appearance.topBarHeight)) pt",
-                    sub: "drives both the absolute strip height and the proportional size of icons, tabs, and labels inside it"
-                ) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        TopBarHeightPreview(height: appearance.topBarHeight)
+                Section {
+                    Stepper(value: $appearance.topBarHeight, in: AppearancePreferences.topBarHeightRange, step: 1) {
+                        LabeledContent { Text("\(Int(appearance.topBarHeight)) pt") } label: { Text("Top Bar Height") }
+                    }
+                    TopBarHeightPreview(height: appearance.topBarHeight)
+                } header: {
+                    Text("Top Bar")
+                } footer: {
+                    Text("Drives both the absolute strip height and the proportional size of icons, tabs, and labels inside it")
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .stackBoundary()
+    }
 
-                        Slider(
-                            value: $appearance.topBarHeight,
-                            in: AppearancePreferences.topBarHeightRange,
-                            step: 1
-                        )
-                        .tint(T.accent)
+    private var chromeSection: some View {
+        @Bindable var appearance = appearance
+        return Section {
+            Picker("Chrome Material", selection: $appearance.chromeMaterial) {
+                ForEach(ChromeMaterial.supportedCases) { material in
+                    Text(material.label).tag(material)
+                }
+            }
+            .pickerStyle(.menu)
+            LabeledContent {
+                HStack(spacing: 4) {
+                    ForEach(AccentName.allCases.filter { $0 != .custom }, id: \.rawValue) { accent in
+                        accentSwatch(accent)
+                    }
+                    ColorPicker("Custom Accent", selection: Binding(
+                        get: { Color(rgbInt: appearance.customAccentRGB) },
+                        set: { color in
+                            appearance.customAccentRGB = rgbInt(of: color)
+                            appearance.accent = .custom
+                        }
+                    ), supportsOpacity: false)
+                    .labelsHidden()
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityAddTraits(appearance.accent == .custom ? .isSelected : [])
+                    .simultaneousGesture(TapGesture().onEnded { appearance.accent = .custom })
+                }
+            } label: {
+                Text("Accent Color")
+            }
+        } header: {
+            Text("Chrome")
+        } footer: {
+            if isPhone {
+                Text("Sidebar, toolbars and keyboard bar. Materials this iPhone can't draw are hidden.")
+            } else {
+                Text("Sidebar, toolbars and keyboard bar. Materials this iPad can't draw are hidden.")
+            }
+        }
+    }
+
+    private var modeOptions: some View {
+        ForEach([AppearanceModeOption.system, .dark, .light], id: \.rawValue) { mode in
+            modeCard(mode)
+        }
+    }
+
+    private func modeCard(_ mode: AppearanceModeOption) -> some View {
+        let light = mode == .light || (mode == .system && systemColorScheme == .light)
+        let tile = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        return Button {
+            appearance.mode = mode
+        } label: {
+            VStack(spacing: 10) {
+                Text(verbatim: "$ whoami\nuser\n$ _")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(mode == .system ? Color.gray : (light ? Color.black : Color.white))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background {
+                        if mode == .system {
+                            HStack(spacing: 0) {
+                                Color(white: 0.95)
+                                Color(white: 0.11)
+                            }
+                        } else {
+                            light ? Color(white: 0.95) : Color(white: 0.11)
+                        }
+                    }
+                    .clipShape(tile)
+                    // Display & Brightness outlines every preview, so a tile
+                    // that matches the grouped row's own fill keeps its edge.
+                    .overlay(tile.strokeBorder(Color(uiColor: .separator), lineWidth: 0.5))
+                // `.primary` would resolve to the button's tint.
+                Text(mode.displayName)
+                    .font(.subheadline)
+                    .foregroundStyle(Color.primary)
+                Image(systemName: appearance.mode == mode ? "checkmark.circle.fill" : "circle")
+                    .font(.title2)
+                    .foregroundStyle(appearance.mode == mode ? Color.accentColor : Color.secondary)
+            }
+            .frame(minWidth: 76, maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityAddTraits(appearance.mode == mode ? .isSelected : [])
+    }
+
+    private func accentSwatch(_ accent: AccentName) -> some View {
+        Button {
+            appearance.accent = accent
+        } label: {
+            Circle()
+                .fill(swatchColor(for: accent))
+                .frame(width: 28, height: 28)
+                .padding(4)
+                .overlay {
+                    if appearance.accent == accent {
+                        Circle().stroke(swatchColor(for: accent), lineWidth: 2)
                     }
                 }
-            }
+                .frame(minWidth: 44, minHeight: 44)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// One selectable typeface. Both lines render in the face they name — a
-    /// terminal font is chosen on how `0O1lI` and bracket pairs separate, so
-    /// the sample carries more than the family name does.
-    private func fontRow(
-        _ option: TerminalFontOption,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            // Name and note share the first line and the sample gets the whole
-            // second one, so the row reads the same on a phone as on an iPad
-            // without a width branch — the sample is the part that has to stay
-            // uncropped, and it is the widest thing here.
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(verbatim: option.name)
-                        .font(TerminalFontResolver.font(id: option.id, size: 13))
-                        .foregroundStyle(selected ? T.accent : T.fg)
-                        .lineLimit(1)
-                        .layoutPriority(1)
-
-                    Spacer(minLength: 0)
-
-                    Text(option.note)
-                        .font(Typography.tesseraMono(size: 10))
-                        .foregroundStyle(T.fgDim)
-                        .multilineTextAlignment(.trailing)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                }
-
-                Text(verbatim: "0O1lI  {}[]()  ->  ~$#")
-                    .font(TerminalFontResolver.font(id: option.id, size: 11))
-                    .foregroundStyle(T.fgMuted)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(minHeight: 44)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(T.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(selected ? T.accent : T.border, lineWidth: selected ? 1.5 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func materialCard(
-        _ mat: ChromeMaterial,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(mat.label)
-                    .font(Typography.tesseraMono(size: 13))
-                    .foregroundStyle(selected ? T.accent : T.fg)
-
-                Text(mat.caption)
-                    .font(Typography.tesseraMono(size: 10))
-                    .foregroundStyle(T.fgMuted)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(T.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(selected ? T.accent : T.border, lineWidth: selected ? 1.5 : 1)
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func modeCard(
-        _ mode: AppearanceModeOption,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        let preview = previewColors(for: mode)
-        return Button(action: action) {
-            VStack(alignment: .leading, spacing: 16) {
-                Text(verbatim: "$ whoami\nuser\n$ _")
-                    .font(Typography.tesseraMono(size: 9))
-                    .foregroundStyle(preview.fg)
-                    .lineSpacing(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(preview.bg)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-
-                Text(mode.displayName)
-                    .font(Typography.tesseraMono(size: 12))
-                    .foregroundStyle(selected ? T.accent : T.fg)
-            }
-            .padding(10)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(T.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(selected ? T.accent : T.border, lineWidth: selected ? 1.5 : 1)
-            )
-            .shadow(color: selected ? T.accentSoft : Color.clear, radius: 10, x: 0, y: 4)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    /// Each mode card paints its preview with that mode's own bg/fg, regardless
-    /// of the current environment's resolved tokens. Without this, the inactive
-    /// card's text inherits the active mode's `fgMuted` and the contrast can
-    /// invert (light-on-light or dark-on-dark) depending on which mode is live.
-    private func previewColors(for mode: AppearanceModeOption) -> (bg: Color, fg: Color) {
-        switch mode {
-        case .dark:
-            return (.black, .white.opacity(0.65))
-        case .light:
-            return (.white, .black.opacity(0.65))
-        case .system:
-            return systemColorScheme == .light
-                ? (.white, .black.opacity(0.65))
-                : (.black, .white.opacity(0.65))
-        }
-    }
-
-    /// Live mockup of the terminal font at the user's chosen size. Updates
-    /// continuously as the slider moves, and resolves through the same
-    /// `TerminalFontResolver` the live grid uses, so family and size are both
-    /// faithful rather than the preview quietly staying on the default face.
-    private var fontSizePreview: some View {
-        let preview = previewColors(for: appearance.mode)
-        return Text(verbatim: "$ ls projects/\ntessera/  notes.md")
-            .font(TerminalFontResolver.font(
-                id: appearance.terminalFontID,
-                size: appearance.fontSize
-            ))
-            .foregroundStyle(preview.fg)
-            .lineSpacing(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(12)
-            .background(preview.bg)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(T.border, lineWidth: 1)
-            )
-    }
-
-    @ViewBuilder
-    private func accentCard(
-        _ accent: AccentName,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        if accent == .custom {
-            customAccentCard(selected: selected, action: action)
-        } else {
-            Button(action: action) {
-                VStack(spacing: 8) {
-                    Circle()
-                        .fill(swatchColor(for: accent))
-                        .frame(width: 24, height: 24)
-
-                    Text(accent.displayName)
-                        .font(Typography.tesseraMono(size: 11))
-                        .foregroundStyle(selected ? T.accent : T.fgMuted)
-                }
-                .padding(.vertical, 10)
-                .frame(maxWidth: .infinity)
-                .background(T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(selected ? T.accent : T.border, lineWidth: selected ? 1.5 : 1)
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-        }
-    }
-
-    /// Custom card hosts a SwiftUI `ColorPicker`. Tapping the swatch opens the
-    /// system picker; selecting a color sets `accent = .custom` and persists
-    /// the chosen RGB so it survives across launches.
-    private func customAccentCard(
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        @Bindable var appearance = appearance
-
-        let pickerBinding = Binding<Color>(
-            get: { Color(rgbInt: appearance.customAccentRGB) },
-            set: { newColor in
-                appearance.customAccentRGB = rgbInt(of: newColor)
-                appearance.accent = .custom
-            }
-        )
-
-        return ZStack {
-            VStack(spacing: 8) {
-                Circle()
-                    .fill(Color(rgbInt: appearance.customAccentRGB))
-                    .frame(width: 24, height: 24)
-
-                Text("custom")
-                    .font(Typography.tesseraMono(size: 11))
-                    .foregroundStyle(selected ? T.accent : T.fgMuted)
-            }
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity)
-            .background(T.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .stroke(selected ? T.accent : T.border, lineWidth: selected ? 1.5 : 1)
-            )
-
-            ColorPicker("custom accent", selection: pickerBinding, supportsOpacity: false)
-                .labelsHidden()
-                .opacity(0.02)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
-        }
-        .simultaneousGesture(TapGesture().onEnded { action() })
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .buttonStyle(.borderless)
+        .accessibilityLabel(Text(accent.displayName))
+        .accessibilityAddTraits(appearance.accent == accent ? .isSelected : [])
     }
 
     private func swatchColor(for accent: AccentName) -> Color {
         switch accent {
-        case .blue:
-            return Color(red: 61.0 / 255.0, green: 158.0 / 255.0, blue: 255.0 / 255.0)
-        case .green:
-            return Color(red: 74.0 / 255.0, green: 222.0 / 255.0, blue: 128.0 / 255.0)
-        case .amber:
-            return Color(red: 252.0 / 255.0, green: 211.0 / 255.0, blue: 77.0 / 255.0)
-        case .custom:
-            return Color(rgbInt: appearance.customAccentRGB)
+        case .blue: return Color(red: 61.0 / 255, green: 158.0 / 255, blue: 1)
+        case .green: return Color(red: 74.0 / 255, green: 222.0 / 255, blue: 128.0 / 255)
+        case .amber: return Color(red: 252.0 / 255, green: 211.0 / 255, blue: 77.0 / 255)
+        case .custom: return Color(rgbInt: appearance.customAccentRGB)
         }
     }
 
     private func rgbInt(of color: Color) -> Int {
         let ui = UIColor(color)
-        var r: CGFloat = 0
-        var g: CGFloat = 0
-        var b: CGFloat = 0
-        var a: CGFloat = 0
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         ui.getRed(&r, green: &g, blue: &b, alpha: &a)
         return (Int(round(r * 255)) << 16) | (Int(round(g * 255)) << 8) | Int(round(b * 255))
     }
@@ -481,7 +230,7 @@ private struct TopBarHeightPreview: View {
             // chrome, so the seam between them is invisible until the
             // border above kicks in.
             Text(verbatim: "(base) user@ipad ~ %")
-                .font(Typography.tesseraMono(size: max(9, 11 * scale)))
+                .font(Typography.ui(size: max(9, 11 * scale)))
                 .foregroundStyle(theme.fg.opacity(0.85))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 14)
@@ -508,10 +257,10 @@ private struct TopBarHeightPreview: View {
                 .fill(T.green)
                 .frame(width: 7 * scale, height: 7 * scale)
             Text(verbatim: "Local Mac")
-                .font(Typography.tesseraMono(size: 12 * scale, weight: .medium))
+                .font(Typography.ui(size: 12 * scale, weight: .medium))
                 .foregroundStyle(T.fg)
             Text(verbatim: "·")
-                .font(Typography.tesseraMono(size: 11 * scale))
+                .font(Typography.ui(size: 11 * scale))
                 .foregroundStyle(T.fgDim)
             Text("tmux")
                 .font(.system(size: 10 * scale, weight: .semibold))
@@ -532,11 +281,11 @@ private struct TopBarHeightPreview: View {
     private func previewTab(name: String, number: Int, isActive: Bool) -> some View {
         HStack(spacing: 6) {
             Text(verbatim: name)
-                .font(Typography.tesseraMono(size: 12 * scale, weight: isActive ? .medium : .regular))
+                .font(Typography.ui(size: 12 * scale, weight: isActive ? .medium : .regular))
                 .foregroundStyle(isActive ? T.fg : T.fgMuted)
             Text(Chord([.command], .character(Character("\(number)")))
                     .rendered(appearance.modifierNotation))
-                .font(Typography.tesseraMono(size: 10.5 * scale))
+                .font(Typography.ui(size: 10.5 * scale))
                 .foregroundStyle(isActive ? T.accent : T.fgFaint)
         }
         .padding(.horizontal, 9)
@@ -556,5 +305,105 @@ private struct TopBarHeightPreview: View {
                 Circle()
                     .strokeBorder(T.borderStrong, lineWidth: 0.5)
             )
+    }
+}
+
+
+struct SettingsFormField<Content: View>: View {
+    let label: LocalizedStringKey
+    var sub: LocalizedStringKey?
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        Section {
+            content()
+        } header: {
+            Text(label)
+        } footer: {
+            if let sub { Text(sub) }
+        }
+    }
+}
+
+/// One switch in its own group. The row already names the setting, so the
+/// group carries no header (as in iOS Settings), only the explaining footer.
+struct SettingsFormToggle: View {
+    let title: LocalizedStringKey
+    var subtitle: LocalizedStringKey?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Section {
+            Toggle(title, isOn: $isOn)
+        } footer: {
+            if let subtitle { Text(subtitle) }
+        }
+    }
+}
+
+/// Shared by Appearance and Terminal, so both routes edit the same preferences.
+struct TerminalFontSettingsSection: View {
+    @Environment(AppearancePreferences.self) private var appearance
+
+    var body: some View {
+        @Bindable var appearance = appearance
+        Section {
+            NavigationLink {
+                TerminalFontPickerPage()
+            } label: {
+                LabeledContent("Font") {
+                    Text(verbatim: TerminalFontCatalog.all.first(where: { $0.id == appearance.terminalFontID })?.name ?? appearance.terminalFontID)
+                }
+            }
+            .accessibilityIdentifier("terminal-font-picker")
+            Stepper(value: $appearance.fontSize, in: 10...20, step: 1) {
+                LabeledContent { Text("\(Int(appearance.fontSize)) pt") } label: { Text("Size") }
+            }
+            .accessibilityIdentifier("terminal-font-size")
+            Text(verbatim: "0O1lI {}[]() -> ~$#")
+                .font(TerminalFontResolver.font(id: appearance.terminalFontID, size: appearance.fontSize))
+                .textSelection(.enabled)
+                .accessibilityIdentifier("terminal-font-preview")
+        } header: {
+            Text("Terminal Font")
+        } footer: {
+            Text("Applies to the terminal grid only — app chrome keeps its own face")
+        }
+    }
+}
+
+private struct TerminalFontPickerPage: View {
+    @Environment(AppearancePreferences.self) private var appearance
+    @ScaledMetric(relativeTo: .body) private var fontNameSize: CGFloat = 17
+
+    var body: some View {
+        Form {
+            Section("Terminal Font") {
+                ForEach(TerminalFontCatalog.all) { option in
+                    Button {
+                        appearance.terminalFontID = option.id
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: option.name)
+                                    .font(TerminalFontResolver.font(id: option.id, size: fontNameSize))
+                                Text(option.note).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if appearance.terminalFontID == option.id {
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
+                            }
+                        }
+                        .foregroundStyle(.primary)
+                        .frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("terminal-font-option-\(option.id)")
+                    .accessibilityAddTraits(appearance.terminalFontID == option.id ? .isSelected : [])
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Terminal Font")
+        .stackBoundary()
     }
 }

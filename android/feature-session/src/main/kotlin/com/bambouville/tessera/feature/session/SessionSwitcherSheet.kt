@@ -1,8 +1,9 @@
 package com.bambouville.tessera.feature.session
 
+import com.bambouville.tessera.agent.platform.AgentPaneThread
+
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +32,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,7 +45,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -108,8 +109,13 @@ internal fun SessionSwitcherSheet(
     activePaneId: Int?,
     sessions: List<SessionSwitcherSession>,
     currentSessionTitle: String,
+    paneThreads: List<AgentPaneThread> = emptyList(),
+    agentGlyphsEnabled: Boolean = false,
+    onOpenThread: (Int?) -> Unit = {},
     programStatusCenter: ProgramStatusCenter? = null,
     programHostId: String = "",
+    /** The saved host whose live route can read a window's changes; null hides the entry. */
+    changesetHostId: String? = null,
     programStatusAgents: ProgramStatusAgentInput = ProgramStatusAgentInput.NONE,
     unreadWindowIds: Set<Int> = emptySet(),
     glowingWindowId: Int? = null,
@@ -227,9 +233,11 @@ internal fun SessionSwitcherSheet(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
                     .widthIn(max = 560.dp)
                     .testTag("session-switcher"),
-                shape = RoundedCornerShape(16.dp),
-                color = if (tokens.isLight) tokens.panelBg else tokens.inputBg,
-                border = BorderStroke(1.dp, tokens.borderStrong),
+                // Material's docked search view: the query and its results
+                // share one rounded container, raised over the terminal.
+                shape = RoundedCornerShape(28.dp),
+                color = tokens.inputBgSoft,
+                shadowElevation = 6.dp,
             ) {
                 Column {
                     TesseraSearchField(
@@ -339,7 +347,14 @@ internal fun SessionSwitcherSheet(
                                 WindowRow(
                                     window = window,
                                     status = ProgramStatusQueries.windowStatus(programSessions, programHostId, window.id, programStatusAgents),
-                                    cue = ProgramStatusQueries.windowCue(programSessions, programHostId, window.id, programStatusAgents),
+                                    cue = ProgramStatusQueries.windowCue(programSessions, programHostId, window.id, programStatusAgents).let { cue ->
+                                        cue.copy(hasAgent = cue.hasAgent || (agentGlyphsEnabled && window.panes.any { pane ->
+                                            pane.command?.takeIf { it.isNotBlank() && it.length <= 256 }?.let { command ->
+                                                com.bambouville.tessera.core.bridge.SharedAgentProviderClassification.classify(listOf(
+                                                    com.bambouville.tessera.core.bridge.SharedAgentProcessDescriptor(command))).isNotEmpty()
+                                            } == true
+                                        }))
+                                    },
                                     isCurrent = window.id == activeWindowId,
                                     unread = window.id in unreadWindowIds,
                                     glowing = window.id == glowingWindowId,
@@ -356,6 +371,10 @@ internal fun SessionSwitcherSheet(
                                         { option -> split(window.id, option.vertical, option.before) }
                                     },
                                     onClick = { onSelectWindow(window.id) },
+                                    threads = paneThreads.filter { it.windowId == window.id },
+                                    onOpenThread = onOpenThread,
+                                    changesetHostId = changesetHostId,
+                                    onChangesOpened = onDismiss,
                                     onRename = { renameWindow = window },
                                     onClose = { closeWindow = window },
                                     onToggleZoom = {
@@ -436,19 +455,8 @@ internal fun SessionSwitcherSheet(
                             maxLines = 1,
                         )
                         if (allowsTmuxMutation && windows.isNotEmpty()) {
-                            Box(
-                                Modifier
-                                    .heightIn(min = 44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onRenumberWindows)
-                                    .padding(horizontal = 10.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    stringResource(R.string.session_switcher_tidy_numbers),
-                                    style = TesseraType.rowMicro,
-                                    color = tokens.fgMuted,
-                                )
+                            TextButton(onClick = onRenumberWindows, modifier = Modifier.heightIn(min = 48.dp)) {
+                                Text(stringResource(R.string.session_switcher_tidy_numbers))
                             }
                         }
                         if (allowsTmuxMutation && windows.isNotEmpty()) {
@@ -557,22 +565,11 @@ private fun SwitcherNotice(
                 overflow = TextOverflow.Ellipsis,
             )
             notice.actionLabel?.let { label ->
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 40.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onAction)
-                        .background(tokens.amber.copy(alpha = 0.12f))
-                        .padding(horizontal = 10.dp)
-                        .testTag("session-switcher-notice-action"),
-                    contentAlignment = Alignment.Center,
+                TextButton(
+                    onClick = onAction,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("session-switcher-notice-action"),
                 ) {
-                    Text(
-                        label,
-                        style = TesseraType.rowMicro,
-                        color = tokens.amber,
-                        maxLines = 1,
-                    )
+                    Text(label, maxLines = 1)
                 }
             }
             if (onDetails != null) {
@@ -610,6 +607,10 @@ private fun WindowRow(
     onTidy: () -> Unit,
     onSplitWindow: ((TmuxWindowSplitOption) -> Unit)?,
     onClick: () -> Unit,
+    threads: List<AgentPaneThread>,
+    onOpenThread: (Int?) -> Unit,
+    changesetHostId: String?,
+    onChangesOpened: () -> Unit,
     onRename: () -> Unit,
     onClose: () -> Unit,
     onToggleZoom: () -> Unit,
@@ -673,6 +674,13 @@ private fun WindowRow(
                 openRequest = menuRequested,
                 onDismiss = onMenuDismissed,
             ) { dismiss ->
+                PaneThreadMenuItems(threads, paneLabels = window.panes.associate { it.id to it.title }) {
+                    pane -> dismiss(); onOpenThread(pane)
+                }
+                // Same entry as the window chip's menu and iOS's window list.
+                com.bambouville.tessera.files.ChangesetFolderEntry(changesetHostId, window.currentPath, menu = true) {
+                    dismiss(); onChangesOpened()
+                }
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.session_switcher_switch_to)) },
                     onClick = { dismiss(); onClick() },

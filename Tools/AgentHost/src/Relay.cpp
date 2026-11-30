@@ -11,11 +11,41 @@
 #include <chrono>
 #include <string>
 #include <thread>
+#ifdef __APPLE__
+#include <spawn.h>
+#include <crt_externs.h>
+#else
+#include <sys/syscall.h>
+#include <limits.h>
+#endif
+
+#ifdef TESSERA_RELAY_TESTING
+extern "C" int tesseraRelayClose(int);
+#define close tesseraRelayClose
+#endif
 
 namespace tessera {
 namespace {
 bool startDetached(const std::string& runtime, const char* executable, int idleMs) {
     const auto idle = std::to_string(idleMs);
+#ifdef __APPLE__
+    // Prepare spawn storage before fork; SETEXEC closes inherited descriptors
+    // in the kernel instead of racing the watchdog with RLIMIT_NOFILE closes.
+    struct Spawn {
+        posix_spawnattr_t attributes{};
+        posix_spawn_file_actions_t actions{};
+        bool attr = false, files = false;
+        ~Spawn() { if (attr) ::posix_spawnattr_destroy(&attributes); if (files) ::posix_spawn_file_actions_destroy(&actions); }
+    } spawn;
+    if (::posix_spawnattr_init(&spawn.attributes)) return false;
+    spawn.attr = true;
+    if (::posix_spawn_file_actions_init(&spawn.actions)) return false;
+    spawn.files = true;
+    if (::posix_spawnattr_setflags(&spawn.attributes, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_CLOEXEC_DEFAULT)) return false;
+    for (int fd = 0; fd < 3; ++fd) if (::posix_spawn_file_actions_addinherit_np(&spawn.actions, fd)) return false;
+    const char* arguments[] = {executable, "serve", "--runtime", runtime.c_str(), "--idle-ms", idle.c_str(), nullptr};
+    if (idleMs == 30000) arguments[4] = nullptr;
+#endif
     int acknowledgement[2];
     if (::pipe(acknowledgement)) return false;
     if (acknowledgement[0] < 3 || acknowledgement[1] < 3 ||
@@ -57,12 +87,26 @@ bool startDetached(const std::string& runtime, const char* executable, int idleM
         int null = ::open("/dev/null", O_RDWR);
         if (null < 0) failed();
         for (int fd = 0; fd < 3; ++fd) if (::dup2(null, fd) < 0) failed();
-        rlimit limit{};
-        if (::getrlimit(RLIMIT_NOFILE, &limit)) failed();
-        for (rlim_t fd = 3; fd < limit.rlim_cur; ++fd)
-            if (fd != static_cast<rlim_t>(acknowledgement[1])) ::close(static_cast<int>(fd));
+#ifdef __APPLE__
+        pid_t process{};
+        (void)::posix_spawn(&process, executable, &spawn.actions, &spawn.attributes,
+            const_cast<char* const*>(arguments), *_NSGetEnviron());
+#else
+        bool closed = false;
+#ifdef SYS_close_range
+        const auto ack = static_cast<unsigned>(acknowledgement[1]);
+        closed = (ack == 3 || !::syscall(SYS_close_range, 3U, ack - 1, 0U)) &&
+            !::syscall(SYS_close_range, ack + 1, UINT_MAX, 0U);
+#endif
+        if (!closed) {
+            rlimit limit{};
+            if (::getrlimit(RLIMIT_NOFILE, &limit)) failed();
+            for (rlim_t fd = 3; fd < limit.rlim_cur; ++fd)
+                if (fd != static_cast<rlim_t>(acknowledgement[1])) ::close(static_cast<int>(fd));
+        }
         if (idleMs == 30000) ::execl(executable, executable, "serve", "--runtime", runtime.c_str(), nullptr);
         else ::execl(executable, executable, "serve", "--runtime", runtime.c_str(), "--idle-ms", idle.c_str(), nullptr);
+#endif
         failed();
     }
     ::close(acknowledgement[0]); ::close(acknowledgement[1]);

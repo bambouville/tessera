@@ -92,7 +92,11 @@ public struct AgentABIActionPayload: Equatable, Codable, Sendable {
 
 /// `notSent` is a platform's proof that no byte reached the terminal: the
 /// input surface was refused before the write, so nothing can be pending.
-public enum AgentActionResultStatus: String, Codable, Sendable { case verified, failed, staleBinding, cancelled, notSent }
+/// `submissionAcknowledged` records a text submission key ACK when the
+/// terminal display could not confirm departure. A transcript must settle it.
+public enum AgentActionResultStatus: String, Codable, Sendable {
+    case verified, failed, staleBinding, cancelled, notSent, submissionAcknowledged
+}
 public struct AgentActionResultOutcome: Equatable, Codable, Sendable {
     public let status: AgentActionResultStatus
     public let action: AgentActionKind
@@ -113,8 +117,8 @@ public struct AgentActionResultOutcome: Equatable, Codable, Sendable {
             guard validVerification else { return nil }
         case .failed, .staleBinding, .cancelled:
             guard verification == nil else { return nil }
-        case .notSent:
-            // Only text input has a draft to return.
+        case .notSent, .submissionAcknowledged:
+            // Only the text actions have a draft or submission key.
             guard verification == nil, action == .send || action == .queue else { return nil }
         }
         self.status = status; self.action = action; self.verification = verification
@@ -292,8 +296,8 @@ public struct AgentTextSendRequest: Equatable, Codable, Sendable {
 /// One non-replayed insertion stream; the caller must still verify the complete
 /// visible draft before sending its separate submission key.
 public enum AgentTextInsertion {
-    /// Agent Center uploads append one JSON-quoted absolute path per line.
-    /// Image recognition requires the entire paste event to be one path.
+    /// Agent Center appends a JSON-quoted absolute path on its own line.
+    /// A caption may follow it, but the image paste contains only the path.
     public struct Images: Equatable, Sendable {
         public let paths: [String]
         public let submittedText: String
@@ -301,7 +305,31 @@ public enum AgentTextInsertion {
 
         /// Claude's image IDs are session-global. Capture only the generated
         /// markers; marker-looking prose remains literal and must also match.
-        func claudeRenderedText(matching value: String, ignoringWhitespace: Bool = false) -> String? {
+        func claudeRenderedText(matching value: String, ignoringWhitespace: Bool = false,
+                                verifying: (String) -> Bool = { _ in true }) -> String? {
+            func match(_ rendering: [Paste]) -> String? {
+                guard let rendered = claudeRenderedText(matching: value, ignoringWhitespace: ignoringWhitespace, pastes: rendering),
+                      verifying(rendered) else { return nil }
+                return rendered
+            }
+            if let rendered = match(pastes) { return rendered }
+            guard pastes.count == 2, case .image = pastes[0], case .text(let prose) = pastes[1],
+                  prose.contains(where: { !$0.isWhitespace }) else { return nil }
+
+            // Synchronous conversion can add one space after the marker.
+            if let rendered = match([pastes[0], .text(" " + prose)]) { return rendered }
+
+            // Delayed conversion appends the marker at the caret after all
+            // following text pastes. The leading newline is part of that text.
+            if !ignoringWhitespace {
+                let expectedBreaks = prose.prefix(while: \.isWhitespace).filter { $0 == "\n" }
+                let actualBreaks = value.prefix(while: \.isWhitespace).filter { $0 == "\n" }
+                guard actualBreaks == expectedBreaks else { return nil }
+            }
+            return match([.text(prose), pastes[0]])
+        }
+
+        private func claudeRenderedText(matching value: String, ignoringWhitespace: Bool, pastes: [Paste]) -> String? {
             func comparable(_ text: String) -> String {
                 ignoringWhitespace ? text.filter { !$0.isWhitespace } : text
             }
@@ -339,7 +367,24 @@ public enum AgentTextInsertion {
     public typealias CodexImages = Images
     fileprivate enum Paste: Equatable, Sendable { case text(String), image(String) }
 
+    /// A leading bang selects the provider's human shell mode. Preserve the
+    /// command itself; receipt comparison separately normalizes its whitespace.
+    public static func shellCommand(provider: String, text: String) -> String? {
+        guard provider == "claude" || provider == "codex" else { return nil }
+        let draft = text.drop(while: \.isWhitespace)
+        guard draft.first == "!" else { return nil }
+        return String(draft.dropFirst())
+    }
+
     public static func matchesReceipt(provider: String, text: String, blocks: [AgentBlock]) -> Bool {
+        if blocks.count == 1, case .shellCommand(let command, _, _, _) = blocks[0] {
+            guard let sent = shellCommand(provider: provider, text: text) else { return false }
+            func comparable(_ value: String) -> String {
+                value.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return comparable(sent) == comparable(command)
+        }
+        if blocks.contains(where: \.isShellCommand) { return false }
         func matchesText() -> Bool {
             return blocks.compactMap { block -> String? in
                 if case .text(let value) = block { return value }; return nil
@@ -352,18 +397,43 @@ public enum AgentTextInsertion {
                blocks.dropFirst().allSatisfy({ $0 == .attachment(name: "Image", mediaType: "image") }) { return true }
             return matchesText()
         }
-        // Codex persists the actual image inputs before its transformed prose.
-        // A marker typed as ordinary text is never enough to acknowledge one.
-        guard blocks.count == images.paths.count * 3 + 1 else { return false }
-        for (index, path) in images.paths.enumerated() {
-            guard blocks[index * 3] == .text("<image name=[Image #\(index + 1)] path=\"\(path)\">"),
-                  blocks[index * 3 + 2] == .text("</image>") else { return false }
-            switch blocks[index * 3 + 1] {
-            case .attachment(name: "Image", mediaType: "image"): break
-            default: return false
+        // Paginated Codex history projects the turn's UserMessage item: one
+        // local image per attachment, then the composer text verbatim. The
+        // legacy user_message event puts its text first. Neither keeps the
+        // path, so the image count and the exact text must both match.
+        let image = AgentBlock.attachment(name: "Image", mediaType: "image")
+        func matchesUserItem(_ body: ArraySlice<AgentBlock>, images attachments: ArraySlice<AgentBlock>) -> Bool {
+            guard !body.isEmpty, attachments.count == images.paths.count, attachments.allSatisfy({ $0 == image }) else { return false }
+            var joined = ""
+            for block in body {
+                guard case .text(let fragment) = block else { return false }
+                joined += fragment
             }
+            return joined == images.submittedText
         }
-        return blocks.last == .text(images.submittedText)
+        let count = images.paths.count
+        if matchesUserItem(blocks.dropFirst(count), images: blocks.prefix(count))
+            || matchesUserItem(blocks.dropLast(count), images: blocks.suffix(count)) { return true }
+
+        // The response_item layout wraps each image in tagged text. The native
+        // projector joins adjacent input_text fragments. Accept either block
+        // layout while checking the exact text around each image.
+        var remaining = blocks[...]
+        func consumeText(_ expected: String) -> Bool {
+            var actual = ""
+            while case .text(let fragment) = remaining.first {
+                actual += fragment
+                remaining.removeFirst()
+            }
+            return actual == expected
+        }
+        var prefix = ""
+        for (index, path) in images.paths.enumerated() {
+            guard consumeText(prefix + "<image name=[Image #\(index + 1)] path=\"\(path)\">"),
+                  remaining.popFirst() == .attachment(name: "Image", mediaType: "image") else { return false }
+            prefix = "</image>"
+        }
+        return consumeText(prefix + images.submittedText) && remaining.isEmpty
     }
 
     public static func codexImages(provider: String, text: String) -> CodexImages? {
@@ -380,9 +450,11 @@ public enum AgentTextInsertion {
         }
         let lines = text.components(separatedBy: "\n")
         for (index, line) in lines.enumerated() {
-            let quoted = line.trimmingCharacters(in: .whitespaces)
-            if let data = quoted.data(using: .utf8),
-               let path = try? JSONDecoder().decode(String.self, from: data),
+            let candidate = line.drop(while: \.isWhitespace)
+            if candidate.first == "\"",
+               let token = candidate.range(of: #"\A"(?:[^"\\]|\\.)*""#, options: .regularExpression),
+               candidate[token.upperBound...].first.map(\.isWhitespace) ?? true,
+               let path = try? JSONDecoder().decode(String.self, from: Data(candidate[token].utf8)),
                (path.hasPrefix("/") || path.hasPrefix("\\\\") || path.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil), path.utf8.count <= 2_048,
                !path.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }),
                ["png", "jpg", "jpeg", "gif", "webp"].contains((path as NSString).pathExtension.lowercased()) {
@@ -390,8 +462,14 @@ public enum AgentTextInsertion {
                 paths.append(path)
                 // Shell quoting is consumed by Codex, never executed by a shell.
                 let windows = path.hasPrefix("\\\\") || path.range(of: #"^[A-Za-z]:[\\/]"#, options: .regularExpression) != nil
-                pastes.append(.image(provider == "claude" ? quoted : windows ? "\"" + path + "\"" : "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"))
+                pastes.append(.image(provider == "claude" ? String(candidate[token]) : windows ? "\"" + path + "\"" : "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"))
                 submitted += "[Image #\(paths.count)]" + (provider == "codex" ? " " : "")
+                // Consume the delimiter and keep any additional caption spacing.
+                let caption = candidate[token.upperBound...].dropFirst()
+                if caption.contains(where: { !$0.isWhitespace }) {
+                    prose += caption
+                    submitted += caption
+                }
             } else {
                 prose += line; submitted += line
             }

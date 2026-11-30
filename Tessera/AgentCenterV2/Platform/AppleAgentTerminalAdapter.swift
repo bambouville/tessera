@@ -218,6 +218,11 @@ actor AppleAgentTerminalAdapter: AgentTerminalObservationPort, AgentTerminalActi
         }
         do { try Task.checkCancellation() } catch { throw notWritten(error, "cancelled") }
         guard request.binding.capabilities.contains(.send) else { throw notWritten(AgentActionError.staleBinding, "capability") }
+        // A `!` command puts the agent's prompt in shell mode, where no key
+        // queues it: it would sit there unsent. Refuse it before any write.
+        if request.queueWhenWorking, AgentTextInsertion.shellCommand(provider: request.threadID.providerID.rawValue, text: request.text) != nil {
+            throw notWritten(AgentActionError.unavailable, "input-policy")
+        }
         var before = try await inspectForSend(request, window: readinessWindow, notWritten: notWritten)
         // Receipt bookkeeping is marked once the composer is ready, so the
         // readiness wait cannot age its pre-dispatch frontier. A cross-actor
@@ -287,6 +292,10 @@ actor AppleAgentTerminalAdapter: AgentTerminalObservationPort, AgentTerminalActi
     }
 
     func sendReturn(binding: AgentTerminalBinding) async throws {
+        try await sendReturn(binding: binding, beforeWrite: nil)
+    }
+
+    func sendReturn(binding: AgentTerminalBinding, beforeWrite: (@Sendable () async -> Void)?) async throws {
         try Task.checkCancellation()
         guard let pendingSubmission, pendingSubmission.request.binding == binding, !pendingSubmission.submitted else {
             throw AgentActionError.verificationFailed
@@ -295,6 +304,14 @@ actor AppleAgentTerminalAdapter: AgentTerminalObservationPort, AgentTerminalActi
         // Consume before the first suspension: two callers cannot both send
         // a key, even if the fresh inspection or key write is ambiguous.
         self.pendingSubmission = nil
+        // Latch the receipt fence before the final composer proof. No receipt
+        // bookkeeping may suspend between that proof and the key: a permission
+        // prompt raised during the hop must be inspected, never answered.
+        // Claude persists our prompt only after Return. Another writer's
+        // identical record during this inspection can resolve the bubble
+        // observationally; our own prompt still appears in the transcript.
+        await beforeWrite?()
+        try Task.checkCancellation()
         // The text is in the composer now, and the agent redraws around it.
         // Re-inspect for the same short window; the key itself is sent once.
         let deadline = ContinuousClock.now.advanced(by: readinessWindow)
@@ -320,6 +337,12 @@ actor AppleAgentTerminalAdapter: AgentTerminalObservationPort, AgentTerminalActi
     }
 
     func verifySubmission(threadID: AgentThreadID, binding: AgentTerminalBinding) async throws {
+        guard try await submissionOutcome(threadID: threadID, binding: binding) == .verified else {
+            throw AgentActionError.verificationFailed
+        }
+    }
+
+    func submissionOutcome(threadID: AgentThreadID, binding: AgentTerminalBinding) async throws -> AgentActionResultStatus {
         try Task.checkCancellation()
         guard let pendingSubmission,
               pendingSubmission.request.binding == binding,
@@ -342,7 +365,7 @@ actor AppleAgentTerminalAdapter: AgentTerminalObservationPort, AgentTerminalActi
             // Stream termination resumes the caller without waiting for a
             // capture implementation that ignores cancellation. The losing
             // poll is cancelled and cannot start another capture or write.
-            let completion = AsyncThrowingStream<Void, Error> { continuation in
+            let completion = AsyncThrowingStream<AgentComposerEvidence.Presence, Error> { continuation in
                 let poll = Task {
                     do {
                         let deadline = ContinuousClock.now + window
@@ -352,29 +375,58 @@ actor AppleAgentTerminalAdapter: AgentTerminalObservationPort, AgentTerminalActi
                             try await fence.requireCurrent(binding)
                             try Task.checkCancellation()
                             guard ContinuousClock.now < deadline else { break }
-                            if try await operations.verifySubmission(threadID, request.text, binding) {
+                            do {
+                                let frame = try await operations.inspect(binding)
                                 try Task.checkCancellation()
-                                continuation.yield(())
-                                continuation.finish()
-                                return
-                            }
+                                guard frame.observation.binding == binding else { throw AgentActionError.staleBinding }
+                                try await fence.requireCurrent(binding)
+                                if frame.observation.prompt == nil {
+                                    let presence = AgentComposerEvidence.presence(provider: "claude",
+                                        visibleText: frame.composerVisibleText ?? frame.observation.liveTail,
+                                        cursorLine: frame.composerText, text: request.text, cursorRow: frame.composerRow)
+                                    if presence == .absent {
+                                        continuation.yield(.absent)
+                                        continuation.finish()
+                                        return
+                                    }
+                                    if presence == .present {
+                                        continuation.yield(.present)
+                                        // A second independent read can catch the
+                                        // departure immediately after a retained frame.
+                                        guard ContinuousClock.now < deadline else { break }
+                                        if try await operations.verifySubmission(threadID, request.text, binding) {
+                                            try Task.checkCancellation()
+                                            try await fence.requireCurrent(binding)
+                                            continuation.yield(.absent)
+                                            continuation.finish()
+                                            return
+                                        }
+                                    }
+                                }
+                            } catch AppleAgentInspectionUnavailable.capture { }
                             try await Task.sleep(nanoseconds: 50_000_000)
                         }
-                        continuation.finish(throwing: AgentActionError.verificationFailed)
+                        continuation.finish()
                     } catch { continuation.finish(throwing: error) }
                 }
                 let timeout = Task {
                     do {
                         try await Task.sleep(for: window)
-                        continuation.finish(throwing: AgentActionError.verificationFailed)
+                        continuation.finish()
                     } catch { /* The poll completed or its caller cancelled. */ }
                 }
                 continuation.onTermination = { @Sendable _ in poll.cancel(); timeout.cancel() }
             }
-            for try await _ in completion { return }
+            var retained = false
+            for try await evidence in completion {
+                if evidence == .absent { return .verified }
+                retained = retained || evidence == .present
+            }
             try Task.checkCancellation()
-            throw AgentActionError.verificationFailed
+            if retained { throw AgentActionError.verificationFailed }
+            return .submissionAcknowledged
         }
+        return .verified
     }
 
     func interrupt(binding: AgentTerminalBinding) async throws {

@@ -7,103 +7,87 @@
     "zh-Hans": "已复制公钥",
     "zh-Hant": "已複製公鑰"
   },
-  "no keys yet · generate or import one": {
-    "de": "noch keine Keys · erzeuge oder importiere einen",
-    "es": "aún no hay claves · genera o importa una",
-    "fr": "aucune clé pour l'instant · générez-en une ou importez-la",
-    "ja": "キーがまだありません · 生成またはインポートしてください",
-    "zh-Hans": "还没有密钥 · 生成或导入一个",
-    "zh-Hant": "還沒有金鑰 · 產生或匯入一個"
-  },
-  "select a key": {
-    "de": "Key auswählen",
-    "es": "selecciona una clave",
-    "fr": "sélectionner une clé",
-    "ja": "キーを選択",
-    "zh-Hans": "选择一个密钥",
-    "zh-Hant": "選擇一個金鑰"
-  },
-  "unnamed key": {
-    "de": "unbenannter Key",
-    "es": "clave sin nombre",
-    "fr": "clé sans nom",
+  "Unnamed key": {
+    "de": "Unbenannter Key",
+    "es": "Clave sin nombre",
+    "fr": "Clé sans nom",
     "ja": "名称未設定のキー",
     "zh-Hans": "未命名密钥",
     "zh-Hant": "未命名金鑰"
   },
-  "other device": {
-    "de": "anderes Gerät",
-    "es": "otro dispositivo",
-    "fr": "autre appareil",
+  "Other device": {
+    "de": "Anderes Gerät",
+    "es": "Otro dispositivo",
+    "fr": "Autre appareil",
     "ja": "別のデバイス",
     "zh-Hans": "其他设备",
     "zh-Hant": "其他裝置"
   },
-  "installed here": {
-    "de": "hier installiert",
-    "es": "instalado aquí",
-    "fr": "installé ici",
+  "Installed here": {
+    "de": "Hier installiert",
+    "es": "Instalado aquí",
+    "fr": "Installé ici",
     "ja": "ここにインストール済み",
     "zh-Hans": "已安装在此",
     "zh-Hant": "已安裝於此"
   },
-  "granted from this device": {
-    "de": "von diesem Gerät gewährt",
-    "es": "concedido desde este dispositivo",
-    "fr": "accordé depuis cet appareil",
+  "Granted from this device": {
+    "de": "Von diesem Gerät gewährt",
+    "es": "Concedido desde este dispositivo",
+    "fr": "Accordé depuis cet appareil",
     "ja": "このデバイスから許可",
     "zh-Hans": "由本设备授予",
     "zh-Hant": "由本裝置授予"
   },
-  "received for this device": {
-    "de": "für dieses Gerät erhalten",
-    "es": "recibido para este dispositivo",
-    "fr": "reçu pour cet appareil",
+  "Received for this device": {
+    "de": "Für dieses Gerät erhalten",
+    "es": "Recibido para este dispositivo",
+    "fr": "Reçu pour cet appareil",
     "ja": "このデバイス向けに受信",
     "zh-Hans": "为本设备接收",
     "zh-Hant": "為本裝置接收"
   },
-  "private key never leaves this device. sync, export, and copy-private-key are disabled.": {
-    "de": "der Private Key verlässt dieses Gerät nie. Sync, Export und Private-Key-Kopieren sind deaktiviert.",
-    "es": "la clave privada nunca sale de este dispositivo. La sincronización, la exportación y copiar la clave privada están desactivadas.",
-    "fr": "la clé privée ne quitte jamais cet appareil. La synchronisation, l'export et la copie de la clé privée sont désactivés.",
+  "Private key never leaves this device. Sync, export, and copy-private-key are disabled.": {
+    "de": "Der Private Key verlässt dieses Gerät nie. Sync, Export und Private-Key-Kopieren sind deaktiviert.",
+    "es": "La clave privada nunca sale de este dispositivo. La sincronización, la exportación y copiar la clave privada están desactivadas.",
+    "fr": "La clé privée ne quitte jamais cet appareil. La synchronisation, l'export et la copie de la clé privée sont désactivés.",
     "ja": "秘密鍵はこのデバイスから出ません。同期、書き出し、秘密鍵のコピーは無効です。",
     "zh-Hans": "私钥永不离开本设备。同步、导出和复制私钥均已禁用。",
     "zh-Hant": "私鑰永不離開本裝置。同步、匯出和複製私鑰均已停用。"
   },
-  "private material missing": {
-    "de": "privates Material fehlt",
-    "es": "falta el material privado",
-    "fr": "matériel privé manquant",
+  "Private material missing": {
+    "de": "Privates Material fehlt",
+    "es": "Falta el material privado",
+    "fr": "Matériel privé manquant",
     "ja": "秘密情報がありません",
     "zh-Hans": "缺少私有材料",
     "zh-Hant": "缺少私有材料"
   },
-  "private material mismatch": {
-    "de": "privates Material stimmt nicht überein",
-    "es": "el material privado no coincide",
-    "fr": "matériel privé incohérent",
+  "Private material mismatch": {
+    "de": "Privates Material stimmt nicht überein",
+    "es": "El material privado no coincide",
+    "fr": "Matériel privé incohérent",
     "ja": "秘密情報が一致しません",
     "zh-Hans": "私有材料不匹配",
     "zh-Hant": "私有材料不相符"
   },
-  "private material invalid": {
-    "de": "privates Material ungültig",
-    "es": "material privado no válido",
-    "fr": "matériel privé non valide",
+  "Private material invalid": {
+    "de": "Privates Material ungültig",
+    "es": "Material privado no válido",
+    "fr": "Matériel privé non valide",
     "ja": "秘密情報が無効です",
     "zh-Hans": "私有材料无效",
     "zh-Hant": "私有材料無效"
   },
-  "integrity unavailable": {
+  "Integrity unavailable": {
     "de": "Integrität nicht prüfbar",
-    "es": "integridad no disponible",
-    "fr": "intégrité indisponible",
+    "es": "Integridad no disponible",
+    "fr": "Intégrité indisponible",
     "ja": "整合性を確認できません",
     "zh-Hans": "无法确认完整性",
     "zh-Hant": "無法確認完整性"
   },
-  "legacy rsa disabled": {
+  "Legacy RSA disabled": {
     "de": "Legacy-RSA deaktiviert",
     "es": "RSA heredado desactivado",
     "fr": "RSA hérité désactivé",
@@ -111,42 +95,42 @@
     "zh-Hans": "旧版 RSA 已禁用",
     "zh-Hant": "舊版 RSA 已停用"
   },
-  "recovery exported": {
+  "Recovery exported": {
     "de": "Wiederherstellung exportiert",
-    "es": "recuperación exportada",
-    "fr": "récupération exportée",
+    "es": "Recuperación exportada",
+    "fr": "Récupération exportée",
     "ja": "復元用データを書き出し済み",
     "zh-Hans": "已导出恢复文件",
     "zh-Hant": "已匯出復原檔案"
   },
-  "device-loss risk acknowledged": {
+  "Device-loss risk acknowledged": {
     "de": "Risiko bei Geräteverlust bestätigt",
-    "es": "riesgo por pérdida del dispositivo aceptado",
-    "fr": "risque de perte d'appareil accepté",
+    "es": "Riesgo por pérdida del dispositivo aceptado",
+    "fr": "Risque de perte d'appareil accepté",
     "ja": "デバイス紛失のリスクを確認済み",
     "zh-Hans": "已确认设备丢失风险",
     "zh-Hant": "已確認裝置遺失風險"
   },
-  "protect recovery key": {
+  "Protect Recovery Key": {
     "de": "Wiederherstellungs-Key schützen",
-    "es": "proteger la clave de recuperación",
-    "fr": "protéger la clé de récupération",
+    "es": "Proteger la clave de recuperación",
+    "fr": "Protéger la clé de récupération",
     "ja": "復元用キーを保護",
     "zh-Hans": "保护恢复密钥",
     "zh-Hant": "保護復原金鑰"
   },
-  "verify recovery file": {
+  "Verify Recovery File": {
     "de": "Wiederherstellungsdatei prüfen",
-    "es": "verificar el archivo de recuperación",
-    "fr": "vérifier le fichier de récupération",
+    "es": "Verificar el archivo de recuperación",
+    "fr": "Vérifier le fichier de récupération",
     "ja": "復元ファイルを検証",
     "zh-Hans": "验证恢复文件",
     "zh-Hant": "驗證復原檔案"
   },
-  "restore private key": {
+  "Restore Private Key": {
     "de": "Private Key wiederherstellen",
-    "es": "restaurar la clave privada",
-    "fr": "restaurer la clé privée",
+    "es": "Restaurar la clave privada",
+    "fr": "Restaurer la clé privée",
     "ja": "秘密鍵を復元",
     "zh-Hans": "恢复私钥",
     "zh-Hant": "復原私鑰"
@@ -239,10 +223,10 @@
     "zh-Hans": "所选密钥文件为空，或超过 1 MB 的安全上限。",
     "zh-Hant": "所選金鑰檔案為空，或超過 1 MB 的安全上限。"
   },
-  "no file selected": {
-    "de": "keine Datei ausgewählt",
-    "es": "ningún archivo seleccionado",
-    "fr": "aucun fichier sélectionné",
+  "No file selected": {
+    "de": "Keine Datei ausgewählt",
+    "es": "Ningún archivo seleccionado",
+    "fr": "Aucun fichier sélectionné",
     "ja": "ファイルが選択されていません",
     "zh-Hans": "未选择文件",
     "zh-Hant": "未選擇檔案"
@@ -255,10 +239,10 @@
     "zh-Hans": "请先选择一个 OpenSSH 私钥文件。",
     "zh-Hant": "請先選擇一個 OpenSSH 私鑰檔案。"
   },
-  "name is required": {
+  "Name is required": {
     "de": "Name ist erforderlich",
-    "es": "el nombre es obligatorio",
-    "fr": "le nom est obligatoire",
+    "es": "El nombre es obligatorio",
+    "fr": "Le nom est obligatoire",
     "ja": "名前は必須です",
     "zh-Hans": "名称为必填项",
     "zh-Hant": "名稱為必填項"
@@ -271,18 +255,18 @@
     "zh-Hans": "不支持生成 RSA 密钥",
     "zh-Hant": "不支援產生 RSA 金鑰"
   },
-  "fast, modern default": {
-    "de": "schneller, moderner Standard",
-    "es": "predeterminado rápido y moderno",
-    "fr": "valeur par défaut rapide et moderne",
+  "Fast, modern default": {
+    "de": "Schneller, moderner Standard",
+    "es": "Predeterminado rápido y moderno",
+    "fr": "Valeur par défaut rapide et moderne",
     "ja": "高速で現代的な既定値",
     "zh-Hans": "快速、现代的默认选项",
     "zh-Hant": "快速、現代的預設選項"
   },
-  "device-bound": {
-    "de": "gerätegebunden",
-    "es": "vinculada al dispositivo",
-    "fr": "liée à l'appareil",
+  "Device-bound": {
+    "de": "Gerätegebunden",
+    "es": "Vinculada al dispositivo",
+    "fr": "Liée à l'appareil",
     "ja": "デバイスに紐づく",
     "zh-Hans": "绑定设备",
     "zh-Hant": "綁定裝置"
@@ -311,26 +295,26 @@
     "zh-Hans": "无法安装密钥",
     "zh-Hant": "無法安裝金鑰"
   },
-  "pick host": {
+  "Pick Host": {
     "de": "Host wählen",
-    "es": "elegir host",
-    "fr": "choisir un hôte",
+    "es": "Elegir host",
+    "fr": "Choisir un hôte",
     "ja": "ホストを選択",
     "zh-Hans": "选择主机",
     "zh-Hant": "選擇主機"
   },
-  "installing": {
-    "de": "installiere",
-    "es": "instalando",
-    "fr": "installation",
+  "Installing": {
+    "de": "Installiere",
+    "es": "Instalando",
+    "fr": "Installation",
     "ja": "インストール中",
     "zh-Hans": "正在安装",
     "zh-Hant": "正在安裝"
   },
-  "result": {
+  "Result": {
     "de": "Ergebnis",
-    "es": "resultado",
-    "fr": "résultat",
+    "es": "Resultado",
+    "fr": "Résultat",
     "ja": "結果",
     "zh-Hans": "结果",
     "zh-Hant": "結果"
@@ -439,7 +423,7 @@
     "zh-Hans": "解锁 Tessera",
     "zh-Hant": "解鎖 Tessera"
   },
-  "face id didn't match. tap to try again or use device passcode.": {
+  "Face ID didn't match. Tap to try again or use device passcode.": {
     "de": "Face ID hat nicht übereingestimmt. Tippe zum erneuten Versuch oder nutze den Gerätecode.",
     "es": "Face ID no coincidió. Toca para volver a intentarlo o usa el código del dispositivo.",
     "fr": "Face ID n'a pas correspondu. Touchez pour réessayer ou utilisez le code de l'appareil.",
@@ -447,7 +431,7 @@
     "zh-Hans": "面容 ID 不匹配。轻点重试，或使用设备密码。",
     "zh-Hant": "Face ID 不相符。輕點重試，或使用裝置密碼。"
   },
-  "biometric authentication is unavailable. tap to use device passcode.": {
+  "Biometric authentication is unavailable. Tap to use device passcode.": {
     "de": "Biometrische Authentifizierung ist nicht verfügbar. Tippe, um den Gerätecode zu verwenden.",
     "es": "La autenticación biométrica no está disponible. Toca para usar el código del dispositivo.",
     "fr": "L'authentification biométrique est indisponible. Touchez pour utiliser le code de l'appareil.",
@@ -495,7 +479,7 @@
     "zh-Hans": "麦克风权限不可用。",
     "zh-Hant": "麥克風權限無法使用。"
   },
-  "Old fingerprint:": {
+  "Old Fingerprint:": {
     "de": "Alter Fingerabdruck:",
     "es": "Huella anterior:",
     "fr": "Ancienne empreinte :",
@@ -503,7 +487,7 @@
     "zh-Hans": "旧指纹：",
     "zh-Hant": "舊指紋："
   },
-  "Server fingerprint:": {
+  "Server Fingerprint:": {
     "de": "Server-Fingerabdruck:",
     "es": "Huella del servidor:",
     "fr": "Empreinte du serveur :",
@@ -511,7 +495,7 @@
     "zh-Hans": "服务器指纹：",
     "zh-Hant": "伺服器指紋："
   },
-  "Key type:": {
+  "Key Type:": {
     "de": "Key-Typ:",
     "es": "Tipo de clave:",
     "fr": "Type de clé :",
@@ -519,47 +503,47 @@
     "zh-Hans": "密钥类型：",
     "zh-Hant": "金鑰類型："
   },
-  "current fingerprint: ": {
-    "de": "aktueller Fingerabdruck: ",
-    "es": "huella actual: ",
-    "fr": "empreinte actuelle : ",
+  "Current Fingerprint: ": {
+    "de": "Aktueller Fingerabdruck: ",
+    "es": "Huella actual: ",
+    "fr": "Empreinte actuelle : ",
     "ja": "現在のフィンガープリント: ",
     "zh-Hans": "当前指纹：",
     "zh-Hant": "目前指紋："
   },
-  "previous fingerprint: ": {
-    "de": "vorheriger Fingerabdruck: ",
-    "es": "huella anterior: ",
-    "fr": "empreinte précédente : ",
+  "Previous Fingerprint: ": {
+    "de": "Vorheriger Fingerabdruck: ",
+    "es": "Huella anterior: ",
+    "fr": "Empreinte précédente : ",
     "ja": "以前のフィンガープリント: ",
     "zh-Hans": "上一个指纹：",
     "zh-Hant": "上一個指紋："
   },
-  "new fingerprint: ": {
-    "de": "neuer Fingerabdruck: ",
-    "es": "huella nueva: ",
-    "fr": "nouvelle empreinte : ",
+  "New Fingerprint: ": {
+    "de": "Neuer Fingerabdruck: ",
+    "es": "Huella nueva: ",
+    "fr": "Nouvelle empreinte : ",
     "ja": "新しいフィンガープリント: ",
     "zh-Hans": "新指纹：",
     "zh-Hant": "新指紋："
   },
-  "parsed entries": {
-    "de": "gelesene Einträge",
-    "es": "entradas analizadas",
-    "fr": "entrées analysées",
+  "Parsed Entries": {
+    "de": "Gelesene Einträge",
+    "es": "Entradas analizadas",
+    "fr": "Entrées analysées",
     "ja": "解析済みのエントリ",
     "zh-Hans": "已解析条目",
     "zh-Hant": "已解析項目"
   },
-  "rejected lines": {
-    "de": "abgelehnte Zeilen",
-    "es": "líneas rechazadas",
-    "fr": "lignes rejetées",
+  "Rejected Lines": {
+    "de": "Abgelehnte Zeilen",
+    "es": "Líneas rechazadas",
+    "fr": "Lignes rejetées",
     "ja": "拒否された行",
     "zh-Hans": "被拒绝的行",
     "zh-Hant": "被拒絕的行"
   },
-  "Import failed: %@": {
+  "Import Failed: %@": {
     "de": "Import fehlgeschlagen: %@",
     "es": "Error de importación: %@",
     "fr": "Échec de l'import : %@",
@@ -583,58 +567,58 @@
     "zh-Hans": "导入失败：所选文件不是 UTF-8 文本。",
     "zh-Hant": "匯入失敗：所選檔案不是 UTF-8 文字。"
   },
-  "empty host field": {
-    "de": "leeres Host-Feld",
-    "es": "campo de host vacío",
-    "fr": "champ hôte vide",
+  "Empty host field": {
+    "de": "Leeres Host-Feld",
+    "es": "Campo de host vacío",
+    "fr": "Champ hôte vide",
     "ja": "ホスト欄が空です",
     "zh-Hans": "主机字段为空",
     "zh-Hant": "主機欄位為空"
   },
-  "invalid host field": {
-    "de": "ungültiges Host-Feld",
-    "es": "campo de host no válido",
-    "fr": "champ hôte non valide",
+  "Invalid host field": {
+    "de": "Ungültiges Host-Feld",
+    "es": "Campo de host no válido",
+    "fr": "Champ hôte non valide",
     "ja": "ホスト欄が無効です",
     "zh-Hans": "主机字段无效",
     "zh-Hant": "主機欄位無效"
   },
-  "invalid bracketed host and port": {
-    "de": "ungültiger Host mit Klammern und Port",
-    "es": "host entre corchetes y puerto no válidos",
-    "fr": "hôte entre crochets et port non valides",
+  "Invalid bracketed host and port": {
+    "de": "Ungültiger Host mit Klammern und Port",
+    "es": "Host entre corchetes y puerto no válidos",
+    "fr": "Hôte entre crochets et port non valides",
     "ja": "角括弧付きのホストとポートが無効です",
     "zh-Hans": "带方括号的主机和端口无效",
     "zh-Hant": "帶方括號的主機和連接埠無效"
   },
-  "invalid host or port": {
-    "de": "ungültiger Host oder Port",
-    "es": "host o puerto no válidos",
-    "fr": "hôte ou port non valide",
+  "Invalid host or port": {
+    "de": "Ungültiger Host oder Port",
+    "es": "Host o puerto no válidos",
+    "fr": "Hôte ou port non valide",
     "ja": "ホストまたはポートが無効です",
     "zh-Hans": "主机或端口无效",
     "zh-Hant": "主機或連接埠無效"
   },
-  "hashed hosts cannot be mapped to a Tessera endpoint": {
-    "de": "gehashte Hosts lassen sich keinem Tessera-Endpunkt zuordnen",
-    "es": "los hosts con hash no se pueden asignar a un endpoint de Tessera",
-    "fr": "les hôtes hachés ne peuvent pas être associés à un point de terminaison Tessera",
+  "Hashed hosts cannot be mapped to a Tessera endpoint": {
+    "de": "Gehashte Hosts lassen sich keinem Tessera-Endpunkt zuordnen",
+    "es": "Los hosts con hash no se pueden asignar a un endpoint de Tessera",
+    "fr": "Les hôtes hachés ne peuvent pas être associés à un point de terminaison Tessera",
     "ja": "ハッシュ化されたホストは Tessera のエンドポイントに対応付けられません",
     "zh-Hans": "哈希化的主机无法映射到 Tessera 端点",
     "zh-Hant": "雜湊化的主機無法對應到 Tessera 端點"
   },
-  "wildcard and negated hosts are not supported": {
+  "Wildcard and negated hosts are not supported": {
     "de": "Wildcard- und negierte Hosts werden nicht unterstützt",
-    "es": "no se admiten hosts con comodines ni negados",
-    "fr": "les hôtes avec caractères génériques ou négation ne sont pas pris en charge",
+    "es": "No se admiten hosts con comodines ni negados",
+    "fr": "Les hôtes avec caractères génériques ou négation ne sont pas pris en charge",
     "ja": "ワイルドカードや否定形のホストには対応していません",
     "zh-Hans": "不支持通配符主机和否定主机",
     "zh-Hant": "不支援萬用字元主機和否定主機"
   },
-  "expected host, key type, and public key": {
-    "de": "erwartet wurden Host, Key-Typ und Public Key",
-    "es": "se esperaban host, tipo de clave y clave pública",
-    "fr": "hôte, type de clé et clé publique attendus",
+  "Expected host, key type, and public key": {
+    "de": "Erwartet wurden Host, Key-Typ und Public Key",
+    "es": "Se esperaban host, tipo de clave y clave pública",
+    "fr": "Hôte, type de clé et clé publique attendus",
     "ja": "ホスト、キーの種類、公開鍵が必要です",
     "zh-Hans": "需要主机、密钥类型和公钥",
     "zh-Hant": "需要主機、金鑰類型和公鑰"
@@ -647,18 +631,18 @@
     "zh-Hans": "不支持 OpenSSH 标记条目",
     "zh-Hant": "不支援 OpenSSH 標記項目"
   },
-  "invalid or unsupported OpenSSH public key": {
-    "de": "ungültiger oder nicht unterstützter OpenSSH-Public-Key",
-    "es": "clave pública OpenSSH no válida o no compatible",
-    "fr": "clé publique OpenSSH non valide ou non prise en charge",
+  "Invalid or unsupported OpenSSH public key": {
+    "de": "Ungültiger oder nicht unterstützter OpenSSH-Public-Key",
+    "es": "Clave pública OpenSSH no válida o no compatible",
+    "fr": "Clé publique OpenSSH non valide ou non prise en charge",
     "ja": "無効または未対応の OpenSSH 公開鍵です",
     "zh-Hans": "无效或不受支持的 OpenSSH 公钥",
     "zh-Hant": "無效或不支援的 OpenSSH 公鑰"
   },
-  "ambiguous: multiple different keys were supplied for this endpoint": {
-    "de": "mehrdeutig: für diesen Endpunkt wurden mehrere unterschiedliche Keys angegeben",
-    "es": "ambiguo: se proporcionaron varias claves distintas para este endpoint",
-    "fr": "ambigu : plusieurs clés différentes ont été fournies pour ce point de terminaison",
+  "Ambiguous: multiple different keys were supplied for this endpoint": {
+    "de": "Mehrdeutig: für diesen Endpunkt wurden mehrere unterschiedliche Keys angegeben",
+    "es": "Ambiguo: se proporcionaron varias claves distintas para este endpoint",
+    "fr": "Ambigu : plusieurs clés différentes ont été fournies pour ce point de terminaison",
     "ja": "あいまいです: このエンドポイントに複数の異なるキーが指定されました",
     "zh-Hans": "有歧义：为此端点提供了多个不同的密钥",
     "zh-Hant": "有歧義：為此端點提供了多個不同的金鑰"

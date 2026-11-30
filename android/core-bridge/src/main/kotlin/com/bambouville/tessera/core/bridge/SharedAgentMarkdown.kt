@@ -19,6 +19,9 @@ data class SharedAgentMarkdownNode(
     val destination: String? = null,
     val language: String? = null,
     val alignment: String? = null,
+    /** Inclusive, 1-based original source lines; absent on transcript parses. */
+    val sourceStartLine: Int? = null,
+    val sourceEndLine: Int? = null,
 )
 
 /**
@@ -136,6 +139,12 @@ object SharedAgentMarkdown {
                     for (index in 0 until array.length()) add(node(array.getJSONObject(index), depth + 1))
                 }
             } ?: emptyList()
+            val sourceStartLine = value.optionalInt("sourceStartLine")
+            val sourceEndLine = value.optionalInt("sourceEndLine")
+            require((sourceStartLine == null) == (sourceEndLine == null))
+            if (sourceStartLine != null && sourceEndLine != null) {
+                require(sourceStartLine >= 1 && sourceEndLine >= sourceStartLine)
+            }
             return SharedAgentMarkdownNode(
                 kind = kind,
                 text = value.optionalString("text"),
@@ -146,6 +155,8 @@ object SharedAgentMarkdown {
                 destination = value.optionalString("destination"),
                 language = value.optionalString("language"),
                 alignment = value.optionalString("alignment"),
+                sourceStartLine = sourceStartLine,
+                sourceEndLine = sourceEndLine,
             )
         }
     }

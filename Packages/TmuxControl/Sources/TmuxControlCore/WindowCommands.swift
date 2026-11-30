@@ -37,8 +37,14 @@ public struct TmuxWindowCapabilities: Equatable, Sendable, Codable {
 
 /// Shared builders for every command that mutates tmux windows.
 public enum TmuxWindowCommands {
-    public static func splitPane(_ id: PaneId, horizontal: Bool, before: Bool = false) -> String {
-        "split-window \(horizontal ? "-h" : "-v")\(before ? " -b" : "") -t \(id) -e COLORTERM=truecolor"
+    public static func splitPane(_ id: PaneId, horizontal: Bool, before: Bool = false,
+                                 sessionID: SessionId? = nil, windowID: WindowId? = nil) -> String {
+        precondition((sessionID == nil) == (windowID == nil))
+        let target: String
+        if let sessionID, let windowID {
+            target = sessionQualifiedTarget(windowID, sessionID: sessionID, paneID: id)
+        } else { target = id.description }
+        return "split-window \(horizontal ? "-h" : "-v")\(before ? " -b" : "") -t \(target) -e COLORTERM=truecolor"
     }
 
     /// The default spelling is the interactive new-window command. Agent

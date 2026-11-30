@@ -1,11 +1,13 @@
 package com.bambouville.tessera
 
-import com.bambouville.tessera.core.bridge.SharedAgentValue
+import com.bambouville.tessera.core.bridge.*
+import com.bambouville.tessera.feature.session.ProgramStatusSessionState
 import com.bambouville.tessera.feature.agentcenter.AgentCenterUiState
 import com.bambouville.tessera.feature.agentcenter.AgentThreadDetail
 import com.bambouville.tessera.feature.agentcenter.AgentThreadRow
 import com.bambouville.tessera.feature.session.ProgramStatusAgentPane
 import com.bambouville.tessera.feature.session.ProgramStatusPaneRef
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -29,8 +31,19 @@ class ProgramStatusAgentBridgeTest {
         assertEquals(0, input.finished)
         rows.forEachIndexed { index, row ->
             val raw = index < 2
-            assertEquals(ProgramStatusAgentPane(if (raw) null else 3, true, false),
+            assertEquals(ProgramStatusAgentPane(if (raw) null else 3, true, false, "codex"),
                 input.panes[ProgramStatusPaneRef(row.hostID, if (raw) null else 7)])
+        }
+    }
+
+    @Test fun paneReportAttributionUsesProviderIdentityAndRejectsAmbiguousBindings() {
+        val codex = row("codex").copy(provider = "Codex display name")
+        val claude = row("claude").copy(providerID = "claude")
+        for (rows in listOf(listOf(codex), listOf(codex, claude), listOf(claude, codex), listOf(codex, codex.copy(key = "other")))) {
+            val state = AgentCenterUiState(threads = rows,
+                projectedDetails = rows.associate { it.key to detail(it, "sshTmux") })
+            val pane = programStatusAgentInput(state, mapOf("host" to "live")).panes[ProgramStatusPaneRef("host", 7)]!!
+            assertEquals(if (rows.size == 1) "codex" else null, pane.provider)
         }
     }
 
@@ -104,10 +117,48 @@ class ProgramStatusAgentBridgeTest {
         }
     }
 
+    @Test fun reverseLookupUsesBoundTerminalOnAllTransportsAndNeverFocusedPane() {
+        listOf("ssh", "mosh", "sshTmux", "moshTmux").forEach { transport ->
+            val row = row("title")
+            val terminal = if (transport in listOf("ssh", "mosh")) SharedProgramStatusTerminal.Raw else SharedProgramStatusTerminal.Pane(7)
+            val own = statusEntry(terminal)
+            val other = statusEntry(SharedProgramStatusTerminal.Pane(99)).copy(state = SharedProgramStatusState.ERROR)
+            val sessions = mapOf("host" to ProgramStatusSessionState("fixture", SharedProgramStatusSnapshot(1, listOf(
+                SharedProgramStatusTerminalSnapshot(terminal, listOf(own), own, null),
+                SharedProgramStatusTerminalSnapshot(other.terminal, listOf(other), other, null),
+            )), emptyMap()))
+            assertEquals(own, programStatusForAgentThread(detail(row, transport), mapOf("host" to "live"), sessions, true, true))
+        }
+    }
+
+    @Test fun reverseLookupRejectsDisabledStaleMissingAndMalformedBindings() {
+        val row = row("title")
+        val entry = statusEntry(SharedProgramStatusTerminal.Raw)
+        val pane = statusEntry(SharedProgramStatusTerminal.Pane(7))
+        val sessions = mapOf("host" to ProgramStatusSessionState("fixture", SharedProgramStatusSnapshot(1, listOf(
+            SharedProgramStatusTerminalSnapshot(entry.terminal, listOf(entry), entry, null),
+            SharedProgramStatusTerminalSnapshot(pane.terminal, listOf(pane), pane, null),
+        )), emptyMap()))
+        val detail = detail(row, "sshTmux")
+        assertNull(programStatusForAgentThread(detail, mapOf("host" to "live"), sessions, false, true))
+        assertNull(programStatusForAgentThread(detail, mapOf("host" to "live"), sessions, true, false))
+        assertNull(programStatusForAgentThread(detail, mapOf("host" to "replacement"), sessions, true, true))
+        assertNull(programStatusForAgentThread(detail.copy(binding = null), mapOf("host" to "live"), sessions, true, true))
+        for (bad in listOf("", "%", "%-1", "@7", "%1.5")) {
+            assertNull(programStatusForAgentThread(detail(row, "sshTmux", pane = bad), mapOf("host" to "live"), sessions, true, true))
+        }
+        assertNull(programStatusForAgentThread(detail(row, "unknown"), mapOf("host" to "live"), sessions, true, true))
+        assertNull(programStatusForAgentThread(detail, mapOf("host" to "live"), emptyMap(), true, true))
+    }
+
+    private fun statusEntry(terminal: SharedProgramStatusTerminal) = SharedProgramStatusEntry(terminal, emptyList(),
+        SharedProgramStatusState.BLOCKED, SharedProgramStatusBlockedKind.PERMISSION, 40, null, null, null,
+        false, false, 1, null, SharedProgramStatusAttention.NEEDS_INPUT)
+
     private fun row(key: String, host: String = "host", attention: String = "none") = AgentThreadRow(
         key = key, title = key, provider = "codex", model = null, preview = null, status = "working",
         attention = attention, location = "terminal", queuedCount = null, isFork = false,
-        actionAvailable = false, spawnAvailable = false, forkAvailable = false, hostID = host,
+        actionAvailable = false, spawnAvailable = false, forkAvailable = false, hostID = host, providerID = "codex",
     )
 
     private fun detail(row: AgentThreadRow, transport: String, pane: String = "%7", window: String = "@3") =

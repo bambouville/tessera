@@ -4,6 +4,19 @@
     <string name="agent_notification_channel_description">Solicitudes y finalizaciones del centro de agentes</string>
     <string name="agent_notification_needs_input">El agente necesita entrada</string>
     <string name="agent_notification_finished">El agente terminó</string>
+    <string name="agent_notification_failed">El agente falló</string>
     <string name="agent_notification_body">Abre Tessera para revisar.</string>
     <string name="agent_notification_review">Revisar</string>
+    <string name="agent_notification_input_session_host">la sesión de %1$s «%2$s» en %3$s necesita atención</string>
+    <string name="agent_notification_input_session">la sesión de %1$s «%2$s» necesita atención</string>
+    <string name="agent_notification_input_host">la sesión de %1$s en %2$s necesita atención</string>
+    <string name="agent_notification_input_agent">la sesión de %1$s necesita atención</string>
+    <string name="agent_notification_finished_session_host">la sesión de %1$s «%2$s» en %3$s acaba de terminar</string>
+    <string name="agent_notification_finished_session">la sesión de %1$s «%2$s» acaba de terminar</string>
+    <string name="agent_notification_finished_host">la sesión de %1$s en %2$s acaba de terminar</string>
+    <string name="agent_notification_finished_agent">la sesión de %1$s acaba de terminar</string>
+    <string name="agent_notification_failed_session_host">la sesión de %1$s «%2$s» en %3$s falló</string>
+    <string name="agent_notification_failed_session">la sesión de %1$s «%2$s» falló</string>
+    <string name="agent_notification_failed_host">la sesión de %1$s en %2$s falló</string>
+    <string name="agent_notification_failed_agent">la sesión de %1$s falló</string>
 </resources>

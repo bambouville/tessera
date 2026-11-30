@@ -51,12 +51,15 @@ enum AgentAnswerDeckPolicy {
     static func isLaptop(_ fold: DuoFold?) -> Bool { fold?.splitsSideBySide == false }
 
     /// Laptop pose stacks the thread over the list across the whole width,
-    /// even where the inner screen would fit two columns. Every other pose
-    /// keeps its two-column threshold.
+    /// even where the inner screen would fit two columns. A phone on its side
+    /// (compact height) keeps one screen at a time as in portrait: an open
+    /// thread fills the screen and the tab bar steps aside, so the composer
+    /// owns the bottom edge. Every other pose keeps its two-column threshold.
     static func layout(
-        width: CGFloat, includesNavigationSidebar: Bool, railMode: Bool, laptop: Bool
+        width: CGFloat, includesNavigationSidebar: Bool, railMode: Bool, laptop: Bool, compactHeight: Bool = false
     ) -> AgentCenterLayout {
         if laptop { return .laptop }
+        if compactHeight { return .narrow }
         return AgentRailPolicy.usesTwoColumns(
             width: width, includesNavigationSidebar: includesNavigationSidebar, railMode: railMode
         ) ? .twoColumns : .narrow
@@ -168,12 +171,14 @@ struct AgentCenterV2LaptopView: View {
     @State private var size: CGSize = .zero
     @State private var restingDeskHeight: CGFloat = 0
     @State private var searchOpen = false
+    @State private var composerDeckHeight: CGFloat = 0
 
     var body: some View {
         let typing = AgentLaptopPolicy.isTyping(keyboardUp: sessionKeyboardUp, container: size, fold: fold)
         let row = AgentLaptopPolicy.hingeRow(searchOpen: searchOpen, focus: model.keyboardFocus, typing: typing)
         DuoFoldedInputLayout(isEnabled: true, fold: fold, bar: .viewerComposer) {
-            AgentThreadDetailView(model: model, isCompact: true, isLaptopViewer: true)
+            AgentThreadDetailView(model: model, isCompact: true, isLaptopViewer: true, composerVisible: row == .composer,
+                                  transcriptBottomUnderlap: row == .composer ? composerDeckHeight : 0)
                 .overlay {
                     if AgentLaptopPolicy.showsSearchMatchesAbove(row: row, typing: typing, query: model.searchQuery) {
                         AgentLaptopSearchMatches(model: model) { result in
@@ -200,6 +205,7 @@ struct AgentCenterV2LaptopView: View {
                         .accessibilityHidden(row != .composer)
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerDeckHeight = $0 }
         } desk: {
             AgentThreadListView(
                 model: model, isCompact: true, isOnDesk: true, answerFolds: $answerFolds,
@@ -228,6 +234,7 @@ struct AgentCenterV2LaptopView: View {
 /// The hinge while a prompt card above takes a typed answer: the composer
 /// steps aside, so ⌨ here puts the keyboard away without sending.
 private struct AgentLaptopAnswerHingeBar: View {
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(\.designTokens) private var T
 
     var body: some View {
@@ -242,10 +249,11 @@ private struct AgentLaptopAnswerHingeBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("agent-center-v2-answer-hide-keyboard")
-            .accessibilityLabel("Hide keyboard")
+            .accessibilityLabel("Hide Keyboard")
         }
         .padding(.horizontal, 12)
-        .background(T.panelBg)
+        .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg,
+                       solidFill: T.opaquePanelBg, in: Rectangle())
         .overlay(alignment: .top) { Rectangle().fill(T.border).frame(height: 1) }
     }
 }
@@ -258,6 +266,7 @@ struct AgentThreadSearchHingeField: View {
     let onEnd: () -> Void
     @FocusState private var focused: Bool
     @Environment(\.duoDeckPlacement) private var placement
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(\.designTokens) private var T
 
     var body: some View {
@@ -267,12 +276,12 @@ struct AgentThreadSearchHingeField: View {
                 .foregroundStyle(T.fgDim)
                 .frame(width: 40, height: 44)
                 .accessibilityHidden(true)
-            TextField("search all transcripts", text: $model.searchQuery)
+            TextField("Search all transcripts", text: $model.searchQuery)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .focused($focused)
-                .font(Typography.tesseraMono(size: 12))
+                .font(Typography.ui(size: 12))
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .onSubmit {
                     model.onAction?(.search(model.searchQuery))
@@ -280,8 +289,8 @@ struct AgentThreadSearchHingeField: View {
                 }
                 .accessibilityIdentifier("agent-center-v2-search-hinge")
             if !model.searchQuery.isEmpty {
-                Button("clear") { model.searchQuery = "" }
-                    .font(Typography.tesseraMono(size: 10.5))
+                Button("Clear") { model.searchQuery = "" }
+                    .font(Typography.ui(size: 10.5))
                     .foregroundStyle(T.fgDim)
                     .frame(minWidth: 44, minHeight: 44)
             }
@@ -295,7 +304,7 @@ struct AgentThreadSearchHingeField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("agent-center-v2-search-hide-keyboard")
-                .accessibilityLabel("Hide keyboard")
+                .accessibilityLabel("Hide Keyboard")
             }
         }
         .padding(.trailing, 2)
@@ -303,7 +312,8 @@ struct AgentThreadSearchHingeField: View {
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(T.border, lineWidth: 1))
         .padding(.horizontal, 12)
         .padding(.vertical, 7)
-        .background(T.panelBg)
+        .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg,
+                       solidFill: T.opaquePanelBg, in: Rectangle())
         .overlay(alignment: .top) { Rectangle().fill(T.border).frame(height: 1) }
         // After the field mounts, which focus requires.
         .task { focused = true }
@@ -330,13 +340,14 @@ private struct AgentLaptopSearchMatches: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Text("transcript matches")
+                    Text("Transcript Matches")
                         .font(Typography.kicker).foregroundStyle(T.fgDim)
                     Rectangle().fill(T.border).frame(height: 1)
                 }
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 5)
                 AgentThreadSearchResults(model: model, isCompact: true, onOpen: onOpen)
             }
+            .preventHiddenStatusBarScrollToTop()
         }
         .scrollIndicators(.hidden)
         .defaultScrollAnchor(.bottom, for: .alignment)

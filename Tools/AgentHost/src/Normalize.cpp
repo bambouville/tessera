@@ -13,6 +13,11 @@
 #include <set>
 
 namespace tessera {
+#ifdef TESSERA_NORMALIZE_TESTING
+namespace { thread_local ChainProofWork proofWork; }
+ChainProofWork chainProofWork() { return proofWork; }
+void resetChainProofWork() { proofWork = {}; }
+#endif
 namespace {
 using Element = simdjson::dom::element;
 using json::get;
@@ -174,10 +179,31 @@ bool claudeBookkeeping(Element source, const std::string& type) {
 
 bool uniqueKeys(Element value) {
     if (!value.is_object()) return false;
-    std::set<std::string_view> keys;
-    for (const auto field : simdjson::dom::object(value.get_object().value())) if (!keys.insert(field.key).second) return false;
+    const auto object = value.get_object().value();
+    std::array<std::string_view, 16> keys;
+    size_t count = 0;
+    for (const auto field : object) {
+        if (count == keys.size()) {
+            // Common envelopes/blocks fit on the stack. Wide objects still
+            // compare decoded keys exactly without a node allocation per key.
+#ifdef TESSERA_NORMALIZE_TESTING
+            ++proofWork.keyAllocations;
+#endif
+            std::vector<std::string_view> wide; wide.reserve(object.size());
+            for (const auto entry : object) wide.push_back(entry.key);
+            std::sort(wide.begin(), wide.end());
+            return std::adjacent_find(wide.begin(), wide.end()) == wide.end();
+        }
+        if (std::find(keys.begin(), keys.begin() + count, field.key) != keys.begin() + count) return false;
+        keys[count++] = field.key;
+    }
     return true;
 }
+std::string_view fieldView(Element source, const char* key) {
+    std::string_view result;
+    return get(source, key).get_string().get(result) ? std::string_view() : result;
+}
+
 bool validIdentity(Element value, const char* key) {
     return get(value, key).is_string() && !text(value, key).empty() && text(value, key).size() <= 256;
 }
@@ -197,7 +223,7 @@ void piChain(Element source, const std::string& type, const std::string& fallbac
         (type == "session" && !validIdentity(source, "id")) ||
         (result.parentField && !get(source, "parentId").is_null() && !get(source, "parentId").is_string());
 }
-void claudeChain(Element source, const std::string& type, NormalizedRecord& result) {
+void claudeChain(Element source, const std::string& type, NormalizedRecord& result, bool batchProof = false) {
     result.parentField = source.at_key("parentUuid").error() != simdjson::NO_SUCH_FIELD;
     result.chainID = text(source, "uuid"); result.chainParentID = text(source, "parentUuid");
     result.chainUnproven = result.chainID.size() > 256 || result.chainParentID.size() > 256;
@@ -227,9 +253,62 @@ void claudeChain(Element source, const std::string& type, NormalizedRecord& resu
     if (!get(source, "teamName").is_null() && !get(source, "teamName").is_string()) result.chainUnproven = true;
     result.chainEntry = get(source, "uuid").is_string() && (type == "user" || type == "assistant" ||
         type == "progress" || type == "system" || type == "attachment");
-    result.chainMessage = type == "user" || type == "assistant";
+    // Injected users continue context; they must not hide the authored leaf
+    // behind them from leaf selection while an older tool sibling remains.
+    // Display normalization still carries isMeta and suppresses its bubble.
+    const bool injected = type == "user" && json::boolean(source, "isMeta") &&
+        !json::boolean(source, "isSidechain") && text(source, "teamName").empty();
+    result.chainMessage = type == "assistant" || (type == "user" && !injected);
     result.chainMain = result.chainMessage && !json::boolean(source, "isSidechain") && !json::boolean(source, "isMeta") && text(source, "teamName").empty();
     result.chainSidechain = json::boolean(source, "isSidechain") || !text(source, "teamName").empty();
+    // Presence validates display reads; only metadata owns exact batch IDs.
+    if (result.chainMain) {
+        const auto message = get(source, "message");
+        // Ambiguous/oversized batch fields cannot authorize sibling merging.
+        // The ordinary parent graph remains readable when proof is absent.
+        size_t messageFields = 0;
+        for (const auto field : simdjson::dom::object(source.get_object().value())) messageFields += field.key == "message";
+        if (messageFields == 1 && uniqueKeys(message)) {
+            const auto id = fieldView(message, "id");
+            result.chainHasMessageID = type == "assistant" && !id.empty() && id.size() <= 256;
+            if (batchProof && result.chainHasMessageID) {
+#ifdef TESSERA_NORMALIZE_TESTING
+                ++proofWork.materializedIDs;
+#endif
+                result.chainMessageID = id;
+            }
+            const auto content = get(message, "content");
+            bool results = type == "user" && content.is_array(), anyResult = false;
+            if (content.is_array()) for (const auto block : simdjson::dom::array(content.get_array().value())) {
+                const auto kind = fieldView(block, "type");
+                const auto tool = fieldView(block, type == "assistant" ? "id" : "tool_use_id");
+                const bool valid = !tool.empty() && tool.size() <= 256 && uniqueKeys(block);
+                if (type == "assistant" && kind == "tool_use" && valid) {
+                    result.chainHasToolUses = true;
+                    if (batchProof) {
+#ifdef TESSERA_NORMALIZE_TESTING
+                        ++proofWork.materializedIDs;
+#endif
+                        result.chainToolUses.emplace_back(tool);
+                    } else break;
+                }
+                if (results && kind == "tool_result" && valid) {
+                    anyResult = true;
+                    if (batchProof) {
+#ifdef TESSERA_NORMALIZE_TESTING
+                        ++proofWork.materializedIDs;
+#endif
+                        result.chainToolResults.emplace_back(tool);
+                    }
+                } else if (type == "user") {
+                    results = false;
+                    if (!batchProof) break;
+                }
+            }
+            result.chainHasToolResults = results && anyResult;
+            if (batchProof && !results) result.chainToolResults.clear();
+        }
+    }
     // Compaction writes a new root whose logicalParentUuid names the prior
     // history only advisorily (it can name a later record or nothing).
     // Boundary membership and the advisory link therefore never make a
@@ -649,11 +728,7 @@ NormalizedRecord normalize(const std::string& provider, Element source, bool cut
         simdjson::dom::parser parser;
         auto decoded = normalizeCodexItem(parser.parse(item.finish()).value(), "", cut);
         decoded.sourceType = result.sourceType;
-        // Keep physical event time without altering the authored text.
-        json::Object timed;
-        for (const auto field : simdjson::dom::object(parser.parse(decoded.json).value().get_object().value())) timed.raw(field.key, simdjson::minify(field.value));
-        timed.optional("timestamp", text(source, "timestamp"), 128); decoded.json = timed.finish();
-        return decoded;
+        return withCodexEventTime(std::move(decoded), source);
     }
     if (provider == "codex" && type == "event_msg" && payloadType == "item_completed") {
         auto unique = [](Element value) {
@@ -672,7 +747,7 @@ NormalizedRecord normalize(const std::string& provider, Element source, bool cut
         if (valid) {
             auto completed = normalizeCodexCoreItem(get(payload, "item"), text(payload, "turn_id"), cut);
             completed.sourceType = result.sourceType;
-            return completed;
+            return withCodexEventTime(std::move(completed), source);
         }
         out.string("type", "unknown"); out.string("sourceType", "invalid-item-completed-envelope");
         out.number("unparsedContentCount", 1); out.boolean("truncated", cut);
@@ -1082,6 +1157,8 @@ NormalizedRecord normalize(const std::string& provider, Element source, bool cut
             type == "world_state" || type == "inter_agent_communication_metadata" || type == "token_usage_record") {
             if (!codexAuxiliary(source, auxiliary)) {
                 out.string("type", "unknown"); out.string("sourceType", auxiliary, 128); known = false;
+                // An abort's reason tells a hand-over to a still-running task from an end.
+                if (auxiliary == "turn_aborted") out.optional("reason", text(payload, "reason"), 64);
             } else if (auxiliary == "thread_settings_applied") {
                 out.string("type", "turn_context"); metadata(get(payload, "thread_settings")); result.disposition = "metadata";
             } else if (auxiliary == "task_started" || auxiliary == "turn_started" || auxiliary == "turn_aborted") {
@@ -1194,8 +1271,20 @@ NormalizedRecord normalizeChainMetadata(const std::string& provider, Element sou
     result.sourceType = type + (payloadType.empty() ? "" : "/" + payloadType);
     if (result.sourceType.size() > 256) result.sourceType = "source-type-too-large";
     if (provider == "pi") piChain(source, type, fallbackID, result);
-    else claudeChain(source, type, result);
+    else claudeChain(source, type, result, true);
     return result;
+}
+
+NormalizedRecord withCodexEventTime(NormalizedRecord record, Element source) {
+    // Keep physical event time without altering the authored text. Apps date
+    // an edit by it, so a file fetched after the edit is not marked changed.
+    const auto time = text(source, "timestamp");
+    if (time.empty()) return record;
+    simdjson::dom::parser parser;
+    json::Object timed;
+    for (const auto field : simdjson::dom::object(parser.parse(record.json).value().get_object().value())) timed.raw(field.key, simdjson::minify(field.value));
+    timed.optional("timestamp", time, 128); record.json = timed.finish();
+    return record;
 }
 
 NormalizedRecord normalizeCodexCoreItem(Element item, const std::string& turnID, bool cut) {

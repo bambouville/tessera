@@ -4,6 +4,19 @@
     <string name="agent_notification_channel_description">エージェントセンターの要求と完了</string>
     <string name="agent_notification_needs_input">エージェントが入力待ち</string>
     <string name="agent_notification_finished">エージェントが完了</string>
+    <string name="agent_notification_failed">エージェントが失敗</string>
     <string name="agent_notification_body">Tessera を開いて確認してください。</string>
     <string name="agent_notification_review">確認</string>
+    <string name="agent_notification_input_session_host">%3$s 上の %1$s セッション「%2$s」に対応が必要です</string>
+    <string name="agent_notification_input_session">%1$s セッション「%2$s」に対応が必要です</string>
+    <string name="agent_notification_input_host">%2$s 上の %1$s セッションに対応が必要です</string>
+    <string name="agent_notification_input_agent">%1$s セッションに対応が必要です</string>
+    <string name="agent_notification_finished_session_host">%3$s 上の %1$s セッション「%2$s」がたった今完了しました</string>
+    <string name="agent_notification_finished_session">%1$s セッション「%2$s」がたった今完了しました</string>
+    <string name="agent_notification_finished_host">%2$s 上の %1$s セッションがたった今完了しました</string>
+    <string name="agent_notification_finished_agent">%1$s セッションがたった今完了しました</string>
+    <string name="agent_notification_failed_session_host">%3$s 上の %1$s セッション「%2$s」が失敗しました</string>
+    <string name="agent_notification_failed_session">%1$s セッション「%2$s」が失敗しました</string>
+    <string name="agent_notification_failed_host">%2$s 上の %1$s セッションが失敗しました</string>
+    <string name="agent_notification_failed_agent">%1$s セッションが失敗しました</string>
 </resources>

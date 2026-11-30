@@ -5,7 +5,7 @@ import TmuxControlCore
 /// Pure-function helpers for the §3.2 "auto-tmux on connect" flow.
 ///
 /// On every successful SSH connect (with the per-host `autoTmux`
-/// preference enabled), Tessera sends a single shell one-liner over
+/// preference enabled), Tessera sends a shell script over
 /// stdin that either:
 ///
 ///   - creates the session with a plain detached client
@@ -101,7 +101,7 @@ public enum AutoTmuxScript {
     /// a normal terminal.
     public static let nestedSentinel = "__TESSERA_TMUX_NESTED__"
 
-    /// Build the one-line shell snippet to send over stdin on connect.
+    /// Build a shell snippet with bounded physical lines for canonical PTY input.
     ///
     /// The leading `clear` wipes the login shell's MOTD and the echoed
     /// command itself, so on the happy path the user sees a clean
@@ -120,30 +120,43 @@ public enum AutoTmuxScript {
     /// backslash-one-three-seven sequences) which doesn't match
     /// the needle; only the printf's *interpreted* output matches.
     ///
-    /// The shell-quoting is fragile-by-design: `<sessionName>` is NOT
-    /// shell-escaped, so the caller must constrain it to a known-safe
-    /// character set. The session names this package generates via
+    /// The session name is shell-quoted. The caller must still validate it
+    /// as tmux target syntax. The session names this package generates via
     /// `defaultSessionName(forHostKey:)` are always
     /// `tessera-[0-9a-f]{8}`, which is safe in any shell.
     public static func command(
         sessionName: String,
-        preserveExistingGeometry: Bool = false
+        preserveExistingGeometry: Bool = false,
+        agentForwarding: Bool? = nil,
+        prologue: String = ""
     ) -> String {
-        let s = sessionName
-        let attachCommand: String
-        if preserveExistingGeometry {
-            attachCommand = geometryPreservingClientCommand(
-                tmuxCommand: "tmux -CC attach",
-                arguments: "-t \(s)"
-            )
-        } else {
-            attachCommand = "exec tmux -CC attach -t \(s)"
+        let launchPrologue: String
+        switch agentForwarding {
+        case true? where !prologue.isEmpty:
+            launchPrologue = "tessera_agent_source=\"${SSH_AUTH_SOCK-}\"\n" + prologue
+                + "export SSH_AUTH_SOCK=\"$tessera_agent_source\"; unset tessera_agent_source\n"
+        case false?: launchPrologue = prologue + "unset SSH_AUTH_SOCK\n"
+        default: launchPrologue = prologue
         }
-        return "export COLORTERM=truecolor; clear; "
+        let name = agentForwarding == nil ? sessionName : SSHAgentSocket.sessionName(sessionName)
+        let s = AutoTmuxCommands.singleQuoted(name)
+        let target = (agentForwarding != nil ? "=" : "") + name
+        func attach(ignoreSize: Bool) -> String {
+            AutoTmuxCommands.sshControlClient(attachingTo: target, ignoreSize: ignoreSize,
+                                              preserveAgent: agentForwarding != true)
+        }
+        let attachCommand = preserveExistingGeometry
+            ? AutoTmuxCommands.geometryPreservingClientCommand(ordinary: attach(ignoreSize: false),
+                                                               ignoringSize: attach(ignoreSize: true))
+            : attach(ignoreSize: false)
+        let match = agentForwarding == nil ? "\"$tessera_n\"" : "\"=$tessera_n\""
+        let mouseTarget = agentForwarding == nil ? match : "\"=$tessera_n:\""
+        return launchPrologue + "export COLORTERM=truecolor; clear; "
             + "if [ -n \"$TMUX\" ]; then printf '\\137\\137TESSERA_TMUX_NESTED\\137\\137\\n'; "
-            + "elif command -v tmux >/dev/null 2>&1; then "
-            + "if { tmux has-session -t \(s) 2>/dev/null || tmux new-session -d -s \(s); } "
-            + "&& \(AutoTmuxCommands.enableSessionMouseCommand(sessionTarget: s)); then "
+            + "\nelif command -v tmux >/dev/null 2>&1; then "
+            + (agentForwarding == true ? SSHAgentSocket.attachPreparedSession(sessionTarget: sessionName, preserveInitialGeometry: preserveExistingGeometry) : "")
+            + "\ntessera_n=\(s); if { tmux has-session -t \(match) 2>/dev/null || tmux new-session -d -s \"$tessera_n\"; } "
+            + "&&\ntmux set-option -t \(mouseTarget) mouse on; then\n"
             + "\(attachCommand); "
             + "else printf '\\137\\137TESSERA_TMUX_START_FAILED\\137\\137\\n'; "
             + "fi; "

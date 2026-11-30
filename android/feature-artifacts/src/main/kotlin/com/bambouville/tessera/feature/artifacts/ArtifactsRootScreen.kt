@@ -111,8 +111,18 @@ internal fun ArtifactsBrowser(
         LaunchedEffect(store, lifecycleOwner, displayed?.id, locked) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 store.noteVisible(displayed?.id.takeUnless { locked })
-                try { awaitCancellation() } finally { store.noteVisible(null) }
+                val pageId = displayed?.id?.takeIf { !locked && when (store.content(it)) {
+                    is ArtifactContent.ExternalPage, is ArtifactContent.ServedPage, is ArtifactContent.ForwardedPage -> true
+                    else -> false
+                } }
+                store.reading.show(pageId)
+                try { awaitCancellation() } finally { store.noteVisible(null); store.reading.hide() }
             }
+        }
+        LaunchedEffect(store, displayed?.id, revision, locked) {
+            val pageId = displayed?.id?.takeIf { !locked && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                when (store.content(it)) { is ArtifactContent.ExternalPage, is ArtifactContent.ServedPage, is ArtifactContent.ForwardedPage -> true; else -> false } }
+            store.reading.show(pageId)
         }
         val openTab: (String) -> Unit = { id ->
             takeFocus()

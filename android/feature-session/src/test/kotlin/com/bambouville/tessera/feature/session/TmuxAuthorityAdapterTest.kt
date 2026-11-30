@@ -1,5 +1,6 @@
 package com.bambouville.tessera.feature.session
 
+import com.bambouville.tessera.agent.platform.AgentEndpointBinding
 import com.bambouville.tessera.agent.platform.AgentEndpointResult
 import com.bambouville.tessera.agent.platform.AgentEndpointTransport
 import com.bambouville.tessera.agent.platform.AgentSemanticKey
@@ -2584,6 +2585,18 @@ class TmuxAuthorityAdapterTest {
         }
     }
 
+    @Test fun agentPlacementRequiresTheHydratedSessionAndSourcePaneAtEnqueue() {
+        val source = AgentEndpointBinding(AgentSessionKey("carrier", 1), "host",
+            AgentEndpointTransport.SSH_TMUX, tmuxSession = "$4", windowID = "@5", paneID = "%7")
+        val initial = snapshot(viewport)
+        val window = initial.windows.single().copy(panes = listOf(SharedTmuxPane(7, null, null, true)))
+        val renamed = initial.copy(sessionId = 4, sessionName = "renamed", windows = listOf(window))
+        assertTrue(renamed.containsAgentPlacementSource(source))
+        assertFalse(renamed.copy(sessionId = 5).containsAgentPlacementSource(source))
+        assertFalse(renamed.copy(isWindowListHydrated = false).containsAgentPlacementSource(source))
+        assertFalse(renamed.containsAgentPlacementSource(source.copy(paneID = "%8")))
+    }
+
     @Test fun agentPlacementAndLaunchStillRefuseWhileAnotherDeviceHoldsTheGrid() = runBlocking {
         val sent = mutableListOf<String>()
         val port = TmuxAgentControlPort()
@@ -3640,6 +3653,8 @@ class TmuxAuthorityAdapterTest {
     ): SshSessionController =
         (unsafe.allocateInstance(SshSessionController::class.java) as SshSessionController).also(controllers::add).apply {
             setField("tmuxTransportLock", Any())
+            // The store hands every new controller its reconnect inputs.
+            setField("reconnectInputs", MutableStateFlow(SessionReconnectInputs()))
             setField("desiredTmuxSubscriptions", baseSubscriptions)
             val requests = mutableListOf<SharedTmuxSubscriptions>()
             subscriptions[this] = requests

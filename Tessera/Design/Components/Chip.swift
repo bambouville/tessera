@@ -22,7 +22,7 @@ struct Chip: View {
     var body: some View {
         Button(action: action) {
             Text(text)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(fgColor)
                 .padding(.vertical, 2)
                 .padding(.horizontal, 8)

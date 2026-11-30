@@ -1,0 +1,137 @@
+{
+  "Comment Mode": {
+    "en": "Comment Mode",
+    "fr": "Mode commentaire",
+    "de": "Kommentarmodus",
+    "es": "Modo de comentarios",
+    "ja": "コメントモード",
+    "zh-Hans": "评论模式",
+    "zh-Hant": "評論模式"
+  },
+  "On": {
+    "en": "On",
+    "fr": "Activé",
+    "de": "An",
+    "es": "Activado",
+    "ja": "オン",
+    "zh-Hans": "开",
+    "zh-Hant": "開"
+  },
+  "Review needs attention": {
+    "en": "Review needs attention",
+    "fr": "La révision demande votre attention",
+    "de": "Review erfordert Aufmerksamkeit",
+    "es": "La revisión requiere atención",
+    "ja": "レビューの確認が必要です",
+    "zh-Hans": "审阅需要处理",
+    "zh-Hant": "審閱需要處理"
+  },
+  "Send to %@": {
+    "en": "Send to %@",
+    "fr": "Envoyer à %@",
+    "de": "An %@ senden",
+    "es": "Enviar a %@",
+    "ja": "%@ に送信",
+    "zh-Hans": "发送给 %@",
+    "zh-Hant": "傳送給 %@"
+  },
+  "Can't Read This Page · Retry": {
+    "en": "Can't Read This Page · Retry",
+    "fr": "Page illisible · réessayer",
+    "de": "Seite nicht lesbar · erneut versuchen",
+    "es": "No se puede leer · reintentar",
+    "ja": "ページを読めません · 再試行",
+    "zh-Hans": "无法读取此页 · 重试",
+    "zh-Hant": "無法讀取此頁 · 重試"
+  },
+  "Page Changed · Review Changes": {
+    "en": "Page Changed · Review Changes",
+    "fr": "Page modifiée · voir les changements",
+    "de": "Seite geändert · Änderungen prüfen",
+    "es": "Página modificada · revisar cambios",
+    "ja": "ページが変更されました · 差分を確認",
+    "zh-Hans": "页面已更改 · 查看更改",
+    "zh-Hant": "頁面已更改 · 檢視更改"
+  },
+  "Send Waiting · Confirm": {
+    "en": "Send Waiting · Confirm",
+    "fr": "Envoi en attente · confirmer",
+    "de": "Sendung wartet · bestätigen",
+    "es": "Envío pendiente · confirmar",
+    "ja": "送信待ち · 確認",
+    "zh-Hans": "发送待确认 · 确认",
+    "zh-Hant": "傳送待確認 · 確認"
+  },
+  "Comments Not Loaded · Retry": {
+    "en": "Comments Not Loaded · Retry",
+    "fr": "Commentaires non chargés · réessayer",
+    "de": "Kommentare nicht geladen · erneut versuchen",
+    "es": "Comentarios sin cargar · reintentar",
+    "ja": "コメント未読込 · 再試行",
+    "zh-Hans": "评论未加载 · 重试",
+    "zh-Hant": "評論未載入 · 重試"
+  },
+  "Forwarded": {
+    "en": "Forwarded",
+    "fr": "Redirigé",
+    "de": "Weitergeleitet",
+    "es": "Redirigido",
+    "ja": "転送中",
+    "zh-Hans": "已转发",
+    "zh-Hant": "已轉送"
+  },
+  "Forwarded for this tab · closes with the tab": {
+    "en": "Forwarded for this tab · closes with the tab",
+    "fr": "Redirigé pour cet onglet · se ferme avec lui",
+    "de": "Für diesen Tab weitergeleitet · endet mit dem Tab",
+    "es": "Redirigido para esta pestaña · se cierra con ella",
+    "ja": "このタブ用の転送 · タブを閉じると終了",
+    "zh-Hans": "为此标签页转发 · 随标签页关闭",
+    "zh-Hant": "為此分頁轉送 · 隨分頁關閉"
+  },
+  "Forwarded · %@": {
+    "en": "Forwarded · %@",
+    "fr": "Redirigé · %@",
+    "de": "Weitergeleitet · %@",
+    "es": "Redirigido · %@",
+    "ja": "転送中 · %@",
+    "zh-Hans": "已转发 · %@",
+    "zh-Hant": "已轉送 · %@"
+  },
+  "Opened from terminal link": {
+    "en": "Opened from terminal link",
+    "fr": "Ouvert depuis un lien du terminal",
+    "de": "Über Terminal-Link geöffnet",
+    "es": "Abierto desde un enlace del terminal",
+    "ja": "ターミナルのリンクから開きました",
+    "zh-Hans": "从终端链接打开",
+    "zh-Hant": "從終端機連結開啟"
+  },
+  "Changed since you last looked": {
+    "en": "Changed since you last looked",
+    "fr": "Modifié depuis votre dernière visite",
+    "de": "Seit dem letzten Ansehen geändert",
+    "es": "Cambió desde la última visita",
+    "ja": "前回表示した後に変更されました",
+    "zh-Hans": "自上次查看后已更改",
+    "zh-Hant": "自上次檢視後已更改"
+  },
+  "Earlier Comments (%lld)": {
+    "en": "Earlier Comments (%lld)",
+    "fr": "Commentaires précédents (%lld)",
+    "de": "Frühere Kommentare (%lld)",
+    "es": "Comentarios anteriores (%lld)",
+    "ja": "以前のコメント（%lld）",
+    "zh-Hans": "之前的评论（%lld）",
+    "zh-Hant": "先前的評論（%lld）"
+  },
+  "Add a comment or a note to send": {
+    "en": "Add a comment or a note to send",
+    "fr": "Ajoutez un commentaire ou une note pour envoyer",
+    "de": "Kommentar oder Anmerkung hinzufügen, um zu senden",
+    "es": "Añade un comentario o una nota para enviar",
+    "ja": "送信するにはコメントかメモを追加してください",
+    "zh-Hans": "添加评论或备注后才能发送",
+    "zh-Hant": "新增評論或備註後才能傳送"
+  }
+}

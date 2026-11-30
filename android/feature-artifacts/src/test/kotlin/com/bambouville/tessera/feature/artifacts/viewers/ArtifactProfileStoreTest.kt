@@ -1,6 +1,7 @@
 package com.bambouville.tessera.feature.artifacts.viewers
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class ArtifactProfileStoreTest {
@@ -45,5 +46,22 @@ class ArtifactProfileStoreTest {
         }
         deleteArtifactProfiles(store, listOf("a"))
         assertEquals(emptyList<String>(), store.cleared)
+    }
+
+    @Test fun privateDestinationsAreIsolatedAndRemovedWithTheirOwnHost() {
+        val build = artifactProfileName("host-a", false, "http:build.internal:80")
+        val reports = artifactProfileName("host-a", false, "http:reports.internal:80")
+        val otherHost = artifactProfileName("host-b", false, "http:build.internal:80")
+        assertNotEquals(build, reports)
+        assertNotEquals(build, otherHost)
+        assertNotEquals(build, artifactProfileName("host-a", false))
+        assertEquals(build, artifactProfileName("host-a", false, "http:build.internal:80"))
+        val store = FakeProfiles(listOf(build, reports, otherHost, "artifacts-host-a"), loaded = setOf(build))
+        deleteArtifactProfiles(store, listOf("host-a"))
+        assertEquals(listOf(build, otherHost), store.names)
+        assertEquals(listOf(build), store.cleared)
+        val restarted = FakeProfiles(store.names)
+        reconcileArtifactProfiles(restarted, setOf("host-b"))
+        assertEquals(listOf(otherHost), restarted.names)
     }
 }

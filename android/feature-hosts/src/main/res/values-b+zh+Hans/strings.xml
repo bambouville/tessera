@@ -7,6 +7,7 @@
     <string name="host_add_compact">新建主机</string>
     <string name="host_import_compact">导入</string>
     <string name="host_import_failed">主机导入失败</string>
+    <string name="host_save_failed">无法保存此主机。</string>
     <string name="host_export">导出主机</string>
     <string name="host_export_title">导出 Tessera 主机</string>
     <string name="host_search">搜索主机</string>
@@ -58,7 +59,7 @@
     <string name="host_tmux_label">会话模式</string>
     <string name="host_transport_label">传输方式</string>
     <string name="host_transport_ssh">单条 SSH 连接；tmux 标签停留在主会话上。</string>
-    <string name="host_transport_mosh">基于 UDP 的 mosh 终端；tmux 标签使用第二条 SSH 侧信道。</string>
+    <string name="host_transport_mosh">基于 UDP 的 Mosh 终端；tmux 标签使用第二条 SSH 侧信道。</string>
     <string name="host_tmux_automatic">tmux 自动</string>
     <string name="host_tmux_pinned">固定的 tmux 会话</string>
     <string name="host_tmux_target">tmux 会话名称</string>
@@ -121,7 +122,7 @@
     <string name="hosts_known_import_failed">导入失败</string>
     <string name="hosts_known_import_result_title">导入</string>
     <string name="hosts_known_file_unavailable">所选 known hosts 文件不可用</string>
-    <string name="hosts_known_import_too_large">known hosts 导入数据过大</string>
+    <string name="hosts_known_import_too_large">Known hosts 导入数据过大</string>
     <string name="hosts_known_import_no_keys">该文件不包含任何主机密钥。</string>
     <string name="hosts_known_import_failed_fallback">无法导入已知主机</string>
     <string name="hosts_known_review_title">审阅导入</string>
@@ -135,7 +136,7 @@
     <string name="hosts_known_reject_empty_host">主机列表中有空主机</string>
     <string name="hosts_known_reject_hashed">哈希化的主机无法映射回端点</string>
     <string name="hosts_known_reject_pattern">模式和否定不是精确的固定项</string>
-    <string name="hosts_known_reject_bracketed">[host]:port 格式错误</string>
+    <string name="hosts_known_reject_bracketed">[Host]:port 格式错误</string>
     <string name="hosts_known_reject_out_of_range">主机或端口超出范围</string>
     <string name="hosts_known_reject_ambiguous">同一端点有两个不同的密钥</string>
     <string name="hosts_known_reject_unnormalizable">主机名没有可用的形式</string>
@@ -167,4 +168,7 @@
     <plurals name="hosts_known_import_skipped">
         <item quantity="other">有 %d 项因计划生成后已存储的密钥发生变化而被跳过。</item>
     </plurals>
+    <string name="hosts_known_forget_body">移除 %1$s 的已保存信任记录？Tessera 将要求你重新验证此主机。</string>
+
+    <string name="host_disconnect">断开连接</string>
 </resources>

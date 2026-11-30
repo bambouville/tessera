@@ -31,6 +31,11 @@ sealed interface ArtifactOpenRequest {
     val origin: ArtifactOpenOrigin
     val sessionHint: String?
 
+    data class Web(
+        override val hostId: String, val url: String,
+        override val origin: ArtifactOpenOrigin, override val sessionHint: String? = null,
+    ) : ArtifactOpenRequest
+
     /** An absolute remote path. [stagedFile] is a copy the caller already downloaded. */
     data class File(
         override val hostId: String,

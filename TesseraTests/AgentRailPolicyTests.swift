@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
 import TesseraCore
+import TmuxControlCore
 @testable import Tessera
 
 @MainActor
@@ -531,6 +532,51 @@ final class AgentRailPolicyTests: XCTestCase {
         for transport in [AgentTransportKind.ssh, .mosh] {
             XCTAssertEqual(AgentRailPolicy.workingDirectory(binding: makeBinding(transport: transport), activeWindowID: nil, activePaneID: nil, directory: "/srv/project"), "/srv/project")
         }
+    }
+
+    func testThreadBarInterruptLivesWithComposerAndFallsBackWhenHidden() {
+        let working = snapshot(capabilities: [.observe, .send, .interrupt, .tmux])
+        XCTAssertTrue(AgentThreadBarPolicy.showsComposer(working))
+        XCTAssertTrue(AgentThreadBarPolicy.canInterrupt(working))
+        XCTAssertFalse(AgentThreadBarPolicy.showsInterruptInMore(working))
+        // Laptop search and prompt-answer rows keep the composer mounted but hidden.
+        XCTAssertTrue(AgentThreadBarPolicy.showsInterruptInMore(working, composerVisible: false))
+        let noSend = snapshot(capabilities: [.observe, .interrupt, .tmux])
+        XCTAssertFalse(AgentThreadBarPolicy.showsComposer(noSend))
+        XCTAssertTrue(AgentThreadBarPolicy.showsInterruptInMore(noSend))
+    }
+
+    func testThreadBarStopRequiresWorkingAndInterruptAuthority() {
+        for status in [TesseraAgentCore.AgentStatus.idle, .waitingForInput, .finished, .unavailable] {
+            XCTAssertFalse(AgentThreadBarPolicy.canInterrupt(snapshot(status: status)))
+        }
+        XCTAssertFalse(AgentThreadBarPolicy.canInterrupt(snapshot(actions: false)))
+        XCTAssertFalse(AgentThreadBarPolicy.canInterrupt(snapshot(capabilities: [.send])))
+        let unbound = AgentThreadSnapshot(summary: snapshot().summary, messages: [], cursor: nil, hasMore: false, binding: nil)
+        XCTAssertFalse(AgentThreadBarPolicy.canInterrupt(unbound))
+    }
+
+    func testThreadBarStopUsesCurrentEnabledProgramStatus() throws {
+        let working = snapshot(capabilities: [.send, .interrupt])
+        for state in ["idle", "working", "blocked", "done", "error"] {
+            var monitor = ProgramStatusMonitor(answersQueries: false)
+            monitor.isEnabled = true
+            _ = monitor.feed(Array("\u{1b}]7501;state=\(state)\u{7}".utf8)[...], terminal: .raw)
+            let program = try XCTUnwrap(monitor.snapshot().terminal(.raw)?.primaryEntry)
+            XCTAssertEqual(AgentThreadBarPolicy.canInterrupt(working, program: program, enabled: true), state == "working")
+            XCTAssertEqual(AgentThreadBarPolicy.showsInterruptInMore(working, composerVisible: false,
+                program: program, enabled: true), state == "working")
+            XCTAssertTrue(AgentThreadBarPolicy.canInterrupt(working, program: program, enabled: false))
+            monitor.markAllHistorical()
+            let historical = try XCTUnwrap(monitor.snapshot().terminal(.raw)?.primaryEntry)
+            XCTAssertTrue(AgentThreadBarPolicy.canInterrupt(working, program: historical, enabled: true))
+            for status in [TesseraAgentCore.AgentStatus.idle, .waitingForInput, .finished, .unavailable] {
+                XCTAssertFalse(AgentThreadBarPolicy.canInterrupt(snapshot(status: status), program: program, enabled: true))
+            }
+            XCTAssertFalse(AgentThreadBarPolicy.canInterrupt(snapshot(actions: false), program: program, enabled: true))
+            XCTAssertFalse(AgentThreadBarPolicy.canInterrupt(snapshot(capabilities: [.send]), program: program, enabled: true))
+        }
+        XCTAssertTrue(AgentThreadBarPolicy.canInterrupt(working, enabled: true))
     }
 
     private func threadID(host: UUID? = nil, provider: AgentProviderID = .claude, session: String = "conversation") -> AgentThreadID {

@@ -301,14 +301,28 @@ public struct AgentIngestionPageDecoder: Sendable {
     }
 
     public mutating func accept(_ data: Data) throws -> (thread: String, page: AgentProjectionPage)? {
-        do { return try acceptValidated(data) }
+        do {
+            guard data.count <= AgentIngestionFramer.maximumFrameBytes,
+                  let object = try JSONDecoder().decode(AgentJSONValue.self, from: data).objectValue else {
+                throw AgentIngestionError.staleEpoch
+            }
+            return try acceptValidated(object, byteCount: data.count)
+        }
         catch { pending.removeAll(); throw error }
     }
 
-    private mutating func acceptValidated(_ data: Data) throws -> (thread: String, page: AgentProjectionPage)? {
-        guard data.count <= AgentIngestionFramer.maximumFrameBytes,
-              let object = try JSONDecoder().decode(AgentJSONValue.self, from: data).objectValue,
-              let kind = object["kind"]?.stringValue,
+    /// A frame its reader already decoded (once, on the reader's actor):
+    /// `byteCount` is the frame's encoded size, which page budgets count.
+    public mutating func accept(_ object: [String: AgentJSONValue], byteCount: Int) throws -> (thread: String, page: AgentProjectionPage)? {
+        do {
+            guard byteCount <= AgentIngestionFramer.maximumFrameBytes else { throw AgentIngestionError.staleEpoch }
+            return try acceptValidated(object, byteCount: byteCount)
+        }
+        catch { pending.removeAll(); throw error }
+    }
+
+    private mutating func acceptValidated(_ object: [String: AgentJSONValue], byteCount: Int) throws -> (thread: String, page: AgentProjectionPage)? {
+        guard let kind = object["kind"]?.stringValue,
               object["serviceEpoch"]?.stringValue == epoch else { throw AgentIngestionError.staleEpoch }
         guard kind.hasPrefix("page.") else { return nil }
         guard let id = object["id"]?.stringValue, AgentIngestionRange.identifier(id),
@@ -325,13 +339,13 @@ public struct AgentIngestionPageDecoder: Sendable {
             guard (operation == .bootstrap) == (from == nil), from.map(AgentIngestionRange.identifier) ?? true else {
                 throw AgentIngestionError.malformedFrame
             }
-            pending[id] = Pending(thread: thread, identity: identity, operation: operation, from: from, bytes: data.count)
+            pending[id] = Pending(thread: thread, identity: identity, operation: operation, from: from, bytes: byteCount)
             return nil
         }
         guard var transaction = pending[id], transaction.thread == thread else { throw AgentIngestionError.incompletePage }
-        transaction.bytes += data.count
+        transaction.bytes += byteCount
         guard transaction.bytes <= 262_144,
-              pending.values.reduce(0, { $0 + $1.bytes }) + data.count <= 1_048_576 else { throw AgentIngestionError.capacityExceeded }
+              pending.values.reduce(0, { $0 + $1.bytes }) + byteCount <= 1_048_576 else { throw AgentIngestionError.capacityExceeded }
         if kind == "page.record" {
             guard transaction.records.count < 100,
                   let recordID = object["recordID"]?.stringValue,

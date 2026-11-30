@@ -32,73 +32,45 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-/**
- * Tessera's standard modal.
- *
- * The structure is the point: title, hairline, a body that scrolls on its own, a
- * hairline, then the action row. Material's `AlertDialog` flows its confirm and
- * dismiss slots through a `FlowRow`, so three actions wrap into a ragged stack and
- * long bodies push the buttons off a short screen. Here the actions are pinned
- * outside the scroll region and cannot collide with the content above them.
- */
+/** Buttons in alert action slots inherit Material's text-button treatment. */
+internal val LocalTesseraDialogActions = androidx.compose.runtime.staticCompositionLocalOf { false }
+
+/** Alerts use stock Material layout; content-only pickers use a modal sheet. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TesseraDialog(
     title: String,
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
     dismissOnClickOutside: Boolean = true,
-    /** Null for a dialog whose content is the whole interaction, such as a picker. */
     actions: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val tokens = LocalTesseraTokens.current
-    Dialog(
-        onDismissRequest = onDismissRequest,
-        properties = DialogProperties(
-            dismissOnClickOutside = dismissOnClickOutside,
-            usePlatformDefaultWidth = false,
-        ),
-    ) {
-        Surface(
-            modifier = modifier
-                .padding(horizontal = 20.dp, vertical = 32.dp)
-                .widthIn(max = 420.dp)
-                .imePadding(),
-            shape = RoundedCornerShape(16.dp),
-            // A modal needs to lift off the page it covers. In dark mode the panel
-            // token is one step from black, which leaves the sheet reading as a
-            // hairline outline over the same surface, so it steps up to the input
-            // token instead; light mode's white panel already separates.
-            color = if (tokens.isLight) tokens.panelBg else tokens.inputBg,
-            border = BorderStroke(1.dp, tokens.borderStrong),
-        ) {
-            Column {
-                Text(
-                    title,
-                    modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 14.dp),
-                    style = TesseraType.sheet,
-                    color = tokens.fg,
-                )
-                TesseraHairline()
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState())
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    content = content,
-                )
-                actions?.let {
-                    TesseraHairline()
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                        content = it,
-                    )
-                }
-            }
+    if (actions == null) {
+        androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismissRequest, modifier = modifier) {
+            Text(title, style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()).padding(24.dp).imePadding(),
+                verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         }
+    } else {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = onDismissRequest,
+            modifier = modifier.imePadding(),
+            properties = DialogProperties(dismissOnClickOutside = dismissOnClickOutside),
+            title = { Text(title) },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+            },
+            confirmButton = {
+                androidx.compose.runtime.CompositionLocalProvider(LocalTesseraDialogActions provides true) {
+                    androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                        content = actions)
+                }
+            },
+        )
     }
 }
 
@@ -111,6 +83,7 @@ fun TesseraDialog(
  * dialog, with cancel and confirm living in a fixed header the content scrolls
  * under.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TesseraFormDialog(
     title: String,
@@ -141,33 +114,17 @@ fun TesseraFormDialog(
                     .navigationBarsPadding()
                     .imePadding(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    TesseraButton(text = cancelLabel, onClick = onCancel, compact = true)
-                    Text(
-                        title,
-                        modifier = Modifier.weight(1f),
-                        style = TesseraType.sheet,
-                        color = tokens.fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    )
-                    TesseraButton(
-                        text = submitLabel,
-                        onClick = onSubmit,
-                        style = TesseraButtonStyle.Primary,
-                        enabled = submitEnabled,
-                        compact = true,
-                    )
-                }
-                TesseraHairline()
+                androidx.compose.material3.TopAppBar(
+                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = {
+                        TesseraIconButton(icon = TesseraIcons.Close, contentDescription = cancelLabel, onClick = onCancel)
+                    },
+                    actions = {
+                        androidx.compose.material3.TextButton(onClick = onSubmit, enabled = submitEnabled,
+                            modifier = Modifier.heightIn(min = 48.dp)) { Text(submitLabel) }
+                    },
+                    windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+                )
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -194,22 +151,23 @@ fun TesseraConfirmDialog(
     destructive: Boolean = false,
     confirmEnabled: Boolean = true,
 ) {
-    TesseraDialog(
-        title = title,
+    androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        actions = {
-            TesseraButton(text = cancelLabel, onClick = onDismiss, compact = true)
-            TesseraButton(
-                text = confirmLabel,
-                onClick = onConfirm,
-                style = if (destructive) TesseraButtonStyle.Danger else TesseraButtonStyle.Primary,
-                enabled = confirmEnabled,
-                compact = true,
-            )
+        title = { Text(title) },
+        text = { Text(body, Modifier.verticalScroll(rememberScrollState())) },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(cancelLabel)
+            }
         },
-    ) {
-        Text(body, style = TesseraType.body, color = LocalTesseraTokens.current.fgMuted)
-    }
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onConfirm, enabled = confirmEnabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+                colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor =
+                    if (destructive) androidx.compose.material3.MaterialTheme.colorScheme.error
+                    else androidx.compose.material3.MaterialTheme.colorScheme.primary)) { Text(confirmLabel) }
+        },
+    )
 }
 
 /**

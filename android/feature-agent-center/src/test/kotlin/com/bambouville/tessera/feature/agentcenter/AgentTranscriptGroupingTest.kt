@@ -6,7 +6,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Android only applies Core's descriptors; the Swift suite tests grouping semantics. */
+/** Android applies Core's grouping descriptors and computes copy text from projected blocks. */
 class AgentTranscriptGroupingTest {
     private val blocks = listOf(
         AgentBlock("", "plan", "text", "m1"),
@@ -15,6 +15,59 @@ class AgentTranscriptGroupingTest {
         AgentBlock("", "done", "text", "m3"),
     )
     private val run = AgentToolRunDescriptor("m1#1", listOf("m1#1", "m2#0"), "1 tool call", "latest: Bash · pwd")
+
+    @Test fun aPlainMessageCopiesItsMarkdown() {
+        val transcript = listOf(AgentBlock("", "**Hello**", "text", "reply"))
+        assertEquals(mapOf("reply#0" to "**Hello**"), agentMessageCopyTexts(transcript))
+    }
+
+    @Test fun splitProseCopiesOnceOnTheLastTextRow() {
+        val transcript = listOf(
+            AgentBlock("", "First paragraph", "text", "reply"),
+            AgentBlock("Read", "file.txt", "toolCall", "reply"),
+            AgentBlock("Result", "File contents", "toolResult", "reply"),
+            AgentBlock("", "Last paragraph", "text", "reply"),
+            AgentBlock("Shell command", "pwd", "shellCommand", "reply"),
+        )
+        assertEquals(mapOf("reply#3" to "First paragraph\n\nLast paragraph"), agentMessageCopyTexts(transcript))
+    }
+
+    @Test fun userMessagesWithOnlyAnImageOrAttachmentHaveNoCopyText() {
+        val transcript = listOf(
+            AgentBlock("Image", "photo.png", "image", "photo", role = "user"),
+            AgentBlock("Attachment", "notes.txt", "attachment", "file", role = "user"),
+        )
+        assertTrue(agentMessageCopyTexts(transcript).isEmpty())
+    }
+
+    @Test fun interleavedUserAndAssistantProseStaysWithItsRecord() {
+        val transcript = listOf(
+            AgentBlock("", "Question", "text", "prompt", role = "user"),
+            AgentBlock("", "Answer", "text", "reply"),
+            AgentBlock("", "More context", "text", "prompt", role = "user"),
+            AgentBlock("", "Follow-up", "text", "reply"),
+        )
+        assertEquals(
+            mapOf("prompt#1" to "Question\n\nMore context", "reply#1" to "Answer\n\nFollow-up"),
+            agentMessageCopyTexts(transcript),
+        )
+    }
+
+    @Test fun eachTextBlockWithoutARecordIdCopiesOnlyItself() {
+        val transcript = listOf(AgentBlock("", "First", "text"), AgentBlock("", "Second", "text"))
+        val keys = agentBlockKeys(transcript)
+        assertEquals(mapOf(keys[0] to "First", keys[1] to "Second"), agentMessageCopyTexts(transcript))
+    }
+
+    @Test fun thinkingIsExcludedEvenWithinTheSameRecord() {
+        val transcript = listOf(
+            AgentBlock("Thinking", "Plan", "thinking", "reply"),
+            AgentBlock("", "Answer", "text", "reply"),
+            AgentBlock("Thinking", "Next steps", "thinking", "reply"),
+            AgentBlock("Thinking", "Unfinished draft", "thinking", "unfinished"),
+        )
+        assertEquals(mapOf("reply#1" to "Answer"), agentMessageCopyTexts(transcript))
+    }
 
     @Test fun coreDescriptorCollapsesAndPreservesEveryDetail() {
         val items = agentTranscriptItems(blocks, listOf(run))
@@ -80,6 +133,17 @@ class AgentTranscriptGroupingTest {
         assertEquals(12, (second[0] as AgentTranscriptItem.ToolRun).entries.size)
         // A repeated snapshot keeps the instance so the card can skip recomposition.
         assertSame(second[0], keys.apply(agentTranscriptItems(page + tail, listOf(runOf(*(50..61).map { "t$it" }.toTypedArray()))))[0])
+    }
+
+    @Test fun disposingAReaderReleasesItsRunPayloadButKeepsItsRowKey() {
+        val keys = AgentTranscriptRowKeys()
+        val first = keys.apply(agentTranscriptItems(listOf(tool("t1"), tool("t2")), listOf(runOf("t1", "t2"))))
+        assertSame(first.single(), keys.apply(agentTranscriptItems(listOf(tool("t1"), tool("t2")), listOf(runOf("t1", "t2")))).single())
+        keys.releaseRunPayloads()
+        val recreated = keys.apply(agentTranscriptItems(listOf(tool("t1"), tool("t2")), listOf(runOf("t1", "t2"))))
+        assertNotSame(first.single(), recreated.single())
+        val grown = keys.apply(agentTranscriptItems(listOf(tool("t0"), tool("t1"), tool("t2")), listOf(runOf("t0", "t1", "t2"))))
+        assertEquals("t1#0", grown.single().key)
     }
 
     @Test fun anAbsorbedStandaloneCardLendsItsRowKeyToTheRun() {

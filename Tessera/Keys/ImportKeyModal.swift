@@ -41,30 +41,30 @@ struct ImportKeyModal: View {
                 .onTapGesture(perform: close)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text("import OpenSSH key")
+                Text("Import OpenSSH Key")
                     .font(Typography.sheetTitle)
                     .foregroundStyle(T.fg)
                     .padding(.bottom, 20)
 
-                Field(label: "name") {
-                    Input(text: $name, placeholder: "imported key")
+                Field(label: "Name") {
+                    Input(text: $name, placeholder: "Imported key")
                 }
 
-                Field(label: "private-key file") {
+                Field(label: "Private-Key File") {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(verbatim: selectedFilename ?? String(localized: "no file selected"))
-                                .font(Typography.tesseraMono(size: 12))
+                            Text(verbatim: selectedFilename ?? String(localized: "No file selected"))
+                                .font(selectedFilename == nil ? Typography.ui(size: 12) : Typography.code(size: 12))
                                 .foregroundStyle(selectedFilename == nil ? T.fgDim : T.fg)
                                 .lineLimit(1)
                             Text("The key body is never displayed or sent through a keyboard input surface.")
-                                .font(Typography.tesseraMono(size: 10))
+                                .font(Typography.ui(size: 10))
                                 .foregroundStyle(T.fgDim)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
 
                         Spacer(minLength: 8)
-                        Btn("choose file…", compact: true) {
+                        Btn("Choose File…", compact: true) {
                             showFileImporter = true
                         }
                         // UIKit presents the picker: SwiftUI's fileImporter
@@ -88,25 +88,25 @@ struct ImportKeyModal: View {
 
                     if let importError {
                         Text(verbatim: importError)
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(Typography.ui(size: 12))
                             .foregroundStyle(T.red)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.top, 8)
                     }
                 }
 
-                Field(label: "source-file passphrase (optional)") {
+                Field(label: "Source-File Passphrase (Optional)") {
                     Input(text: $passphrase, placeholder: "", secure: true)
 
                     Text("This passphrase is used once to decrypt the selected file and is not retained. Tessera stores the imported key under the iOS protection selected below.")
-                        .font(Typography.tesseraMono(size: 10))
+                        .font(Typography.ui(size: 10))
                         .foregroundStyle(T.fgDim)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
                 }
 
                 ToggleRow(
-                    title: "require biometrics or passcode",
+                    title: "Require Biometrics or Passcode",
                     subtitle: "Face ID/Touch ID or passcode whenever Tessera accesses this key",
                     isOn: $protectWithUserPresence
                 )
@@ -114,8 +114,8 @@ struct ImportKeyModal: View {
 
                 HStack(spacing: 10) {
                     Spacer()
-                    Btn("cancel", compact: true, action: close)
-                    Btn("import", style: .primary, compact: true) {
+                    Btn("Cancel", compact: true, action: close)
+                    Btn("Import", style: .primary, compact: true) {
                         importKey()
                     }
                 }
@@ -137,8 +137,8 @@ struct ImportKeyModal: View {
                 Color.black
                     .ignoresSafeArea()
                     .overlay {
-                        Text("private-key import hidden")
-                            .font(Typography.tesseraMono(size: 13))
+                        Text("Private-key import hidden")
+                            .font(Typography.ui(size: 13))
                             .foregroundStyle(.white.opacity(0.8))
                     }
                     .zIndex(100)

@@ -21,7 +21,7 @@
     <string name="agent_platform_endpoint_uploads_unavailable">无法上传文件</string>
     <string name="agent_platform_endpoint_process_occupancy_unavailable">此终端无法获取进程占用情况</string>
     <string name="agent_platform_endpoint_process_root_unavailable">根进程不可用</string>
-    <string name="agent_platform_endpoint_mosh_process_root_unavailable">mosh 根进程不可用</string>
+    <string name="agent_platform_endpoint_mosh_process_root_unavailable">Mosh 根进程不可用</string>
     <string name="agent_platform_endpoint_foreground_shell_proof_unavailable">无法证明前台 shell</string>
     <string name="agent_platform_endpoint_fresh_terminal_evidence_unavailable">无法获取终端的最新状态</string>
     <string name="agent_platform_endpoint_terminal_capture_unavailable">无法捕获终端画面</string>

@@ -97,7 +97,7 @@ final class TmuxCommandsABITests: XCTestCase {
             control,
             AutoTmuxCommands.controlModeSessionCommand(sessionTarget: "tessera-abc123")
         )
-        XCTAssertTrue(control.contains("exec tmux -CC new-session -A -s 'tessera-abc123'"))
+        XCTAssertTrue(control.contains(AutoTmuxCommands.singleQuoted("new-session -A -s 'tessera-abc123'")))
         XCTAssertFalse(control.contains("ignore-size"))
     }
 
@@ -672,5 +672,29 @@ extension TmuxCommandsABITests {
             ),
             1
         )
+    }
+}
+
+extension TmuxCommandsABITests {
+    func testSplitInOwnSessionUsesItsEnvironment() throws {
+        let request = #"{"before":true,"horizontal":true,"op":"splitPane","paneId":"%12","sessionId":"$4","windowId":"@7"}"#
+        let command = try buildCommand { output, capacity in
+            withUTF8(request) { bytes, count in
+                tesseraTmuxWindowCommand(requestBytes: bytes, requestCount: count,
+                                        outputBytes: output, outputCapacity: capacity)
+            }
+        }
+        XCTAssertEqual(command, "split-window -h -b -t '$4:@7.%12' -e COLORTERM=truecolor")
+        XCTAssertEqual(command, TmuxWindowCommands.splitPane(PaneId(12), horizontal: true, before: true,
+                                                            sessionID: SessionId(4), windowID: WindowId(7)))
+        for invalid in [
+            #"{"horizontal":true,"op":"splitPane","paneId":"%12","sessionId":"$4"}"#,
+            #"{"horizontal":true,"op":"splitPane","paneId":"%12","windowId":"@7"}"#,
+            #"{"horizontal":true,"op":"splitPane","paneId":"%12","sessionId":"4","windowId":"@7"}"#
+        ] {
+            XCTAssertEqual(withUTF8(invalid) { bytes, count in
+                tesseraTmuxWindowCommand(requestBytes: bytes, requestCount: count, outputBytes: nil, outputCapacity: 0)
+            }, -1)
+        }
     }
 }

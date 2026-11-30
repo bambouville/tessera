@@ -13,13 +13,12 @@
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
-	<!-- A forwarded port is reached at http://127.0.0.1:<port>, and the
-	     in-app tunnel browser is a WKWebView, so ATS applies to it. Local
-	     networking is the narrow exemption that covers exactly that:
-	     loopback, .local, and dotless hostnames. No arbitrary-loads
-	     escape hatch — a tunnel to a public host still gets full ATS. -->
+	<!-- Artifacts also browses ordinary HTTP pages. Only web content gets
+	     the cleartext exemption; its chrome labels HTTP as not secure. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>

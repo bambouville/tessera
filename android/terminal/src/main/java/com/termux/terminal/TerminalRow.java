@@ -45,6 +45,8 @@ public final class TerminalRow {
     private short mSpaceUsed;
     /** If this row has been line wrapped due to text output at the end of line. */
     boolean mLineWrap;
+    /** The preceding part of this logical line was discarded. */
+    boolean mContinuesDroppedRow;
     /** The style bits of each cell in the row. See {@link TextStyle}. */
     final long[] mStyle;
     /** If this row might contain chars with width != 1, used for deactivating fast path */
@@ -148,6 +150,7 @@ public final class TerminalRow {
         mHasNonOneWidthOrSurrogateChars = false;
         // A cleared row is a new one, which a ring buffer reuses: it continues no line.
         mLineWrap = false;
+        mContinuesDroppedRow = false;
     }
 
     // https://github.com/steven676/Android-Terminal-Emulator/commit/9a47042620bec87617f0b4f5d50568535668fe26

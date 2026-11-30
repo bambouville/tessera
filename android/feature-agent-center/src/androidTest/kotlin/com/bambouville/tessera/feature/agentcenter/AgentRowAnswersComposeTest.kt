@@ -6,15 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.test.assertContentDescriptionEquals
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.bambouville.tessera.design.TesseraTheme
@@ -25,33 +24,29 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * A waiting row's foldable answers: open by default, folded while its thread
- * is open in the detail beside the list, chosen per question by the chevron.
+ * Waiting thread rows keep the list's one row height: the status line says
+ * what the agent asks and the answers live in the row's long-press menu.
  */
 @RunWith(AndroidJUnit4::class)
 class AgentRowAnswersComposeTest {
     @get:Rule val compose = createAndroidComposeRule<AgentFixtureActivity>()
 
-    private val atlas = waiting("atlas", "Atlas retries", "live-prompt-atlas-1", "atlas-yes", "atlas-no")
-    private val billing = waiting("billing", "Billing migration", "live-prompt-billing-1", "billing-yes", "billing-no")
     private var state by mutableStateOf(AgentCenterUiState(loading = false))
-    private var folds by mutableStateOf(AgentRowAnswerFolds())
-    private val drafts = AgentPromptDrafts()
     private val selections = mutableListOf<String>()
+    private val answers = mutableListOf<Pair<String, AgentPromptAnswerChoice>>()
+    private val terminals = mutableListOf<String>()
 
-    private fun show(detailBeside: Boolean, selected: String?, vararg details: AgentThreadDetail) {
-        state = AgentCenterUiState(loading = false, threads = details.map { it.row }, selectedThreadKey = selected,
-            projectedDetails = details.associateBy { it.row.key })
+    private fun show(vararg details: AgentThreadDetail, pending: Set<String> = emptySet()) {
+        state = AgentCenterUiState(loading = false, threads = details.map { it.row },
+            projectedDetails = details.associateBy { it.row.key }, actionThreads = pending)
         compose.activityRule.scenario.onActivity { activity ->
             activity.installFixture {
                 TesseraTheme {
                     AgentListPane(
                         state = state, onSearch = {}, onSelect = { selections += it }, onGroupingChange = {}, onSpawn = {},
                         modifier = Modifier.width(340.dp).fillMaxHeight(),
-                        detailBeside = detailBeside,
-                        answerFolds = folds,
-                        onToggleAnswers = { key, open -> folds = folds.choosing(key, open) },
-                        promptDrafts = drafts,
+                        onPromptAnswer = { detail, _, answer -> answers += detail.row.key to answer },
+                        onOpenTerminal = { terminals += it.row.key },
                     )
                 }
             }
@@ -59,103 +54,98 @@ class AgentRowAnswersComposeTest {
         compose.waitForIdle()
     }
 
-    private fun string(id: Int) = compose.activity.getString(id)
-    private fun toggle(detail: AgentThreadDetail) = compose.onNodeWithTag("agent-row-answers-${detail.row.key}")
-    private fun label(detail: AgentThreadDetail) = compose.onNodeWithTag("agent-row-answer-beside-${detail.row.key}", useUnmergedTree = true)
-    private fun answer(id: String) = compose.onNodeWithTag("agent-answer-$id")
+    private fun string(id: Int, vararg args: Any) = compose.activity.getString(id, *args)
+    private fun row(detail: AgentThreadDetail) = compose.onNodeWithTag("agent-thread-${detail.row.key}")
+    private fun menuAnswer(detail: AgentThreadDetail, id: String) = compose.onNodeWithTag("agent-row-answer-${detail.row.key}-$id")
 
-    @Test fun theThreadOpenBesideFoldsItsRowAndTheChevronFlipsEachRow() {
-        show(detailBeside = true, selected = atlas.row.key, atlas, billing)
-        // Shown beside: folded, pointing at the thread. The other row shows its answers.
-        answer("atlas-yes").assertDoesNotExist()
-        label(atlas).assertIsDisplayed()
-        toggle(atlas).assertContentDescriptionEquals(string(R.string.agent_row_answers_show))
-            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-        answer("billing-yes").assertIsDisplayed()
-        label(billing).assertDoesNotExist()
-        toggle(billing).assertContentDescriptionEquals(string(R.string.agent_row_answers_fold))
-            .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
-
-        toggle(atlas).performClick()
-        answer("atlas-yes").assertIsDisplayed()
-        label(atlas).assertDoesNotExist()
-        toggle(atlas).assertContentDescriptionEquals(string(R.string.agent_row_answers_fold))
-
-        toggle(billing).performClick()
-        answer("billing-yes").assertDoesNotExist()
-        // Folded by hand: nothing to point at.
-        label(billing).assertDoesNotExist()
-        toggle(billing).assertContentDescriptionEquals(string(R.string.agent_row_answers_show))
-        // Folding is not selecting.
-        compose.runOnIdle { assertTrue(selections.toString(), selections.isEmpty()) }
-
-        // The agent's next question on atlas arrives in its default state.
-        val next = atlas.copy(prompt = atlas.prompt!!.copy(actionToken = "live-prompt-atlas-2"))
-        compose.runOnIdle { state = state.copy(projectedDetails = state.projectedDetails + (atlas.row.key to next)) }
-        compose.waitForIdle()
-        answer("atlas-yes").assertDoesNotExist()
-        label(atlas).assertIsDisplayed()
-        // billing still waits on the question folded by hand.
-        answer("billing-yes").assertDoesNotExist()
+    @Test fun aWaitingRowKeepsTheListRowHeightAndSaysWhatItAsks() {
+        val atlas = waiting("atlas", answerable = false)
+        val idle = atlas.copy(row = atlas.row.copy(key = canonicalAgentThreadKey("fixture-host", "claude", "idle"),
+            title = "Idle thread", status = "idle", attention = "none", preview = null), prompt = null)
+        show(atlas, idle)
+        // No answers are drawn on the row itself.
+        menuAnswer(atlas, "atlas-yes").assertDoesNotExist()
+        compose.onNodeWithTag("agent-answer-atlas-yes").assertDoesNotExist()
+        compose.onNodeWithTag("agent-thread-status-${atlas.row.key}", useUnmergedTree = true)
+            .assertTextEquals(string(R.string.agent_center_row_waiting_permission_command, "swift build"))
+        val waitingHeight = row(atlas).fetchSemanticsNode().boundsInRoot.height
+        val idleHeight = row(idle).fetchSemanticsNode().boundsInRoot.height
+        assertEquals(idleHeight, waitingHeight, 1f)
     }
 
-    @Test fun aSinglePaneListNeverFoldsByDefault() {
-        // The phone's list after Back still has a selected thread.
-        show(detailBeside = false, selected = atlas.row.key, atlas, billing)
-        answer("atlas-yes").assertIsDisplayed()
-        answer("billing-yes").assertIsDisplayed()
-        label(atlas).assertDoesNotExist()
-        toggle(atlas).assertContentDescriptionEquals(string(R.string.agent_row_answers_fold))
+    @Test fun aWorkingRowShowsTheReviewLabelAndRetainsTheQueueCount() {
+        val fixture = waiting("review", answerable = false)
+        val pointer = """Review comments: "/tmp/review.json" (tessera.document-review v1)."""
+        val reviewing = fixture.copy(
+            row = fixture.row.copy(status = "working", attention = "none", preview = pointer, queuedCount = "2"),
+            prompt = null,
+        )
+        val ordinary = reviewing.copy(row = reviewing.row.copy(
+            key = canonicalAgentThreadKey("fixture-host", "claude", "ordinary"),
+            preview = "$pointer\nPlease read this",
+            queuedCount = null,
+        ))
+        show(reviewing, ordinary)
+        val label = string(R.string.agent_center_review_comments)
+        val queued = string(R.string.agent_center_queued, "2")
+        compose.onNodeWithTag("agent-thread-status-" + reviewing.row.key, useUnmergedTree = true)
+            .assertTextEquals("$label · $queued")
+        compose.onNodeWithTag("agent-thread-status-" + ordinary.row.key, useUnmergedTree = true)
+            .assertTextEquals(pointer)
+    }
 
-        toggle(atlas).performClick()
-        answer("atlas-yes").assertDoesNotExist()
-        label(atlas).assertDoesNotExist()
-        toggle(atlas).assertContentDescriptionEquals(string(R.string.agent_row_answers_show))
+    @Test fun longPressAnswersInDenyAlwaysAllowAllowOrderWithoutSelecting() {
+        val atlas = waiting("atlas", answerable = true)
+        show(atlas)
+        row(atlas).performTouchInput { longClick() }
+        val deny = menuAnswer(atlas, "atlas-no")
+        val always = menuAnswer(atlas, "atlas-always")
+        val allow = menuAnswer(atlas, "atlas-yes")
+        deny.assertTextEquals(string(R.string.agent_center_permission_deny))
+        always.assertTextEquals(string(R.string.agent_center_permission_always_allow))
+        allow.assertTextEquals(string(R.string.agent_center_permission_allow))
+        val tops = listOf(deny, always, allow).map { it.fetchSemanticsNode().boundsInRoot.top }
+        assertEquals(tops.sorted(), tops)
+        allow.performClick()
         compose.runOnIdle {
-            assertEquals(false, folds.choice(AgentRowPromptKey(atlas.row.key, atlas.prompt!!.actionToken)))
-            assertEquals(emptyList<String>(), selections)
+            assertEquals(listOf(atlas.row.key to AgentPromptAnswerChoice.Option("atlas-yes")), answers)
+            assertTrue(selections.toString(), selections.isEmpty())
         }
     }
 
-    @Test fun aTypedAnswerOutlivesItsRowFolding() {
-        // Answerable: a typed answer needs the live prompt's fresh capture.
-        val typing = waiting("typing", "Atlas retries", "typing-signature", "typing-yes", "typing-other", textOption = "typing-other")
-            .let { detail ->
-                val prompt = detail.prompt!!
-                detail.copy(row = detail.row.copy(actionAvailable = true), prompt = prompt.copy(
-                    actionToken = livePromptActionToken("typing-signature"),
-                    fresh = AgentFreshPrompt("typing-signature", emptyList(), prompt.kind)))
-            }
-        show(detailBeside = true, selected = null, typing, billing)
-        answer("typing-other").performClick()
-        compose.onNodeWithTag("agent-answer-text").performTextInput("retry with backoff")
-
-        // Opening the thread beside the list folds its row, removing the field.
-        compose.runOnIdle { state = state.copy(selectedThreadKey = typing.row.key) }
-        compose.waitForIdle()
-        compose.onNodeWithTag("agent-answer-text").assertDoesNotExist()
-        label(typing).assertIsDisplayed()
-
-        toggle(typing).performClick()
-        compose.onNodeWithTag("agent-answer-text").assertTextEquals("retry with backoff")
+    @Test fun aPendingAnswerDisablesTheMenuAnswers() {
+        val atlas = waiting("atlas", answerable = true)
+        show(atlas, pending = setOf(atlas.row.key))
+        row(atlas).performTouchInput { longClick() }
+        menuAnswer(atlas, "atlas-yes").assertIsNotEnabled()
     }
 
-    private fun waiting(
-        session: String,
-        title: String,
-        token: String,
-        vararg options: String,
-        textOption: String? = null,
-    ): AgentThreadDetail {
+    @Test fun anUnanswerableRowOffersItsTerminalInstead() {
+        val atlas = waiting("atlas", answerable = false)
+        show(atlas)
+        row(atlas).performTouchInput { longClick() }
+        menuAnswer(atlas, "atlas-yes").assertDoesNotExist()
+        compose.onNodeWithTag("agent-row-terminal-${atlas.row.key}").assertIsDisplayed()
+            .assertTextEquals(string(R.string.agent_center_open_terminal_to_answer))
+            .performClick()
+        compose.runOnIdle { assertEquals(listOf(atlas.row.key), terminals) }
+    }
+
+    private fun waiting(session: String, answerable: Boolean): AgentThreadDetail {
         val row = AgentThreadRow(
-            key = canonicalAgentThreadKey("fixture-host", "claude", session), title = title, provider = "Claude", model = null,
+            key = canonicalAgentThreadKey("fixture-host", "claude", session), title = "Atlas retries", provider = "Claude", model = null,
             preview = "Proceed?", status = "waitingForInput", attention = "needsYou", location = "fixture", queuedCount = null,
-            isFork = false, actionAvailable = false, spawnAvailable = false, forkAvailable = false,
+            isFork = false, actionAvailable = answerable, spawnAvailable = false, forkAvailable = false,
             hostID = "fixture-host", providerID = "claude", providerSessionID = session, host = "fixture-host",
         )
-        return AgentThreadDetail(row, emptyList(), emptyList(), emptyList(), null, false,
-            prompt = AgentPrompt("Proceed?", null, token, options.map {
-                AgentPromptOption(it, it, isDefault = it == options.first(), acceptsText = it == textOption)
-            }))
+        val signature = "$session-signature"
+        val options = listOf(
+            AgentPromptOption("$session-yes", "Yes", isDefault = true),
+            AgentPromptOption("$session-always", "Always", isDefault = false),
+            AgentPromptOption("$session-no", "No", isDefault = false),
+        )
+        val prompt = AgentPrompt("Bash command", "$ swift build", livePromptActionToken(signature), options,
+            fresh = if (answerable) AgentFreshPrompt(signature, emptyList()) else null)
+        return AgentThreadDetail(row, emptyList(), emptyList(), emptyList(), null, false, prompt = prompt)
     }
 }

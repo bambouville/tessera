@@ -104,8 +104,9 @@ class ArtifactsStorePerformanceTest {
     private fun reduceFixture(state: SharedArtifactsState, action: SharedArtifactsAction): SharedArtifactsReduction {
         val next = when (action) {
             is SharedArtifactsAction.AgentEditObserved -> state.copy(tabs = state.tabs.map {
-                if (it.hostId == action.hostId && it.target is SharedArtifactsTarget.File && it.target.path == action.path) {
-                    it.copy(unseenChange = true, agentEditedAt = action.nowMillis, cache = it.cache?.copy(isStale = true))
+                if (it.hostId == action.hostId && it.target is SharedArtifactsTarget.File && it.target.path == action.path &&
+                    !(action.editedAtMillis?.let { time -> it.cache?.fetchedAt?.let { fetched -> fetched >= time } } ?: false)) {
+                    it.copy(unseenChange = true, agentEditedAt = action.editedAtMillis ?: action.nowMillis, cache = it.cache?.copy(isStale = true))
                 } else it
             })
             is SharedArtifactsAction.RemoteStatObserved -> state.copy(tabs = state.tabs.map {
@@ -181,7 +182,7 @@ class ArtifactsStorePerformanceTest {
         assertTrue(checkNotNull(marked.cache).isStale)
         assertEquals(100L, marked.agentEditedAt)
         assertTrue(store.state.value.tabs.filter { it.id != "a" }.none { it.unseenChange })
-        assertEquals(listOf(SharedArtifactsAction.AgentEditObserved("h", "/work/a.txt", 100)), calls.reductions)
+        assertEquals(listOf(SharedArtifactsAction.AgentEditObserved("h", "/work/a.txt", 1_000, 100)), calls.reductions)
         assertEquals(1, calls.parses.size)
         calls.reductions.clear()
         repeat(32) { store.agentEditObserved("h", "a.txt", "+new", "record", "/work", 100) }
@@ -223,7 +224,7 @@ class ArtifactsStorePerformanceTest {
         assertEquals(0, calls.reductions.size)
         store.agentEditObserved("h", "/work//./a.txt", "+new", "dot", null, 100)
         runCurrent()
-        assertEquals(listOf(SharedArtifactsAction.AgentEditObserved("h", "/work//./a.txt", 100)), calls.reductions)
+        assertEquals(listOf(SharedArtifactsAction.AgentEditObserved("h", "/work//./a.txt", 1_000, 100)), calls.reductions)
         assertEquals(0, calls.parses.size)
     }
 
@@ -235,12 +236,35 @@ class ArtifactsStorePerformanceTest {
         store.agentEditObserved("h", "/work/a.txt", "+first", "first", null, 200)
         store.agentEditObserved("h", "/work/a.txt", "+last", "last", null, 100)
         runCurrent()
-        assertEquals(listOf(200L, 100L), calls.reductions.map { it.nowMillis })
+        assertEquals(listOf(200L, 100L), calls.reductions.map { (it as SharedArtifactsAction.AgentEditObserved).editedAtMillis })
         assertEquals(100L, checkNotNull(store.tab("a")).agentEditedAt)
         calls.reductions.clear()
         store.agentEditObserved("h", "/work/a.txt", "+same mark", "another-record", null, 100)
         runCurrent()
         assertEquals(0, calls.reductions.size)
+    }
+
+    @Test fun changeListFirstHistoryDoesNotMarkOrDownloadFetchedBytes() = runTest {
+        val files = Files()
+        val fixture = fixture(SharedArtifactsState(tabs = listOf(fileTab()), selectedId = "a"), files)
+        show(fixture)
+        val before = fixture.store.state.value
+        val fetchedAt = checkNotNull(before.tabs.single().cache).fetchedAt
+        val reads = files.reads
+        fixture.calls.reductions.clear()
+        // The change list arrives before the transcript copy of the same edit.
+        fixture.store.agentEditObserved("h", "/work/a.txt", "+old", "history", null, fetchedAt - 1)
+        runCurrent()
+        fixture.store.agentEditObserved("h", "/work/a.txt", "+old", "history", null, fetchedAt - 1)
+        fixture.store.agentEditObserved("h", "/work/a.txt", "+equal", "equal", null, fetchedAt)
+        runCurrent()
+        assertSame(before, fixture.store.state.value)
+        assertEquals(0, fixture.calls.reductions.size)
+        assertEquals(reads, files.reads)
+        fixture.store.agentEditObserved("h", "/work/a.txt", "+new", "new", null, fetchedAt + 1)
+        runCurrent()
+        assertEquals(listOf(SharedArtifactsAction.AgentEditObserved("h", "/work/a.txt", 1_000, fetchedAt + 1)), fixture.calls.reductions)
+        assertTrue(checkNotNull(fixture.store.tab("a")).unseenChange)
     }
 
     @Test fun thirtyTwoUnchangedFollowerStatsDoNotReduceOrDownload() = runTest {
@@ -324,7 +348,9 @@ class ArtifactsStorePerformanceTest {
         store.titleLearned("a", "learned")
         runCurrent()
         assertEquals("learned", checkNotNull(store.tab("a")).title)
-        assertEquals(1, calls.reductions.size)
+        // A learned title reduces the affected tab alone, never the full state
+        // with every retained diff (SharedArtifacts.reduceTitleLearned).
+        assertEquals(0, calls.reductions.size)
     }
 
     @Test fun hostDirectoryAndSessionLivenessUpdatesOnlyReduceAffectedHosts() = runTest {

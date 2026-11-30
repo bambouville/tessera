@@ -1,0 +1,182 @@
+{
+  "No Threads": {
+    "en": "No Threads",
+    "de": "Keine Unterhaltungen",
+    "es": "No hay conversaciones",
+    "fr": "Aucune conversation",
+    "ja": "スレッドなし",
+    "zh-Hans": "暂无线程",
+    "zh-Hant": "尚無討論串"
+  },
+  "Thought": {
+    "en": "Thought",
+    "de": "Nachgedacht",
+    "es": "Razonamiento",
+    "fr": "Réflexion",
+    "ja": "思考",
+    "zh-Hans": "思考",
+    "zh-Hant": "思考"
+  },
+  "Read %@": {
+    "en": "Read %@",
+    "de": "%@ gelesen",
+    "es": "Leyó %@",
+    "fr": "Lecture de %@",
+    "ja": "%@ を読み取り",
+    "zh-Hans": "读取 %@",
+    "zh-Hant": "讀取 %@"
+  },
+  "Read File": {
+    "en": "Read File",
+    "de": "Datei gelesen",
+    "es": "Leyó un archivo",
+    "fr": "Lecture du fichier",
+    "ja": "ファイルを読み取り",
+    "zh-Hans": "读取文件",
+    "zh-Hant": "讀取檔案"
+  },
+  "Edited %@": {
+    "en": "Edited %@",
+    "de": "%@ bearbeitet",
+    "es": "Editó %@",
+    "fr": "Modification de %@",
+    "ja": "%@ を編集",
+    "zh-Hans": "已编辑 %@",
+    "zh-Hant": "已編輯 %@"
+  },
+  "Edited File": {
+    "en": "Edited File",
+    "de": "Datei bearbeitet",
+    "es": "Editó un archivo",
+    "fr": "Modification du fichier",
+    "ja": "ファイルを編集",
+    "zh-Hans": "已编辑文件",
+    "zh-Hant": "已編輯檔案"
+  },
+  "Result · truncated": {
+    "en": "Result · truncated",
+    "de": "Ergebnis · gekürzt",
+    "es": "Resultado · truncado",
+    "fr": "Résultat · tronqué",
+    "ja": "結果 · 一部省略",
+    "zh-Hans": "结果 · 已截断",
+    "zh-Hant": "結果 · 已截斷"
+  },
+  "Subagent": {
+    "en": "Subagent",
+    "de": "Unteragent",
+    "es": "Subagente",
+    "fr": "Sous-agent",
+    "ja": "サブエージェント",
+    "zh-Hans": "子智能体",
+    "zh-Hant": "子代理程式"
+  },
+  "Allow %@ to run this command?": {
+    "en": "Allow %@ to run this command?",
+    "de": "Darf %@ diesen Befehl ausführen?",
+    "es": "¿Permitir que %@ ejecute este comando?",
+    "fr": "Autoriser %@ à exécuter cette commande ?",
+    "ja": "%@ にこのコマンドの実行を許可しますか？",
+    "zh-Hans": "允许 %@ 运行此命令吗？",
+    "zh-Hant": "允許 %@ 執行此命令嗎？"
+  },
+  "Allow %@ to make this edit?": {
+    "en": "Allow %@ to make this edit?",
+    "de": "Darf %@ diese Änderung vornehmen?",
+    "es": "¿Permitir que %@ haga este cambio?",
+    "fr": "Autoriser %@ à effectuer cette modification ?",
+    "ja": "%@ にこの編集を許可しますか？",
+    "zh-Hans": "允许 %@ 进行此编辑吗？",
+    "zh-Hant": "允許 %@ 進行此編輯嗎？"
+  },
+  "Allow %@ to create this file?": {
+    "en": "Allow %@ to create this file?",
+    "de": "Darf %@ diese Datei erstellen?",
+    "es": "¿Permitir que %@ cree este archivo?",
+    "fr": "Autoriser %@ à créer ce fichier ?",
+    "ja": "%@ にこのファイルの作成を許可しますか？",
+    "zh-Hans": "允许 %@ 创建此文件吗？",
+    "zh-Hant": "允許 %@ 建立此檔案嗎？"
+  },
+  "Allow %@ to fetch this page?": {
+    "en": "Allow %@ to fetch this page?",
+    "de": "Darf %@ diese Seite abrufen?",
+    "es": "¿Permitir que %@ obtenga esta página?",
+    "fr": "Autoriser %@ à récupérer cette page ?",
+    "ja": "%@ にこのページの取得を許可しますか？",
+    "zh-Hans": "允许 %@ 获取此页面吗？",
+    "zh-Hant": "允許 %@ 取得此頁面嗎？"
+  },
+  "Allow %@ to read this file?": {
+    "en": "Allow %@ to read this file?",
+    "de": "Darf %@ diese Datei lesen?",
+    "es": "¿Permitir que %@ lea este archivo?",
+    "fr": "Autoriser %@ à lire ce fichier ?",
+    "ja": "%@ にこのファイルの読み取りを許可しますか？",
+    "zh-Hans": "允许 %@ 读取此文件吗？",
+    "zh-Hant": "允許 %@ 讀取此檔案嗎？"
+  },
+  "Allow %@ to use this tool?": {
+    "en": "Allow %@ to use this tool?",
+    "de": "Darf %@ dieses Werkzeug verwenden?",
+    "es": "¿Permitir que %@ use esta herramienta?",
+    "fr": "Autoriser %@ à utiliser cet outil ?",
+    "ja": "%@ にこのツールの使用を許可しますか？",
+    "zh-Hans": "允许 %@ 使用此工具吗？",
+    "zh-Hant": "允許 %@ 使用此工具嗎？"
+  },
+  "Allow %@ to continue?": {
+    "en": "Allow %@ to continue?",
+    "de": "Darf %@ fortfahren?",
+    "es": "¿Permitir que %@ continúe?",
+    "fr": "Autoriser %@ à continuer ?",
+    "ja": "%@ に続行を許可しますか？",
+    "zh-Hans": "允许 %@ 继续吗？",
+    "zh-Hant": "允許 %@ 繼續嗎？"
+  },
+  "Waiting for permission: %@": {
+    "en": "Waiting for permission: %@",
+    "de": "Warten auf Erlaubnis: %@",
+    "es": "Esperando permiso: %@",
+    "fr": "En attente d’autorisation : %@",
+    "ja": "許可待ち: %@",
+    "zh-Hans": "等待许可：%@",
+    "zh-Hant": "等待許可：%@"
+  },
+  "waiting for you": {
+    "en": "waiting for you",
+    "de": "wartet auf Sie",
+    "es": "esperando tu respuesta",
+    "fr": "en attente de votre réponse",
+    "ja": "あなたの応答待ち",
+    "zh-Hans": "等待你的回应",
+    "zh-Hant": "等待你的回應"
+  },
+  "Allow": {
+    "en": "Allow",
+    "de": "Erlauben",
+    "es": "Permitir",
+    "fr": "Autoriser",
+    "ja": "許可",
+    "zh-Hans": "允许",
+    "zh-Hant": "允許"
+  },
+  "Chat About This": {
+    "en": "Chat About This",
+    "de": "Darüber sprechen",
+    "es": "Hablar sobre esto",
+    "fr": "En discuter",
+    "ja": "これについて話す",
+    "zh-Hans": "讨论此事",
+    "zh-Hant": "討論此事"
+  },
+  "Select a Thread": {
+    "en": "Select a Thread",
+    "de": "Unterhaltung auswählen",
+    "es": "Seleccionar una conversación",
+    "fr": "Sélectionner une conversation",
+    "ja": "スレッドを選択",
+    "zh-Hans": "选择线程",
+    "zh-Hant": "選擇討論串"
+  }
+}

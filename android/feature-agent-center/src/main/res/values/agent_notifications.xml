@@ -1,10 +1,23 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Content-free by design: no host, provider, project, or transcript text. -->
+<!-- Details use only displayed agent, session and host labels; never terminal or transcript content. -->
 <resources>
     <string name="agent_notification_channel_name">Agent attention</string>
     <string name="agent_notification_channel_description">Agent Center requests and completions</string>
     <string name="agent_notification_needs_input">Agent needs input</string>
     <string name="agent_notification_finished">Agent finished</string>
+    <string name="agent_notification_failed">Agent failed</string>
     <string name="agent_notification_body">Open Tessera to review.</string>
     <string name="agent_notification_review">Review</string>
+    <string name="agent_notification_input_session_host">%1$s session “%2$s” on %3$s needs attention</string>
+    <string name="agent_notification_input_session">%1$s session “%2$s” needs attention</string>
+    <string name="agent_notification_input_host">%1$s session on %2$s needs attention</string>
+    <string name="agent_notification_input_agent">%1$s session needs attention</string>
+    <string name="agent_notification_finished_session_host">%1$s session “%2$s” on %3$s just finished</string>
+    <string name="agent_notification_finished_session">%1$s session “%2$s” just finished</string>
+    <string name="agent_notification_finished_host">%1$s session on %2$s just finished</string>
+    <string name="agent_notification_finished_agent">%1$s session just finished</string>
+    <string name="agent_notification_failed_session_host">%1$s session “%2$s” on %3$s failed</string>
+    <string name="agent_notification_failed_session">%1$s session “%2$s” failed</string>
+    <string name="agent_notification_failed_host">%1$s session on %2$s failed</string>
+    <string name="agent_notification_failed_agent">%1$s session failed</string>
 </resources>

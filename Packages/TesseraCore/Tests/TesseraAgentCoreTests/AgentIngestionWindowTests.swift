@@ -20,6 +20,377 @@ final class AgentIngestionWindowTests: XCTestCase {
             ])
     }
 
+    func testSameSourceBootstrapPreservesSummaryUntilMetadataArrives() async throws {
+        let (runtime, id) = await titleRuntime()
+        let metadata: [[String: AgentJSONValue]] = [
+            ["type": .string("metadata"), "model": .string("model-a"), "project": .string("project-a"),
+             "branch": .string("main"), "permissionMode": .string("plan"), "used_tokens": .number(123), "max_tokens": .number(1000)],
+            ["type": .string("cost-state"), "cost": .number(1.25)],
+            ["type": .string("queue-operation"), "pending": .number(2)],
+            ["type": .string("assistant"), "text": .string("retained preview")],
+        ]
+        let records = metadata.enumerated().map { index, value in
+            AgentProjectionRecord(sequence: UInt64(index), recordID: "meta-\(index)", record: .object(value))!
+        }
+        let seeded = try AgentIngestionSegment(id: "seed", source: "source", before: "seed-before", after: "seed-after",
+            hasOlder: true, hasNewer: false, records: records)
+        _ = await runtime.apply(page: try projection(seeded, lane: .bootstrap, version: 1), to: id)
+        // Discovery can supply activity without a lifecycle frame. No new
+        // frame is required to keep the row's age through rebootstrap.
+        var summary = await runtime.snapshot(for: id)!.summary
+        summary.lastActivity = Date(timeIntervalSince1970: 1_000)
+        await runtime.register(summary)
+        let before = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(before.model, "model-a")
+        XCTAssertEqual(before.projectBasename, "project-a")
+        XCTAssertEqual(before.branch, "main")
+        XCTAssertEqual(before.permissionMode, .plan)
+        XCTAssertEqual(before.cost.totalCost, 1.25)
+        XCTAssertEqual(before.queuedMessageCount, 2)
+        XCTAssertEqual(before.preview, "retained preview")
+        XCTAssertEqual(before.context.usedTokens, 123)
+        XCTAssertEqual(before.context.maximumTokens, 1000)
+        let empty = try AgentIngestionSegment(id: "empty", source: "source", before: "empty-before", after: "empty-after",
+            hasOlder: true, hasNewer: false, records: [])
+        _ = await runtime.apply(page: try projection(empty, lane: .bootstrap, version: 1, requestID: "restart"), to: id)
+        let kept = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(kept.lastActivity, before.lastActivity)
+        XCTAssertEqual(kept.lastActivitySequence, before.lastActivitySequence)
+        XCTAssertEqual(kept.model, before.model)
+        XCTAssertEqual(kept.projectBasename, before.projectBasename)
+        XCTAssertEqual(kept.branch, before.branch)
+        XCTAssertEqual(kept.preview, before.preview)
+        XCTAssertEqual(kept.cost, before.cost)
+        XCTAssertEqual(kept.context, before.context)
+        XCTAssertEqual(kept.permissionMode, before.permissionMode)
+        XCTAssertEqual(kept.queuedMessageCount, before.queuedMessageCount)
+        let updates: [[String: AgentJSONValue]] = [
+            ["type": .string("metadata"), "model": .string("model-b"), "project": .string("project-b"),
+             "branch": .string("next"), "permissionMode": .string("auto"), "used_tokens": .number(0), "max_tokens": .number(1000)],
+            ["type": .string("cost-state"), "cost": .number(0)],
+            ["type": .string("queue-operation"), "pending": .number(0)],
+        ]
+        let supplied = try AgentIngestionSegment(id: "supplied", source: "source", before: "supplied-before", after: "supplied-after",
+            hasOlder: true, hasNewer: false, records: updates.enumerated().map { index, value in
+                AgentProjectionRecord(sequence: UInt64(index), recordID: "new-meta-\(index)", record: .object(value))!
+            })
+        _ = await runtime.apply(page: try projection(supplied, lane: .bootstrap, version: 1, requestID: "supplied"), to: id)
+        let refreshed = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(refreshed.model, "model-b")
+        XCTAssertEqual(refreshed.projectBasename, "project-b")
+        XCTAssertEqual(refreshed.branch, "next")
+        XCTAssertEqual(refreshed.permissionMode, .auto)
+        XCTAssertEqual(refreshed.cost.totalCost, 0)
+        XCTAssertEqual(refreshed.queuedMessageCount, 0)
+        XCTAssertEqual(refreshed.context.usedTokens, 0)
+        let other = try AgentIngestionSegment(id: "other", source: "other-source", before: "other-before", after: "other-after",
+            hasOlder: true, hasNewer: false, records: [])
+        _ = await runtime.apply(page: try projection(other, lane: .bootstrap, version: 1, requestID: "replacement"), to: id)
+        let cleared = await runtime.snapshot(for: id)!.summary
+        XCTAssertNil(cleared.lastActivity)
+        XCTAssertNil(cleared.model)
+        XCTAssertNil(cleared.projectBasename)
+        XCTAssertNil(cleared.branch)
+        XCTAssertNil(cleared.preview)
+        XCTAssertEqual(cleared.cost, .init())
+        XCTAssertEqual(cleared.context, .init())
+        XCTAssertEqual(cleared.permissionMode, .unavailable)
+        XCTAssertEqual(cleared.queuedMessageCount, 0)
+    }
+
+    func testSameSourceBootstrapKeepsMetadataOrderAcrossBackwardSeek() async throws {
+        let (runtime, id) = await titleRuntime()
+        func metadata(_ name: String, at sequence: UInt64, source: String = "source", historical: Bool = false, newer: Bool = false) throws -> AgentIngestionSegment {
+            let records: [[String: AgentJSONValue]] = [
+                ["type": .string("metadata"), "model": .string(historical ? "old-model" : "current-model"),
+                 "project": .string(historical ? "old-project" : "current-project"), "branch": .string(historical ? "old-branch" : "main"),
+                 "permissionMode": .string(historical ? "auto" : "plan"), "used_tokens": .number(historical ? 10 : 500), "max_tokens": .number(1000)],
+                ["type": .string("cost-state"), "cost": .number(historical ? 0.5 : 5)],
+                ["type": .string("queue-operation"), "pending": .number(historical ? 1 : 7)],
+            ]
+            return try .init(id: name, source: source, before: "before-\(name)", after: "after-\(name)",
+                hasOlder: true, hasNewer: newer, records: records.enumerated().map { offset, record in
+                    AgentProjectionRecord(sequence: sequence + UInt64(offset), recordID: "\(name)-\(offset)", record: .object(record))!
+                })
+        }
+        let seed = await runtime.apply(page: try projection(metadata("current", at: 500), lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(seed.accepted)
+        let head = try AgentIngestionSegment(id: "head", source: "source", before: "head-before", after: "head-after",
+            hasOlder: true, hasNewer: false, records: (900..<1000).map {
+                AgentProjectionRecord(sequence: UInt64($0), recordID: "head-\($0)",
+                    record: .object(["type": .string("assistant"), "text": .string("head \($0)")]))!
+            })
+        // A shared record proves that this reconnect kept its order space.
+        let liveHead = await runtime.apply(page: try projection(head, lane: .head, version: 2, from: "live"), to: id)
+        XCTAssertTrue(liveHead.accepted)
+        let restarted = await runtime.apply(page: try projection(head, lane: .bootstrap, version: 1, requestID: "reconnect"), to: id)
+        XCTAssertTrue(restarted.accepted)
+        let current = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(current.model, "current-model")
+        XCTAssertEqual(current.cost.totalCost, 5)
+        XCTAssertEqual(current.context.usedTokens, 500)
+        let sought = await runtime.apply(page: try projection(metadata("history", at: 100, historical: true, newer: true),
+            lane: .seek, version: 2, from: "live"), to: id)
+        XCTAssertTrue(sought.accepted)
+        let after = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(after.model, current.model)
+        XCTAssertEqual(after.projectBasename, current.projectBasename)
+        XCTAssertEqual(after.branch, current.branch)
+        XCTAssertEqual(after.permissionMode, current.permissionMode)
+        XCTAssertEqual(after.cost, current.cost)
+        XCTAssertEqual(after.context, current.context)
+        XCTAssertEqual(after.queuedMessageCount, current.queuedMessageCount)
+        XCTAssertEqual(after.preview, current.preview)
+        let changed = await runtime.apply(page: try projection(metadata("replacement", at: 100, source: "other-source", historical: true),
+            lane: .bootstrap, version: 1, requestID: "replacement"), to: id)
+        XCTAssertTrue(changed.accepted)
+        let replaced = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(replaced.model, "old-model")
+        XCTAssertEqual(replaced.projectBasename, "old-project")
+        XCTAssertEqual(replaced.branch, "old-branch")
+        XCTAssertEqual(replaced.cost.totalCost, 0.5)
+        XCTAssertEqual(replaced.context.usedTokens, 10)
+        XCTAssertEqual(replaced.permissionMode, .auto)
+        XCTAssertEqual(replaced.queuedMessageCount, 1)
+    }
+
+    private func metadataSegment(_ name: String, at sequence: UInt64, model: String, usage: Int,
+                                 cost: Decimal, permission: String = "plan", newer: Bool = false) throws -> AgentIngestionSegment {
+        let values: [[String: AgentJSONValue]] = [
+            ["type": .string("metadata"), "model": .string(model), "project": .string(model + "-project"),
+             "branch": .string(model + "-branch"), "permissionMode": .string(permission),
+             "used_tokens": .number(Decimal(usage)), "max_tokens": .number(1000)],
+            ["type": .string("cost-state"), "cost": .number(cost)],
+            ["type": .string("queue-operation"), "pending": .number(Decimal(usage))],
+        ]
+        return try .init(id: name, source: "source", before: "before-\(name)", after: "after-\(name)",
+            hasOlder: true, hasNewer: newer, records: values.enumerated().map { offset, value in
+                .init(sequence: sequence + UInt64(offset), recordID: "\(name)-\(offset)", record: .object(value))!
+            })
+    }
+
+    func testSameSourceBootstrapAcceptsMetadataAfterOrderRewind() async throws {
+        for windowed in [false, true] {
+            let (runtime, id) = await titleRuntime()
+            func page(_ segment: AgentIngestionSegment, epoch: String) throws -> AgentProjectionPage {
+                if windowed { return try projection(segment, lane: .bootstrap, version: 1, requestID: epoch, epoch: epoch) }
+                return AgentProjectionPage(sourceIdentity: segment.source, records: Array(segment.records.reversed()),
+                    cursor: segment.before, hasMore: true,
+                    ingestion: .init(epoch: epoch, requestID: epoch, operation: .bootstrap, liveCursor: "live")!)!
+            }
+            let seed = await runtime.apply(page: try page(metadataSegment("seed", at: 500, model: "old", usage: 500, cost: 5), epoch: "before"), to: id)
+            XCTAssertTrue(seed.accepted)
+            let reset = await runtime.apply(page: try page(metadataSegment("reset", at: 0, model: "fresh", usage: 12, cost: 1.2, permission: "auto"), epoch: "after"), to: id)
+            XCTAssertTrue(reset.accepted)
+            let summary = await runtime.snapshot(for: id)!.summary
+            XCTAssertEqual(summary.model, "fresh", "windowed=\(windowed)")
+            XCTAssertEqual(summary.projectBasename, "fresh-project")
+            XCTAssertEqual(summary.branch, "fresh-branch")
+            XCTAssertEqual(summary.cost.totalCost, 1.2)
+            XCTAssertEqual(summary.context.usedTokens, 12)
+            XCTAssertEqual(summary.permissionMode, .auto)
+            XCTAssertEqual(summary.queuedMessageCount, 12)
+        }
+    }
+
+    func testCodexBootstrapAcceptsMetadataAfterLiveOrderRebase() async throws {
+        let (runtime, id) = await titleRuntime(.codex)
+        let base = UInt64(1) << 52
+        let seed = await runtime.apply(page: try projection(metadataSegment("seed", at: base - 2, model: "seed", usage: 1, cost: 1),
+            lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(seed.accepted)
+        let live = await runtime.apply(page: try projection(metadataSegment("live", at: base + 500, model: "appended", usage: 888, cost: 8),
+            lane: .head, version: 2, from: "live"), to: id)
+        XCTAssertTrue(live.accepted)
+        let before = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(before.model, "appended")
+        let reset = await runtime.apply(page: try projection(metadataSegment("rebased", at: base - 2, model: "rebased", usage: 23, cost: 2.3, permission: "auto"),
+            lane: .bootstrap, version: 1, requestID: "rebase", epoch: "new-epoch"), to: id)
+        XCTAssertTrue(reset.accepted)
+        let summary = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(summary.model, "rebased")
+        XCTAssertEqual(summary.projectBasename, "rebased-project")
+        XCTAssertEqual(summary.branch, "rebased-branch")
+        XCTAssertEqual(summary.cost.totalCost, 2.3)
+        XCTAssertEqual(summary.context.usedTokens, 23)
+        XCTAssertEqual(summary.permissionMode, .auto)
+        XCTAssertEqual(summary.queuedMessageCount, 23)
+    }
+
+    func testComparableSeekMetadataNewerThanRetainedValueIsAcceptedBelowBootstrap() async throws {
+        let (runtime, id) = await titleRuntime()
+        let seed = await runtime.apply(page: try projection(metadataSegment("seed", at: 500, model: "old", usage: 5, cost: 5), lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(seed.accepted)
+        let head = try titleSegment(900, text: "new head")
+        let liveHead = await runtime.apply(page: try projection(head, lane: .head, version: 2, from: "live"), to: id)
+        XCTAssertTrue(liveHead.accepted)
+        let reset = await runtime.apply(page: try projection(head, lane: .bootstrap, version: 1, requestID: "same-source-reset"), to: id)
+        XCTAssertTrue(reset.accepted)
+        let sought = await runtime.apply(page: try projection(metadataSegment("newer", at: 750, model: "newer", usage: 75, cost: 7.5, newer: true),
+            lane: .seek, version: 2, from: "live"), to: id)
+        XCTAssertTrue(sought.accepted)
+        let summary = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(summary.model, "newer")
+        XCTAssertEqual(summary.projectBasename, "newer-project")
+        XCTAssertEqual(summary.branch, "newer-branch")
+        XCTAssertEqual(summary.cost.totalCost, 7.5)
+        XCTAssertEqual(summary.context.usedTokens, 75)
+        XCTAssertEqual(summary.queuedMessageCount, 75)
+    }
+
+    func testRebasedHistorySuppliesMetadataAbsentFromBootstrap() async throws {
+        for overlap in [false, true] {
+            let (runtime, id) = await titleRuntime(.codex)
+            let base = UInt64(1) << 52
+            let seed = await runtime.apply(page: try projection(metadataSegment("seed", at: base + 300, model: "old", usage: 500, cost: 5),
+                lane: .bootstrap, version: 1), to: id)
+            XCTAssertTrue(seed.accepted)
+            func head(_ name: String, start: UInt64, idsAt: UInt64) throws -> AgentIngestionSegment {
+                try .init(id: name, source: "source", before: "before-\(name)", after: "after-\(name)",
+                    hasOlder: true, hasNewer: false, records: (0..<100).map {
+                        .init(sequence: start + UInt64($0), recordID: "head-\(idsAt + UInt64($0))", record: .object(["type": .string("assistant")]))!
+                    })
+            }
+            let oldHead = try head("old-head", start: base + 400, idsAt: base + 400)
+            let appended = await runtime.apply(page: try projection(oldHead, lane: .head, version: 2, from: "live"), to: id)
+            XCTAssertTrue(appended.accepted)
+            let newHead = try head("new-head", start: base - 99, idsAt: overlap ? base + 400 : 0)
+            let bootstrapped = await runtime.apply(page: try projection(newHead, lane: .bootstrap, version: 1, requestID: "rebase", epoch: "after"), to: id)
+            XCTAssertTrue(bootstrapped.accepted)
+            let retained = await runtime.snapshot(for: id)!.summary
+            XCTAssertEqual(retained.model, "old", "missing metadata keeps its value")
+            let history = try metadataSegment("new-metadata", at: base - 150, model: "fresh", usage: 23, cost: 2.3)
+            let applied = await runtime.apply(page: try projection(history, lane: .before, version: 2, from: newHead.before, epoch: "after"), to: id)
+            XCTAssertTrue(applied.accepted)
+            let summary = await runtime.snapshot(for: id)!.summary
+            XCTAssertEqual(summary.model, "fresh", "overlap=\(overlap)")
+            XCTAssertEqual(summary.context.usedTokens, 23)
+            XCTAssertEqual(summary.cost.totalCost, 2.3)
+            XCTAssertEqual(summary.queuedMessageCount, 23)
+            let older = try metadataSegment("old-metadata", at: base - 250, model: "historical", usage: 1, cost: 0.1)
+            let sought = await runtime.apply(page: try projection(older, lane: .seek, version: 3, from: "live", epoch: "after"), to: id)
+            XCTAssertTrue(sought.accepted)
+            let afterSeek = await runtime.snapshot(for: id)!.summary
+            XCTAssertEqual(afterSeek.model, "fresh")
+            XCTAssertEqual(afterSeek.context.usedTokens, 23)
+        }
+    }
+
+    func testUnknownOrderSpaceSeekCannotEstablishRetainedMetadata() async throws {
+        let (runtime, id) = await titleRuntime()
+        let seed = await runtime.apply(page: try projection(metadataSegment("current", at: 500, model: "current", usage: 500, cost: 5),
+            lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(seed.accepted)
+        let head = try titleSegment(900, text: "new head without metadata")
+        let restarted = await runtime.apply(page: try projection(head, lane: .bootstrap, version: 1, requestID: "unknown-space"), to: id)
+        XCTAssertTrue(restarted.accepted)
+        let history = try metadataSegment("history", at: 100, model: "historical", usage: 10, cost: 0.1, newer: true)
+        let sought = await runtime.apply(page: try projection(history, lane: .seek, version: 2, from: "live"), to: id)
+        XCTAssertTrue(sought.accepted)
+        func check(_ summary: AgentThreadSummary, file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(summary.model, "current", file: file, line: line)
+            XCTAssertEqual(summary.context.usedTokens, 500, file: file, line: line)
+            XCTAssertEqual(summary.cost.totalCost, 5, file: file, line: line)
+            XCTAssertEqual(summary.queuedMessageCount, 500, file: file, line: line)
+        }
+        check(await runtime.snapshot(for: id)!.summary)
+        let older = try metadataSegment("older", at: 50, model: "even older", usage: 5, cost: 0.05, newer: true)
+        let before = await runtime.apply(page: try projection(older, lane: .before, version: 3, from: history.before), to: id)
+        XCTAssertTrue(before.accepted)
+        check(await runtime.snapshot(for: id)!.summary)
+        // Rebuilding a head page must not grant trust to metadata previously
+        // introduced by a disconnected seek or its own older-page chain.
+        let live = await runtime.apply(page: try projection(titleSegment(1100, text: "later head without metadata"),
+            lane: .head, version: 4, from: "live"), to: id)
+        XCTAssertTrue(live.accepted)
+        check(await runtime.snapshot(for: id)!.summary)
+    }
+
+    func testUnknownOrderSpaceAlsoProtectsRetainedCardMetadata() async throws {
+        let (runtime, id) = await titleRuntime()
+        let seed = await runtime.apply(page: try projection(titleSegment(500, text: "initial head"), lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(seed.accepted)
+        let card = try metadataSegment("card", at: 0, model: "current", usage: 500, cost: 5)
+        let supplied = await runtime.apply(summary: .init(epoch: "card", requestID: "card", thread: "thread", revision: "1",
+            modified: Date(), records: card.records.map(\.record)), to: id)
+        XCTAssertTrue(supplied)
+        let restarted = await runtime.apply(page: try projection(titleSegment(900, text: "new head"), lane: .bootstrap,
+            version: 1, requestID: "unknown-card"), to: id)
+        XCTAssertTrue(restarted.accepted)
+        let sought = await runtime.apply(page: try projection(metadataSegment("history", at: 100, model: "historical", usage: 10, cost: 0.1, newer: true),
+            lane: .seek, version: 2, from: "live"), to: id)
+        XCTAssertTrue(sought.accepted)
+        let summary = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(summary.model, "current")
+        XCTAssertEqual(summary.context.usedTokens, 500)
+        XCTAssertEqual(summary.cost.totalCost, 5)
+    }
+
+    func testUnknownOrderSpacePreservesExplicitEmptyCardContext() async throws {
+        let (runtime, id) = await titleRuntime(.claude)
+        let seed = await runtime.apply(page: try projection(titleSegment(500, text: "initial head"), lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(seed.accepted)
+        let reset = await runtime.apply(summary: .init(epoch: "card", requestID: "compact-card", thread: "thread", revision: "1",
+            modified: Date(), records: [.object(["type": .string("system"), "subtype": .string("compact_boundary")])]), to: id)
+        XCTAssertTrue(reset)
+        let restarted = await runtime.apply(page: try projection(titleSegment(900, text: "new head"), lane: .bootstrap,
+            version: 1, requestID: "unknown-compact"), to: id)
+        XCTAssertTrue(restarted.accepted)
+        let sought = await runtime.apply(page: try projection(metadataSegment("history", at: 100, model: "historical", usage: 10, cost: 0.1, newer: true),
+            lane: .seek, version: 2, from: "live"), to: id)
+        XCTAssertTrue(sought.accepted)
+        let summary = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(summary.context, .init(), "an explicit card reset is retained metadata too")
+    }
+
+    func testUnknownMetadataCanFollowAContiguousRolledHead() async throws {
+        let (runtime, id) = await titleRuntime()
+        let seed = await runtime.apply(page: try projection(metadataSegment("current", at: 500, model: "current", usage: 500, cost: 5),
+            lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(seed.accepted)
+        let restarted = await runtime.apply(page: try projection(titleSegment(900, text: "head without metadata"),
+            lane: .bootstrap, version: 1, requestID: "unknown-space"), to: id)
+        XCTAssertTrue(restarted.accepted)
+        let head = try titleSegment(1100, text: "rolled head without metadata")
+        let rolled = await runtime.apply(page: try projection(head, lane: .head, version: 2, from: "live"), to: id)
+        XCTAssertTrue(rolled.accepted)
+        let history = await runtime.apply(page: try projection(metadataSegment("fresh", at: 1050, model: "fresh", usage: 23, cost: 2.3),
+            lane: .before, version: 3, from: head.before), to: id)
+        XCTAssertTrue(history.accepted)
+        let summary = await runtime.snapshot(for: id)!.summary
+        XCTAssertEqual(summary.model, "fresh")
+        XCTAssertEqual(summary.context.usedTokens, 23)
+        XCTAssertEqual(summary.cost.totalCost, 2.3)
+    }
+
+    func testEmptySameSourceBootstrapAcceptsFirstMetadataInNewOrderSpace() async throws {
+        for windowed in [false, true] {
+            let (runtime, id) = await titleRuntime()
+            func page(_ segment: AgentIngestionSegment, operation: AgentIngestionRange.Operation, version: UInt64, epoch: String) throws -> AgentProjectionPage {
+                if windowed { return try projection(segment, lane: operation == .bootstrap ? .bootstrap : .head, version: version,
+                    from: operation == .bootstrap ? nil : "live", epoch: epoch) }
+                return AgentProjectionPage(sourceIdentity: segment.source, from: operation == .bootstrap ? nil : "live", records: segment.records,
+                    cursor: nil, hasMore: false, ingestion: .init(epoch: epoch, requestID: "\(epoch)-\(version)", operation: operation, liveCursor: "live")!)!
+            }
+            let seed = await runtime.apply(page: try page(metadataSegment("seed", at: 500, model: "old", usage: 500, cost: 5),
+                operation: .bootstrap, version: 1, epoch: "old"), to: id)
+            XCTAssertTrue(seed.accepted)
+            let empty = try AgentIngestionSegment(id: "empty", source: "source", before: "before-empty", after: "after-empty",
+                hasOlder: true, hasNewer: false, records: [])
+            let restarted = await runtime.apply(page: try page(empty, operation: .bootstrap, version: 1, epoch: "new"), to: id)
+            XCTAssertTrue(restarted.accepted)
+            let kept = await runtime.snapshot(for: id)!.summary
+            XCTAssertEqual(kept.model, "old")
+            let appended = await runtime.apply(page: try page(metadataSegment("new", at: 0, model: "fresh", usage: 23, cost: 2.3),
+                operation: .updates, version: 2, epoch: "new"), to: id)
+            XCTAssertTrue(appended.accepted)
+            let summary = await runtime.snapshot(for: id)!.summary
+            XCTAssertEqual(summary.model, "fresh", "windowed=\(windowed)")
+            XCTAssertEqual(summary.context.usedTokens, 23)
+            XCTAssertEqual(summary.cost.totalCost, 2.3)
+        }
+    }
+
     func testMidThreadWindowDoesNotSeedFromLatePrompt() async throws {
         let (runtime, id) = await titleRuntime()
         let late = try titleSegment(900, text: "one more pass over the retry path…")
@@ -300,6 +671,33 @@ final class AgentIngestionWindowTests: XCTestCase {
                 XCTAssertEqual(window, original)
             }
         }
+    }
+
+    func testPromptProjectionRefreshesSeekMetadataOnSameTextRevision() async throws {
+        let (runtime, id) = await titleRuntime()
+        let source = "codex-history:fixture"
+        func revised(_ revision: UInt64, offset: UInt64) throws -> AgentIngestionSegment {
+            let record = try XCTUnwrap(AgentProjectionRecord(sequence: 20, recordID: source + ":20",
+                record: .object(["type": .string("user"), "text": .string("Same prompt")]),
+                sourceOffset: offset, revision: revision, seekToken: "token-\(revision)"))
+            return try .init(id: "segment", source: source, before: "before", after: "after",
+                             hasOlder: false, hasNewer: false, records: [record])
+        }
+        let boot = await runtime.apply(page: try projection(revised(1, offset: 100), lane: .bootstrap, version: 1), to: id)
+        XCTAssertTrue(boot.accepted)
+        let before = await runtime.snapshotWithPrompts(for: id)
+        XCTAssertEqual(before?.prompts.first?.sourceOffset, 100)
+        let transaction = try AgentIngestionWindowTransaction(lane: .revisions, version: 2)
+        let page = try XCTUnwrap(AgentProjectionPage(sourceIdentity: source, from: "live",
+            records: revised(2, offset: 200).records, cursor: nil, hasMore: false,
+            ingestion: .init(epoch: "epoch", requestID: "revision", operation: .updates, liveCursor: "live2", window: transaction)))
+        let revision = await runtime.apply(page: page, to: id)
+        XCTAssertTrue(revision.accepted)
+        let after = await runtime.snapshotWithPrompts(for: id)
+        XCTAssertEqual(after?.thread.messages, before?.thread.messages)
+        XCTAssertEqual(after?.prompts.first?.sourceOffset, 200)
+        XCTAssertEqual(after?.prompts.first?.seekToken, "token-2")
+        XCTAssertEqual(after?.prompts.first?.positionSource, source)
     }
 
     private func split(_ segment: AgentIngestionSegment) throws -> [AgentIngestionPartition] {
@@ -726,14 +1124,14 @@ final class AgentIngestionWindowTests: XCTestCase {
 
     private func projection(_ segment: AgentIngestionSegment, lane: AgentIngestionWindowTransaction.Lane,
                             version: UInt64, from: String? = nil, live: String? = "live",
-                            summary: AgentJSONValue? = nil, requestID: String? = nil) throws -> AgentProjectionPage {
+                            summary: AgentJSONValue? = nil, requestID: String? = nil, epoch: String = "epoch") throws -> AgentProjectionPage {
         let operation: AgentIngestionRange.Operation = lane == .bootstrap ? .bootstrap : [.before, .after, .seek].contains(lane) ? .history : .updates
         let window = try AgentIngestionWindowTransaction(lane: lane, version: version, segmentID: segment.id,
             before: segment.before, after: segment.after, hasOlder: segment.hasOlder, hasNewer: segment.hasNewer)
         return AgentProjectionPage(sourceIdentity: segment.source, from: from, records: segment.records,
             cursor: operation == .updates || !segment.hasOlder ? nil : segment.before,
             hasMore: operation != .updates && segment.hasOlder, summary: summary,
-            ingestion: .init(epoch: "epoch", requestID: requestID ?? "tx\(version)", operation: operation,
+            ingestion: .init(epoch: epoch, requestID: requestID ?? "tx\(version)", operation: operation,
                 liveCursor: operation == .history ? nil : live, window: window)!)!
     }
 

@@ -11,8 +11,11 @@ fi
 java_home="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home}"
 swift_bin="${SWIFT_ANDROID_SWIFT:-$HOME/Library/Developer/Toolchains/swift-6.3.3-RELEASE.xctoolchain/usr/bin/swift}"
 agent_mosh_runtime="${TESSERA_ANDROID_AGENT_CENTER_MOSH:-0}"
+agent_forwarding_only="${TESSERA_ANDROID_AGENT_FORWARDING_ONLY:-0}"
+[[ "$agent_forwarding_only" == 0 || "$agent_forwarding_only" == 1 ]] || { echo 'TESSERA_ANDROID_AGENT_FORWARDING_ONLY must be 0 or 1' >&2; exit 2; }
 ordering_only="${TESSERA_ANDROID_NATIVE_ORDERING_ONLY:-0}"
 program_status_only="${TESSERA_ANDROID_NATIVE_PROGRAM_STATUS_ONLY:-0}"
+keyboard_only="${TESSERA_ANDROID_NATIVE_KEYBOARD_ONLY:-0}"
 [[ "$ordering_only" == 0 || "$ordering_only" == 1 ]] || {
   echo "TESSERA_ANDROID_NATIVE_ORDERING_ONLY must be 0 or 1" >&2
   exit 1
@@ -21,8 +24,12 @@ program_status_only="${TESSERA_ANDROID_NATIVE_PROGRAM_STATUS_ONLY:-0}"
   echo "TESSERA_ANDROID_NATIVE_PROGRAM_STATUS_ONLY must be 0 or 1" >&2
   exit 1
 }
-[[ "$ordering_only" == 0 || "$program_status_only" == 0 ]] || {
-  echo "TESSERA_ANDROID_NATIVE_ORDERING_ONLY and TESSERA_ANDROID_NATIVE_PROGRAM_STATUS_ONLY are mutually exclusive" >&2
+[[ "$keyboard_only" == 0 || "$keyboard_only" == 1 ]] || {
+  echo "TESSERA_ANDROID_NATIVE_KEYBOARD_ONLY must be 0 or 1" >&2
+  exit 1
+}
+(( ordering_only + program_status_only + keyboard_only + agent_forwarding_only <= 1 )) || {
+  echo "TESSERA_ANDROID_NATIVE_ORDERING_ONLY, _PROGRAM_STATUS_ONLY and _KEYBOARD_ONLY are mutually exclusive" >&2
   exit 1
 }
 emulator_window="${TESSERA_ANDROID_NATIVE_EMULATOR_WINDOW:-0}"
@@ -55,7 +62,7 @@ if [[ "$agent_mosh_runtime" == 1 ]]; then
     echo "Mosh Agent Center gate requires TESSERA_ANDROID_MOSH_OPENSSL_ROOT with reviewed arm64 OpenSSL" >&2
     exit 1
   }
-elif [[ "$program_status_only" == 0 ]]; then
+elif [[ "$program_status_only" == 0 && "$keyboard_only" == 0 && "$agent_forwarding_only" == 0 ]]; then
   # The render-ledger isolation proof deliberately includes mosh+tmux: a
   # green SSH-only run cannot establish that the side-channel owner survives
   # a control reconnect while the UDP painter remains live.
@@ -79,6 +86,12 @@ load_fixture_config
 ensure_fixture_credentials
 require_command openssl
 fixture_secret="$(fixture_password)"
+if [[ "$agent_forwarding_only" == 1 ]]; then
+  # Only inspect the shared fixture; all daemon configuration is run-owned.
+  fixture_ssh "$TESSERA_FIXTURE_STABLE_HOST" \
+    'timeout -k 2 5 sh -c "command -v sshd >/dev/null || test -x /usr/sbin/sshd"' \
+    || { echo 'agent forwarding requires sshd on the fixture' >&2; exit 1; }
+fi
 
 for host in "$TESSERA_FIXTURE_STABLE_HOST" "$TESSERA_FIXTURE_CHAOS_HOST"; do
   [[ "$host" =~ ^[A-Za-z0-9.:_-]+$ ]] || { echo "fixture host contains unsupported characters" >&2; exit 1; }
@@ -132,6 +145,23 @@ cleanup() {
   # An emulator crash prevents Kotlin finally blocks from running. These
   # exact names mirror SshjAndroidInstrumentedTest and include this run's
   # unique token; never kill the account-wide tmux server.
+  if [[ "$agent_forwarding_only" == 1 ]]; then
+    if [[ "$status" -ne 0 && -n "$serial" ]]; then
+      echo 'Agent forwarding lifecycle diagnostics follow:' >&2
+      "$adb" -s "$serial" logcat -d -s TesseraAgentFwd:I '*:S' 2>/dev/null | tail -4096 >&2 || true
+    fi
+    # Stop the run-owned instrumentation before discovering remote roots, so a
+    # cancelled test cannot create another helper while EXIT cleanup runs.
+    if [[ -n "$serial" ]]; then
+      "$adb" -s "$serial" shell am force-stop com.bambouville.tessera.feature.session.test >/dev/null 2>&1 || true
+    fi
+    if ! fixture_ssh "$TESSERA_FIXTURE_STABLE_HOST" \
+      "timeout -k 2 30 python3 - cleanup-prefix --root /tmp/tessera-agent-live-android-$token-" \
+      <"$repo_root/scripts/integration/agent-forwarding-live.py"; then
+      echo 'failed to remove agent forwarding run directories' >&2
+      cleanup_status=1
+    fi
+  else
   if ! control_ssh "$TESSERA_FIXTURE_STABLE_HOST" bash -s -- "$TESSERA_FIXTURE_USER" "$token" <<'REMOTE'
 set -eu
 for session in "tessera-$2" "tessera-authority-$2" "tessera-geometry-$2" "tessera-cwd-$2"; do
@@ -174,6 +204,7 @@ REMOTE
       cleanup_status=1
     fi
   done
+  fi
   # The Agent fixture uses only a run-token path and a private tmux session.
   # Do not erase a fixture home/config wholesale: cleanup targets exactly the
   # files this gate installed after its clean-state preflight, including the
@@ -258,10 +289,16 @@ printf 'stableHost=%s\nchaosHost=%s\nport=%s\nuser=%s\nnotmuxUser=%s\npasswordBa
   >"$run_root/fixture.properties"
 password_base64=''
 fixture_secret=''
+if [[ "$agent_forwarding_only" == 1 ]]; then
+  printf 'agentHelperBase64=%s\n' \
+    "$(base64 <"$repo_root/scripts/integration/agent-forwarding-live.py" | tr -d '\n')" \
+    >>"$run_root/fixture.properties"
+fi
 
-# The ordering and program-status lanes own only uniquely named tmux sessions.
-# They do not install Agent Center helpers or edit shell/provider configuration.
-if [[ "$ordering_only" == 0 && "$program_status_only" == 0 ]]; then
+# The ordering and program-status lanes own only uniquely named tmux sessions,
+# and the keyboard lane only a plain SSH shell. None of them installs Agent
+# Center helpers or edits shell/provider configuration.
+if [[ "$ordering_only" == 0 && "$program_status_only" == 0 && "$keyboard_only" == 0 && "$agent_forwarding_only" == 0 ]]; then
 # The fixture must begin without any Tessera integration. The instrumented
 # Android product path owns probe, install, verification, and update; preparing
 # helpers here would let a missing product installer pass this gate again.
@@ -353,15 +390,32 @@ done
   # Mosh ownership are serialized resources even though their test names are
   # otherwise unique.
   gradle_args=(--no-daemon --max-workers=1)
+  if [[ "$agent_forwarding_only" == 1 ]]; then gradle_args+=("-Ptessera.enableMoshNative=false"); fi
   if [[ "$agent_mosh_runtime" == 1 ]]; then
     gradle_args+=("-Ptessera.enableMoshNative=true" "-Ptessera.moshOpenSslRoot=$agent_mosh_openssl_root")
   fi
-  if [[ "$ordering_only" == 1 ]]; then
+  if [[ "$agent_forwarding_only" == 1 ]]; then
+    rm -rf feature-session/build/outputs/androidTest-results/connected
+    ANDROID_SERIAL="$serial" JAVA_HOME="$java_home" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew "${gradle_args[@]}" \
+      -Pandroid.testInstrumentationRunnerArguments.class=com.bambouville.tessera.feature.session.SSHAgentLiveInstrumentedTest,com.bambouville.tessera.feature.session.SSHAgentLiveEvidenceTest \
+      -Pandroid.testInstrumentationRunnerArguments.agentForwarding=1 \
+      :feature-session:connectedDebugAndroidTest
+  elif [[ "$ordering_only" == 1 ]]; then
     ANDROID_SERIAL="$serial" JAVA_HOME="$java_home" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew "${gradle_args[@]}" \
       -Pandroid.testInstrumentationRunnerArguments.class=com.bambouville.tessera.core.bridge.SharedTmuxWindowOrderInstrumentedTest \
       :core-bridge:connectedDebugAndroidTest
     ANDROID_SERIAL="$serial" JAVA_HOME="$java_home" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew "${gradle_args[@]}" \
       -Pandroid.testInstrumentationRunnerArguments.class=com.bambouville.tessera.feature.session.TmuxRenderLedgerIsolationInstrumentedTest#liveTmuxRenderLedgerKeepsOwnersIsolatedAcrossSwitchReconnectAndMosh \
+      :feature-session:connectedDebugAndroidTest
+  elif [[ "$keyboard_only" == 1 ]]; then
+    # The pass check below reads these reports; an earlier run's must not count.
+    rm -rf terminal/build/outputs/androidTest-results/connected \
+      feature-session/build/outputs/androidTest-results/connected
+    ANDROID_SERIAL="$serial" JAVA_HOME="$java_home" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew "${gradle_args[@]}" \
+      -Pandroid.testInstrumentationRunnerArguments.class=com.bambouville.tessera.terminal.TerminalKeyboardRequestInstrumentedTest \
+      :terminal:connectedDebugAndroidTest
+    ANDROID_SERIAL="$serial" JAVA_HOME="$java_home" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew "${gradle_args[@]}" \
+      -Pandroid.testInstrumentationRunnerArguments.class=com.bambouville.tessera.feature.session.SessionKeyboardProductionUiInstrumentedTest \
       :feature-session:connectedDebugAndroidTest
   elif [[ "$program_status_only" == 1 ]]; then
     ANDROID_SERIAL="$serial" JAVA_HOME="$java_home" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew "${gradle_args[@]}" \
@@ -391,6 +445,39 @@ done
   fi
 )
 
+if [[ "$agent_forwarding_only" == 1 ]]; then
+  python3 "$repo_root/scripts/integration/check-agent-live-results.py" android \
+    "$repo_root/android/feature-session/build/outputs/androidTest-results/connected"
+  log_output="$("$adb" -s "$serial" logcat -d -s TesseraNativeSsh:I TesseraAgentFwd:I '*:S')"
+  printf '%s\n' "$log_output" >"$run_root/agent-forwarding.log"
+  python3 "$repo_root/scripts/integration/check-agent-live-results.py" markers "$run_root/agent-forwarding.log" android \
+    "$repo_root/android/feature-session/build/outputs/androidTest-results/connected"
+  printf '%s\n' "$log_output"
+  script_completed=1
+  exit 0
+fi
+
+if [[ "$keyboard_only" == 1 ]]; then
+  # A skipped assumption (no fixture) is a green task with nothing proved.
+  for keyboard_report in \
+    "$repo_root/android/terminal/build/outputs/androidTest-results/connected/debug" \
+    "$repo_root/android/feature-session/build/outputs/androidTest-results/connected/debug"; do
+    # AGP writes one TEST-*.xml per device, possibly under a device directory.
+    keyboard_suites="$(find "$keyboard_report" -name 'TEST-*.xml' -exec grep -h -m1 '<testsuite ' {} + 2>/dev/null || true)"
+    [[ -n "$keyboard_suites" ]] || { echo "keyboard lane: no report in $keyboard_report" >&2; exit 1; }
+    while IFS= read -r keyboard_suite; do
+      [[ "$keyboard_suite" =~ tests=\"([0-9]+)\" ]] && (( BASH_REMATCH[1] > 0 )) \
+        && [[ "$keyboard_suite" == *'skipped="0"'* && "$keyboard_suite" == *'failures="0"'* && "$keyboard_suite" == *'errors="0"'* ]] || {
+        echo "keyboard lane did not run every case against the fixture: $keyboard_suite" >&2
+        exit 1
+      }
+      echo "keyboard lane: $keyboard_suite"
+    done <<<"$keyboard_suites"
+  done
+  echo "Android session keyboard live gate passed on $serial; exact fixture cleanup follows"
+  script_completed=1
+  exit 0
+fi
 if [[ "$ordering_only" == 0 && "$program_status_only" == 0 ]]; then
   exec_report="$repo_root/android/networking/build/test-results/testDebugUnitTest/TEST-com.bambouville.tessera.networking.SshExecStreamNetworkTest.xml"
   # A skipped assumption is a green task with nothing proved.

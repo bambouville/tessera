@@ -67,6 +67,7 @@ public final class TerminalView extends View {
     public TerminalEmulator mEmulator;
 
     public TerminalRenderer mRenderer;
+    private final Typeface mSymbolsTypeface;
 
     public TerminalViewClient mClient;
 
@@ -190,8 +191,22 @@ public final class TerminalView extends View {
 
     private static final String LOG_TAG = "TerminalView";
 
+    private static boolean symbolsFontLoadFailed;
+
+    private static synchronized Typeface loadSymbolsTypeface(Context context) {
+        if (symbolsFontLoadFailed) return null;
+        try {
+            return context.getResources().getFont(R.font.symbols_nerd_font_mono);
+        } catch (Throwable error) {
+            symbolsFontLoadFailed = true;
+            android.util.Log.w(LOG_TAG, "Symbols font unavailable; using the terminal font", error);
+            return null;
+        }
+    }
+
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
+        mSymbolsTypeface = loadSymbolsTypeface(context);
         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
 
             boolean scrolledWithFinger;
@@ -1277,12 +1292,12 @@ public final class TerminalView extends View {
      * @param textSize the new font size, in density-independent pixels.
      */
     public void setTextSize(int textSize) {
-        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface);
+        mRenderer = new TerminalRenderer(textSize, mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface, mSymbolsTypeface);
         updateSize();
     }
 
     public void setTypeface(Typeface newTypeface) {
-        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface);
+        mRenderer = new TerminalRenderer(mRenderer.mTextSize, newTypeface, mSymbolsTypeface);
         updateSize();
         invalidate();
     }
@@ -1297,7 +1312,7 @@ public final class TerminalView extends View {
      */
     public void setFont(int textSize, Typeface typeface) {
         final int previousLineSpacing = mRenderer == null ? 0 : mRenderer.mFontLineSpacing;
-        mRenderer = new TerminalRenderer(textSize, typeface);
+        mRenderer = new TerminalRenderer(textSize, typeface, mSymbolsTypeface);
         // A glide and a part-row offset are measured in the old row height: the
         // reader keeps the row they were on, as does a pending history gesture.
         if (!mHistoryScrollPending) cancelSmoothScroll();
@@ -2815,6 +2830,17 @@ public final class TerminalView extends View {
 
     public void stopTextSelectionMode() {
         if (hideTextSelectionCursors()) {
+            mClient.copyModeChanged(isSelectingText());
+            invalidate();
+        }
+    }
+
+    /**
+     * Ends a selection whose rows were replaced, without the grace period a
+     * dismissal right after a long press gets.
+     */
+    public void endTextSelectionForReplacedContent() {
+        if (mTextSelectionCursorController != null && mTextSelectionCursorController.hideNow()) {
             mClient.copyModeChanged(isSelectingText());
             invalidate();
         }

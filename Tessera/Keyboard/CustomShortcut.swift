@@ -108,7 +108,7 @@ enum ShortcutScope: Codable, Equatable, Hashable {
     var summary: String {
         switch self {
         case .everywhere:
-            return String(localized: "everywhere", comment: "Shortcut scope: active in all sessions")
+            return String(localized: "Everywhere", comment: "Shortcut scope: active in all sessions")
         case .hosts(let ids):
             return String(
                 localized: "\(ids.count) hosts",
@@ -117,7 +117,7 @@ enum ShortcutScope: Codable, Equatable, Hashable {
         case .process(let p):
             // The process name is remote data — it stays verbatim.
             return String(
-                localized: "when running \(p)",
+                localized: "When running \(p)",
                 comment: "Shortcut scope: active only while a named process runs"
             )
         }

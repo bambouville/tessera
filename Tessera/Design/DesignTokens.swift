@@ -21,10 +21,10 @@ enum AccentName: String, CaseIterable {
     /// The raw value is the persisted identity; the swatch caption shows this.
     var displayName: LocalizedStringResource {
         switch self {
-        case .blue:   return LocalizedStringResource("blue", comment: "Accent colour")
-        case .green:  return LocalizedStringResource("green", comment: "Accent colour")
-        case .amber:  return LocalizedStringResource("amber", comment: "Accent colour")
-        case .custom: return LocalizedStringResource("custom", comment: "Accent colour chosen by the user")
+        case .blue:   return LocalizedStringResource("Blue", comment: "Accent colour")
+        case .green:  return LocalizedStringResource("Green", comment: "Accent colour")
+        case .amber:  return LocalizedStringResource("Amber", comment: "Accent colour")
+        case .custom: return LocalizedStringResource("Custom", comment: "Accent colour chosen by the user")
         }
     }
 
@@ -83,6 +83,11 @@ struct DesignTokens: Equatable {
     let isLight: Bool
     /// A background picture lies under this surface: see `overPicture()`.
     var picturesBehind = false
+    /// The Settings chrome material for `Btn`, carried here because the tokens
+    /// reach every host (Share extension included) and `AppearancePreferences`
+    /// does not. Tokens built anywhere (theme chrome, fixed dark tokens) start
+    /// from the app-wide value, so no construction site can drop the setting.
+    var controlMaterial: ChromeMaterial = ChromeMaterial.controlsDefault
 
     /// Opaque canvas for full-screen presentations layered above existing
     /// content. The normal light-mode `bg` is intentionally clear so the app's
@@ -90,6 +95,17 @@ struct DesignTokens: Equatable {
     /// modal overlay leaves the underlying page visible and unreadable.
     var presentationBg: Color {
         picturesBehind ? .clear : (isLight ? .white : bg)
+    }
+
+    /// The opaque panel colour behind "solid" chrome material and Reduce
+    /// Transparency: `panelBg` is translucent in light mode.
+    var opaquePanelBg: Color {
+        isLight ? .white : Color(rgb: 0x0A0A0A)
+    }
+
+    /// Always opaque, including tokens whose content canvases are clear over a picture.
+    var chromeSolidBg: Color {
+        isLight ? Color(rgb: 0xF2F2F7) : Color(rgb: 0x1C1C1E)
     }
 
     /// These tokens for a surface laid over the session's background picture,
@@ -228,17 +244,17 @@ enum ChromeMaterial: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .liquidGlass: return String(localized: "liquid glass", comment: "Surface material choice in Appearance settings")
-        case .frosted:     return String(localized: "frosted", comment: "Surface material choice in Appearance settings")
-        case .solid:       return String(localized: "solid", comment: "Surface material choice in Appearance settings")
+        case .liquidGlass: return String(localized: "Liquid Glass", comment: "Surface material choice in Appearance settings")
+        case .frosted:     return String(localized: "Frosted", comment: "Surface material choice in Appearance settings")
+        case .solid:       return String(localized: "Solid", comment: "Surface material choice in Appearance settings")
         }
     }
 
     var caption: String {
         switch self {
-        case .liquidGlass: return String(localized: "translucent, refractive", comment: "Caption under the 'liquid glass' surface material choice")
-        case .frosted:     return String(localized: "translucent blur", comment: "Caption under the 'frosted' surface material choice")
-        case .solid:       return String(localized: "opaque, plainest", comment: "Caption under the 'solid' surface material choice")
+        case .liquidGlass: return String(localized: "Translucent, refractive", comment: "Caption under the 'liquid glass' surface material choice")
+        case .frosted:     return String(localized: "Translucent blur", comment: "Caption under the 'frosted' surface material choice")
+        case .solid:       return String(localized: "Opaque, plainest", comment: "Caption under the 'solid' surface material choice")
         }
     }
 
@@ -259,6 +275,11 @@ enum ChromeMaterial: String, CaseIterable, Identifiable {
     /// Highest-fidelity material the running OS supports — the default.
     static var highestSupported: ChromeMaterial { supportedCases.first ?? .frosted }
 
+    /// The material new `DesignTokens` give controls. The app keeps it equal to
+    /// the user's setting (`AppearancePreferences`); the Share extension, which
+    /// has no setting, keeps the OS's best. Written on the main thread only.
+    nonisolated(unsafe) static var controlsDefault: ChromeMaterial = highestSupported
+
     /// This value clamped to availability (`.liquidGlass` → `.frosted` below 26).
     var resolved: ChromeMaterial { isAvailable ? self : .frosted }
 }
@@ -272,26 +293,165 @@ extension View {
     /// - `tint`: a *translucent* wash layered over the blur to color the glass
     ///   (e.g. `T.sidebarBg`); ignored by `.solid`.
     /// - `solidFill`: the opaque fill used by `.solid` (and Reduce Transparency).
-    @ViewBuilder
+    ///
+    /// - `interactive`: Liquid Glass swells and lights under a press, as a
+    ///   Safari toolbar group does. For surfaces that hold controls.
     func floatingGlass(
         _ material: ChromeMaterial,
         tint: Color,
         solidFill: Color,
+        in shape: some Shape,
+        interactive: Bool = false
+    ) -> some View {
+        modifier(FloatingChromeMaterial(material: material, tint: tint, solidFill: solidFill, shape: shape,
+                                        interactive: interactive))
+    }
+
+    /// Liquid Glass bars light the control under the pointer, as Safari's do:
+    /// a circle inset 6 pt in a 44 pt target, concentric with a 44 pt capsule
+    /// bar. Frost and solid keep their plain controls.
+    func chromeHover(_ material: ChromeMaterial, isEnabled: Bool = true) -> some View {
+        modifier(ChromeHover(material: material, isEnabled: isEnabled))
+    }
+
+    /// In-bar selection: preserve the translucent state fill for frost, and
+    /// composite it over an opaque floor only in solid/accessibility mode.
+    func chromeSelection(
+        _ material: ChromeMaterial,
+        isOn: Bool = true,
+        tint: Color,
+        solidFill: Color,
         in shape: some Shape
     ) -> some View {
-        switch material.resolved {
-        case .liquidGlass:
-            if #available(iOS 26, *) {
-                self.glassEffect(.regular.tint(tint), in: shape)
-            } else {
-                self.background(tint, in: shape).background(.regularMaterial, in: shape)
+        modifier(ChromeSelectionMaterial(material: material, isOn: isOn, tint: tint,
+                                         solidFill: solidFill, shape: shape))
+    }
+
+    func chromeGlassContainer(_ material: ChromeMaterial) -> some View {
+        modifier(ChromeGlassContainer(material: material))
+    }
+
+    /// Liquid Glass supplies its own rim; frost and solid retain the hairline.
+    func chromeBorder(_ material: ChromeMaterial, color: Color, lineWidth: CGFloat = 0.5,
+                      in shape: some InsettableShape) -> some View {
+        modifier(ChromeBorder(material: material, color: color, lineWidth: lineWidth, shape: shape))
+    }
+
+    /// System popovers already have a glass presentation on iOS 26. Do not
+    /// cover it with another glass layer or an opaque content background.
+    func chromePresentationBackground(_ material: ChromeMaterial, solidFill: Color) -> some View {
+        modifier(ChromePresentationBackground(material: material, solidFill: solidFill))
+    }
+}
+
+private struct FloatingChromeMaterial<S: Shape>: ViewModifier {
+    let material: ChromeMaterial
+    let tint: Color
+    let solidFill: Color
+    let shape: S
+    var interactive = false
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.background(solidFill, in: shape)
+        } else {
+            switch material.resolved {
+            case .liquidGlass:
+                if #available(iOS 26, *) {
+                    content.glassEffect(.regular.tint(tint).interactive(interactive), in: shape)
+                } else {
+                    content.background(tint, in: shape).background(.regularMaterial, in: shape)
+                }
+            case .frosted:
+                content.background(tint, in: shape).background(.regularMaterial, in: shape)
+            case .solid:
+                content.background(solidFill, in: shape)
             }
-        case .frosted:
-            // tint sits directly behind the content; Material behind the tint
-            // blurs whatever is behind the whole chrome (the terminal / page).
-            self.background(tint, in: shape).background(.regularMaterial, in: shape)
-        case .solid:
-            self.background(solidFill, in: shape)
+        }
+    }
+}
+
+private struct ChromeSelectionMaterial<S: Shape>: ViewModifier {
+    let material: ChromeMaterial
+    let isOn: Bool
+    let tint: Color
+    let solidFill: Color
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if !isOn {
+            content
+        } else if reduceTransparency || material.resolved == .solid {
+            content.background { shape.fill(solidFill).overlay(shape.fill(tint)) }
+        } else if material.resolved == .liquidGlass {
+            if #available(iOS 26, *) {
+                content.glassEffect(.regular.tint(tint).interactive(), in: shape)
+            } else {
+                content.background(tint, in: shape)
+            }
+        } else {
+            content.background(tint, in: shape)
+        }
+    }
+}
+
+private struct ChromeHover: ViewModifier {
+    let material: ChromeMaterial
+    let isEnabled: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if material.resolved == .liquidGlass, !reduceTransparency {
+            content.contentShape(.hoverEffect, Circle().inset(by: 6)).hoverEffect(.highlight, isEnabled: isEnabled)
+        } else {
+            content
+        }
+    }
+}
+
+private struct ChromeGlassContainer: ViewModifier {
+    let material: ChromeMaterial
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26, *), material.resolved == .liquidGlass, !reduceTransparency {
+            GlassEffectContainer(spacing: 4) { content }
+        } else {
+            content
+        }
+    }
+}
+
+private struct ChromeBorder<S: InsettableShape>: ViewModifier {
+    let material: ChromeMaterial
+    let color: Color
+    let lineWidth: CGFloat
+    let shape: S
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    func body(content: Content) -> some View {
+        content.overlay {
+            if material.resolved != .liquidGlass || reduceTransparency {
+                shape.strokeBorder(color, lineWidth: lineWidth)
+            }
+        }
+    }
+}
+
+private struct ChromePresentationBackground: ViewModifier {
+    let material: ChromeMaterial
+    let solidFill: Color
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if reduceTransparency || material.resolved == .solid {
+            content.presentationBackground(solidFill)
+        } else if material.resolved == .liquidGlass {
+            content
+        } else {
+            content.presentationBackground(.regularMaterial)
         }
     }
 }

@@ -27,6 +27,7 @@ struct ForwardingTabView: View {
     private let transportOverride: HostTransport?
     @Environment(\.designTokens) private var T
     @Environment(TunnelsRegistry.self) private var tunnelsRegistry
+    @Environment(AppPhase.self) private var appPhase
 
     @State private var editing: EditState? = nil
     @State private var pendingDelete: PortForwardRule? = nil
@@ -52,6 +53,11 @@ struct ForwardingTabView: View {
     private enum EditState: Equatable {
         case existing(id: UUID)
         case new
+    }
+
+    private struct ServiceMonitorKey: Equatable {
+        let manager: ObjectIdentifier?
+        let appActive: Bool
     }
 
     private struct PendingSwitch: Identifiable {
@@ -114,7 +120,7 @@ struct ForwardingTabView: View {
         guard let editing else { return nil }
         guard let draft else {
             if localPortText.isEmpty || remotePortText.isEmpty { return nil }
-            return String(localized: "ports must be numbers between 1 and 65535")
+            return String(localized: "Ports must be numbers between 1 and 65535")
         }
         let siblings: [PortForwardRule]
         switch editing {
@@ -155,13 +161,13 @@ struct ForwardingTabView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("port forwarding rules applied when this host connects.")
-                .font(Typography.tesseraMono(size: 12))
+            Text("Port forwarding rules applied when this host connects.")
+                .font(Typography.ui(size: 12))
                 .foregroundStyle(T.fgMuted)
 
             if rules.isEmpty {
-                Text("no rules configured")
-                    .font(Typography.tesseraMono(size: 12))
+                Text("No rules configured")
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgDim)
             } else {
                 VStack(spacing: 8) {
@@ -182,50 +188,60 @@ struct ForwardingTabView: View {
             }
 
             if isForwardingDisabled {
-                Text("this launch mode has no ssh connection to carry forwards. switch the launch mode to auto-tmux or pinned-tmux on the connection tab — those modes keep an ssh side-channel for tmux that forwarding can ride on. (or change transport to ssh.)")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("This launch mode has no SSH connection to carry forwards. Switch the launch mode to auto-tmux or pinned-tmux on the connection tab — those modes keep an SSH side-channel for tmux that forwarding can ride on. (Or change transport to SSH.)")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, -8)
             }
         }
+        // Rows say whether anything answers behind a running rule, so look
+        // while this list shows and the app is in front, as the Tunnels page
+        // does. The session's own looks stop once this editor covers it.
+        .task(id: ServiceMonitorKey(
+            manager: tunnelsRegistry.manager(for: host.id).map(ObjectIdentifier.init),
+            appActive: appPhase.isActive
+        )) {
+            guard appPhase.isActive, let manager = tunnelsRegistry.manager(for: host.id) else { return }
+            await manager.monitorServices()
+        }
         .alert(
-            "delete rule?",
+            "Delete Rule?",
             isPresented: Binding(
                 get: { pendingDelete != nil },
                 set: { if !$0 { pendingDelete = nil } }
             ),
             presenting: pendingDelete
         ) { rule in
-            Button("delete", role: .destructive) {
+            Button("Delete", role: .destructive) {
                 deleteRule(rule)
                 pendingDelete = nil
             }
-            Button("cancel", role: .cancel) {
+            Button("Cancel", role: .cancel) {
                 pendingDelete = nil
             }
         } message: { rule in
             Text(ruleSummary(rule))
         }
         .alert(
-            "discard changes?",
+            "Discard Changes?",
             isPresented: Binding(
                 get: { pendingSwitch != nil },
                 set: { if !$0 { pendingSwitch = nil } }
             ),
             presenting: pendingSwitch
         ) { _ in
-            Button("discard", role: .destructive) {
+            Button("Discard", role: .destructive) {
                 if let target = pendingSwitch?.target {
                     applySwitch(to: target)
                 }
                 pendingSwitch = nil
             }
-            Button("keep editing", role: .cancel) {
+            Button("Keep Editing", role: .cancel) {
                 pendingSwitch = nil
             }
         } message: { _ in
-            Text("the form has unsaved changes.")
+            Text("The form has unsaved changes.")
         }
     }
 
@@ -233,15 +249,17 @@ struct ForwardingTabView: View {
 
     @ViewBuilder
     private func compactCard(_ rule: PortForwardRule) -> some View {
+        let manager = tunnelsRegistry.manager(for: host.id)
+        let forwarder = PortForwardRuleStatus.forwarder(for: rule, in: manager)
         // spacing 2 — the xmark's 44pt hit frame overhangs 8pt each side,
         // so 2pt gaps restore the old 10pt visual pitch.
         HStack(spacing: 2) {
             Button(action: { requestEdit(rule) }) {
                 VStack(alignment: .leading, spacing: 3) {
                     portsRow(rule)
-                    Text(rule.enabled ? "idle" : "disabled")
-                        .font(Typography.tesseraMono(size: 11))
-                        .foregroundStyle(T.fgDim)
+                    Text(PortForwardRuleStatus.text(rule: rule, forwarder: forwarder, isConnected: manager != nil))
+                        .font(Typography.ui(size: 11))
+                        .foregroundStyle(PortForwardRuleStatus.color(runtime: forwarder?.state, tokens: T))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 // Full-row hit frame — must be >= 44pt tall (iPadOS 26
@@ -282,17 +300,17 @@ struct ForwardingTabView: View {
     private func portsRow(_ rule: PortForwardRule) -> some View {
         HStack(spacing: 0) {
             Text(String(rule.bind.port))
-                .font(Typography.tesseraMono(size: 13).weight(.semibold))
+                .font(Typography.code(size: 13).weight(.semibold))
                 .foregroundStyle(rule.enabled ? T.accent : T.fgMuted)
             Text(verbatim: " → ")
-                .font(Typography.tesseraMono(size: 13))
+                .font(Typography.ui(size: 13))
                 .foregroundStyle(T.fgDim)
             Text(verbatim: rule.targetDisplayText)
-                .font(Typography.tesseraMono(size: 13))
+                .font(Typography.code(size: 13))
                 .foregroundStyle(rule.enabled ? T.fg : T.fgMuted)
             if !rule.label.isEmpty {
                 Text(verbatim: "  \"\(rule.label)\"")
-                    .font(Typography.tesseraMono(size: 12))
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgMuted)
             }
         }
@@ -305,15 +323,15 @@ struct ForwardingTabView: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 if isNew {
-                    Text("new rule")
-                        .font(Typography.tesseraMono(size: 13))
+                    Text("New Rule")
+                        .font(Typography.ui(size: 13))
                         .foregroundStyle(T.fgDim)
                 } else if let originalRule {
                     portsRow(originalRule)
                 }
                 Spacer(minLength: 0)
-                Text(isNew ? "adding" : "editing")
-                    .font(Typography.tesseraMono(size: 11))
+                Text(isNew ? "Adding" : "Editing")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                 if let originalRule {
                     Toggle("", isOn: enabledBinding(for: originalRule))
@@ -324,20 +342,20 @@ struct ForwardingTabView: View {
             }
 
             HStack(alignment: .bottom, spacing: 10) {
-                Field(label: "local port") {
-                    Input(text: $localPortText, verbatimPlaceholder: "8080")
+                Field(label: "Local Port") {
+                    Input(text: $localPortText, verbatimPlaceholder: "8080", mono: true)
                         .keyboardType(.numberPad)
                         .literalTextInput()
                 }
                 .frame(width: 130)
 
                 Text(verbatim: "→")
-                    .font(Typography.tesseraMono(size: 16))
+                    .font(Typography.ui(size: 16))
                     .foregroundStyle(T.fgDim)
                     .padding(.bottom, 24)
 
-                Field(label: "remote port") {
-                    Input(text: $remotePortText, verbatimPlaceholder: "8080")
+                Field(label: "Remote Port") {
+                    Input(text: $remotePortText, verbatimPlaceholder: "8080", mono: true)
                         .keyboardType(.numberPad)
                         .literalTextInput()
                 }
@@ -346,28 +364,28 @@ struct ForwardingTabView: View {
                 Spacer(minLength: 0)
             }
 
-            Field(label: "remote host", sub: "the address as seen from the SSH server") {
-                Input(text: $remoteHost, verbatimPlaceholder: "localhost")
+            Field(label: "Remote Host", sub: "The address as seen from the SSH server") {
+                Input(text: $remoteHost, verbatimPlaceholder: "localhost", mono: true)
                     .literalTextInput()
             }
 
-            Field(label: "label (optional)") {
-                Input(text: $ruleLabel, placeholder: "web app")
+            Field(label: "Label (Optional)") {
+                Input(text: $ruleLabel, placeholder: "Web app")
                     .literalTextInput()
             }
 
             Divider().background(T.border)
 
             ToggleRow(
-                title: "auto-start when connecting",
-                subtitle: "open the listener automatically once the SSH session is up",
+                title: "Auto-Start When Connecting",
+                subtitle: "Open the listener automatically once the SSH session is up",
                 isOn: $autoStart
             )
 
             HStack(spacing: 8) {
                 Rectangle().fill(T.border).frame(height: 1)
-                Text("presets")
-                    .font(Typography.tesseraMono(size: 10))
+                Text("Presets")
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgDim)
                 Rectangle().fill(T.border).frame(height: 1)
             }
@@ -387,16 +405,16 @@ struct ForwardingTabView: View {
 
             if let err = validationError {
                 Text(err)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.amber)
             }
 
             HStack(spacing: 8) {
                 Spacer()
-                Btn("cancel", style: .default, compact: true) {
+                Btn("Cancel", style: .default, compact: true) {
                     cancelEdit()
                 }
-                Btn(isNew ? "add rule" : "save", style: .primary, compact: true) {
+                Btn(isNew ? "Add Rule" : "Save", style: .primary, compact: true) {
                     saveEdit()
                 }
                 .disabled(!canSave)
@@ -418,8 +436,8 @@ struct ForwardingTabView: View {
         Button(action: { requestNew() }) {
             HStack {
                 Spacer()
-                Text("+ add forwarding rule")
-                    .font(Typography.tesseraMono(size: 13))
+                Text("+ Add Forwarding Rule")
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(isForwardingDisabled ? T.fgFaint : T.fgMuted)
                 Spacer()
             }
@@ -552,19 +570,19 @@ struct ForwardingTabView: View {
     private func describe(_ error: RuleValidationError) -> String {
         switch error {
         case .localPortOutOfRange:
-            return String(localized: "local port must be at least 1024 (iOS sandbox can't bind below 1024)")
+            return String(localized: "Local port must be at least 1024 (iOS sandbox can't bind below 1024)")
         case .remoteHostEmpty:
-            return String(localized: "remote host can't be empty")
+            return String(localized: "Remote host can't be empty")
         case .remotePortInvalid:
-            return String(localized: "remote port must be between 1 and 65535")
+            return String(localized: "Remote port must be between 1 and 65535")
         case .localPortCollision:
-            return String(localized: "another rule on this host already uses that local port")
+            return String(localized: "Another rule on this host already uses that local port")
         case .shared:
             // The local-only editor cannot build a rule that trips the shared
             // validator's remaining cases (non-loopback bind, dynamic carrying
             // a target). Surfaced generically so a rule that arrived from
             // another platform still reports something actionable.
-            return String(localized: "this rule isn't valid on this device")
+            return String(localized: "This rule isn't valid on this device")
         }
     }
 

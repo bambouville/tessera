@@ -29,40 +29,35 @@ struct InstallKeyToHostFlow: View {
     @State private var installTask: Task<Void, Never>?
 
     var body: some View {
-        VStack(spacing: 0) {
+        ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                header
+                Text(verbatim: stepLabel).font(.subheadline).foregroundStyle(.secondary)
+                if case .confirm = step {
+                    Button("Back") { step = .pickHost }.frame(minHeight: 44)
+                }
                 content
             }
             .frame(maxWidth: 560, alignment: .leading)
-            .padding(.top, 28)
+            .padding(.vertical, 28)
             .padding(.horizontal, 32)
-
-            Spacer(minLength: 24)
-
-            actions
-                .frame(maxWidth: 560)
-                .padding(.horizontal, 32)
-                .padding(.bottom, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(T.presentationBg.ignoresSafeArea())
+        .modifier(NativeSheetActions(title: Text("Copy Key to Host"), cancelDisabled: isInstalling,
+            cancelIsClose: !isConfirming, onCancel: close) {
+            if key.algorithm != .rsa {
+                if case .confirm(let host) = step {
+                    Button("Install") { beginInstall(on: host) }.modifier(NativeButtonStyle(prominent: true))
+                } else if case .result(let host, .failure) = step {
+                    Button("Retry") { beginInstall(on: host) }.modifier(NativeButtonStyle(prominent: true))
+                }
+            }
+        })
+        .presentationDetents([.large])
+        .stackBoundary()
         .onDisappear {
             installTask?.cancel()
         }
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("copy key to host")
-                .font(Typography.sheetTitle)
-                .foregroundStyle(T.fg)
-
-            Text(verbatim: stepLabel)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgMuted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder
@@ -90,65 +85,18 @@ struct InstallKeyToHostFlow: View {
         }
     }
 
-    @ViewBuilder
-    private var actions: some View {
-        if key.algorithm == .rsa {
-            HStack {
-                Spacer()
-                Btn("done", compact: true, action: close)
-            }
-        } else {
-            switch step {
-        case .pickHost:
-            HStack {
-                Spacer()
-                Btn("done", compact: true, action: close)
-            }
-
-        case .confirm(let host):
-            HStack(spacing: 10) {
-                Btn("back", compact: true) {
-                    step = .pickHost
-                }
-
-                Spacer()
-
-                Btn("cancel", compact: true, action: close)
-
-                Btn("install", style: .primary, compact: true) {
-                    beginInstall(on: host)
-                }
-            }
-
-        case .installing:
-            EmptyView()
-
-        case .result(let host, let outcome):
-            HStack(spacing: 10) {
-                switch outcome {
-                case .success:
-                    Spacer()
-                    Btn("done", style: .primary, compact: true, action: close)
-
-                case .failure:
-                    Btn("retry", style: .primary, compact: true) {
-                        beginInstall(on: host)
-                    }
-
-                    Spacer()
-
-                    Btn("done", compact: true, action: close)
-                }
-            }
-        }
-        }
+    private var isInstalling: Bool {
+        if case .installing = step { return true }; return false
+    }
+    private var isConfirming: Bool {
+        if case .confirm = step { return true }; return false
     }
 
     private var hostPicker: some View {
         VStack(alignment: .leading, spacing: 12) {
             if hosts.isEmpty {
-                Text("no saved hosts")
-                    .font(Typography.tesseraMono(size: 13))
+                Text("No saved hosts")
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(T.fgDim)
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -174,11 +122,11 @@ struct InstallKeyToHostFlow: View {
     private func confirmView(host: PersistedHost) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("About to install \(displayName(for: key)) on \(displayName(for: host))")
-                .font(Typography.tesseraMono(size: 14, weight: .medium))
+                .font(Typography.ui(size: 14, weight: .medium))
                 .foregroundStyle(T.fg)
                 .fixedSize(horizontal: false, vertical: true)
 
-            valueBlock(title: "authorized_keys line", value: key.authorizedKeysLine)
+            valueBlock(title: "authorized_keys Line", value: key.authorizedKeysLine)
         }
     }
 
@@ -188,12 +136,12 @@ struct InstallKeyToHostFlow: View {
                 .progressViewStyle(.circular)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("installing key")
-                    .font(Typography.tesseraMono(size: 14, weight: .medium))
+                Text("Installing key")
+                    .font(Typography.ui(size: 14, weight: .medium))
                     .foregroundStyle(T.fg)
 
                 Text(displayName(for: host))
-                    .font(Typography.tesseraMono(size: 12))
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgMuted)
             }
         }
@@ -214,7 +162,7 @@ struct InstallKeyToHostFlow: View {
                 resultHeader(
                     symbol: "checkmark.circle.fill",
                     color: T.green,
-                    title: String(localized: "Key installed on \(displayName(for: host))")
+                    title: String(localized: "Key Installed on \(displayName(for: host))")
                 )
 
             case .failure(let message):
@@ -237,7 +185,7 @@ struct InstallKeyToHostFlow: View {
                 .foregroundStyle(color)
 
             Text(verbatim: title)
-                .font(Typography.tesseraMono(size: 14, weight: .medium))
+                .font(Typography.ui(size: 14, weight: .medium))
                 .foregroundStyle(T.fg)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -254,12 +202,12 @@ struct InstallKeyToHostFlow: View {
     private func hostRow(_ host: PersistedHost) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(displayName(for: host))
-                .font(Typography.tesseraMono(size: 13, weight: .medium))
+                .font(Typography.ui(size: 13, weight: .medium))
                 .foregroundStyle(T.fg)
                 .lineLimit(1)
 
             Text(subtitle(for: host))
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.code(size: 11))
                 .foregroundStyle(T.fgDim)
                 .lineLimit(1)
         }
@@ -278,12 +226,12 @@ struct InstallKeyToHostFlow: View {
     private func valueBlock(title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(Typography.tesseraMono(size: 11, weight: .medium))
+                .font(Typography.ui(size: 11, weight: .medium))
                 .foregroundStyle(T.fgDim)
 
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(value)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.code(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .lineLimit(1)
                     .textSelection(.enabled)
@@ -303,13 +251,13 @@ struct InstallKeyToHostFlow: View {
     private var stepLabel: String {
         switch step {
         case .pickHost:
-            return String(localized: "pick host")
+            return String(localized: "Pick Host")
         case .confirm:
-            return String(localized: "confirm")
+            return String(localized: "Confirm")
         case .installing:
-            return String(localized: "installing")
+            return String(localized: "Installing")
         case .result:
-            return String(localized: "result")
+            return String(localized: "Result")
         }
     }
 

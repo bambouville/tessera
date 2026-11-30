@@ -25,6 +25,10 @@ struct ArtifactDocumentView: View {
     let title: String
     let prepareImages: ArtifactImagePreparation?
     let reloadToken: AnyHashable
+    @Environment(\.artifactBrowserChromeTopInset) private var browserChromeInset
+    @Environment(\.artifactReadingPlace) private var readingPlace
+    @Environment(\.artifactHeavySurfaceMounted) private var heavySurfaceMounted
+    @Environment(\.artifactBrowserBackgrounded) private var browserBackgrounded
 
     init(
         localURL: URL,
@@ -41,7 +45,7 @@ struct ArtifactDocumentView: View {
     @ViewBuilder
     var body: some View {
         if !localURL.isFileURL {
-            ContentUnavailableView("this document is not cached", systemImage: "doc.text")
+            ContentUnavailableView("This document is not cached", systemImage: "doc.text")
         } else if MarkdownPreviewSupport.isMarkdown(fileURL: localURL, displayTitle: title)
                     || fileExtension == "mdx" {
             // QuickLookPresenter is the module-visible entry point to the
@@ -49,12 +53,15 @@ struct ArtifactDocumentView: View {
             // after showing text and uses MarkdownPreviewSupport to parse.
             markdownPresenter
                 .environment(\.artifactDocumentEmbedded, true)
+                .contentMargins(.top, browserChromeInset, for: .scrollContent)
                 .toolbar(.hidden, for: .navigationBar)
                 .id(ArtifactDocumentIdentity(url: localURL, title: title, reloadToken: reloadToken))
         } else if isText {
-            ArtifactTextDocument(localURL: localURL, title: title, reloadToken: reloadToken)
-        } else {
+            ArtifactTextDocument(localURL: localURL, title: title, reloadToken: reloadToken, code: isCode)
+        } else if heavySurfaceMounted && (!browserBackgrounded || readingPlace?.previewController != nil) {
             ArtifactQuickLookDocument(localURL: localURL, title: title, reloadToken: reloadToken)
+        } else {
+            Color.clear
         }
         // Both UIKit scrollers and Markdown's List receive the parent's safe
         // area, including the software keyboard. There is no nested sheet or
@@ -68,9 +75,19 @@ struct ArtifactDocumentView: View {
                            prepareImages: prepareImages?.prepare, imageGeneration: prepareImages?.generation ?? -1)
     }
 
+    static func usesQuickLook(localURL: URL, title: String) -> Bool {
+        let document = Self(localURL: localURL, title: title)
+        return localURL.isFileURL && !MarkdownPreviewSupport.isMarkdown(fileURL: localURL, displayTitle: title)
+            && document.fileExtension != "mdx" && !document.isText
+    }
+
     private var fileExtension: String {
         let namedExtension = (title as NSString).pathExtension.lowercased()
         return namedExtension.isEmpty ? localURL.pathExtension.lowercased() : namedExtension
+    }
+
+    private var isCode: Bool {
+        ArtifactsBrowserPresentation.documentUsesCode(title: title)
     }
 
     private var isText: Bool {
@@ -102,21 +119,50 @@ private struct ArtifactTextDocument: View {
     let localURL: URL
     let title: String
     let reloadToken: AnyHashable
+    let code: Bool
     @Environment(\.designTokens) private var T
     @State private var text: String?
     @State private var failure: String?
+    #if DEBUG
+    @State private var probe = ReadingPlaceTextProbe()
+    @State private var probeOffset = "pending"
+    #endif
 
     var body: some View {
         Group {
             if let text {
-                ArtifactReadOnlyTextView(text: text)
+                #if DEBUG
+                ArtifactReadOnlyTextView(text: text, code: code, probe: ReadingPlaceShellFixture.isEnabled ? probe : nil)
+                #else
+                ArtifactReadOnlyTextView(text: text, code: code)
+                #endif
             } else if let failure {
-                ContentUnavailableView("unable to read this file", systemImage: "doc.text", description: Text(verbatim: failure))
+                ContentUnavailableView("Unable to read this file", systemImage: "doc.text", description: Text(verbatim: failure))
             } else {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(T.panelBg)
+        .overlay(alignment: .topLeading) {
+            #if DEBUG
+            if ReadingPlaceShellFixture.isEnabled {
+                // The mounted text view's own offset, as the web page's
+                // marker reports its page's: no saved place is read here.
+                Text(verbatim: probeOffset)
+                    .font(.system(size: 1)).foregroundStyle(Color.white.opacity(0.01))
+                    .frame(width: 2, height: 2)
+                    .accessibilityIdentifier("reading-place-text-offset")
+                    .accessibilityLabel("reading-place-text-offset " + probeOffset)
+                    .allowsHitTesting(false)
+                    .task {
+                        while !Task.isCancelled {
+                            if let y = probe.view?.contentOffset.y { probeOffset = String(format: "%.1f", y) }
+                            try? await Task.sleep(for: .milliseconds(100))
+                        }
+                    }
+            }
+            #endif
+        }
         .task(id: ArtifactDocumentIdentity(url: localURL, title: title, reloadToken: reloadToken)) {
             text = nil
             failure = nil
@@ -150,31 +196,73 @@ private struct ArtifactTextDocument: View {
     }
 }
 
+#if DEBUG
+/// The reading-place probe's handle on the mounted text view.
+@MainActor
+final class ReadingPlaceTextProbe {
+    weak var view: UITextView?
+}
+#endif
+
 @MainActor
 private struct ArtifactReadOnlyTextView: UIViewRepresentable {
     let text: String
+    let code: Bool
+    #if DEBUG
+    var probe: ReadingPlaceTextProbe?
+    #endif
+    @Environment(\.artifactBrowserChromeTopInset) private var browserChromeInset
     @Environment(\.designTokens) private var T
+    @Environment(\.artifactReadingPlace) private var readingPlace
+
+    private var documentFont: UIFont {
+        if code {
+            return UIFontMetrics(forTextStyle: .body).scaledFont(
+                for: UIFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
+            )
+        }
+        return UIFont.preferredFont(forTextStyle: .caption1)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(place: readingPlace) }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        let place: ArtifactReadingPlace?
+        init(place: ArtifactReadingPlace?) { self.place = place }
+        func scrollViewDidScroll(_ scrollView: UIScrollView) {
+            guard (scrollView as? ArtifactTextReadingView)?.initialOffset == nil else { return }
+            place?.offset = scrollView.contentOffset
+        }
+    }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = ArtifactTextReadingView()
+        HiddenStatusBarScrollToTopPolicy.apply(to: view)
+        view.initialOffset = readingPlace?.offset
         view.isEditable = false
+        #if DEBUG
+        probe?.view = view
+        #endif
         view.isSelectable = true
         view.isScrollEnabled = true
         view.alwaysBounceVertical = true
         view.backgroundColor = .clear
-        view.textContainerInset = UIEdgeInsets(top: 16, left: 12, bottom: 16, right: 12)
-        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: UIFont(name: "JetBrainsMono-Regular", size: 12) ?? .monospacedSystemFont(ofSize: 12, weight: .regular)
-        )
+        view.textContainerInset = UIEdgeInsets(top: 16 + browserChromeInset, left: 12, bottom: 16, right: 12)
+        view.font = documentFont
         view.adjustsFontForContentSizeCategory = true
         view.keyboardDismissMode = .interactive
         view.text = text
         view.textColor = UIColor(T.fgMuted)
+        view.layoutIfNeeded()
+        if let readingPlace { view.setContentOffset(readingPlace.offset, animated: false) }
+        view.delegate = context.coordinator
         return view
     }
 
     func updateUIView(_ uiView: UITextView, context: Context) {
+        uiView.textContainerInset.top = 16 + browserChromeInset
         if uiView.text != text { uiView.text = text }
+        uiView.font = documentFont
         uiView.textColor = UIColor(T.fgMuted)
     }
 }
@@ -187,19 +275,27 @@ private struct ArtifactQuickLookDocument: UIViewControllerRepresentable {
     let localURL: URL
     let title: String
     let reloadToken: AnyHashable
+    @Environment(\.artifactBrowserChromeTopInset) private var browserChromeInset
+    @Environment(\.artifactReadingPlace) private var readingPlace
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(identity: ArtifactDocumentIdentity(url: localURL, title: title, reloadToken: reloadToken))
+        if let container = readingPlace?.previewController as? ArtifactQuickLookContainer,
+           let coordinator = container.readerCoordinator { return coordinator }
+        return Coordinator(identity: ArtifactDocumentIdentity(url: localURL, title: title, reloadToken: reloadToken))
     }
 
     func makeUIViewController(context: Context) -> ArtifactQuickLookContainer {
-        let container = ArtifactQuickLookContainer()
+        let container = (readingPlace?.previewController as? ArtifactQuickLookContainer) ?? ArtifactQuickLookContainer()
+        readingPlace?.previewController = container
+        container.additionalSafeAreaInsets.top = browserChromeInset
+        container.readerCoordinator = context.coordinator
         container.previewController.dataSource = context.coordinator
         container.previewController.delegate = context.coordinator
         return container
     }
 
     func updateUIViewController(_ controller: ArtifactQuickLookContainer, context: Context) {
+        controller.additionalSafeAreaInsets.top = browserChromeInset
         let identity = ArtifactDocumentIdentity(url: localURL, title: title, reloadToken: reloadToken)
         guard context.coordinator.update(identity) else { return }
         controller.previewController.reloadData()
@@ -207,11 +303,11 @@ private struct ArtifactQuickLookDocument: UIViewControllerRepresentable {
     }
 
     static func dismantleUIViewController(_ controller: ArtifactQuickLookContainer, coordinator: Coordinator) {
-        controller.previewController.dataSource = nil
-        controller.previewController.delegate = nil
+        // The place retains both controller and its weak data-source owner.
+        // A detached preview has no window and cannot hold input.
     }
 
-    final class Coordinator: NSObject, QLPreviewControllerDataSource, @preconcurrency QLPreviewControllerDelegate {
+    fileprivate final class Coordinator: NSObject, QLPreviewControllerDataSource, @preconcurrency QLPreviewControllerDelegate {
         private var identity: ArtifactDocumentIdentity
         private var item: Item
 
@@ -246,6 +342,15 @@ private struct ArtifactQuickLookDocument: UIViewControllerRepresentable {
 private final class ArtifactQuickLookContainer: UIViewController {
     let previewController = QLPreviewController()
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // Quick Look may expose local scrollers; its remote view service
+        // has no public scroll-to-top API. Never reach across that boundary.
+        HiddenStatusBarScrollToTopPolicy.apply(to: previewController.view)
+    }
+
+    var readerCoordinator: ArtifactQuickLookDocument.Coordinator?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .clear
@@ -259,5 +364,18 @@ private final class ArtifactQuickLookContainer: UIViewController {
             previewController.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         previewController.didMove(toParent: self)
+        HiddenStatusBarScrollToTopPolicy.apply(to: previewController.view)
+    }
+}
+
+@MainActor
+private final class ArtifactTextReadingView: UITextView {
+    var initialOffset: CGPoint?
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let offset = initialOffset, bounds.height > 0 {
+            initialOffset = nil
+            setContentOffset(CGPoint(x: offset.x, y: min(offset.y, max(0, contentSize.height - bounds.height))), animated: false)
+        }
     }
 }

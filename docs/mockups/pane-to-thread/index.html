@@ -1,0 +1,990 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera — pane to thread</title>
+<style>
+  @font-face{font-family:TesseraMono;src:url("data:font/woff2;base64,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") format("woff2");font-weight:100 800;font-display:swap}
+  /* DesignTokens.make(.dark, .blue) */
+  :root{
+    --bg:#000; --sidebar-bg:rgba(210,210,214,.18); --sidebar-border:rgba(255,255,255,.06);
+    --panel:#0a0a0a; --input:#141414; --input-soft:#1c1c1e;
+    --fg:#fff; --fg-muted:rgba(235,235,245,.60); --fg-dim:rgba(235,235,245,.35); --fg-faint:rgba(235,235,245,.18);
+    --accent:#5b9fff; --accent-soft:rgba(91,159,255,.14);
+    --green:#30d158; --red:#ff453a; --amber:#ff9f0a;
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.14);
+    --chrome-solid:#1c1c1e; --page:#17181b;
+    --mono:TesseraMono,ui-monospace,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:var(--page);font-family:var(--mono);color:var(--fg);-webkit-font-smoothing:antialiased}
+  body{padding-bottom:90px}
+  .wrap{max-width:1260px;margin:0 auto;padding:0 24px}
+  b{font-weight:500}
+  svg.i{width:1em;height:1em;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+  svg.i.f{fill:currentColor;stroke:none}
+
+  /* ---------- page furniture ---------- */
+  .masthead{padding:48px 0 6px}
+  .kick{font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:var(--fg-dim)}
+  .masthead h1{font-size:26px;font-weight:500;letter-spacing:.2px;margin-top:10px}
+  .lead{font-size:12.5px;line-height:1.78;color:#9a9aa2;margin-top:14px;max-width:900px}
+  .lead b{color:#d5d5dc}
+  .sec{margin-top:48px}
+  .sec-h{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--fg-dim);padding-bottom:10px;
+         border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .sec-h .r{margin-left:auto;text-transform:none;letter-spacing:0}
+  .cap{font-size:11px;line-height:1.7;color:#9a9aa2;margin-top:12px;max-width:900px}
+  .cap b{color:#d5d5dc}
+  .specbar{display:flex;flex-wrap:wrap;margin-top:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .specbar > div{flex:1;min-width:200px;padding:12px 16px;border-right:1px solid var(--border)}
+  .specbar > div:last-child{border-right:0}
+  .specbar .k{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim)}
+  .specbar .v{font-size:12.5px;color:var(--fg);margin-top:5px}
+  .specbar .n{font-size:10px;color:var(--fg-dim);margin-top:4px;line-height:1.55}
+
+  /* open questions */
+  .oq{margin-top:18px;border:1px solid rgba(255,159,10,.35);border-radius:10px;background:rgba(255,159,10,.05);padding:14px 16px}
+  .oq h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--amber);font-weight:500}
+  .oq ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:12px 28px}
+  .oq li{font-size:11.5px;line-height:1.6;color:#d5d5dc;padding-left:28px;position:relative}
+  .oq li > .qn{position:absolute;left:0;top:1px}
+  .oq li span.o{display:block;color:#9a9aa2;font-size:10.5px;margin-top:3px}
+  .oq li span.o b{color:var(--amber);font-weight:400}
+  .qn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:9px;
+      border:1px dashed var(--amber);color:var(--amber);font:10px var(--mono);background:var(--page);flex:none}
+  .q{position:relative;outline:1px dashed rgba(255,159,10,.75);outline-offset:3px;border-radius:6px}
+  .q > .qn{position:absolute;top:-13px;right:-13px;z-index:40}
+  .q > .qn + .qn{right:8px}
+
+  /* ---------- device frames ---------- */
+  .boards{display:flex;gap:24px;margin-top:18px;align-items:flex-start;overflow-x:auto;padding:14px 0 6px}
+  .board{flex:none}
+  .board.p402{width:402px}
+  .board.p360{width:360px}
+  .board .lbl{font-size:10px;color:var(--fg-dim);margin-bottom:8px;letter-spacing:.4px;line-height:1.5;min-height:30px;max-width:1194px}
+  .board.p402 .lbl,.board.p360 .lbl{min-height:62px}
+  .board .lbl b{color:#d5d5dc}
+  .dev{position:relative;background:var(--bg);border:1px solid var(--border-strong);overflow:hidden;display:flex;flex-direction:column}
+  .ipad{width:1194px;height:834px;border-radius:22px}
+  .ipad.crop{border-radius:22px 22px 0 0;border-bottom:0}
+  .ipad.crop::after{content:"";position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(rgba(23,24,27,0),var(--page));pointer-events:none;z-index:20}
+  .phone{width:402px;height:844px;border-radius:44px}
+  .droid{width:360px;height:780px;border-radius:26px}
+
+  /* session bar (SessionTmuxChrome) */
+  .chrome{padding:8px 10px;height:48px;flex:none;position:relative;z-index:5}
+  .bar{height:32px;border-radius:13px;display:flex;align-items:center;padding:0 4px;border:.5px solid var(--border);
+       background:var(--chrome-solid)}
+  .bi{width:44px;height:32px;flex:0 0 44px;display:inline-flex;align-items:center;justify-content:center;color:var(--fg-muted);font-size:16px}
+  .bi.t{font:19px var(--sans)}
+  .bi.red{color:var(--red)}
+  .host{display:flex;align-items:center;gap:6px;white-space:nowrap;padding:0 4px;font-size:12px;font-weight:500;flex:none}
+  .host i{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+  .host em{font:600 10px var(--sans);font-style:normal;letter-spacing:.5px;color:var(--fg-muted)}
+  .host em s{text-decoration:none;font:11px var(--mono);color:var(--fg-dim);margin-right:6px}
+  .strip{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:0 4px;overflow:hidden}
+  .wt{display:flex;align-items:center;flex:none;height:24px;border-radius:12px;color:var(--fg-muted);position:relative}
+  .wt.on{background:var(--accent-soft);color:var(--fg)}
+  .wt .ws{display:flex;align-items:center;gap:6px;padding-left:11px;font-size:12px;white-space:nowrap}
+  .wt.on .ws{font-weight:500}
+  .wt .sk{font-size:10.5px;color:var(--fg-faint);font-weight:400}
+  .wt.on .sk{color:var(--accent)}
+  .wt .wc{width:28px;text-align:center;font:12px var(--sans);color:var(--fg-faint)}
+  .sp{font-size:10px;color:var(--fg-muted);display:inline-flex}
+  .sp.am{color:var(--amber)}
+  .sp.gr{color:var(--green)}
+  .wt.res .ws{color:var(--green)}
+  .gap{flex:0 0 8px}
+  .chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:12px;font-size:10px;font-weight:500;margin:0 4px;white-space:nowrap;flex:none}
+  .chip.gr{color:var(--green);background:rgba(48,209,88,.12);border:1px solid rgba(48,209,88,.36)}
+  .chip.am{color:var(--amber);background:rgba(255,159,10,.12);border:1px solid rgba(255,159,10,.36)}
+
+  /* the new control */
+  .tpill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:12px;border:1px solid var(--border-strong);
+         color:var(--fg);font-size:10px;font-weight:500;margin:0 4px;white-space:nowrap;flex:none;cursor:pointer;background:transparent;font-family:var(--mono)}
+  .tpill svg{font-size:11px;color:var(--fg-muted)}
+  .tpill:hover{background:var(--input-soft)}
+  .tglyph{cursor:pointer}
+  .tglyph svg{font-size:17px}
+  .flash{animation:flash 1.1s ease-out}
+  @keyframes flash{0%,60%{box-shadow:0 0 0 3px rgba(91,159,255,.75)}100%{box-shadow:0 0 0 3px rgba(91,159,255,0)}}
+
+  /* terminal */
+  .term{flex:1;min-height:0;padding:10px 18px;font-size:13px;line-height:1.5;color:#d6d6dc;white-space:pre;overflow:hidden}
+  .term .d{color:var(--fg-dim)} .term .g{color:var(--green)} .term .a{color:var(--accent)} .term .w{color:#fff}
+  .term .cur{background:#d6d6dc;color:#000}
+  .phone .term,.droid .term{font-size:10.5px;padding:8px 12px;white-space:pre-wrap}
+
+  /* split panes (PaneGridView + PaneHeaderView) */
+  .grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}
+  .pane{display:flex;flex-direction:column;min-width:0;min-height:0;cursor:pointer;border-right:.5px solid var(--border-strong);border-bottom:.5px solid var(--border-strong)}
+  .pane.l{grid-row:1 / span 2}
+  .ph{height:20px;flex:none;display:flex;align-items:center;gap:4px;padding-right:6px;background:rgba(255,255,255,.055);
+      border-bottom:.5px solid var(--border);font-size:10.5px;font-weight:500;color:var(--fg-muted);position:relative}
+  .ph .x{width:20px;text-align:center;font:9px var(--sans);color:var(--fg-dim);flex:none}
+  .ph .sp{font-size:9px}
+  .hq{display:inline-flex;align-items:center;gap:4px}
+  .pane.focus .ph{background:rgba(255,255,255,.10);color:var(--fg)}
+  .pane.focus .ph .x{color:var(--accent)}
+  .pane.focus .ph::after{content:"";position:absolute;left:0;right:0;bottom:-.5px;height:1.2px;background:var(--accent)}
+  .pane .term{font-size:12px;padding:8px 12px}
+  .readout{margin-top:10px;font-size:11px;color:#9a9aa2;min-height:18px}
+  .readout b{color:#d5d5dc}
+
+  /* Agent Center landing (AgentCenterV2RootView) */
+  .ac{flex:1;min-height:0;display:grid;grid-template-columns:260px 300px minmax(0,1fr)}
+  .side{border-right:.5px solid var(--sidebar-border);background:rgba(210,210,214,.08);display:flex;flex-direction:column;padding:10px 8px}
+  .brand{display:flex;align-items:center;gap:10px;padding:6px 6px 0;font-size:18px}
+  .logo{display:grid;grid-template:1fr 1fr/1fr 1fr;gap:2px;width:17px;height:17px}
+  .logo i{background:var(--fg);border-radius:1.5px}
+  .kk{padding:16px 6px 7px;font-size:11px;color:var(--fg-muted);letter-spacing:.4px}
+  .srow{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-radius:8px;min-height:54px;font-size:12px}
+  .srow i{width:7px;height:7px;border-radius:50%;background:var(--green);margin-top:5px;flex:none}
+  .srow small{display:block;font-size:10px;color:var(--fg-dim);margin-top:3px}
+  .sbot{margin-top:auto;padding-top:8px;border-top:.5px solid var(--sidebar-border)}
+  .nav{display:flex;gap:10px;align-items:center;height:44px;padding:0 10px;font-size:12px;border-radius:8px;color:var(--fg-muted)}
+  .nav svg{font-size:15px}
+  .nav.on{background:var(--accent-soft);color:var(--fg)}
+  .tl{border-right:.5px solid var(--border);padding:12px 8px;overflow:hidden}
+  .tl h3{font-size:20px;font-weight:500;padding:6px 8px 10px}
+  .tl .grp{font-size:10px;color:var(--fg-dim);letter-spacing:.6px;padding:12px 8px 6px;display:flex;gap:6px;align-items:center}
+  .trow{padding:10px 10px;border-radius:9px;display:flex;gap:9px;align-items:flex-start;min-height:56px}
+  .trow.on{background:var(--input-soft);box-shadow:inset 0 0 0 .5px var(--border-strong)}
+  .trow .sp{margin-top:3px;font-size:11px}
+  .trow .tt{font-size:12.5px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .trow .ts{font-size:10px;color:var(--fg-dim);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .trow > div{min-width:0}
+  .cv{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .cvh{display:flex;align-items:center;gap:10px;padding:18px 20px 12px;border-bottom:.5px solid var(--border);flex:none}
+  .cvh > div{flex:1;min-width:0}
+  .cvh h2{font-size:15px;font-weight:500}
+  .cvh p{margin-top:6px;color:var(--fg-dim);font-size:10px}
+  .opane{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:7px;background:var(--accent-soft);color:var(--accent);
+         font:500 10px var(--mono);border:0;cursor:pointer;flex:none}
+  .opane svg{font-size:13px}
+  .msgs{flex:1;min-height:0;padding:18px 22px;display:flex;flex-direction:column;gap:12px;justify-content:flex-end;overflow:hidden}
+  .um{align-self:flex-end;max-width:70%;background:var(--input-soft);border-radius:14px;padding:10px 13px;font:13.5px/1.5 var(--sans);color:var(--fg)}
+  .agm{font:13.5px/1.6 var(--sans);color:#e4e4ea;max-width:82%}
+  .tool{display:flex;align-items:center;gap:9px;border:.5px solid var(--border);border-radius:9px;background:var(--panel);padding:8px 11px;font-size:11px;color:var(--fg-muted);max-width:82%}
+  .tool svg{font-size:13px;color:var(--fg-dim)}
+  .tool b{color:var(--fg);font-weight:400}
+  .tool .r{margin-left:auto;color:var(--fg-dim);font-size:10px;white-space:nowrap}
+  .tool .r .p{color:var(--green)} .tool .r .m{color:var(--red)}
+  .comp{flex:none;margin:0 20px 18px;border:.5px solid var(--border-strong);border-radius:12px;background:var(--input);min-height:46px;display:flex;align-items:center;padding:0 8px 0 14px;font:13px var(--sans);color:var(--fg-dim)}
+  .comp .send{margin-left:auto;width:30px;height:30px;border-radius:15px;background:var(--input-soft);display:flex;align-items:center;justify-content:center;color:var(--fg-dim);font:14px var(--sans)}
+
+  /* tab menu (UIMenu) */
+  .menus{display:flex;gap:40px;margin-top:22px;flex-wrap:wrap;align-items:flex-start}
+  .menu-fig{width:300px}
+  .menu-fig .lbl{font-size:10px;color:var(--fg-dim);margin-bottom:10px;line-height:1.5;min-height:30px}
+  .anchor{display:inline-flex;margin-bottom:8px}
+  .menu{width:262px;border-radius:13px;background:rgba(36,36,38,.96);border:.5px solid var(--border-strong);overflow:hidden;font:15px var(--sans);color:var(--fg)}
+  .menu .mt{font:11px var(--sans);color:var(--fg-dim);padding:8px 16px 4px}
+  .menu .mi{display:flex;align-items:center;min-height:44px;padding:0 16px;border-top:.5px solid var(--border)}
+  .menu .mi:first-child,.menu .mt + .mi{border-top:0}
+  .menu .mi svg,.menu .mi .g{margin-left:auto;font-size:16px;color:var(--fg)}
+  .menu .mi small{display:block;font-size:11px;color:var(--fg-dim);margin-top:1px}
+  .menu .mi.new{background:rgba(91,159,255,.10)}
+  .menu .mi.red,.menu .mi.red .g{color:var(--red)}
+  .menu .sepr{height:8px;background:rgba(0,0,0,.35);border-top:.5px solid var(--border)}
+  .menu .pal{display:grid;grid-template-columns:repeat(4,1fr);border-top:0}
+  .menu .pal span{height:44px;display:flex;align-items:center;justify-content:center;border-left:.5px solid var(--border);font-size:17px;color:var(--fg)}
+  .menu .pal span:first-child{border-left:0}
+  .keys{display:flex;align-items:center;gap:10px;font-size:11.5px;color:#d5d5dc;line-height:1.7;max-width:440px}
+  .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 7px;border-radius:6px;border:1px solid var(--border-strong);background:var(--input);font:12px var(--sans);color:var(--fg)}
+  .keyfig{padding:16px 18px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+  .keyfig p{font-size:11px;line-height:1.7;color:#9a9aa2;margin-top:10px}
+  .keyfig p b{color:#d5d5dc}
+
+  /* phones */
+  .phone .chrome,.droid .chrome{height:60px;padding:8px 10px}
+  .phone .chrome{margin-top:50px}
+  .droid .chrome{margin-top:30px}
+  .phone .bar,.droid .bar{height:44px;border-radius:16px;padding:0 5px}
+  .phone .bi{height:44px}
+  .droid .bi{height:48px;width:40px;flex-basis:40px}.droid .bi.tglyph{width:48px;flex-basis:48px}.droid .bar{height:48px}
+  .phone .host,.droid .host{flex:1;min-width:44px;overflow:hidden}
+  .island{position:absolute;top:12px;left:50%;width:112px;height:32px;margin-left:-56px;border-radius:16px;background:#0b0b0c;border:.5px solid var(--border)}
+  .kb{flex:none;height:262px;background:var(--input-soft);border-top:.5px solid var(--border-strong);padding:0 6px 8px}
+  .kb .acc{display:flex;justify-content:space-around;align-items:center;height:42px;font-size:11px;color:var(--fg-muted)}
+  .kb .row{display:flex;gap:5px;justify-content:center;margin-top:8px}
+  .kb .row i{flex:1;max-width:34px;height:40px;border-radius:5px;background:rgba(255,255,255,.14)}
+  .kb .row i.w{max-width:150px;flex:4}
+  .pnav{flex:none;margin-top:50px;height:48px;display:flex;align-items:center;padding:0 6px}
+  .pnav .back{display:flex;align-items:center;gap:2px;height:44px;padding:0 10px 0 6px;color:var(--accent);font:16px var(--sans)}
+  .pnav .back b{font:24px var(--sans);font-weight:300;margin-top:-3px}
+  .pnav .sp2{flex:1}
+  .pnav .nb{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:18px;cursor:pointer}
+  .phead{padding:2px 18px 12px;border-bottom:.5px solid var(--border);flex:none}
+  .phead h2{font-size:14px;font-weight:500}
+  .phead p{margin-top:5px;font-size:9.5px;color:var(--fg-muted)}
+  .phone .msgs{padding:14px 16px;gap:10px}
+  .phone .um,.phone .agm{font-size:13px;max-width:92%}
+  .phone .tool{max-width:100%}
+  .phone .comp{margin:0 12px 10px}
+  .tabbar{flex:none;height:78px;display:flex;padding:8px 6px 0;border-top:.5px solid var(--border);background:#000}
+  .tabbar div{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;font:10px var(--sans);color:var(--fg-dim)}
+  .tabbar div svg{font-size:21px}
+  .tabbar div.on{color:var(--accent)}
+  .gest{position:absolute;bottom:8px;left:50%;width:120px;margin-left:-60px;height:4px;border-radius:2px;background:rgba(255,255,255,.5)}
+  .phone .gest{width:134px;margin-left:-67px;height:5px}
+
+  /* states */
+  .states{margin-top:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .st{display:grid;grid-template-columns:330px 150px minmax(0,1fr);align-items:center;border-top:1px solid var(--border);min-height:52px}
+  .st:first-child{border-top:0}
+  .st > div{padding:10px 16px;font-size:11.5px;line-height:1.55;color:#d5d5dc}
+  .st > div:last-child{color:#9a9aa2;font-size:11px}
+  .st.h > div{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim)}
+  .st .no{color:var(--fg-dim);font-size:11px}
+
+  /* The glyph carries this pane's state; words beside it describe others. */
+  .chip.live{color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);cursor:pointer;font-family:inherit}
+  .chip.live:hover{background:var(--input-soft)}
+  .agent-state{position:relative;display:inline-flex;align-items:center;justify-content:center;color:var(--fg-muted);flex:none}
+  .agent-state.working,.agent-state.finished{color:var(--green)}
+  .agent-state.needs-you{color:var(--amber)} .agent-state.failed{color:var(--red)}
+  .agent-state.working svg{animation:breathe 2.4s ease-in-out infinite}
+  .agent-state.working::after{content:"···";position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);font:8px/1 var(--mono);letter-spacing:-1px;color:currentColor}
+  @keyframes breathe{0%,100%{color:var(--green);opacity:1}50%{color:var(--green);opacity:.35}}
+  .tglyph{position:relative}
+  .state-legend{display:flex;flex-wrap:wrap;gap:14px 24px;padding:16px;margin-top:18px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+  .state-legend > div{display:flex;align-items:center;gap:9px;font-size:10.5px;color:var(--fg-muted)}
+  .state-legend .agent-state{font-size:17px}
+  .access-frames{display:flex;flex-wrap:wrap;gap:18px;margin-top:18px}
+  .access-frame{position:relative;border:1px solid var(--border-strong);border-radius:12px;background:var(--panel);padding:20px;min-width:240px;font-size:11px;line-height:1.7}
+  .access-frame .samples{display:flex;gap:26px;align-items:center;margin:12px 0 0}
+  .access-frame .samples > span{display:flex;gap:9px;align-items:center;color:var(--fg-muted)}
+  .reduced .working svg{animation:none}
+  @media(prefers-reduced-motion:reduce){.agent-state.working svg,.flash{animation:none}html{scroll-behavior:auto}}
+  .apop{position:absolute;z-index:30;width:340px;border-radius:14px;background:rgba(28,28,30,.97);border:1px solid var(--border-strong);padding:6px;font-size:11px;text-align:left}
+  .apop .ah{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:8px 8px 4px}
+  .apop .arow{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:6px 8px;border-radius:9px;background:transparent;border:0;color:var(--fg);font:inherit;text-align:left}
+  .apop button.arow{cursor:pointer}
+  .apop .arow.new{background:rgba(91,159,255,.10)}
+  .apop .arow b{font-weight:500}
+  .apop .arow small{display:block;font-size:9.5px;color:var(--fg-dim);margin-top:2px}
+  .apop .arow .go{margin-left:auto;font-size:10px;color:var(--fg-muted);white-space:nowrap}
+  .apop .arow .op{margin-left:auto;font-size:9.5px;color:var(--fg-muted);border:1px solid var(--border-strong);border-radius:10px;padding:3px 8px;white-space:nowrap}
+  .apop .af{border-top:1px solid var(--border);margin-top:6px;padding:10px 8px 6px;font-size:10.5px;color:var(--fg-muted)}
+  .dec{margin-top:18px;border:1px solid rgba(48,209,88,.3);border-radius:10px;background:rgba(48,209,88,.04);padding:14px 16px}
+  .dec h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--green);font-weight:500}
+  .dec ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px 26px}
+  .dec li{font-size:11px;line-height:1.6;color:#c5c5cc}
+  .dec li b{color:var(--fg);font-weight:400}
+  .frame-fit{position:relative;max-width:100%;min-width:0;overflow:hidden}
+  .frame-fit > .dev{position:absolute;top:0;left:0}
+  .board{min-width:0;max-width:100%}
+  .boards{flex-wrap:wrap;overflow:visible}
+  .sec-h{flex-wrap:wrap;line-height:1.6}
+  .dec li,.oq li,.cap,.lead,.specbar .n{overflow-wrap:anywhere}
+  .oq li > .qn{position:absolute;left:0;top:1px}
+  @media(max-width:600px){
+    .wrap{padding:0 16px}.masthead{padding-top:28px}.masthead h1{font-size:23px}
+    .oq ol,.dec ol{grid-template-columns:1fr}.sec-h .r{margin-left:0;width:100%}
+    .specbar > div{min-width:100%;border-right:0;border-bottom:1px solid var(--border)}
+    .specbar > div:last-child{border-bottom:0}
+  }
+
+  @media(max-width:600px){.st{grid-template-columns:1fr}.st > div{padding:7px 12px}.st.h{display:none}.menus{gap:24px}.menu-fig{max-width:100%}.keys{flex-wrap:wrap}.access-frame{min-width:0;width:100%}}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="sparkles" viewBox="0 0 18 16"><path d="M7.5 2.2 9 7l4.8 1.5L9 10l-1.5 4.8L6 10 1.2 8.5 6 7z"/><path d="M14.3.8l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></symbol>
+  <symbol id="terminal" viewBox="0 0 18 16"><rect x="1.2" y="2" width="15.6" height="12" rx="2.6"/><path d="M4.6 5.6 7.4 8l-2.8 2.4M9.2 10.6h4"/></symbol>
+  <symbol id="search" viewBox="0 0 18 18"><circle cx="7.6" cy="7.6" r="5"/><path d="m11.4 11.4 4.4 4.4"/></symbol>
+  <symbol id="folder" viewBox="0 0 18 18"><path d="M2 4h5l2 2.4h7V15H2z"/></symbol>
+  <symbol id="home" viewBox="0 0 18 18"><path d="M2.5 8.6 9 3l6.5 5.6M4.4 7.6V15h9.2V7.6"/></symbol>
+  <symbol id="sidebar" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.4"/><path d="M7 3v12"/></symbol>
+  <symbol id="pencil" viewBox="0 0 18 18"><path d="M3 15l1-3.6L12.6 2.8l2.6 2.6L6.6 14z"/></symbol>
+  <symbol id="fork" viewBox="0 0 18 18"><circle cx="5" cy="4" r="1.8"/><circle cx="13" cy="4" r="1.8"/><circle cx="9" cy="14" r="1.8"/><path d="M5 5.8c0 3.4 4 2.6 4 6.4M13 5.8c0 3.4-4 2.6-4 6.4"/></symbol>
+  <symbol id="server" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="6" rx="1.6"/><rect x="3" y="11" width="14" height="6" rx="1.6"/><path d="M6 6h.1M6 14h.1"/></symbol>
+  <symbol id="stack" viewBox="0 0 20 20"><rect x="3" y="7" width="14" height="10" rx="2"/><path d="M5 4.5h10M7 2h6"/></symbol>
+  <symbol id="cube" viewBox="0 0 20 20"><path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6zM3.5 6 10 9.5 16.5 6M10 9.5v8"/></symbol>
+  <symbol id="gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6"/></symbol>
+  <symbol id="splitr" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M11 3v12"/></symbol>
+  <symbol id="splitl" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M7 3v12"/></symbol>
+  <symbol id="splitd" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M2 10.5h14"/></symbol>
+  <symbol id="splitu" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M2 7.5h14"/></symbol>
+  <symbol id="key" viewBox="0 0 20 20"><circle cx="6.5" cy="10" r="3.2"/><path d="M9.7 10H17M14 10v2.6"/></symbol>
+</svg>
+
+<div class="wrap">
+
+  <div class="masthead">
+    <div class="kick">0.4.2 · design mock</div>
+    <h1>Pane → thread</h1>
+    <p class="lead">Agent Center can already take you from a thread to the terminal pane it runs in (<b>open pane</b>).
+      This adds the way back. The chip in the session bar that already tells you an agent has finished or is waiting
+      now also stands for <b>the agent in the pane you are looking at</b>: with nothing else to report it is the agent glyph
+      carrying its state, and one tap opens that agent's thread at its newest message. The thread's “open pane” brings you back to the same pane.</p>
+
+    <div class="specbar">
+      <div><div class="k">Control</div><div class="v">The attention chip, extended</div><div class="n">One chip in the session bar. No second pill.</div></div>
+      <div><div class="k">It shows</div><div class="v">The pane’s glyph and other agents’ words</div><div class="n">The glyph shows this pane’s state. “1 finished” and “1 waiting” still name other agents on iPad.</div></div>
+      <div><div class="k">Lands on</div><div class="v">That thread, at its newest message</div><div class="n">Agent Center opens with the thread selected.</div></div>
+      <div><div class="k">Way back</div><div class="v">The thread's “open pane”</div><div class="n">Returns to the same pane. No connection is ever started by either control.</div></div>
+      <div><div class="k">Also reachable</div><div class="v">Tab menu · ⌘⇧A</div><div class="n">Same on SSH, SSH + tmux, mosh and mosh + tmux; iPad, iPhone and Android.</div></div>
+    </div>
+
+    <div class="dec">
+    <h2>Decided — your answers of 15 November</h2>
+    <ol>
+      <li><b>1 · tap:</b> with nothing else to report, open this pane’s thread directly; show the list only when it has more to show.</li>
+      <li><b>2 · state:</b> the sparkles carry the colour: working breathes green, finished is still green, needs you is amber, failed is red, idle is neutral.</li>
+      <li><b>3 · phones:</b> show only this pane’s agent in the bar; other finished and waiting agents stay in the switcher and the Sessions badge.</li>
+    </ol>
+  </div>
+
+  <div class="oq">
+    <h2>Open questions — marked on the frames below</h2>
+    <ol>
+      <li><span class="qn">1</span>iPad: this pane's agent is working while another agent is waiting for you.
+        <span class="o"><b>Drawn:</b> the glyph keeps breathing green and the amber “1 waiting” wording sits beside it. <b>Or:</b> the glyph turns amber, because something needs you.</span></li>
+      <li><span class="qn">2</span>Should the other agents’ wording (“1 finished”, “1 waiting”) also shrink to coloured glyphs with a count, to save space?
+        <span class="o"><b>Drawn:</b> keep the words on iPad. <b>Or:</b> glyph plus count only.</span></li>
+      <li><span class="qn">3</span>With Reduce Motion on, the glyph can’t breathe, so “working” and “finished” are both a still green glyph. Colour alone also fails colour-blind users.
+        <span class="o"><b>Drawn:</b> a working agent gets a small static mark under the glyph (three dots). <b>Or:</b> a finished agent gets a small check badge instead.</span></li>
+      <li><span class="qn">4</span>Idle look.
+        <span class="o"><b>Drawn:</b> a neutral glyph stays in the bar. <b>Or:</b> no glyph while the agent is idle with nothing new.</span></li>
+    </ol>
+  </div>
+  </div>
+
+  <div class="state-legend" aria-label="Agent states"><div><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span><span>Working · breathes green</span></div><div><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span><span>Finished · still green</span></div><div><span class="agent-state needs-you" role="img" aria-label="needs you"><svg class="i f"><use href="#sparkles"/></svg></span><span>Needs you · amber</span></div><div><span class="agent-state failed" role="img" aria-label="failed"><svg class="i f"><use href="#sparkles"/></svg></span><span>Failed · red</span></div><div><span class="agent-state idle" role="img" aria-label="idle"><svg class="i f"><use href="#sparkles"/></svg></span><span>Idle · neutral</span></div></div>
+
+  <!-- ============ 1. iPad: the pill ============ -->
+  <div class="sec">
+    <div class="sec-h">1 · iPad — the chip<span class="r">click the chip, the list's first row and “open pane” to follow the round trip</span></div>
+    <div class="boards">
+      <div class="board">
+        <div class="lbl"><b>Session, window “api”, nothing else to report.</b> The sparkles breathe green while tests run. One tap opens this pane's thread.<br>Frame cropped below the terminal.</div>
+        <div class="dev ipad crop" style="height:470px">
+          <div class="chrome"><div class="bar">
+            <span class="bi"><svg class="i"><use href="#sidebar"/></svg></span>
+            <span class="host"><i></i>devbox<em><s>·</s>TMUX</em></span>
+            <div class="strip">
+              <div class="wt on"><span class="ws"><span class="sp"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></span>api<span class="sk">⌘1</span></span><span class="wc">×</span></div>
+              <div class="wt"><span class="ws">web<span class="sk">⌘2</span></span><span class="wc">×</span></div>
+              <div class="wt"><span class="ws"><span class="sp"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></span>docs<span class="sk">⌘3</span></span><span class="wc">×</span></div>
+              <div class="wt"><span class="ws">logs<span class="sk">⌘4</span></span><span class="wc">×</span></div>
+            </div>
+            <span class="bi t">+</span>
+            <span class="gap"></span>
+            <span class="bi"><svg class="i"><use href="#search"/></svg></span>
+            <span class="bi"><svg class="i"><use href="#folder"/></svg></span>
+            <button class="chip live" data-go="ipad-thread" id="ipad-pill"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></button>
+            <span class="bi"><svg class="i"><use href="#home"/></svg></span>
+          </div></div>
+<div class="term"><span class="d">&gt;</span> <span class="w">tighten the retry backoff in src/net/retry.ts and cover it with a test</span>
+
+<span class="w">●</span> I'll cap the backoff at 30 s, add jitter, and extend the tests.
+
+<span class="g">●</span> <b>Update</b>(src/net/retry.ts)
+  <span class="d">⎿  Updated src/net/retry.ts with 12 additions and 3 removals</span>
+
+<span class="g">●</span> <b>Update</b>(src/net/retry.test.ts)
+  <span class="d">⎿  Updated src/net/retry.test.ts with 41 additions</span>
+
+<span class="g">●</span> <b>Bash</b>(npm test -- retry)
+  <span class="d">⎿  Running src/net/retry.test.ts…</span>
+
+<span class="d">Checking retry timing and jitter…</span>
+
+<span class="d">────────────────────────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="d">&gt;</span> <span class="cur"> </span>
+<span class="d">────────────────────────────────────────────────────────────────────────────────────────────────────────</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="boards">
+      <div class="board">
+        <div class="lbl"><b>When something else needs you.</b> This pane’s agent is finished. The green “1 finished” words refer to another agent in “docs”. Tap to open the list; this pane’s thread is the first row.<br>Frame cropped.</div>
+        <div class="dev ipad crop" style="height:344px;position:relative">
+          <div class="chrome"><div class="bar">
+            <span class="bi"><svg class="i"><use href="#sidebar"/></svg></span>
+            <span class="host"><i></i>devbox<em><s>·</s>TMUX</em></span>
+            <div class="strip">
+              <div class="wt on"><span class="ws"><span class="sp"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span>api<span class="sk">⌘1</span></span><span class="wc">×</span></div>
+              <div class="wt"><span class="ws">web<span class="sk">⌘2</span></span><span class="wc">×</span></div>
+              <div class="wt res"><span class="ws"><span class="sp gr"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span>docs<span class="sk">⌘3</span></span><span class="wc">×</span></div>
+              <div class="wt"><span class="ws">logs<span class="sk">⌘4</span></span><span class="wc">×</span></div>
+            </div>
+            <span class="bi t">+</span>
+            <span class="gap"></span>
+            <span class="bi"><svg class="i"><use href="#search"/></svg></span>
+            <span class="bi"><svg class="i"><use href="#folder"/></svg></span>
+            <span class="chip gr q"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span>1 finished<span class="qn">2</span></span>
+            <span class="bi"><svg class="i"><use href="#home"/></svg></span>
+          </div></div>
+<div class="term"><span class="g">●</span> <b>Bash</b>(npm test -- retry)
+  <span class="d">⎿  PASS src/net/retry.test.ts
+     Tests: 14 passed, 14 total</span>
+
+<span class="w">●</span> The backoff is now capped at 30 s with ±20 % jitter. All 14 retry tests pass.
+
+<span class="d">&gt;</span> <span class="cur"> </span></div>
+          <div class="apop" style="top:54px;right:56px">
+            <div class="ah">this pane</div>
+            <button class="arow new" data-go="ipad-thread"><span class="sp"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span><div><b>Tighten retry backoff</b><small>claude · finished · window 1 “api”</small></div><span class="go">thread ›</span></button>
+            <div class="ah">finished</div>
+            <div class="arow"><span class="sp gr"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span><div><b>Rewrite the pairing guide</b><small>claude · window 3 “docs”</small></div><span class="op">open pane</span></div>
+            <div class="af">Agent Center ›</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="boards">
+      <div class="board">
+        <div class="lbl"><b>On the thread.</b> Agent Center opens with the pane's thread selected, at its newest message.
+          Its existing “open pane” button, top right, goes back to the same pane.</div>
+        <div class="dev ipad" id="ipad-thread">
+          <div class="ac">
+            <div class="side">
+              <div class="brand"><span class="logo"><i></i><i></i><i></i><i></i></span>tessera</div>
+              <div class="kk">sessions</div>
+              <div class="srow"><i></i><div>devbox<small>tmux · 4 windows</small></div></div>
+              <div class="srow"><i></i><div>staging<small>mosh · tmux · 2 windows</small></div></div>
+              <div class="sbot">
+                <div class="nav on"><svg class="i f"><use href="#sparkles"/></svg>agents</div>
+                <div class="nav"><svg class="i"><use href="#cube"/></svg>artifacts</div>
+                <div class="nav"><svg class="i"><use href="#key"/></svg>keys</div>
+                <div class="nav"><svg class="i"><use href="#gear"/></svg>settings</div>
+              </div>
+            </div>
+            <div class="tl">
+              <h3>agents</h3>
+              <div class="grp">devbox</div>
+              <div class="trow on"><span class="sp"><span class="agent-state idle" role="img" aria-label="idle"><svg class="i f"><use href="#sparkles"/></svg></span></span><div><div class="tt">Tighten retry backoff</div><div class="ts">claude · idle · window 1 “api”</div></div></div>
+              <div class="trow"><span class="sp gr"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span><div><div class="tt">Rewrite the pairing guide</div><div class="ts">claude · finished · window 3 “docs”</div></div></div>
+              <div class="trow"><span class="sp" style="color:var(--fg-dim)"><svg class="i f"><use href="#sparkles"/></svg></span><div><div class="tt">Fix flaky upload test</div><div class="ts">codex · ended yesterday</div></div></div>
+              <div class="grp">staging</div>
+              <div class="trow"><span class="sp"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></span><div><div class="tt">Bump the base image</div><div class="ts">codex · working · window 1 “deploy”</div></div></div>
+            </div>
+            <div class="cv">
+              <div class="cvh">
+                <div><h2>Tighten retry backoff</h2><p>claude · devbox · window 1 “api” · pane %3</p></div>
+                <button class="opane" data-go="ipad-pill" id="ipad-opane"><svg class="i"><use href="#terminal"/></svg>open pane</button>
+              </div>
+              <div class="msgs">
+                <div class="um">why do uploads keep retrying for minutes when the server answers 503?</div>
+                <div class="agm">The delay between attempts doubles every time and nothing stops it, so after a dozen failures a single upload can wait several minutes before trying again.</div>
+                <div class="tool"><svg class="i"><use href="#search"/></svg>search · <b>backoff</b><span class="r">6 matches</span></div>
+                <div class="tool"><svg class="i"><use href="#folder"/></svg>read · <b>src/net/retry.ts</b><span class="r">118 lines</span></div>
+                <div class="agm">The schedule lives in <b>nextDelay()</b>. Capping it and adding a little randomness is a small change, and the existing tests only cover the first three attempts.</div>
+                <div class="um">tighten the retry backoff in src/net/retry.ts and cover it with a test</div>
+                <div class="agm">I'll cap the backoff at 30 s, add jitter, and extend the tests.</div>
+                <div class="tool"><svg class="i"><use href="#pencil"/></svg>edit · <b>src/net/retry.ts</b><span class="r"><span class="p">+12</span> <span class="m">−3</span></span></div>
+                <div class="tool"><svg class="i"><use href="#pencil"/></svg>edit · <b>src/net/retry.test.ts</b><span class="r"><span class="p">+41</span></span></div>
+                <div class="tool"><svg class="i"><use href="#terminal"/></svg>bash · <b>npm test -- retry</b><span class="r">14 passed</span></div>
+                <div class="agm">The backoff is now capped at 30 s with ±20 % jitter. All 14 retry tests pass.</div>
+              </div>
+              <div class="comp">message claude<span class="send">↑</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 2. split ============ -->
+  <div class="sec">
+    <div class="sec-h">2 · Split window — “this pane” follows the focus<span class="r">click a pane to focus it</span></div>
+    <div class="boards">
+      <div class="board">
+        <div class="lbl"><b>Window “api” with three panes.</b> Two run agents, one is a shell. The focused agent is working. Codex is waiting in the other pane. Each header shows its own agent’s state.<br>Frame cropped.</div>
+        <div class="dev ipad crop" style="height:440px" id="split">
+          <div class="chrome"><div class="bar">
+            <span class="bi"><svg class="i"><use href="#sidebar"/></svg></span>
+            <span class="host"><i></i>devbox<em><s>·</s>TMUX</em></span>
+            <div class="strip">
+              <div class="wt on"><span class="ws"><span class="sp am"><span class="agent-state needs-you" role="img" aria-label="needs you"><svg class="i f"><use href="#sparkles"/></svg></span></span>api<span class="sk">⌘1</span></span><span class="wc">×</span></div>
+              <div class="wt"><span class="ws">web<span class="sk">⌘2</span></span><span class="wc">×</span></div>
+              <div class="wt"><span class="ws">logs<span class="sk">⌘3</span></span><span class="wc">×</span></div>
+            </div>
+            <span class="bi t">+</span>
+            <span class="gap"></span>
+            <span class="bi"><svg class="i"><use href="#search"/></svg></span>
+            <span class="bi"><svg class="i"><use href="#folder"/></svg></span>
+            <span class="chip am q" id="split-chip"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span><span id="split-other">1 waiting</span><span class="qn">1</span><span class="qn">2</span></span>
+            <span class="bi"><svg class="i"><use href="#home"/></svg></span>
+          </div></div>
+          <div class="grid">
+            <div class="pane l focus" data-state="working" data-thread="claude · Tighten retry backoff">
+              <div class="ph"><span class="x">✕</span><span class="sp"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></span>claude</div>
+<div class="term"><span class="g">●</span> <b>Bash</b>(npm test -- retry)
+  <span class="d">⎿  Running src/net/retry.test.ts…</span>
+
+<span class="d">Checking retry timing and jitter…</span>
+
+<span class="d">──────────────────────────────────────────────────</span>
+<span class="d">&gt;</span> <span class="cur"> </span>
+<span class="d">──────────────────────────────────────────────────</span></div>
+            </div>
+            <div class="pane" data-state="needs-you" data-thread="codex · Fix flaky upload test">
+              <div class="ph"><span class="x">✕</span><span class="sp am"><span class="agent-state needs-you" role="img" aria-label="needs you"><svg class="i f"><use href="#sparkles"/></svg></span></span>codex</div>
+<div class="term"><span class="w">Allow command?</span>
+  rm -rf tmp/upload-fixtures
+
+<span class="a">▸ Yes</span>   No   Always</div>
+            </div>
+            <div class="pane" data-state="" data-thread="">
+              <div class="ph"><span class="x">✕</span>zsh</div>
+<div class="term"><span class="g">devbox</span> <span class="a">~/src/api</span> <span class="d">main</span>
+<span class="d">$</span> git status -sb
+<span class="d">## main...origin/main</span>
+ M src/net/retry.ts</div>
+            </div>
+          </div>
+        </div>
+        <div class="readout" id="split-readout"></div>
+      </div>
+    </div>
+    <p class="cap">A window can hold more than one agent, so “this pane” always means <b>the focused pane</b>.
+      The focused agent’s glyph breathes green beside amber “1 waiting”. Focus Codex to see its amber glyph; its own state needs no extra wording. The list leads with the focused pane’s agent,
+      and has no such row while a shell has the focus. The sparkles in each agent pane's header show which panes have a thread to go to.</p>
+  </div>
+
+  <!-- ============ 3. menu + keyboard ============ -->
+  <div class="sec">
+    <div class="sec-h">3 · Tab menu and keyboard</div>
+    <div class="menus">
+      <div class="menu-fig">
+        <div class="lbl"><b>Long-press a tab</b> whose window has one agent. New first row; the rest of the menu is unchanged. Works on a tab that is not the active one, without switching to it first.</div>
+        <div class="anchor"><div class="wt res" style="background:rgba(48,209,88,.14)"><span class="ws"><span class="sp gr"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span>docs<span class="sk">⌘3</span></span><span class="wc">×</span></div></div>
+        <div class="menu">
+          <div class="mi new">Open Thread<svg class="i f"><use href="#sparkles"/></svg></div>
+          <div class="sepr"></div>
+          <div class="mt">New pane</div>
+          <div class="mi pal"><span><svg class="i"><use href="#splitr"/></svg></span><span><svg class="i"><use href="#splitl"/></svg></span><span><svg class="i"><use href="#splitd"/></svg></span><span><svg class="i"><use href="#splitu"/></svg></span></div>
+          <div class="sepr"></div>
+          <div class="mi">Rename<svg class="i"><use href="#pencil"/></svg></div>
+          <div class="sepr"></div>
+          <div class="mi">Move Left<span class="g">←</span></div>
+          <div class="mi">Move Right<span class="g">→</span></div>
+          <div class="sepr"></div>
+          <div class="mi red">Close Window<span class="g">✕</span></div>
+        </div>
+      </div>
+      <div class="menu-fig">
+        <div class="lbl"><b>A window with two agents</b> lists one row per agent pane, named by the pane, with the thread's title underneath.</div>
+        <div class="anchor"><div class="wt on"><span class="ws"><span class="sp am"><span class="agent-state needs-you" role="img" aria-label="needs you"><svg class="i f"><use href="#sparkles"/></svg></span></span>api<span class="sk">⌘1</span></span><span class="wc">×</span></div></div>
+        <div class="menu">
+          <div class="mt">Open Thread</div>
+          <div class="mi new"><div>claude<small>Tighten retry backoff</small></div><svg class="i f"><use href="#sparkles"/></svg></div>
+          <div class="mi new"><div>codex<small>Fix flaky upload test</small></div><svg class="i f"><use href="#sparkles"/></svg></div>
+          <div class="sepr"></div>
+          <div class="mt">New pane</div>
+          <div class="mi pal"><span><svg class="i"><use href="#splitr"/></svg></span><span><svg class="i"><use href="#splitl"/></svg></span><span><svg class="i"><use href="#splitd"/></svg></span><span><svg class="i"><use href="#splitu"/></svg></span></div>
+          <div class="sepr"></div>
+          <div class="mi">Rename<svg class="i"><use href="#pencil"/></svg></div>
+        </div>
+      </div>
+      <div class="menu-fig" style="width:440px">
+        <div class="lbl"><b>Hardware keyboard.</b></div>
+        <div class="keyfig">
+          <div class="keys"><span class="kbd">⌘</span><span class="kbd">⇧</span><span class="kbd">A</span><span>toggle agent center</span></div>
+          <p>From a pane with an agent, the existing shortcut <b>opens that pane's thread</b> instead of Agent Center as you left it.
+            Pressing it again in Agent Center <b>returns to the pane</b>. From any other pane it behaves as it does today.</p>
+        </div>
+        <p class="cap" style="margin-top:14px">On a phone the same “Open Thread” rows appear in the window list's row menu, since phones have no tab strip.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 4. phones ============ -->
+  <div class="sec">
+    <div class="sec-h">4 · iPhone and Android<span class="r">click the glyph and the terminal button</span></div>
+    <div class="boards">
+      <div class="board p402">
+        <div class="lbl"><b>iPhone, in the pane.</b> The still green glyph shows a finished agent, with a full 44 pt target, between files and disconnect; one tap opens the thread. The keyboard never covers it. Other agents remain in the switcher and the Sessions badge.</div>
+        <div class="dev phone">
+          <div class="island"></div>
+          <div class="chrome"><div class="bar">
+            <span class="bi t">‹</span>
+            <span class="host"><i></i>devbox · api</span>
+            <span class="bi t">+</span>
+            <span class="bi"><svg class="i"><use href="#search"/></svg></span>
+            <span class="bi"><svg class="i"><use href="#folder"/></svg></span>
+            <span class="bi tglyph" data-go="phone-thread" id="phone-pill"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span>
+            <span class="bi t red">×</span>
+          </div></div>
+<div class="term"><span class="g">●</span> <b>Update</b>(src/net/retry.test.ts)
+  <span class="d">⎿  Updated src/net/retry.test.ts with 41
+     additions</span>
+
+<span class="g">●</span> <b>Bash</b>(npm test -- retry)
+  <span class="d">⎿  PASS src/net/retry.test.ts
+     Tests: 14 passed, 14 total</span>
+
+<span class="w">●</span> The backoff is now capped at 30 s with
+  ±20 % jitter. All 14 retry tests pass.
+
+<span class="d">─────────────────────────────────────────────────</span>
+<span class="d">&gt;</span> <span class="cur"> </span>
+<span class="d">─────────────────────────────────────────────────</span></div>
+          <div class="kb">
+            <div class="acc"><span>esc</span><span>ctrl</span><span>alt</span><span>tab</span><span>←</span><span>↓</span><span>↑</span><span>→</span></div>
+            <div class="row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="row"><i></i><i></i><i class="w"></i><i></i><i></i></div>
+          </div>
+          <div class="gest"></div>
+        </div>
+      </div>
+
+      <div class="board p402">
+        <div class="lbl"><b>iPhone, the thread.</b> The agents tab opens on the thread. The terminal button, same corner, returns to the pane; Back goes to the agents list.</div>
+        <div class="dev phone" id="phone-thread">
+          <div class="island"></div>
+          <div class="pnav">
+            <span class="back"><b>‹</b>agents</span>
+            <span class="sp2"></span>
+            <span class="nb"><svg class="i"><use href="#fork"/></svg></span>
+            <span class="nb" data-go="phone-pill" id="phone-opane"><svg class="i"><use href="#terminal"/></svg></span>
+          </div>
+          <div class="phead"><h2>Tighten retry backoff</h2><p>claude · devbox · window 1 “api” · pane %3</p></div>
+          <div class="msgs">
+            <div class="um">tighten the retry backoff in src/net/retry.ts and cover it with a test</div>
+            <div class="agm">I'll cap the backoff at 30 s, add jitter, and extend the tests.</div>
+            <div class="tool"><svg class="i"><use href="#pencil"/></svg>edit · <b>retry.ts</b><span class="r"><span class="p">+12</span> <span class="m">−3</span></span></div>
+            <div class="tool"><svg class="i"><use href="#pencil"/></svg>edit · <b>retry.test.ts</b><span class="r"><span class="p">+41</span></span></div>
+            <div class="tool"><svg class="i"><use href="#terminal"/></svg>bash · <b>npm test -- retry</b><span class="r">14 passed</span></div>
+            <div class="agm">The backoff is now capped at 30 s with ±20 % jitter. All 14 retry tests pass.</div>
+          </div>
+          <div class="comp">message claude<span class="send">↑</span></div>
+          <div class="tabbar">
+            <div><svg class="i"><use href="#server"/></svg>hosts</div>
+            <div><svg class="i"><use href="#stack"/></svg>sessions · 2</div>
+            <div class="on"><svg class="i f"><use href="#sparkles"/></svg>agents</div>
+            <div><svg class="i"><use href="#cube"/></svg>artifacts</div>
+            <div><svg class="i"><use href="#gear"/></svg>settings</div>
+          </div>
+          <div class="gest"></div>
+        </div>
+      </div>
+
+      <div class="board p360">
+        <div class="lbl"><b>Android, in the pane.</b> The still green glyph shows a finished agent, with a 48 dp target; the thread screen and its terminal button match the iPhone's.</div>
+        <div class="dev droid">
+          <div class="chrome"><div class="bar">
+            <span class="bi t">‹</span>
+            <span class="host"><i></i>devbox</span>
+            <span class="bi t">+</span>
+            <span class="bi"><svg class="i"><use href="#search"/></svg></span>
+            <span class="bi"><svg class="i"><use href="#folder"/></svg></span>
+            <span class="bi tglyph"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span></span>
+            <span class="bi t red">×</span>
+          </div></div>
+<div class="term"><span class="g">●</span> <b>Bash</b>(npm test -- retry)
+  <span class="d">⎿  PASS src/net/retry.test.ts
+     Tests: 14 passed, 14 total</span>
+
+<span class="w">●</span> The backoff is now capped at 30 s
+  with ±20 % jitter. All 14 retry tests
+  pass.
+
+<span class="d">───────────────────────────────────────────</span>
+<span class="d">&gt;</span> <span class="cur"> </span>
+<span class="d">───────────────────────────────────────────</span></div>
+          <div class="kb">
+            <div class="acc"><span>esc</span><span>ctrl</span><span>alt</span><span>tab</span><span>←</span><span>↓</span><span>↑</span><span>→</span></div>
+            <div class="row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="row"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <div class="row"><i></i><i></i><i class="w"></i><i></i><i></i></div>
+          </div>
+          <div class="gest"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 5. states ============ -->
+  <div class="sec">
+    <div class="sec-h">5 · What the chip shows</div><div class="access-frames">
+      <div class="access-frame reduced"><span class="qn" style="position:absolute;right:10px;top:10px">3</span><b>Reduce Motion</b><p>Working keeps three small static dots.</p><div class="samples"><span><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span> working</span><span><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span> finished</span></div></div>
+      <div class="access-frame"><span class="qn" style="position:absolute;right:10px;top:10px">4</span><b>Idle at the prompt</b><p>The neutral glyph stays in the bar.</p><div class="samples"><span class="chip live"><span class="agent-state idle" role="img" aria-label="idle"><svg class="i f"><use href="#sparkles"/></svg></span></span><span>tap → this thread</span></div></div>
+    </div>
+    <div class="states">
+      <div class="st h"><div>The focused pane, and the rest</div><div>In the bar</div><div>What a tap does</div></div>
+      <div class="st"><div>Runs an agent that is working; nothing else needs you</div>
+        <div><span class="chip live" style="margin:0;cursor:default"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></span></div>
+        <div>Opens that agent's thread at its newest message.</div></div>
+      <div class="st"><div>Runs an agent that is idle at its prompt; nothing else needs you</div>
+        <div><span class="chip live" style="margin:0;cursor:default"><span class="agent-state idle" role="img" aria-label="idle"><svg class="i f"><use href="#sparkles"/></svg></span></span></div>
+        <div>Opens that thread. The glyph is neutral and still.</div></div>
+      <div class="st"><div>Runs an agent, and an agent or program elsewhere has finished, failed or is waiting</div>
+        <div><span class="chip gr" style="margin:0"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span>1 finished</span></div>
+        <div>Opens the list. Its first row is this pane's agent and opens the thread; the other rows are as they are today.</div></div>
+      <div class="st"><div>Runs an agent that is itself waiting for an answer; nothing else to report</div>
+        <div><span class="chip live" style="margin:0"><span class="agent-state needs-you" role="img" aria-label="needs you"><svg class="i f"><use href="#sparkles"/></svg></span></span></div>
+        <div>Opens its thread directly, where the question can be answered.</div></div>
+      <div class="st"><div>Runs an agent that started a new conversation (cleared, resumed or restarted in the same pane)</div>
+        <div><span class="chip live" style="margin:0;cursor:default"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></span></div>
+        <div>Opens the conversation that is live in the pane now, not the earlier one.</div></div>
+      <div class="st"><div>A session without tmux (one terminal, no tabs)</div>
+        <div><span class="chip live" style="margin:0;cursor:default"><span class="agent-state working" role="img" aria-label="working · three dots"><svg class="i f"><use href="#sparkles"/></svg></span></span></div>
+        <div>The same chip; with no tabs there is no tab menu, so the chip and ⌘⇧A are the ways in.</div></div>
+      <div class="st"><div>Runs an agent whose thread is not known yet (just started, or the host has no agent integration)</div>
+        <div class="no">nothing, or today's words</div>
+        <div>No “this pane” row until the thread is known. The tab keeps its sparkles either way.</div></div>
+      <div class="st"><div>A shell or any other program; something elsewhere needs you</div>
+        <div><span class="chip gr" style="margin:0"><span class="agent-state finished" role="img" aria-label="finished"><svg class="i f"><use href="#sparkles"/></svg></span>1 finished</span></div>
+        <div>The list exactly as it is today, with no “this pane” row.</div></div>
+      <div class="st"><div>A shell or any other program; nothing needs you</div>
+        <div class="no">nothing</div>
+        <div>No agent, nowhere to go.</div></div>
+      <div class="st"><div>Any pane, with Agent Center switched off in Settings</div>
+        <div class="no">as today</div>
+        <div>The chip keeps reporting other programs; it never shows the glyph alone and its list has no thread rows.</div></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  // Round trip: a control scrolls to its counterpart and flashes it.
+  document.querySelectorAll('[data-go]').forEach(function (el) {
+    el.addEventListener('click', function () {
+      var target = document.getElementById(el.getAttribute('data-go'));
+      if (!target) return;
+      var flashEl = target.id === 'ipad-thread' ? document.getElementById('ipad-opane')
+                  : target.id === 'phone-thread' ? document.getElementById('phone-opane') : target;
+      target.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
+      flashEl.classList.remove('flash'); void flashEl.offsetWidth; flashEl.classList.add('flash');
+    });
+  });
+
+  // Split window: focus follows the click; the pill follows focus.
+  var split = document.getElementById('split');
+  var readout = document.getElementById('split-readout');
+  function show() {
+    var pane = split.querySelector('.pane.focus');
+    var thread = pane.getAttribute('data-thread');
+    var chip = document.getElementById('split-chip');
+    var icon = chip.querySelector('.agent-state');
+    var state = pane.getAttribute('data-state');
+    icon.className = 'agent-state ' + (state || 'idle');
+    icon.style.display = state ? '' : 'none';
+    icon.setAttribute('aria-label', state === 'needs-you' ? 'needs you' : state || 'no agent');
+    document.getElementById('split-other').textContent = state === 'needs-you' ? '' : '1 waiting';
+    readout.innerHTML = thread
+      ? (state === 'needs-you' ? 'tap opens this pane’s thread: <b>' : 'the chip’s list leads with this pane: <b>') + thread + '</b>'
+      : 'no “this pane” row: the focused pane has no agent';
+  }
+  split.querySelectorAll('.pane').forEach(function (pane) {
+    pane.addEventListener('click', function () {
+      split.querySelectorAll('.pane').forEach(function (p) { p.classList.remove('focus'); });
+      pane.classList.add('focus');
+      show();
+    });
+  });
+  show();
+})();
+
+// Fit each drawing to its column, including the 390 px review viewport.
+document.querySelectorAll('.board > .dev').forEach(frame=>{
+  const width=frame.offsetWidth, height=frame.offsetHeight;
+  const fit=document.createElement('div'); fit.className='frame-fit';
+  frame.before(fit); fit.appendChild(frame); frame.style.position='absolute';
+  const board=fit.parentElement; board.style.width=width+'px'; board.style.maxWidth='100%';
+  function size(){
+    const scale=Math.min(1,board.clientWidth/width);
+    fit.style.width=(width*scale)+'px'; fit.style.height=(height*scale)+'px';
+    frame.style.transform='scale('+scale+')'; frame.style.transformOrigin='top left';
+  }
+  new ResizeObserver(size).observe(board); size();
+});
+</script>
+<!-- inline answers (same block in every mock page): pick an option, add a note.
+     Served by docs/mockups/answers-server.py the answers save to answers.json
+     beside this page; opened from disk they stay in this browser. -->
+<style>
+  .oq li span.o .opt{cursor:pointer;border-radius:4px;padding:1px 3px;margin:0 -3px;transition:background .12s,color .12s}
+  .oq li span.o .opt:hover{background:rgba(255,159,10,.10);color:#d5d5dc}
+  .oq li span.o .opt.on{background:rgba(255,159,10,.16);color:var(--fg);box-shadow:inset 0 0 0 1px rgba(255,159,10,.6)}
+  .oq li span.o .opt.on b::before{content:"✓ ";color:var(--amber)}
+  .oq .ans{margin-top:7px}
+  .oq .ans textarea{display:block;width:100%;min-height:38px;resize:vertical;box-sizing:border-box;background:rgba(0,0,0,.35);
+    border:1px solid var(--border-strong);border-radius:6px;color:var(--fg);font:11px/1.55 var(--mono);padding:6px 8px}
+  .oq .ans textarea::placeholder{color:var(--fg-dim)}
+  .oq .ans textarea:focus{outline:none;border-color:rgba(255,159,10,.7)}
+  .oq .oqbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,159,10,.2);
+    font:10.5px/1.5 var(--mono);color:var(--fg-dim)}
+  .oq .oqbar button{font:10.5px var(--mono);color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);
+    border-radius:6px;padding:5px 10px;cursor:pointer}
+  .oq .oqbar button:hover{color:var(--fg);border-color:rgba(255,255,255,.3)}
+  .oq .oqbar button.send{color:var(--amber);border-color:rgba(255,159,10,.6)}
+  .oq .oqbar .st{flex:1;min-width:200px}
+  .oq .oqbar .st.ok{color:var(--green)}
+</style>
+<script>
+(() => {
+  const box = document.querySelector('.oq');
+  if (!box) return;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  const page = (/\.html?$/.test(last) ? parts[parts.length - 2] : last) || 'mock';
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  const storeKey = 'mock-answers:' + page;
+  const items = [...box.querySelectorAll('ol > li')];
+  let state = { page, title: document.title, submitted: false, answers: [] };
+
+  const textOf = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const questionOf = (li) => {
+    const copy = li.cloneNode(true);
+    copy.querySelectorAll('.qn, span.o, .ans').forEach((el) => el.remove());
+    return textOf(copy);
+  };
+
+  // Split each "drawn: … or: …" line into options you can pick.
+  const options = items.map((li, i) => {
+    const o = li.querySelector('span.o');
+    if (!o) return [];
+    const nodes = [...o.childNodes];
+    o.textContent = '';
+    const opts = [];
+    let current = null;
+    let ors = 0;
+    for (const node of nodes) {
+      const label = node.nodeType === 1 && node.tagName === 'B' ? textOf(node).replace(/:$/, '').toLowerCase() : '';
+      if (label === 'drawn' || label === 'or') {
+        current = document.createElement('span');
+        current.className = 'opt';
+        current.dataset.key = label === 'drawn' ? 'drawn' : 'or ' + (++ors);
+        current.title = 'pick this answer (click again to clear)';
+        o.appendChild(current);
+        opts.push(current);
+      }
+      (current || o).appendChild(node);
+    }
+    opts.forEach((opt) => opt.addEventListener('click', () => {
+      const a = answer(i);
+      a.choice = a.choice === opt.dataset.key ? null : opt.dataset.key;
+      render();
+      save();
+    }));
+    return opts;
+  });
+
+  const notes = items.map((li, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ans';
+    const area = document.createElement('textarea');
+    area.rows = 2;
+    area.placeholder = 'your answer, or a note on the option you picked…';
+    area.addEventListener('input', () => { answer(i).note = area.value; save(); });
+    wrap.appendChild(area);
+    li.appendChild(wrap);
+    return area;
+  });
+
+  const bar = document.createElement('div');
+  bar.className = 'oqbar';
+  bar.innerHTML = '<span class="st"></span>' +
+    '<button type="button" class="copy">copy as text</button>' +
+    '<button type="button" class="send">' + (served ? 'done — send to Claude' : 'done — copy for Claude') + '</button>';
+  box.appendChild(bar);
+  const status = bar.querySelector('.st');
+
+  function answer(i) {
+    let a = state.answers.find((x) => x.n === i + 1);
+    if (!a) { a = { n: i + 1, question: questionOf(items[i]), choice: null, choiceText: '', note: '' }; state.answers.push(a); }
+    return a;
+  }
+  function refreshTexts() {
+    state.answers.forEach((a) => {
+      const li = items[a.n - 1];
+      if (!li) return;
+      a.question = questionOf(li);
+      const opt = options[a.n - 1].find((x) => x.dataset.key === a.choice);
+      a.choiceText = opt ? textOf(opt).replace(/^(drawn|or)\s*:?\s*/i, '') : '';
+    });
+    state.answers.sort((x, y) => x.n - y.n);
+  }
+  function render() {
+    options.forEach((opts, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      opts.forEach((opt) => opt.classList.toggle('on', !!a && a.choice === opt.dataset.key));
+    });
+    notes.forEach((area, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      if (document.activeElement !== area) area.value = a ? a.note : '';
+    });
+  }
+  function markdown() {
+    refreshTexts();
+    const lines = ['# ' + document.title + ' — answers', ''];
+    items.forEach((li, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      lines.push((i + 1) + '. ' + questionOf(li));
+      if (a && a.choice) lines.push('   - pick: ' + a.choice + ' — ' + a.choiceText);
+      if (a && a.note.trim()) lines.push('   - note: ' + a.note.trim().replace(/\n/g, '\n     '));
+      if (!a || (!a.choice && !a.note.trim())) lines.push('   - (no answer)');
+    });
+    return lines.join('\n') + '\n';
+  }
+  function setStatus(text, ok) { status.textContent = text; status.classList.toggle('ok', !!ok); }
+  function clock() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  let timer = null;
+  function save(immediate) {
+    refreshTexts();
+    state.updated = new Date().toISOString();
+    try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {}
+    if (!served) { setStatus('saved in this browser · ' + clock() + ' — use "copy" to hand them over'); return Promise.resolve(); }
+    clearTimeout(timer);
+    const post = () => fetch('/answers/' + page, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mock-Answers': '1' }, body: JSON.stringify(state)
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      setStatus((state.submitted ? 'sent to Claude' : 'saved to docs/mockups/' + page + '/answers.json') + ' · ' + clock(), true);
+    }).catch(() => setStatus('could not reach the answers server — kept in this browser'));
+    if (immediate) return post();
+    setStatus('saving…');
+    timer = setTimeout(post, 400);
+    return Promise.resolve();
+  }
+  function copy() {
+    const text = markdown();
+    return navigator.clipboard.writeText(text).then(() => true, () => {
+      const area = document.createElement('textarea');
+      area.value = text; document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove(); return ok;
+    });
+  }
+
+  bar.querySelector('.copy').addEventListener('click', () => copy().then((ok) =>
+    setStatus(ok ? 'copied as text · ' + clock() : 'copy failed', ok)));
+  bar.querySelector('.send').addEventListener('click', () => {
+    state.submitted = true;
+    state.submittedAt = new Date().toISOString();
+    if (served) save(true);
+    else copy().then((ok) => setStatus(ok ? 'copied — paste it to Claude' : 'copy failed', ok));
+  });
+
+  const local = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } };
+  const apply = (saved) => { if (saved && Array.isArray(saved.answers)) state = Object.assign(state, saved, { page }); render(); };
+  if (served) {
+    fetch('/answers/' + page, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : local()))
+      .catch(local)
+      .then((saved) => { apply(saved); setStatus((saved && saved.answers ? 'answers loaded · ' : '') + 'click a “drawn” or “or” to pick it, add a note if you like · saves as you type', true); });
+  } else {
+    apply(local());
+    setStatus('click a “drawn” or “or” to pick it, add a note if you like · opened from disk, so answers stay in this browser');
+  }
+})();
+</script>
+</body>
+</html>

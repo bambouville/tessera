@@ -595,7 +595,7 @@ final class EnrollmentService {
     /// The sole grant boundary. It always performs a new biometric evaluation
     /// and only then emits an installer-ready, public-key-only grant request.
     func approve(
-        authorizationHostName: String = String(localized: "this host"),
+        authorizationHostName: String = String(localized: "This host"),
         grantSnapshot: SyncDeviceAccessGrantEngine.GrantSnapshot
     ) async throws -> EnrollmentGrantRequest {
         guard case .awaitingApproval(let request) = state else {
@@ -604,7 +604,7 @@ final class EnrollmentService {
         let safeHostName = EnrollmentDisplayMetadata.isSafe(authorizationHostName)
             && !authorizationHostName.isEmpty
             ? authorizationHostName
-            : String(localized: "this host")
+            : String(localized: "This host")
         guard grantSnapshot.hostID == request.hostID,
               grantSnapshot.hostLabel == safeHostName,
               grantSnapshot.peerDeviceName == request.requestingDeviceName,

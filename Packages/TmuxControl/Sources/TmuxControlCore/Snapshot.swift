@@ -130,8 +130,10 @@ public struct TmuxWindowSnapshot: Codable, Equatable, Sendable {
         activePaneTitle: String?,
         activePaneTitleIsDefault: Bool
     ) -> String {
-        (activePaneTitleIsDefault ? nil : nonEmpty(activePaneTitle))
-            ?? nonEmpty(name)
+        // A window name tmux derived from the pane title (a `#{pane_title}`
+        // automatic-rename format) can carry the same graphics payload.
+        (activePaneTitleIsDefault ? nil : shownTitle(activePaneTitle))
+            ?? shownTitle(name)
             ?? windowID.description
     }
 
@@ -145,13 +147,43 @@ public struct TmuxWindowSnapshot: Codable, Equatable, Sendable {
         activePaneCurrentCommand: String?,
         agentProvider: String?
     ) -> String {
-        let name = nonEmpty(name)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = shownTitle(name)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let command = nonEmpty(activePaneCurrentCommand)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (activePaneTitleIsDefault ? nil : nonEmpty(activePaneTitle)?.trimmingCharacters(in: .whitespacesAndNewlines))
+        return (activePaneTitleIsDefault ? nil : shownTitle(activePaneTitle)?.trimmingCharacters(in: .whitespacesAndNewlines))
             ?? (name != command ? name : nil)
             ?? nonEmpty(agentProvider)?.trimmingCharacters(in: .whitespacesAndNewlines)
             ?? name
             ?? windowID.description
+    }
+
+    /// A pane title worth showing. tmux keeps an APC string as the pane
+    /// title, so a program probing for kitty graphics
+    /// (`ESC _ G i=31,s=1,v=1,a=q,t=d,f=24;AAAA ESC \`) would otherwise
+    /// name the tab `Gi=31,s=1,…;AAAA`. Such a title yields to the window name.
+    static func shownTitle(_ value: String?) -> String? {
+        guard let value = nonEmpty(value), !isGraphicsControlPayload(value) else { return nil }
+        return value
+    }
+
+    /// `G` followed by kitty graphics control data (single-letter keys with
+    /// alphanumeric values, comma separated) and an optional base64 payload.
+    static func isGraphicsControlPayload(_ title: String) -> Bool {
+        let text = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.first == "G" else { return false }
+        let parts = text.dropFirst().split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let control = parts.first, !control.isEmpty else { return false }
+        for pair in control.split(separator: ",", omittingEmptySubsequences: false) {
+            let field = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard field.count == 2, field[0].count == 1,
+                  field[0].allSatisfy({ $0.isASCII && $0.isLetter }),
+                  !field[1].isEmpty,
+                  field[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
+            else { return false }
+        }
+        if parts.count == 2 {
+            return parts[1].allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "+" || $0 == "/" || $0 == "=") }
+        }
+        return true
     }
 
     private static func nonEmpty(_ value: String?) -> String? {

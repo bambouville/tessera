@@ -20,8 +20,8 @@ let package = Package(
         ),
     ],
     dependencies: [
-        // Upstream contains the local-close fix pinned by SSHDependencyRegressionTests.
-        .package(url: "https://github.com/apple/swift-nio-ssh.git", exact: "0.15.0"),
+        // 0.15.0 plus the bounded OpenSSH agent channel/request patch.
+        .package(path: "../swift-nio-ssh"),
         .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
         .package(url: "https://github.com/apple/swift-log.git", from: "1.0.0"),
         .package(url: "https://github.com/apple/swift-crypto.git", from: "3.12.3"),

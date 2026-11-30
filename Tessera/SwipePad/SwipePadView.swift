@@ -368,23 +368,22 @@ struct SwipePadView: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 5) {
                     pulsingDot(size: 6)
-                    Text("LISTENING")
-                        .font(Typography.tesseraMono(size: 9, weight: .semibold))
+                    Text("Listening")
+                        .font(Typography.ui(size: 9, weight: .semibold))
                         .tracking(0.6)
-                        .textCase(.uppercase)
                         .foregroundStyle(Color.white.opacity(0.7))
                 }
 
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     Text(dictationController.transcript)
-                        .font(Typography.tesseraMono(size: 13))
+                        .font(Typography.ui(size: 13))
                         .foregroundStyle(Color.white)
                         .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
 
                     TimelineView(.animation(minimumInterval: 0.85)) { context in
                         Text(verbatim: "|")
-                            .font(Typography.tesseraMono(size: 13))
+                            .font(Typography.ui(size: 13))
                             .foregroundStyle(T.accent)
                             .opacity(caretIsVisible(at: context.date) ? 1 : 0)
                     }
@@ -521,12 +520,12 @@ struct SwipePadView: View {
                 }
             }
             if let hiddenCount = currentSeparateMoreCount {
-                Button("Show all options, \(hiddenCount) more") {
+                Button("Show All Options, \(hiddenCount) More") {
                     showMore(source: "a11y-puck")
                 }
             }
             if finishedTintIsVisible {
-                Button("Acknowledge completion") {
+                Button("Acknowledge Completion") {
                     acknowledgeFinished(source: "a11y-puck")
                 }
             }
@@ -567,7 +566,7 @@ struct SwipePadView: View {
     }
 
     private func accessibilityActionName(_ model: SwipePadPetalModel) -> String {
-        if model.action == .showMore { return String(localized: "Show all options") }
+        if model.action == .showMore { return String(localized: "Show All Options") }
         return "\(model.label) (\(displayMacro(model.caption)))"
     }
 
@@ -735,13 +734,13 @@ struct SwipePadView: View {
             case .idle:
                 return String(localized: "Swipe pad · \(snapshot.profileName) idle, swipe up to switch mode")
             case .unavailable:
-                return String(localized: "Swipe pad · \(snapshot.profileName)")
+                return String(localized: "Swipe Pad · \(snapshot.profileName)")
             }
         }
         if let profile = resolver.currentProfile, !profile.matchProcess.isEmpty {
             return String(localized: "Swipe pad · matched \(profile.name)")
         }
-        return String(localized: "Swipe pad")
+        return String(localized: "Swipe Pad")
     }
 
     private var dictationPill: some View {
@@ -758,7 +757,7 @@ struct SwipePadView: View {
 
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 Text(elapsedText(at: context.date))
-                    .font(Typography.tesseraMono(size: 11.5, weight: .medium))
+                    .font(Typography.ui(size: 11.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(Color.white.opacity(0.78))
             }
             .frame(width: 38, alignment: .leading)
@@ -784,7 +783,7 @@ struct SwipePadView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Cancel dictation")
+            .accessibilityLabel("Cancel Dictation")
             // Re-balance the widened frame: it overhangs 7 pt per side instead
             // of pushing neighbors, so every glyph center stays put.
             .padding(.horizontal, -7)
@@ -911,13 +910,13 @@ struct SwipePadView: View {
             petalLabelSurface {
                 VStack(spacing: 2) {
                     Text(model.label)
-                        .font(Typography.tesseraMono(size: 12, weight: .medium))
+                        .font(Typography.ui(size: 12, weight: .medium))
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .foregroundStyle(isActive ? tint : Color.white.opacity(0.92))
 
                     Text(displayMacro(model.caption))
-                        .font(Typography.tesseraMono(size: 10))
+                        .font(Typography.ui(size: 10))
                         .lineLimit(1)
                         .foregroundStyle(Color.white.opacity(0.58))
                 }
@@ -1003,13 +1002,13 @@ struct SwipePadView: View {
         return petalLabelSurface {
             VStack(spacing: 1) {
                 Text(model.label)
-                    .font(Typography.tesseraMono(size: 10, weight: .medium))
+                    .font(Typography.ui(size: 10, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundStyle(isActive ? tint : Color.white.opacity(0.92))
 
                 Text(displayMacro(model.caption))
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.ui(size: 9))
                     .lineLimit(1)
                     .foregroundStyle(Color.white.opacity(0.58))
             }
@@ -1042,13 +1041,13 @@ struct SwipePadView: View {
         let tint = tintColor(model.tint)
         return VStack(spacing: 2) {
             Text(model.label)
-                .font(Typography.tesseraMono(size: 12.5, weight: .medium))
+                .font(Typography.ui(size: 12.5, weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .foregroundStyle(tint)
 
             Text(displayMacro(model.caption))
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.ui(size: 10))
                 .lineLimit(1)
                 .foregroundStyle(Color.white.opacity(0.5))
         }
@@ -1096,12 +1095,12 @@ struct SwipePadView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(model.label)
-                    .font(Typography.tesseraMono(size: 12, weight: .medium))
+                    .font(Typography.ui(size: 12, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundStyle(isActive ? tint : Color.white.opacity(0.92))
                 Text(displayMacro(model.caption))
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .lineLimit(1)
                     .foregroundStyle(Color.white.opacity(0.5))
             }

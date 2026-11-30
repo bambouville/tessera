@@ -12,6 +12,13 @@ import Foundation
 /// every session target is single-quoted here so a pinned session name can
 /// never break out of its shell word.
 public enum AutoTmuxCommands {
+    /// Every generated SSH launch line stays below this byte count, including
+    /// the newline. Darwin MAX_CANON is 1024; Linux accepts only 4095 payload
+    /// bytes. Input can arrive before an interactive shell disables ICANON.
+    /// Keep statement newlines even on Android's exec-channel path so both
+    /// launch builders retain this bound with the maximum 256-byte name.
+    public static let maximumPTYLineBytes = 1024
+
     /// Quote a value as one POSIX shell word.
     public static func singleQuoted(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -21,17 +28,19 @@ public enum AutoTmuxCommands {
     /// understands client flags (3.2+). A version we cannot parse counts as
     /// unsupported, so an unknown build never receives an unknown option.
     static let ignoreSizeProbe: String =
-        "tessera_tmux_v=$(tmux -V 2>/dev/null); "
-        + "tessera_tmux_v=${tessera_tmux_v#tmux }; "
-        + "tessera_tmux_major=${tessera_tmux_v%%.*}; "
-        + "tessera_tmux_tail=${tessera_tmux_v#*.}; "
-        + "tessera_tmux_minor=${tessera_tmux_tail%%[!0-9]*}; "
-        + "case \"$tessera_tmux_major:$tessera_tmux_minor\" in "
-        + "*[!0-9:]*|:*|*:) tessera_tmux_ignore_size=0 ;; "
-        + "*) if [ \"$tessera_tmux_major\" -gt 3 ] || "
-        + "{ [ \"$tessera_tmux_major\" -eq 3 ] && [ \"$tessera_tmux_minor\" -ge 2 ]; }; "
-        + "then tessera_tmux_ignore_size=1; else tessera_tmux_ignore_size=0; fi ;; "
-        + "esac; "
+        // No `!` anywhere: this text is typed into interactive login shells,
+        // where bash and zsh history expansion rewrites `[!0-9]` (`!0`) and
+        // aborts the whole launch. expr prints the minor only for a leading
+        // `<digits>.<digits>` version, so `next-3.4` or `openbsd-7.6` stay 0.
+        // `|| :` keeps the captured value: expr exits 1 for a `.0` minor or no
+        // match, and tmux -V fails when tmux is absent; under errexit either
+        // would otherwise end the login shell before the fallback runs.
+        #"tessera_tmux_v=$(tmux -V 2>/dev/null) || :; tessera_tmux_v=${tessera_tmux_v#tmux }; "#
+        + #"tessera_tmux_ignore_size=0; "#
+        + #"tessera_tmux_minor=$(expr "x$tessera_tmux_v" : 'x[0-9][0-9]*\.\([0-9][0-9]*\)' 2>/dev/null) || :; "#
+        + #"if [ -n "$tessera_tmux_minor" ]; then tessera_tmux_major=${tessera_tmux_v%%.*}; "#
+        + #"if [ "$tessera_tmux_major" -gt 3 ] || { [ "$tessera_tmux_major" -eq 3 ] && [ "$tessera_tmux_minor" -ge 2 ]; }; "#
+        + #"then tessera_tmux_ignore_size=1; fi; fi; "#
 
     /// Wrap a tmux client command so it asks for `ignore-size` only when the
     /// remote tmux supports the flag; older servers run the same operation
@@ -43,10 +52,35 @@ public enum AutoTmuxCommands {
         tmuxCommand: String,
         arguments: String
     ) -> String {
-        ignoreSizeProbe
-            + "if [ \"$tessera_tmux_ignore_size\" = 1 ]; then "
-            + "exec \(tmuxCommand) -f ignore-size \(arguments); "
-            + "else exec \(tmuxCommand) \(arguments); fi"
+        geometryPreservingClientCommand(
+            ordinary: "exec \(tmuxCommand) \(arguments)",
+            ignoringSize: "exec \(tmuxCommand) -f ignore-size \(arguments)"
+        )
+    }
+
+    package static func geometryPreservingClientCommand(ordinary: String, ignoringSize: String) -> String {
+        ignoreSizeProbe + "\n"
+            + "if [ \"$tessera_tmux_ignore_size\" = 1 ]; then \(ignoringSize); else \(ordinary); fi"
+    }
+
+    /// An unforwarded client must leave a prepared session's environment alone.
+    /// Choose inside the server, so the check and attach share one client request.
+    /// Only attach needs -E (available by tmux 2.1, which introduced 'mouse on').
+    package static func sshControlClient(
+        attachingTo target: String, orCreating name: String? = nil,
+        ignoreSize: Bool = false, preserveAgent: Bool
+    ) -> String {
+        let arguments = (ignoreSize ? " -f ignore-size" : "") + " -t " + singleQuoted(target)
+        let attach = "attach" + arguments
+        let create = name.map { "new-session -A -s " + singleQuoted($0) }
+        guard preserveAgent else { return "exec tmux -CC " + (create ?? attach) }
+        // if-shell alone cannot start a server. A new session must still
+        // import the client's environment. Reuse the quoted attach command
+        // so a long pinned name need only cross the PTY once per branch.
+        let start = name == nil ? "" : "start-server \\; "
+        let ordinary = create.map(singleQuoted) ?? "\"$tessera_a\""
+        return "tessera_a=\(singleQuoted(attach));\nexec tmux -CC \(start)if-shell -F -t "
+            + "\(singleQuoted(target + ":")) '#{?@tessera_agent_socket,1,0}' \"$tessera_a -E\" \(ordinary)"
     }
 
     /// The suffix that names Tessera's private view of a user's tmux session.
@@ -279,18 +313,36 @@ public enum AutoTmuxCommands {
     /// viewport nor take control back.
     public static func controlModeSessionCommand(
         sessionTarget: String,
-        preserveInitialGeometry: Bool = false
+        preserveInitialGeometry: Bool = false,
+        agentForwarding: Bool = false,
+        restoreCapturedAgentSocket: Bool = false
     ) -> String {
-        let target = singleQuoted(sessionTarget)
-        let mouseOptions = " \\; set-option -t \(target) mouse on"
-        let direct = "exec tmux -CC new-session -A -s \(target)" + mouseOptions
-        guard preserveInitialGeometry else { return resolvingTmuxOnPath(direct) }
+        // The fallback login shell may reset SSH_AUTH_SOCK in its profile.
+        let restore = restoreCapturedAgentSocket
+            ? (agentForwarding ? "export SSH_AUTH_SOCK=\"${tessera_agent_source-}\"; unset tessera_agent_source;\n" : "unset SSH_AUTH_SOCK;\n")
+            : ""
+        let setup = restore + (agentForwarding ? SSHAgentSocket.attachPreparedSession(
+            sessionTarget: sessionTarget, preserveInitialGeometry: preserveInitialGeometry) : "")
+        let negotiated = agentForwarding || restoreCapturedAgentSocket
+        let name = negotiated ? SSHAgentSocket.sessionName(sessionTarget) : sessionTarget
+        let target = singleQuoted(name)
+        let match = singleQuoted((negotiated ? "=" : "") + name)
+        // set-option takes a pane target, where a bare `=name` is not an
+        // exact session match ("no such session"); `=name:` is.
+        let mouseTarget = singleQuoted(negotiated ? "=" + name + ":" : name)
+        let mouseOptions = " \\; set-option -t \(mouseTarget) mouse on"
+        let direct = sshControlClient(attachingTo: "=" + SSHAgentSocket.sessionName(name),
+            orCreating: name, preserveAgent: !agentForwarding) + mouseOptions
+        let create = "exec tmux -CC new-session -s \(target)" + mouseOptions
+        guard preserveInitialGeometry else { return resolvingTmuxOnPath(setup + direct) }
+        let observer = sshControlClient(attachingTo: (negotiated ? "=" : "") + name,
+            ignoreSize: true, preserveAgent: !agentForwarding)
         return resolvingTmuxOnPath(
-            ignoreSizeProbe
+            setup + "\n" + ignoreSizeProbe
                 + "if [ \"$tessera_tmux_ignore_size\" = 1 ]; then "
-                + "if tmux has-session -t \(target) 2>/dev/null; then "
-                + "exec tmux -CC attach-session -f ignore-size -t \(target)\(mouseOptions); "
-                + "else exec tmux -CC new-session -s \(target)\(mouseOptions); fi; "
+                + "if tmux has-session -t \(match) 2>/dev/null; then\n"
+                + "\(observer)\(mouseOptions);\n"
+                + "else \(create); fi;\n"
                 + "else \(direct); fi"
         )
     }
@@ -314,7 +366,7 @@ public enum AutoTmuxCommands {
     /// otherwise fail outright takes the login-shell branch, so a shell whose
     /// `-l` handling is unusual can cost us nothing that was working before.
     static func resolvingTmuxOnPath(_ body: String) -> String {
-        "if command -v tmux >/dev/null 2>&1; then \(body); "
+        "if command -v tmux >/dev/null 2>&1; then\n\(body);\n"
             + "else exec \"${SHELL:-/bin/sh}\" -l -c \(singleQuoted(body)); fi"
     }
 }

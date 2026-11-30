@@ -2,6 +2,7 @@ import Citadel
 import Foundation
 import Observation
 import PortForwarding
+import TesseraArtifactsCore
 
 @MainActor
 @Observable
@@ -50,6 +51,25 @@ public final class PortForwarderManager {
         guard let forwarder = ephemeralForwarders.removeValue(forKey: id) else { return }
         forwarder.update(rule: rule)
         forwarders[rule.id] = forwarder
+    }
+
+    @ObservationIgnored private var artifactProxyStops: [UUID: () -> Void] = [:]
+
+    func registerArtifactProxy(_ id: UUID, stop: @escaping () -> Void) {
+        artifactProxyStops[id] = stop
+    }
+
+    func unregisterArtifactProxy(_ id: UUID) { artifactProxyStops[id] = nil }
+
+    func openArtifactTunnel(_ endpoint: ArtifactsSOCKSEndpoint) async throws -> ArtifactProxyTunnel {
+        guard let client else { throw CancellationError() }
+        let generation = clientGeneration
+        let channel = try await openDirectTCPIP(over: client, remoteHost: endpoint.host, remotePort: endpoint.port)
+        guard generation == clientGeneration, self.client != nil, !Task.isCancelled else {
+            await channel.finishAndClose()
+            throw CancellationError()
+        }
+        return ArtifactProxyIO.ssh(channel)
     }
 
     public init() {}
@@ -147,6 +167,9 @@ public final class PortForwarderManager {
     /// Tear-down hook called when the SSH session ends.
     public func detach() async {
         clientGeneration &+= 1
+        let proxyStops = Array(artifactProxyStops.values)
+        artifactProxyStops.removeAll()
+        for stop in proxyStops { stop() }
         client = nil
         canStartEphemeral = false
         let stopping = Array(forwarders.values) + Array(ephemeralForwarders.values)
@@ -175,10 +198,10 @@ public final class PortForwarderManager {
         }
     }
 
-    /// Rules and tab-owned ephemeral forwards that are listening or carrying
-    /// traffic. The status chip and background task count rules only.
+    /// Rules, tab-owned forwards and browser proxies keep Files' existing
+    /// SSH carrier alive while leased. The status chip counts saved rules only.
     public var hasLiveForwards: Bool {
-        (Array(forwarders.values) + Array(ephemeralForwarders.values)).contains { forwarder in
+        !artifactProxyStops.isEmpty || (Array(forwarders.values) + Array(ephemeralForwarders.values)).contains { forwarder in
             switch forwarder.state {
             case .listening, .active: return true
             case .idle, .error:       return false

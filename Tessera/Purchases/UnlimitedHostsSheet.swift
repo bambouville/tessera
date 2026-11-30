@@ -2,41 +2,71 @@
 import SwiftUI
 import UIKit
 
-// Purchase UI for the "Unlimited Saved Hosts" non-consumable in the app's
-// lowercase mono voice. All three surfaces read HostAccessStore
+// Purchase UI for the "Unlimited Saved Hosts" non-consumable, laid out like
+// Apple's own purchase sheets. All three surfaces read HostAccessStore
 // from the environment; presentation, dismissal-after-purchase, and
 // hasSeenUnlimitedHostsOffer bookkeeping are owned by the presenting
 // coordinator, not these views.
 
 // MARK: - Shared components (also used by UnlimitedHostsSettingsView)
 
-/// Decorative 3×3 tile mosaic that heads the purchase sheet. Tiles 2, 4, and 8
-/// (1-indexed) carry the accent.
-struct UnlimitedHostsMosaic: View {
+/// The purchase sheet's hero: one large monochrome SF Symbol with no tile,
+/// as Apple's own feature and purchase sheets do. `infinity` matches the
+/// Unlimited Hosts row in Settings.
+struct UnlimitedHostsSymbol: View {
     @Environment(\.designTokens) private var T
 
-    private let accentTiles: Set<Int> = [1, 3, 7]
+    var body: some View {
+        Image(systemName: "infinity")
+            .font(.system(size: 44, weight: .regular))
+            .symbolRenderingMode(.hierarchical)
+            .foregroundStyle(T.fg)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Scrolling body plus purchase footer for the purchase sheets. The footer
+/// is pinned under the body only on a portrait phone, where the sheet is
+/// tall enough for both. A landscape phone is too short (a pinned footer
+/// would hide the body), accessibility text sizes overflow either way, and on
+/// an iPad form sheet a pinned footer leaves a dead gap above the button, so
+/// there the footer scrolls directly after the body.
+private struct PurchaseSheetScaffold<Content: View, Footer: View>: View {
+    @Environment(\.designTokens) private var T
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    @ViewBuilder let content: Content
+    @ViewBuilder let footer: Footer
+
+    private var pinsFooter: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            && verticalSizeClass != .compact
+            && !dynamicTypeSize.isAccessibilitySize
+    }
 
     var body: some View {
-        VStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { row in
-                HStack(spacing: 3) {
-                    ForEach(0..<3, id: \.self) { column in
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(accentTiles.contains(row * 3 + column) ? T.accent : T.fgFaint)
-                            .frame(width: 8, height: 8)
+        if pinsFooter {
+            ScrollView { content }
+                .scrollIndicators(.visible)
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    VStack(spacing: 0) {
+                        Rectangle()
+                            .fill(T.border)
+                            .frame(height: 0.5)
+                        footer
                     }
+                    .background(T.presentationBg)
+                }
+        } else {
+            ScrollView {
+                VStack(spacing: 0) {
+                    content
+                    footer
                 }
             }
+            .scrollIndicators(.visible)
         }
-        .padding(10)
-        .background(T.inputBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(T.border, lineWidth: 1)
-        )
-        .accessibilityHidden(true)
     }
 }
 
@@ -70,11 +100,11 @@ struct UnlimitedHostsStateNote: View {
     private var text: LocalizedStringResource {
         switch kind {
         case .loading:
-            return "checking the app store for the localized product and price…"
+            return "Checking the App Store for the localized product and price…"
         case .pending:
-            return "waiting for approval. you can close this and keep using tessera."
+            return "Waiting for approval. You can close this and keep using Tessera."
         case .error:
-            return "the app store could not complete the request. your saved host is unchanged."
+            return "The App Store could not complete the request. Your saved host is unchanged."
         }
     }
 
@@ -106,7 +136,7 @@ struct UnlimitedHostsStateNote: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text(text))
-            .accessibilityHint("double-tap to try again")
+            .accessibilityHint("Double-tap to try again")
         } else {
             noteContent(showRetry: false)
         }
@@ -115,14 +145,14 @@ struct UnlimitedHostsStateNote: View {
     private func noteContent(showRetry: Bool) -> some View {
         HStack(alignment: .center, spacing: 10) {
             Text(text)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(color)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             if showRetry {
-                Text("try again")
-                    .font(Typography.tesseraMono(size: 11, weight: .semibold))
+                Text("Try Again")
+                    .font(Typography.ui(size: 11, weight: .semibold))
                     .foregroundStyle(T.accent)
             }
         }
@@ -147,15 +177,15 @@ struct UnlimitedHostsPurchaseButton: View {
 
     private var label: String {
         if store.accessState == .checking {
-            return String(localized: "checking purchase status")
+            return String(localized: "Checking purchase status")
         }
         if let product = store.product {
             if store.lastErrorMessage != nil {
-                return String(localized: "try again · \(product.displayPrice)")
+                return String(localized: "Try Again · \(product.displayPrice)")
             }
-            return String(localized: "unlock unlimited hosts · \(product.displayPrice)")
+            return String(localized: "Unlock Unlimited Hosts · \(product.displayPrice)")
         }
-        return String(localized: "unlock unlimited hosts")
+        return String(localized: "Unlock Unlimited Hosts")
     }
 
     private var isDisabled: Bool {
@@ -171,9 +201,6 @@ struct UnlimitedHostsPurchaseButton: View {
                 if store.purchaseInFlight {
                     ProgressView()
                         .controlSize(.small)
-                        // Match Btn's primary foreground (white on light, black
-                        // on dark) so the spinner reads against the filled button.
-                        .tint(T.isLight ? .white : .black)
                         .accessibilityHidden(true)
                 }
                 Text(verbatim: label)
@@ -199,8 +226,8 @@ struct UnlimitedHostsRestoreLink: View {
         Button {
             Task { await store.restore() }
         } label: {
-            Text("restore purchases")
-                .font(Typography.tesseraMono(size: 12))
+            Text("Restore Purchases")
+                .font(Typography.ui(size: 12))
                 .foregroundStyle(T.accent)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
@@ -220,51 +247,32 @@ struct UnlimitedHostsRestoreLink: View {
 struct UnlimitedHostsSheet: View {
     @Environment(\.designTokens) private var T
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(HostAccessStore.self) private var store
 
     init() {}
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        explainerContent
-                        separator
-                        purchaseFooter
-                    }
-                }
-                .scrollIndicators(.visible)
-            } else {
-                VStack(spacing: 0) {
-                    ScrollView {
-                        explainerContent
-                    }
-                    .scrollIndicators(.visible)
-
-                    separator
-                    purchaseFooter
-                }
-            }
+        PurchaseSheetScaffold {
+            explainerContent
+        } footer: {
+            purchaseFooter
         }
         .background(T.presentationBg)
-        .presentationDetents(presentationDetents)
+        .modifier(NativeSheetChrome(title: Text("Unlimited Saved Hosts"), onClose: { dismiss() }))
+        .stackBoundary()
+        // iPad sizes the sheet as a form; a phone sheet is always large.
+        .presentationSizing(.form)
+        .presentationDetents([.large])
         .presentationContentInteraction(.scrolls)
     }
 
+    /// One leading alignment throughout — symbol, copy, value list and
+    /// footer — so nothing reads as centred against something else.
     private var explainerContent: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: 15) {
-                    UnlimitedHostsMosaic()
-                    heroContent
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    UnlimitedHostsMosaic()
-                    heroContent
-                }
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 14) {
+                UnlimitedHostsSymbol()
+                heroContent
             }
 
             if store.accessState == .free {
@@ -276,13 +284,9 @@ struct UnlimitedHostsSheet: View {
     }
 
     private var heroContent: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(store.accessState == .checking ? "checking host access" : "save every host")
-                .font(Typography.sheetTitle)
-                .foregroundStyle(T.fg)
-
+        VStack(alignment: .leading, spacing: 8) {
             Text(heroCopy)
-                .font(Typography.tesseraMono(size: 12))
+                .font(Typography.ui(size: 17))
                 .foregroundStyle(T.fgMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -292,15 +296,16 @@ struct UnlimitedHostsSheet: View {
                let description = store.product?.productDescription,
                !description.isEmpty {
                 Text(description)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 15))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var purchaseFooter: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             if let noteKind = UnlimitedHostsStateNote.kind(for: store) {
                 UnlimitedHostsStateNote(
                     kind: noteKind,
@@ -312,88 +317,52 @@ struct UnlimitedHostsSheet: View {
                 UnlimitedHostsPurchaseButton()
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 18) {
-                    UnlimitedHostsRestoreLink()
-                    notNowButton
-                }
-
-                VStack(spacing: 4) {
-                    UnlimitedHostsRestoreLink()
-                    notNowButton
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .center)
+            UnlimitedHostsRestoreLink()
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             Text(store.accessState == .checking
-                 ? "tessera will not offer a purchase until existing access is confirmed. your saved hosts remain available."
-                 : "payment is handled by the app store. your saved hosts remain unchanged if you cancel.")
-                .font(Typography.tesseraMono(size: 10))
+                 ? "Tessera will not offer a purchase until existing access is confirmed. Your saved hosts remain available."
+                 : "Payment is handled by the App Store. Your saved hosts remain unchanged if you cancel.")
+                .font(Typography.ui(size: 12))
                 .foregroundStyle(T.fgDim)
-                .multilineTextAlignment(.center)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
-        .background(T.presentationBg)
-    }
-
-    private var notNowButton: some View {
-        Button {
-            dismiss()
-        } label: {
-            Text("not now")
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgMuted)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var separator: some View {
-        Rectangle()
-            .fill(T.border)
-            .frame(height: 0.5)
     }
 
     private var heroCopy: LocalizedStringResource {
         if store.accessState == .checking {
-            return "tessera could not confirm your existing purchase status yet. retry or restore purchases before saving another host."
+            return "Tessera could not confirm your existing purchase status yet. Retry or restore purchases before saving another host."
         }
-        return "your free host is already saved. unlock unlimited saved hosts with one purchase — every tessera feature stays included either way."
-    }
-
-    private var presentationDetents: Set<PresentationDetent> {
-        if UIDevice.current.userInterfaceIdiom == .phone
-            || dynamicTypeSize.isAccessibilitySize {
-            return [.large]
-        }
-        return [.height(560), .large]
+        return "Your free host is already saved. Unlock unlimited saved hosts with one purchase — every Tessera feature stays included either way."
     }
 
     private var includedRows: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             Rectangle()
                 .fill(T.border)
                 .frame(height: 0.5)
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 10) {
                 // StoreKit's localized product name when loaded; the static
                 // lowercase copy stays as the pre-load fallback.
                 let product = store.product?.displayName
-                    ?? String(localized: "unlimited saved hosts")
-                let devices = String(localized: "iphone and ipad")
-                let subscription = String(localized: "no subscription")
+                    ?? String(localized: "Unlimited Saved Hosts")
+                let devices = String(localized: "iPhone and iPad")
+                let subscription = String(localized: "No subscription")
 
                 checkRow(String(localized: "\(product) — the only paid upgrade"),
                          emphasizing: product)
-                checkRow(String(localized: "one purchase on your \(devices)"),
+                checkRow(String(localized: "One purchase on your \(devices)"),
                          emphasizing: devices)
-                checkRow(String(localized: "\(subscription) and no tessera account"),
+                checkRow(String(localized: "\(subscription) and no Tessera account"),
                          emphasizing: subscription)
             }
-            .padding(.vertical, 13)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
 
             Rectangle()
                 .fill(T.border)
@@ -419,13 +388,14 @@ struct UnlimitedHostsSheet: View {
     }
 
     private func checkRow(_ text: () -> Text) -> some View {
-        HStack(alignment: .center, spacing: 9) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "checkmark")
-                .font(.system(size: 11, weight: .semibold))
+                .font(Typography.ui(size: 15, weight: .semibold))
                 .foregroundStyle(T.green)
+                .accessibilityHidden(true)
 
             text()
-                .font(Typography.tesseraMono(size: 12))
+                .font(Typography.ui(size: 17))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -448,99 +418,36 @@ struct HostLimitNoticeSheet: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        noticeContent
-                        separator
-                        noticeFooter
-                    }
-                }
-                .scrollIndicators(.visible)
-            } else {
-                VStack(spacing: 0) {
-                    ScrollView {
-                        noticeContent
-                    }
-
-                    separator
-                    noticeFooter
-                }
-            }
-        }
-        .background(T.presentationBg)
-        .presentationDetents(presentationDetents)
-        .presentationContentInteraction(.scrolls)
+        ScrollView { noticeContent }
+            .background(T.presentationBg)
+            // The offer stays in the body: a long title beside the bar's
+            // title and Cancel would truncate both on a phone.
+            .modifier(NativeSheetActions(title: Text("Unlimited Saved Hosts"), onCancel: onCancel) { EmptyView() })
+            // A form sheet on iPad ignores height detents: fit it to the
+            // notice instead of leaving a page of space under three lines.
+            .presentationSizing(.form.fitted(horizontal: false, vertical: true))
+            .presentationDetents(presentationDetents)
+            .presentationContentInteraction(.scrolls)
+            .stackBoundary()
     }
 
     private var noticeContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("free tessera remembers one host")
-                .font(Typography.tesseraMono(size: 14, weight: .medium))
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Free Tessera remembers one host")
+                .font(Typography.ui(size: 17, weight: .semibold))
                 .foregroundStyle(T.fg)
+                .fixedSize(horizontal: false, vertical: true)
 
-            Text("your saved hosts are unchanged. edit an existing host, remove saved hosts until a slot is free, or view the one-time unlimited-hosts option.")
-                .font(Typography.tesseraMono(size: 12))
+            Text("Your saved hosts are unchanged. Edit an existing host, remove saved hosts until a slot is free, or view the one-time unlimited-hosts option.")
+                .font(Typography.ui(size: 15))
                 .foregroundStyle(T.fgMuted)
                 .fixedSize(horizontal: false, vertical: true)
+
+            Btn("View Unlimited Hosts", style: .primary, full: true, action: onViewOffer)
+                .padding(.top, 12)
         }
         .padding(24)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-    }
-
-    private var noticeFooter: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: 8) {
-                    noticeButton("view unlimited hosts", isPrimary: true, action: onViewOffer)
-                    noticeButton("cancel", isPrimary: false, action: onCancel)
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) {
-                        noticeButton("view unlimited hosts", isPrimary: true, action: onViewOffer)
-                        noticeButton("cancel", isPrimary: false, action: onCancel)
-                    }
-                    VStack(spacing: 8) {
-                        noticeButton("view unlimited hosts", isPrimary: true, action: onViewOffer)
-                        noticeButton("cancel", isPrimary: false, action: onCancel)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 16)
-        .background(T.presentationBg)
-    }
-
-    private var separator: some View {
-        Rectangle()
-            .fill(T.border)
-            .frame(height: 0.5)
-    }
-
-    private func noticeButton(_ title: LocalizedStringKey, isPrimary: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(Typography.tesseraMono(size: 12, weight: isPrimary ? .semibold : .regular))
-                .foregroundStyle(isPrimary ? T.accent : T.fg)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 14)
-                .frame(
-                    maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : nil,
-                    minHeight: 44
-                )
-                .background(T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(isPrimary ? T.accent.opacity(0.38) : T.border, lineWidth: 1)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6))
-                .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
-        }
-        .buttonStyle(.plain)
     }
 
     private var presentationDetents: Set<PresentationDetent> {
@@ -582,29 +489,17 @@ struct BootstrapQuotaDecisionSheet: View {
     }
 
     var body: some View {
-        Group {
-            if dynamicTypeSize.isAccessibilitySize {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        decisionContent
-                        separator
-                        decisionFooter
-                    }
-                }
-                .scrollIndicators(.visible)
-            } else {
-                VStack(spacing: 0) {
-                    ScrollView {
-                        decisionContent
-                    }
-                    .scrollIndicators(.visible)
-
-                    separator
-                    decisionFooter
-                }
-            }
+        // Same scaffold as the offer sheet: on a landscape phone the route
+        // choices scroll with the footer instead of being squeezed above it.
+        PurchaseSheetScaffold {
+            decisionContent
+        } footer: {
+            decisionFooter
         }
         .background(T.presentationBg)
+        .modifier(NativeSheetActions(title: Text("Choose What to Keep"), onCancel: { onDecision(.cancel) }) { EmptyView() })
+        .stackBoundary()
+        .presentationSizing(.form)
         .presentationDetents(presentationDetents)
         .presentationContentInteraction(.scrolls)
         .onAppear {
@@ -625,12 +520,8 @@ struct BootstrapQuotaDecisionSheet: View {
     private var decisionContent: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("choose what to keep")
-                    .font(Typography.sheetTitle)
-                    .foregroundStyle(T.fg)
-
                 Text(verbatim: explanationText)
-                    .font(Typography.tesseraMono(size: 12))
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -657,68 +548,34 @@ struct BootstrapQuotaDecisionSheet: View {
 
                 UnlimitedHostsPurchaseButton()
 
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 18) {
-                        // A customer who already owns the IAP on another device
-                        // resolves the quota here via restore; a successful
-                        // restore flips accessState to .unlimited and the
-                        // onChange above auto-decides .proceedFull.
-                        UnlimitedHostsRestoreLink()
-                        cancelTransferButton
-                    }
-
-                    VStack(spacing: 4) {
-                        UnlimitedHostsRestoreLink()
-                        cancelTransferButton
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .center)
+                // Restore also resumes the full import when entitlement resolves.
+                UnlimitedHostsRestoreLink()
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Btn(style: .primary, full: true, action: {
                     store.hasSeenUnlimitedHostsOffer = true
                     showsOffer = true
                 }) {
-                    Text("view unlimited hosts")
+                    Text("View Unlimited Hosts")
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, minHeight: 24)
                 }
-                cancelTransferButton
             }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
-        .background(T.presentationBg)
-    }
-
-    private var separator: some View {
-        Rectangle()
-            .fill(T.border)
-            .frame(height: 0.5)
     }
 
     private var explanationText: String {
         String(
-            localized: "free tessera remembers one host. this nearby setup offered \(plan.newHostIDs.count) hosts — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything.",
+            localized: "Free Tessera remembers one host. This nearby setup offered \(plan.newHostIDs.count) hosts — choose one route to keep within the free limit, or unlock unlimited hosts to keep everything.",
             comment: "Nearby-import quota explainer. Pluralized on the number of offered hosts."
         )
     }
 
     private func retryStoreLoad() {
         Task { await store.retryLoad() }
-    }
-
-    private var cancelTransferButton: some View {
-        Button {
-            onDecision(.cancel)
-        } label: {
-            Text("cancel transfer")
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgMuted)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private var presentationDetents: Set<PresentationDetent> {
@@ -739,7 +596,7 @@ struct BootstrapQuotaDecisionSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(route.name)
-                        .font(Typography.tesseraMono(size: 13))
+                        .font(Typography.ui(size: 13))
                         .foregroundStyle(T.fg)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
 
@@ -747,19 +604,19 @@ struct BootstrapQuotaDecisionSheet: View {
 
                     if closureCount > 1 {
                         Text("\(closureCount) hosts")
-                            .font(Typography.tesseraMono(size: 10))
+                            .font(Typography.ui(size: 10).monospacedDigit())
                             .foregroundStyle(T.fgDim)
                     }
                 }
 
                 Text(route.address)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.code(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
 
                 if !isSelectable {
-                    Text(closureCount > 1 ? "needs a jump host too" : "no free host slot")
-                        .font(Typography.tesseraMono(size: 10))
+                    Text(closureCount > 1 ? "Needs a jump host too" : "No free host slot")
+                        .font(Typography.ui(size: 10))
                         .foregroundStyle(T.fgDim)
                 }
             }
@@ -776,6 +633,6 @@ struct BootstrapQuotaDecisionSheet: View {
         .buttonStyle(.plain)
         .disabled(!isSelectable)
         .opacity(isSelectable ? 1 : 0.55)
-        .accessibilityHint(isSelectable ? "double-tap to keep only this route" : "not selectable within the free limit")
+        .accessibilityHint(isSelectable ? "Double-tap to keep only this route" : "Not selectable within the free limit")
     }
 }

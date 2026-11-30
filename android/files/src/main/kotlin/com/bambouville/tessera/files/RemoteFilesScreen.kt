@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -91,6 +91,7 @@ fun RemoteFilesScreen(
     terminalPathSink: RemoteTerminalPathSink? = null,
     onOutboundPresentationActiveChanged: (Boolean) -> Unit = {},
     onOpenPath: ((String) -> Unit)? = null,
+    changesetHostId: String? = null,
 ) {
     val state by controller.state.collectAsState()
     val transfers by controller.transfers.collectAsState()
@@ -162,6 +163,7 @@ fun RemoteFilesScreen(
         val browser: @Composable (Modifier) -> Unit = { paneModifier ->
             BrowserPane(
                 state,
+                changesetHostId = changesetHostId,
                 preparingPaths = transfers.filter(RemoteFilesBrowser::isPreparingPresentation)
                     .mapTo(mutableSetOf()) { it.remotePath },
                 onParent = controller::parent,
@@ -315,6 +317,7 @@ fun RemoteFilesScreen(
 @Composable
 private fun BrowserPane(
     state: RemoteFilesState,
+    changesetHostId: String?,
     preparingPaths: Set<String>,
     onParent: () -> Unit,
     onRefresh: () -> Unit,
@@ -372,10 +375,12 @@ private fun BrowserPane(
             )
         }
         TesseraHairline()
+        // The follow toggle's 48 dp target sets the row height; the path
+        // still starts where it did beside the old 34 dp tile.
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 18.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 6.dp, end = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             FollowTerminalToggle(state.followState, onToggleFollow)
             Text(
@@ -395,6 +400,7 @@ private fun BrowserPane(
             }
         }
         TesseraHairline()
+        ChangesetFolderEntry(changesetHostId, state.currentPath)
         val filteredEntries = RemoteFilesBrowser.filter(state.entries, filterQuery)
         if (filterQuery.isNotBlank()) {
             Row(
@@ -588,15 +594,12 @@ private fun RemoteFileRow(
 private fun FollowTerminalToggle(state: RemoteFilesFollowState, onToggle: () -> Unit) {
     val tokens = LocalTesseraTokens.current
     val available = state != RemoteFilesFollowState.UNAVAILABLE
+    // A bare monochrome glyph, as on iOS: full ink while following, dimmed
+    // while browsing freely, amber with no signal. No tinted tile.
     val tint = when (state) {
-        RemoteFilesFollowState.FOLLOWING -> tokens.accent
+        RemoteFilesFollowState.FOLLOWING -> tokens.fg
         RemoteFilesFollowState.MANUAL -> tokens.fgDim
         RemoteFilesFollowState.UNAVAILABLE -> tokens.amber
-    }
-    val background = when (state) {
-        RemoteFilesFollowState.FOLLOWING -> tokens.accentSoft
-        RemoteFilesFollowState.MANUAL -> tokens.inputBgSoft
-        RemoteFilesFollowState.UNAVAILABLE -> tokens.amber.copy(alpha = 0.14f)
     }
     val description = stringResource(
         when (state) {
@@ -607,9 +610,8 @@ private fun FollowTerminalToggle(state: RemoteFilesFollowState, onToggle: () -> 
     )
     Box(
         Modifier
-            .size(width = 34.dp, height = 28.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(background)
+            .size(48.dp)
+            .clip(CircleShape)
             .semantics { contentDescription = description }
             .clickable(enabled = available, role = Role.Button, onClick = onToggle),
         contentAlignment = Alignment.Center,
@@ -618,7 +620,7 @@ private fun FollowTerminalToggle(state: RemoteFilesFollowState, onToggle: () -> 
             if (available) TesseraIcons.Link else TesseraIcons.Alert,
             contentDescription = null,
             tint = tint,
-            modifier = Modifier.size(15.dp),
+            modifier = Modifier.size(18.dp),
         )
     }
 }

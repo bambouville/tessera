@@ -1,0 +1,2314 @@
+[
+  {
+    "name": "plain http",
+    "text": "http://example.com/a",
+    "target": 5,
+    "expected": "http://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "plain https",
+    "text": "https://example.com/a",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "localhost",
+    "text": "http://localhost:5173/path?q=1#top",
+    "target": 5,
+    "expected": "http://localhost:5173/path?q=1#top",
+    "host": "localhost:5173"
+  },
+  {
+    "name": "uppercase",
+    "text": "HTTP://Example.COM/a",
+    "target": 5,
+    "expected": "http://Example.COM/a",
+    "host": "example.com"
+  },
+  {
+    "name": "ASCII boundary A",
+    "text": "Ahttps://example.com/a",
+    "target": 6,
+    "expected": null
+  },
+  {
+    "name": "ASCII boundary z",
+    "text": "zhttps://example.com/a",
+    "target": 6,
+    "expected": null
+  },
+  {
+    "name": "ASCII boundary 0",
+    "text": "0https://example.com/a",
+    "target": 6,
+    "expected": null
+  },
+  {
+    "name": "ASCII boundary 9",
+    "text": "9https://example.com/a",
+    "target": 6,
+    "expected": null
+  },
+  {
+    "name": "ASCII boundary _",
+    "text": "_https://example.com/a",
+    "target": 6,
+    "expected": null
+  },
+  {
+    "name": "non-word boundary 查看",
+    "text": "查看https://example.com/a",
+    "target": 6,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "non-word boundary 日本語",
+    "text": "日本語https://example.com/a",
+    "target": 7,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "non-word boundary git+",
+    "text": "git+https://example.com/a",
+    "target": 8,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "non-word boundary 😀",
+    "text": "😀https://example.com/a",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "non-word boundary é ",
+    "text": "é https://example.com/a",
+    "target": 7,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "not web foo.bar",
+    "text": "foo.bar",
+    "target": 2,
+    "expected": null
+  },
+  {
+    "name": "not web file.txt:12",
+    "text": "file.txt:12",
+    "target": 2,
+    "expected": null
+  },
+  {
+    "name": "not web javascript:alert(1)",
+    "text": "javascript:alert(1)",
+    "target": 2,
+    "expected": null
+  },
+  {
+    "name": "not web file:///tmp/a",
+    "text": "file:///tmp/a",
+    "target": 2,
+    "expected": null
+  },
+  {
+    "name": "not web https://",
+    "text": "https://",
+    "target": 2,
+    "expected": null
+  },
+  {
+    "name": "not web http:/example.com",
+    "text": "http:/example.com",
+    "target": 2,
+    "expected": null
+  },
+  {
+    "name": "balanced brackets",
+    "text": "https://example.com/a(b)[c]{d}",
+    "target": 5,
+    "expected": "https://example.com/a(b)[c]{d}",
+    "host": "example.com"
+  },
+  {
+    "name": "trailing .",
+    "text": "https://example.com/a.",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed .",
+    "text": "https://example.com/a.",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing ,",
+    "text": "https://example.com/a,",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed ,",
+    "text": "https://example.com/a,",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing :",
+    "text": "https://example.com/a:",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed :",
+    "text": "https://example.com/a:",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing ;",
+    "text": "https://example.com/a;",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed ;",
+    "text": "https://example.com/a;",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing !",
+    "text": "https://example.com/a!",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed !",
+    "text": "https://example.com/a!",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing ?",
+    "text": "https://example.com/a?",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed ?",
+    "text": "https://example.com/a?",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing *",
+    "text": "https://example.com/a*",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed *",
+    "text": "https://example.com/a*",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing )",
+    "text": "https://example.com/a)",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed )",
+    "text": "https://example.com/a)",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing ]",
+    "text": "https://example.com/a]",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed ]",
+    "text": "https://example.com/a]",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing }",
+    "text": "https://example.com/a}",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed }",
+    "text": "https://example.com/a}",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "trailing ).,!?:*",
+    "text": "https://example.com/a).,!?:*",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press trimmed ).,!?:*",
+    "text": "https://example.com/a).,!?:*",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "parentheses",
+    "text": "(https://example.com/a)",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "comma first",
+    "text": "https://one.example/a,https://two.example/b",
+    "target": 5,
+    "expected": "https://one.example/a",
+    "host": "one.example"
+  },
+  {
+    "name": "comma second",
+    "text": "https://one.example/a,https://two.example/b",
+    "target": 30,
+    "expected": "https://two.example/b",
+    "host": "two.example"
+  },
+  {
+    "name": "userinfo",
+    "text": "https://good.example@evil.example/",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "backslash",
+    "text": "https://good.example\\@evil.example/",
+    "target": 5,
+    "expected": "https://good.example",
+    "host": "good.example"
+  },
+  {
+    "name": "non-ASCII path",
+    "text": "https://zh.wikipedia.org/wiki/中文",
+    "target": 5,
+    "expected": "https://zh.wikipedia.org/wiki/中文",
+    "host": "zh.wikipedia.org"
+  },
+  {
+    "name": "non-ASCII host",
+    "text": "https://例子.com/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "soft wrap",
+    "text": "http://localhost:5173/long/path?q=one#top",
+    "target": 28,
+    "expected": "http://localhost:5173/long/path?q=one#top",
+    "host": "localhost:5173"
+  },
+  {
+    "name": "CJK prefix wide cell",
+    "text": "漢 https://example.com/a",
+    "target": 6,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "not on URL",
+    "text": "before https://example.com/a",
+    "target": 2,
+    "expected": null
+  },
+  {
+    "name": "out of bounds",
+    "text": "https://example.com/a",
+    "target": 100,
+    "expected": null
+  },
+  {
+    "name": "negative target",
+    "text": "https://example.com/a",
+    "target": -1,
+    "expected": null
+  },
+  {
+    "name": "long URL",
+    "text": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "target": 5,
+    "expected": "https://example.com/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "host": "example.com"
+  },
+  {
+    "name": "hostile periods",
+    "text": "https://................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................................",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 [::1]",
+    "text": "http://[::1]/a",
+    "target": 5,
+    "expected": "http://[::1]/a",
+    "host": "[::1]"
+  },
+  {
+    "name": "IPv6 [2001:db8::1]:8080",
+    "text": "http://[2001:DB8::1]:8080/a",
+    "target": 5,
+    "expected": "http://[2001:DB8::1]:8080/a",
+    "host": "[2001:db8::1]:8080"
+  },
+  {
+    "name": "IPv6 [1:]",
+    "text": "https://[1:]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority valid a",
+    "text": "https://a/a",
+    "target": 5,
+    "expected": "https://a/a",
+    "host": "a"
+  },
+  {
+    "name": "authority valid a-b.c",
+    "text": "https://a-b.c/a",
+    "target": 5,
+    "expected": "https://a-b.c/a",
+    "host": "a-b.c"
+  },
+  {
+    "name": "authority valid a.-b",
+    "text": "https://a.-b/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority valid aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a",
+    "target": 5,
+    "expected": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a",
+    "host": "…aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "name": "authority valid aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a",
+    "target": 5,
+    "expected": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a",
+    "host": "…aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "name": "authority valid localhost:65535",
+    "text": "https://localhost:65535/a",
+    "target": 5,
+    "expected": "https://localhost:65535/a",
+    "host": "localhost:65535"
+  },
+  {
+    "name": "authority valid localhost:00080",
+    "text": "https://localhost:00080/a",
+    "target": 5,
+    "expected": "https://localhost:00080/a",
+    "host": "localhost:00080"
+  },
+  {
+    "name": "authority refused ",
+    "text": "https:///a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused .a",
+    "text": "https://.a/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority accepts one root dot",
+    "text": "https://a./a",
+    "target": 5,
+    "expected": "https://a./a",
+    "host": "a"
+  },
+  {
+    "name": "authority refused -a",
+    "text": "https://-a/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a-",
+    "text": "https://a-/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a..b",
+    "text": "https://a..b/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a_b",
+    "text": "https://a_b/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "text": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a:",
+    "text": "https://a:/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a:0",
+    "text": "https://a:0/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a:65536",
+    "text": "https://a:65536/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a:000080",
+    "text": "https://a:000080/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a:+80",
+    "text": "https://a:+80/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a:abc",
+    "text": "https://a:abc/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused a:80:90",
+    "text": "https://a:80:90/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused [x::1]",
+    "text": "https://[x::1]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused [1]",
+    "text": "https://[1]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused [::1",
+    "text": "https://[::1/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused [::1]tail",
+    "text": "https://[::1]tail/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "authority refused [::::::::::::::::::::::::::::::::::::::::::::::]",
+    "text": "https://[::::::::::::::::::::::::::::::::::::::::::::::]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "truncated irrelevant start",
+    "text": "x https://example.com/a",
+    "target": 7,
+    "expected": "https://example.com/a",
+    "host": "example.com",
+    "truncatedStart": true
+  },
+  {
+    "name": "truncated scheme start",
+    "text": "https://example.com/a",
+    "target": 5,
+    "expected": null,
+    "truncatedStart": true
+  },
+  {
+    "name": "truncated body end",
+    "text": "https://example.com/a",
+    "target": 5,
+    "expected": null,
+    "truncatedEnd": true
+  },
+  {
+    "name": "delimiter before truncated end",
+    "text": "https://example.com/a rest",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com",
+    "truncatedEnd": true
+  },
+  {
+    "name": "truncated end despite punctuation",
+    "text": "https://example.com/a.",
+    "target": 5,
+    "expected": null,
+    "truncatedEnd": true
+  },
+  {
+    "name": "delimiter U+0009",
+    "text": "https://example.com/a\ttail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+0009",
+    "text": "https://example.com/a\ttail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+000A",
+    "text": "https://example.com/a\ntail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+000A",
+    "text": "https://example.com/a\ntail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+000B",
+    "text": "https://example.com/a\u000btail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+000B",
+    "text": "https://example.com/a\u000btail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+000C",
+    "text": "https://example.com/a\ftail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+000C",
+    "text": "https://example.com/a\ftail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+000D",
+    "text": "https://example.com/a\rtail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+000D",
+    "text": "https://example.com/a\rtail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+0020",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+0020",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+0085",
+    "text": "https://example.com/atail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+0085",
+    "text": "https://example.com/atail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+00A0",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+00A0",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+1680",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+1680",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2000",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2000",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2001",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2001",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2002",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2002",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2003",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2003",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2004",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2004",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2005",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2005",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2006",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2006",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2007",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2007",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2008",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2008",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2009",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2009",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+200A",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+200A",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2028",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2028",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2029",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2029",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+202F",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+202F",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+205F",
+    "text": "https://example.com/a tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+205F",
+    "text": "https://example.com/a tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+3000",
+    "text": "https://example.com/a　tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+3000",
+    "text": "https://example.com/a　tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+0000",
+    "text": "https://example.com/a\u0000tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+0000",
+    "text": "https://example.com/a\u0000tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+001F",
+    "text": "https://example.com/a\u001ftail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+001F",
+    "text": "https://example.com/a\u001ftail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+007F",
+    "text": "https://example.com/atail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+007F",
+    "text": "https://example.com/atail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+009F",
+    "text": "https://example.com/atail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+009F",
+    "text": "https://example.com/atail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+003C",
+    "text": "https://example.com/a<tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+003C",
+    "text": "https://example.com/a<tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+003E",
+    "text": "https://example.com/a>tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+003E",
+    "text": "https://example.com/a>tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+0022",
+    "text": "https://example.com/a\"tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+0022",
+    "text": "https://example.com/a\"tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+0027",
+    "text": "https://example.com/a'tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+0027",
+    "text": "https://example.com/a'tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+0060",
+    "text": "https://example.com/a`tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+0060",
+    "text": "https://example.com/a`tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+005C",
+    "text": "https://example.com/a\\tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+005C",
+    "text": "https://example.com/a\\tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+007C",
+    "text": "https://example.com/a|tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+007C",
+    "text": "https://example.com/a|tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+005E",
+    "text": "https://example.com/a^tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+005E",
+    "text": "https://example.com/a^tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+00AB",
+    "text": "https://example.com/a«tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+00AB",
+    "text": "https://example.com/a«tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+00BB",
+    "text": "https://example.com/a»tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+00BB",
+    "text": "https://example.com/a»tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2018",
+    "text": "https://example.com/a‘tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2018",
+    "text": "https://example.com/a‘tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+201F",
+    "text": "https://example.com/a‟tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+201F",
+    "text": "https://example.com/a‟tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2039",
+    "text": "https://example.com/a‹tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2039",
+    "text": "https://example.com/a‹tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+203A",
+    "text": "https://example.com/a›tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+203A",
+    "text": "https://example.com/a›tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2026",
+    "text": "https://example.com/a…tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2026",
+    "text": "https://example.com/a…tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+2500",
+    "text": "https://example.com/a─tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+2500",
+    "text": "https://example.com/a─tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+259F",
+    "text": "https://example.com/a▟tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+259F",
+    "text": "https://example.com/a▟tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+3001",
+    "text": "https://example.com/a、tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+3001",
+    "text": "https://example.com/a、tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+303F",
+    "text": "https://example.com/a〿tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+303F",
+    "text": "https://example.com/a〿tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+FF00",
+    "text": "https://example.com/a＀tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+FF00",
+    "text": "https://example.com/a＀tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+FFEF",
+    "text": "https://example.com/a￯tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+FFEF",
+    "text": "https://example.com/a￯tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+E000",
+    "text": "https://example.com/atail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+E000",
+    "text": "https://example.com/atail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+F8FF",
+    "text": "https://example.com/atail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+F8FF",
+    "text": "https://example.com/atail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+F0000",
+    "text": "https://example.com/a󰀀tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+F0000",
+    "text": "https://example.com/a󰀀tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+FFFFD",
+    "text": "https://example.com/a󿿽tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+FFFFD",
+    "text": "https://example.com/a󿿽tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+100000",
+    "text": "https://example.com/a􀀀tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+100000",
+    "text": "https://example.com/a􀀀tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "delimiter U+10FFFD",
+    "text": "https://example.com/a􏿽tail",
+    "target": 5,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "press delimiter U+10FFFD",
+    "text": "https://example.com/a􏿽tail",
+    "target": 21,
+    "expected": null
+  },
+  {
+    "name": "refused U+00AD",
+    "text": "https://example.com/a­tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+00AD",
+    "text": "https://example.com/a­tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+034F",
+    "text": "https://example.com/a͏tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+034F",
+    "text": "https://example.com/a͏tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+061C",
+    "text": "https://example.com/a؜tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+061C",
+    "text": "https://example.com/a؜tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+115F",
+    "text": "https://example.com/aᅟtail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+115F",
+    "text": "https://example.com/aᅟtail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+1160",
+    "text": "https://example.com/aᅠtail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+1160",
+    "text": "https://example.com/aᅠtail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+17B4",
+    "text": "https://example.com/a឴tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+17B4",
+    "text": "https://example.com/a឴tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+17B5",
+    "text": "https://example.com/a឵tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+17B5",
+    "text": "https://example.com/a឵tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+3164",
+    "text": "https://example.com/aㅤtail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+3164",
+    "text": "https://example.com/aㅤtail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FEFF",
+    "text": "https://example.com/a﻿tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FEFF",
+    "text": "https://example.com/a﻿tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+180B",
+    "text": "https://example.com/a᠋tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+180B",
+    "text": "https://example.com/a᠋tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+180F",
+    "text": "https://example.com/a᠏tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+180F",
+    "text": "https://example.com/a᠏tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+200B",
+    "text": "https://example.com/a​tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+200B",
+    "text": "https://example.com/a​tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+200F",
+    "text": "https://example.com/a‏tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+200F",
+    "text": "https://example.com/a‏tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+202A",
+    "text": "https://example.com/a‪tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+202A",
+    "text": "https://example.com/a‪tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+202E",
+    "text": "https://example.com/a‮tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+202E",
+    "text": "https://example.com/a‮tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+2060",
+    "text": "https://example.com/a⁠tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+2060",
+    "text": "https://example.com/a⁠tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+206F",
+    "text": "https://example.com/a⁯tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+206F",
+    "text": "https://example.com/a⁯tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FDD0",
+    "text": "https://example.com/a﷐tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FDD0",
+    "text": "https://example.com/a﷐tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FDEF",
+    "text": "https://example.com/a﷯tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FDEF",
+    "text": "https://example.com/a﷯tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FE00",
+    "text": "https://example.com/a︀tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FE00",
+    "text": "https://example.com/a︀tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FE0F",
+    "text": "https://example.com/a️tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FE0F",
+    "text": "https://example.com/a️tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FFF0",
+    "text": "https://example.com/a￰tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FFF0",
+    "text": "https://example.com/a￰tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FFFF",
+    "text": "https://example.com/a￿tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FFFF",
+    "text": "https://example.com/a￿tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+1BCA0",
+    "text": "https://example.com/a𛲠tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+1BCA0",
+    "text": "https://example.com/a𛲠tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+1BCA3",
+    "text": "https://example.com/a𛲣tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+1BCA3",
+    "text": "https://example.com/a𛲣tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+1D173",
+    "text": "https://example.com/a𝅳tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+1D173",
+    "text": "https://example.com/a𝅳tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+1D17A",
+    "text": "https://example.com/a𝅺tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+1D17A",
+    "text": "https://example.com/a𝅺tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+E0000",
+    "text": "https://example.com/a󠀀tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+E0000",
+    "text": "https://example.com/a󠀀tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+E0FFF",
+    "text": "https://example.com/a󠿿tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+E0FFF",
+    "text": "https://example.com/a󠿿tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+FFFE",
+    "text": "https://example.com/a￾tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+FFFE",
+    "text": "https://example.com/a￾tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+1FFFE",
+    "text": "https://example.com/a🿾tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+1FFFE",
+    "text": "https://example.com/a🿾tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+1FFFF",
+    "text": "https://example.com/a🿿tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+1FFFF",
+    "text": "https://example.com/a🿿tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+10FFFE",
+    "text": "https://example.com/a􏿾tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+10FFFE",
+    "text": "https://example.com/a􏿾tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "refused U+10FFFF",
+    "text": "https://example.com/a􏿿tail",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "whole refused U+10FFFF",
+    "text": "https://example.com/a􏿿tail",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole valid HTTP://Example.COM/a",
+    "text": "HTTP://Example.COM/a",
+    "target": 5,
+    "expected": "http://Example.COM/a",
+    "host": "example.com",
+    "validate": true
+  },
+  {
+    "name": "whole valid https://example.com/a?",
+    "text": "https://example.com/a?",
+    "target": 5,
+    "expected": "https://example.com/a?",
+    "host": "example.com",
+    "validate": true
+  },
+  {
+    "name": "whole valid https://example.com/a.",
+    "text": "https://example.com/a.",
+    "target": 5,
+    "expected": "https://example.com/a.",
+    "host": "example.com",
+    "validate": true
+  },
+  {
+    "name": "whole valid http://[::1]:65535/",
+    "text": "http://[::1]:65535/",
+    "target": 5,
+    "expected": "http://[::1]:65535/",
+    "host": "[::1]:65535",
+    "validate": true
+  },
+  {
+    "name": "whole refused  https://example.com/a",
+    "text": " https://example.com/a",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused https://example.com/a ",
+    "text": "https://example.com/a ",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused https://example.com/a。",
+    "text": "https://example.com/a。",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused https://example.com/a\\x",
+    "text": "https://example.com/a\\x",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused https://example.com/a,https://other.example/",
+    "text": "https://example.com/a,https://other.example/",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused https://user@example.com/",
+    "text": "https://user@example.com/",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused file:///tmp/a",
+    "text": "file:///tmp/a",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused javascript:alert(1)",
+    "text": "javascript:alert(1)",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "whole refused http://a:0/",
+    "text": "http://a:0/",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "supplementary prefix index",
+    "text": "😀https://example.com/a",
+    "target": 6,
+    "expected": "https://example.com/a",
+    "host": "example.com"
+  },
+  {
+    "name": "refused body no nested salvage",
+    "text": "https://example.com/a​https://good.example/x",
+    "target": 35,
+    "expected": null
+  },
+  {
+    "name": "cropped body cannot invent nested URL",
+    "text": "////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////https://evil.example/a ",
+    "target": 2048,
+    "expected": null,
+    "truncatedStart": true
+  },
+  {
+    "name": "cropped body with delimiter before nested URL",
+    "text": "//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////// https://evil.example/a ",
+    "target": 2049,
+    "expected": "https://evil.example/a",
+    "host": "evil.example",
+    "truncatedStart": true
+  },
+  {
+    "name": "cropped comma establishes a new body",
+    "text": "aaa,https://b.example/c",
+    "target": 10,
+    "expected": "https://b.example/c",
+    "host": "b.example",
+    "truncatedStart": true
+  },
+  {
+    "name": "same cropped text without crop flag",
+    "text": "////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////https://evil.example/a ",
+    "target": 2048,
+    "expected": "https://evil.example/a",
+    "host": "evil.example"
+  },
+  {
+    "name": "complete outer URL owns nested scheme",
+    "text": "https://good.example/?q=////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////https://evil.example/a ",
+    "target": 6032,
+    "expected": "https://good.example/?q=////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////https://evil.example/a",
+    "host": "good.example"
+  },
+  {
+    "name": "cut start at scheme remains uncertain",
+    "text": "https://a.example/",
+    "target": 5,
+    "expected": null,
+    "truncatedStart": true
+  },
+  {
+    "name": "cut prefix invisible filler is not a boundary",
+    "text": "xﾠhttps://evil.example/a",
+    "target": 8,
+    "expected": null,
+    "truncatedStart": true
+  },
+  {
+    "name": "halfwidth Hangul filler refuses whole link False",
+    "text": "https://example.com/abﾠcd",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "halfwidth Hangul filler refuses whole link True",
+    "text": "https://example.com/abﾠcd",
+    "target": 5,
+    "expected": null,
+    "validate": true
+  },
+  {
+    "name": "root dot http://LOCALHOST.:5173/app",
+    "text": "http://LOCALHOST.:5173/app",
+    "target": 5,
+    "expected": "http://LOCALHOST.:5173/app",
+    "host": "localhost:5173"
+  },
+  {
+    "name": "whole root dot http://LOCALHOST.:5173/app",
+    "text": "http://LOCALHOST.:5173/app",
+    "target": 5,
+    "expected": "http://LOCALHOST.:5173/app",
+    "host": "localhost:5173",
+    "validate": true
+  },
+  {
+    "name": "root dot https://example.com./a",
+    "text": "https://example.com./a",
+    "target": 5,
+    "expected": "https://example.com./a",
+    "host": "example.com"
+  },
+  {
+    "name": "whole root dot https://example.com./a",
+    "text": "https://example.com./a",
+    "target": 5,
+    "expected": "https://example.com./a",
+    "host": "example.com",
+    "validate": true
+  },
+  {
+    "name": "root dot https://a./",
+    "text": "https://a./",
+    "target": 5,
+    "expected": "https://a./",
+    "host": "a"
+  },
+  {
+    "name": "whole root dot https://a./",
+    "text": "https://a./",
+    "target": 5,
+    "expected": "https://a./",
+    "host": "a",
+    "validate": true
+  },
+  {
+    "name": "root dot https://a.:00080/",
+    "text": "https://a.:00080/",
+    "target": 5,
+    "expected": "https://a.:00080/",
+    "host": "a:00080"
+  },
+  {
+    "name": "whole root dot https://a.:00080/",
+    "text": "https://a.:00080/",
+    "target": 5,
+    "expected": "https://a.:00080/",
+    "host": "a:00080",
+    "validate": true
+  },
+  {
+    "name": "sentence final dot remains punctuation",
+    "text": "see https://example.com.",
+    "target": 10,
+    "expected": "https://example.com",
+    "host": "example.com"
+  },
+  {
+    "name": "new DNS refusal .",
+    "text": "https://./a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal ..",
+    "text": "https://../a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal a..",
+    "text": "https://a../a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal a..b.",
+    "text": "https://a..b./a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal a.-b",
+    "text": "https://a.-b/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal -a.example",
+    "text": "https://-a.example/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal a-.example",
+    "text": "https://a-.example/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal a.-b.",
+    "text": "https://a.-b./a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal -a.example.",
+    "text": "https://-a.example./a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS refusal a-.example.",
+    "text": "https://a-.example./a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "new DNS accepted a-b.example",
+    "text": "https://a-b.example/a",
+    "target": 5,
+    "expected": "https://a-b.example/a",
+    "host": "a-b.example"
+  },
+  {
+    "name": "new DNS accepted 0x7f.1",
+    "text": "https://0x7f.1/a",
+    "target": 5,
+    "expected": "https://0x7f.1/a",
+    "host": "0x7f.1"
+  },
+  {
+    "name": "new DNS accepted 2130706433",
+    "text": "https://2130706433/a",
+    "target": 5,
+    "expected": "https://2130706433/a",
+    "host": "2130706433"
+  },
+  {
+    "name": "new DNS accepted aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.",
+    "text": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa./a",
+    "target": 5,
+    "expected": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa./a",
+    "host": "…aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+    "name": "root dot still counts toward host bound",
+    "text": "https://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa./a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural accepted ::1",
+    "text": "https://[::1]/a",
+    "target": 5,
+    "expected": "https://[::1]/a",
+    "host": "[::1]"
+  },
+  {
+    "name": "IPv6 structural accepted ::1:8443",
+    "text": "https://[::1]:8443/a",
+    "target": 5,
+    "expected": "https://[::1]:8443/a",
+    "host": "[::1]:8443"
+  },
+  {
+    "name": "IPv6 structural accepted ::",
+    "text": "https://[::]/a",
+    "target": 5,
+    "expected": "https://[::]/a",
+    "host": "[::]"
+  },
+  {
+    "name": "IPv6 structural accepted :::8443",
+    "text": "https://[::]:8443/a",
+    "target": 5,
+    "expected": "https://[::]:8443/a",
+    "host": "[::]:8443"
+  },
+  {
+    "name": "IPv6 structural accepted 1::",
+    "text": "https://[1::]/a",
+    "target": 5,
+    "expected": "https://[1::]/a",
+    "host": "[1::]"
+  },
+  {
+    "name": "IPv6 structural accepted 1:::8443",
+    "text": "https://[1::]:8443/a",
+    "target": 5,
+    "expected": "https://[1::]:8443/a",
+    "host": "[1::]:8443"
+  },
+  {
+    "name": "IPv6 structural accepted ::ffff:192.0.2.1",
+    "text": "https://[::ffff:192.0.2.1]/a",
+    "target": 5,
+    "expected": "https://[::ffff:192.0.2.1]/a",
+    "host": "[::ffff:192.0.2.1]"
+  },
+  {
+    "name": "IPv6 structural accepted ::ffff:192.0.2.1:8443",
+    "text": "https://[::ffff:192.0.2.1]:8443/a",
+    "target": 5,
+    "expected": "https://[::ffff:192.0.2.1]:8443/a",
+    "host": "[::ffff:192.0.2.1]:8443"
+  },
+  {
+    "name": "IPv6 structural accepted 1:2:3:4:5:6:7:8",
+    "text": "https://[1:2:3:4:5:6:7:8]/a",
+    "target": 5,
+    "expected": "https://[1:2:3:4:5:6:7:8]/a",
+    "host": "[1:2:3:4:5:6:7:8]"
+  },
+  {
+    "name": "IPv6 structural accepted 1:2:3:4:5:6:7:8:8443",
+    "text": "https://[1:2:3:4:5:6:7:8]:8443/a",
+    "target": 5,
+    "expected": "https://[1:2:3:4:5:6:7:8]:8443/a",
+    "host": "[1:2:3:4:5:6:7:8]:8443"
+  },
+  {
+    "name": "IPv6 structural accepted 1:2:3:4:5:6:192.0.2.1",
+    "text": "https://[1:2:3:4:5:6:192.0.2.1]/a",
+    "target": 5,
+    "expected": "https://[1:2:3:4:5:6:192.0.2.1]/a",
+    "host": "[1:2:3:4:5:6:192.0.2.1]"
+  },
+  {
+    "name": "IPv6 structural accepted 1:2:3:4:5:6:192.0.2.1:8443",
+    "text": "https://[1:2:3:4:5:6:192.0.2.1]:8443/a",
+    "target": 5,
+    "expected": "https://[1:2:3:4:5:6:192.0.2.1]:8443/a",
+    "host": "[1:2:3:4:5:6:192.0.2.1]:8443"
+  },
+  {
+    "name": "IPv6 structural accepted 1:2:3:4:5:6:7::",
+    "text": "https://[1:2:3:4:5:6:7::]/a",
+    "target": 5,
+    "expected": "https://[1:2:3:4:5:6:7::]/a",
+    "host": "[1:2:3:4:5:6:7::]"
+  },
+  {
+    "name": "IPv6 structural accepted 1:2:3:4:5:6:7:::8443",
+    "text": "https://[1:2:3:4:5:6:7::]:8443/a",
+    "target": 5,
+    "expected": "https://[1:2:3:4:5:6:7::]:8443/a",
+    "host": "[1:2:3:4:5:6:7::]:8443"
+  },
+  {
+    "name": "IPv6 structural refuses padded IPv4 tail ::ffff:192.000.2.1",
+    "text": "https://[::ffff:192.000.2.1]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refuses padded IPv4 tail ::ffff:192.000.2.1:8443",
+    "text": "https://[::ffff:192.000.2.1]:8443/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused 1:",
+    "text": "https://[1:]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused 1:2:3:4:5:6:7:8:9",
+    "text": "https://[1:2:3:4:5:6:7:8:9]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused 1::2::3",
+    "text": "https://[1::2::3]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::12345",
+    "text": "https://[::12345]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::256.0.0.1",
+    "text": "https://[::256.0.0.1]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused :::",
+    "text": "https://[:::]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused 1:::2",
+    "text": "https://[1:::2]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused :1",
+    "text": "https://[:1]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused 1:2",
+    "text": "https://[1:2]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused 192.0.2.1::",
+    "text": "https://[192.0.2.1::]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused 1:2:3:4:5:6::192.0.2.1",
+    "text": "https://[1:2:3:4:5:6::192.0.2.1]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::1%en0",
+    "text": "https://[::1%en0]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::1.2.3",
+    "text": "https://[::1.2.3]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::1.2.3.4.5",
+    "text": "https://[::1.2.3.4.5]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::1.2..4",
+    "text": "https://[::1.2..4]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::1.2.-3.4",
+    "text": "https://[::1.2.-3.4]/a",
+    "target": 5,
+    "expected": null
+  },
+  {
+    "name": "IPv6 structural refused ::1.2.0000.4",
+    "text": "https://[::1.2.0000.4]/a",
+    "target": 5,
+    "expected": null
+  }
+]

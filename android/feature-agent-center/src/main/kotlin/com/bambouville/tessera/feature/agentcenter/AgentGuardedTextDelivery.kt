@@ -435,6 +435,7 @@ internal fun agentActionResultOutcome(action: String, code: String, notSent: Boo
     val status = when {
         notSent && action in AGENT_TEXT_ACTIONS -> "notSent"
         code == "success" -> "verified"
+        code == AGENT_SUBMISSION_ACKNOWLEDGED && action in AGENT_TEXT_ACTIONS -> AGENT_SUBMISSION_ACKNOWLEDGED
         code == "staleBinding" -> "staleBinding"
         code == "cancelled" -> "cancelled"
         else -> "failed"
@@ -546,7 +547,7 @@ internal fun agentNotSentEvidence(snapshotCode: String?): AgentNotSentEvidence =
  * unacknowledged bubble even after an unbind or rebind revoked the lease, so
  * the thread's binding proves nothing: a listed bubble in a plain snapshot
  * may simply predate the result. [outgoingHidden] is a window away from the
- * live head that still retains outgoing messages it does not list.
+ * live head that may still hold an unresolved send it does not list.
  *
  * A hidden bubble after an ActionPlan ([AgentNotSentEvidence.APPLIED]) is not
  * proof of withdrawal: Core may have rejected the result (a lease it no longer
@@ -568,7 +569,7 @@ internal fun agentNotSentSettlement(
     else -> AgentNotSentSettlement.WAIT
 }
 
-private fun AgentThreadDetail.hidesOutgoing(): Boolean = window?.let { !it.atLiveHead && it.retainsOutgoing } == true
+private fun AgentThreadDetail.mayHideUnresolvedOutgoing(): Boolean = window?.let { !it.atLiveHead && it.retainsOutgoing } == true
 
 private fun AgentThreadDetail.listsOutgoing(leaseToken: String): Boolean =
     outgoingMessages.any { it.id.equals(leaseToken, ignoreCase = true) }
@@ -577,7 +578,7 @@ private fun AgentThreadDetail.listsOutgoing(leaseToken: String): Boolean =
 internal fun AgentThreadDetail.notSentSettlement(
     leaseToken: String,
     evidence: AgentNotSentEvidence,
-): AgentNotSentSettlement = agentNotSentSettlement(leaseToken, outgoingMessages.map { it.id }, hidesOutgoing(), evidence)
+): AgentNotSentSettlement = agentNotSentSettlement(leaseToken, outgoingMessages.map { it.id }, mayHideUnresolvedOutgoing(), evidence)
 
 /**
  * The verdict once the fallback runs out: only the thread's latest snapshot
@@ -596,7 +597,7 @@ internal fun agentNotSentFallbackSettlement(leaseToken: String, latest: AgentThr
  * written bytes.
  */
 internal fun agentNotSentVisiblyWithdrawn(leaseToken: String, detail: AgentThreadDetail): Boolean =
-    !detail.hidesOutgoing() && !detail.listsOutgoing(leaseToken)
+    !detail.mayHideUnresolvedOutgoing() && !detail.listsOutgoing(leaseToken)
 
 /**
  * The thread's next ActionPlan settles its queued `notSent` ([AgentNotSentEvidence.APPLIED]).
@@ -612,6 +613,11 @@ internal fun agentNotSentActionPlanSettlement(
     if (acceptedText != null && acceptedText == pending.text) return AgentNotSentSettlement.RESENT
     return plan.notSentSettlement(pending.leaseToken, AgentNotSentEvidence.APPLIED)
 }
+
+/** Core attributes the actual command after the first separator. Never use
+ * suffix/substring matching: another command's rejection must stay visible. */
+internal fun agentIsOptionalSubmissionRejection(failureCode: String): Boolean =
+    failureCode.substringAfter('@', "") == "outgoingWillSubmit"
 
 /**
  * Core reports a rejected `result` only by its kind, with no thread or lease
@@ -892,7 +898,7 @@ internal fun AgentCenterUiState.withSettledNotSent(pending: AgentPendingNotSent,
 
 /** The notice a finished action shows for its legacy result code; none for success. */
 internal fun agentActionResultNotice(code: String): String? = when (code) {
-    "success" -> null
+    "success", AGENT_SUBMISSION_ACKNOWLEDGED -> null
     "staleBinding" -> "Terminal binding is stale; reopen the terminal before retrying"
     "verificationFailed" -> "Terminal verification failed; review the terminal before retrying"
     "actionInFlight" -> "Another action is still running on this thread; try again in a moment"
@@ -948,21 +954,39 @@ internal fun agentCaptureHasText(observation: AgentTerminalObservation): Boolean
     observation.visibleTail.decodeToString().isNotBlank()
 
 /**
- * The draft attaches an image: a line holding exactly one JSON-quoted absolute
- * image path, as an Agent Center upload writes it. The shared core decides how
- * such a line is pasted and recognized; this only scopes the longer waits.
+ * The draft attaches an image when a line starts with a JSON-quoted absolute
+ * image path, optionally followed by a caption. Core builds the paste and
+ * verifies the rendering. This check selects the image-specific wait.
  */
-internal fun agentDraftAttachesImages(text: String): Boolean = text.split('\n').any { line ->
-    val quoted = line.trim()
-    if (quoted.length < 3 || !quoted.startsWith('"') || !quoted.endsWith('"')) return@any false
+internal fun agentDraftAttachesImages(text: String): Boolean = text.lineSequence().any { line ->
+    val candidate = line.trimStart()
+    val quoted = agentQuotedPathPrefix.find(candidate)?.value ?: return@any false
+    if (candidate.getOrNull(quoted.length)?.isWhitespace() == false) return@any false
     val path = runCatching { JSONArray("[$quoted]").getString(0) }.getOrNull() ?: return@any false
     (path.startsWith("/") || path.startsWith("\\\\") || Regex("^[A-Za-z]:[\\\\/]").containsMatchIn(path)) &&
         path.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp")
 }
 
+private val agentQuotedPathPrefix = Regex("""^["](?:[^"\\]|\\.)*["]""")
+
 /** Only recognized absence in a fresh complete composer proves submission. */
 internal fun agentComposerDeparted(observation: AgentTerminalObservation, assessment: Assessment): Boolean =
     observation.authoritative && !observation.truncated && !observation.captureWaitedForFrame && assessment == Assessment.ABSENT
+
+internal const val AGENT_SUBMISSION_ACKNOWLEDGED = "submissionAcknowledged"
+
+internal suspend fun agentVerifySubmissionDeparture(
+    keyWrite: AgentEndpointResult<Unit>,
+    verifyDeparture: suspend (retained: () -> Unit) -> Boolean,
+): AgentEndpointResult<Unit> {
+    if (keyWrite !is AgentEndpointResult.Success) return keyWrite
+    var retained = false
+    if (verifyDeparture { retained = true }) return keyWrite
+    // A missed frame cannot erase a visible retained draft.
+    if (retained) return AgentEndpointResult.Failed("verificationFailed")
+    // Keep the key ACK available to Core's receipt matcher after the capture window.
+    return AgentEndpointResult.Failed(AGENT_SUBMISSION_ACKNOWLEDGED)
+}
 
 /** Escape landed once the pane shows different text; a blank frame differs from anything. */
 internal fun agentInterruptObserved(before: AgentTerminalObservation, after: AgentTerminalObservation): Boolean =

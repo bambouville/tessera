@@ -33,9 +33,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.bambouville.tessera.R
 import com.bambouville.tessera.design.LocalTesseraTokens
 import com.bambouville.tessera.design.TesseraButton
@@ -112,8 +110,7 @@ internal fun OnboardingCard(controller: OnboardingController, centered: Boolean)
                                 TesseraButton(stringResource(R.string.app_onboarding_skip), controller::finish)
                             }
                             OnboardingPhase.WhatsNew -> {
-                                TesseraButton(stringResource(R.string.app_onboarding_show_me), controller::showMoves, Modifier.weight(1f).focusRequester(firstAction), style = TesseraButtonStyle.Primary)
-                                TesseraButton(stringResource(R.string.app_done), controller::finish)
+                                TesseraButton(stringResource(R.string.app_done), controller::finish, Modifier.weight(1f).focusRequester(firstAction), style = TesseraButtonStyle.Primary)
                             }
                             OnboardingPhase.Touring -> {
                                 TesseraButton(stringResource(R.string.app_onboarding_skip), controller::finish, Modifier.focusRequester(firstAction))
@@ -153,54 +150,19 @@ private fun WhatsNewBody() {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) { TesseraLogoMark(56.dp) }
     CardTitle(stringResource(R.string.app_whats_new_title))
     Text(stringResource(R.string.app_whats_new_body), style = TesseraType.body, color = tokens.fgMuted)
-    PlacesBar("before", listOf("hosts", "sessions", "agents", "keys", "settings"))
-    PlacesBar("now", listOf("hosts", "sessions", "agents", "artifacts", "settings"))
-    MoveRow(stringResource(R.string.app_tab_artifacts), stringResource(R.string.app_whats_new_artifacts_body), TesseraIcons.File)
-    MoveRow(stringResource(R.string.app_whats_new_keys_title), stringResource(R.string.app_whats_new_keys_body), TesseraIcons.Keys)
-    MoveRow(stringResource(R.string.app_open_in_artifacts), stringResource(R.string.app_whats_new_open_body), TesseraIcons.File)
-    Text(stringResource(R.string.app_whats_new_again), style = TesseraType.bodySmall, color = tokens.fgDim)
-}
-
-@Composable
-private fun PlacesBar(label: String, places: List<String>) {
-    val tokens = LocalTesseraTokens.current
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TesseraKicker(
-            stringResource(if (label == "before") R.string.app_whats_new_before else R.string.app_whats_new_now),
-        )
-        Surface(color = tokens.inputBgSoft, shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp, tokens.border)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 10.dp)) {
-                places.forEach { place ->
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        val icon = when (place) {
-                            "hosts" -> TesseraIcons.Hosts
-                            "sessions" -> TesseraIcons.Sessions
-                            "agents" -> TesseraIcons.Agents
-                            "keys" -> TesseraIcons.Keys
-                            "settings" -> TesseraIcons.Settings
-                            else -> TesseraIcons.File
-                        }
-                        Icon(icon, null, Modifier.size(19.dp), tint = tokens.fgMuted)
-                        Text(
-                            stringResource(
-                                when (place) {
-                                    "hosts" -> R.string.app_tab_hosts
-                                    "sessions" -> R.string.app_tab_sessions
-                                    "agents" -> R.string.app_tab_agents
-                                    "keys" -> R.string.app_settings_keys
-                                    "settings" -> R.string.app_tab_settings
-                                    else -> R.string.app_tab_artifacts
-                                },
-                            ),
-                            style = TesseraType.navLabel.copy(fontSize = 10.sp, lineHeight = 14.sp),
-                            color = if (place == "artifacts") tokens.fg else tokens.fgMuted,
-                            textDecoration = if (label == "before" && place == "keys") TextDecoration.LineThrough else null,
-                        )
-                    }
-                }
-            }
-        }
+    whatsNewFeatures.forEach { feature ->
+        MoveRow(stringResource(feature.title), stringResource(feature.body), when (feature.id) {
+            "look" -> TesseraIcons.Pencil
+            "changes" -> TesseraIcons.File
+            "comments" -> TesseraIcons.File
+            "links" -> TesseraIcons.Link
+            "forwarding" -> TesseraIcons.Keys
+            "threads" -> TesseraIcons.Agents
+            "prompts" -> TesseraIcons.ListBullet
+            else -> TesseraIcons.Sessions
+        })
     }
+    Text(stringResource(R.string.app_whats_new_again), style = TesseraType.bodySmall, color = tokens.fgDim)
 }
 
 @Composable
@@ -208,7 +170,7 @@ private fun MoveRow(title: String, body: String, icon: androidx.compose.ui.graph
     val tokens = LocalTesseraTokens.current
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Icon(icon, null, Modifier.size(20.dp), tint = tokens.fgMuted)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = TesseraType.section, color = tokens.fg)
             Text(body, style = TesseraType.bodySmall, color = tokens.fgMuted)
         }

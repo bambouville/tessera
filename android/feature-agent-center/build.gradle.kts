@@ -34,6 +34,7 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.kotlinx.coroutines.test)
     // Android's framework JSONObject is a throwing stub in local JVM tests.
     // Use the matching standalone implementation so binding/lease wire tests
     // exercise real serialization instead of silently accepting defaults.

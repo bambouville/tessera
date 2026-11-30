@@ -71,7 +71,7 @@ class PortForwardingServiceStatusInstrumentedTest {
             }, listOf(preview))
 
             compose.waitForIdle()
-            compose.onNodeWithTag("tunnel-status-18001").assertTextEquals("listening · checking…")
+            compose.onNodeWithTag("tunnel-status-18001").assertTextEquals("Listening · checking…")
             compose.onNodeWithTag("tunnel-open-18001").assertIsDisplayed()
             capture("runtime-restored")
         } finally {
@@ -101,10 +101,10 @@ class PortForwardingServiceStatusInstrumentedTest {
         }
         awaitTag("tunnel-status-18082")
 
-        compose.onNodeWithTag("tunnel-status-18080").assertTextEquals("serving · 0 active")
+        compose.onNodeWithTag("tunnel-status-18080").assertTextEquals("Serving · 0 active")
         compose.onNodeWithTag("tunnel-status-18081")
-            .assertTextEquals("listening · nothing serving on remote port 3001")
-        compose.onNodeWithTag("tunnel-status-18082").assertTextEquals("listening · checking…")
+            .assertTextEquals("Listening · nothing serving on remote port 3001")
+        compose.onNodeWithTag("tunnel-status-18082").assertTextEquals("Listening · checking…")
 
         // Nothing serving is no reason to withhold the page: it may be up by
         // the time the user taps.
@@ -137,9 +137,9 @@ class PortForwardingServiceStatusInstrumentedTest {
         }
         awaitTag("tunnel-status-15432")
 
-        compose.onNodeWithTag("tunnel-status-18083").assertTextEquals("listening · 0 active")
-        compose.onNodeWithTag("tunnel-status-18443").assertTextEquals("listening · 0 active")
-        compose.onNodeWithTag("tunnel-status-15432").assertTextEquals("listening · 0 active")
+        compose.onNodeWithTag("tunnel-status-18083").assertTextEquals("Listening · 0 active")
+        compose.onNodeWithTag("tunnel-status-18443").assertTextEquals("Listening · 0 active")
+        compose.onNodeWithTag("tunnel-status-15432").assertTextEquals("Listening · 0 active")
     }
 
     /** Waits for a tag without requiring a root to exist yet. */

@@ -5,7 +5,7 @@
     <string name="forwarding_add">添加</string>
     <string name="forwarding_no_rules">没有转发规则。</string>
     <string name="forwarding_enabled">已启用</string>
-    <string name="forwarding_open">↗ 打开</string>
+    <string name="forwarding_open">打开</string>
     <string name="forwarding_edit">编辑</string>
     <string name="forwarding_delete">删除</string>
     <string name="forwarding_stop">停止</string>
@@ -70,4 +70,7 @@
     <plurals name="forwarding_chrome_active_tunnels_serving">
         <item quantity="other">%1$d 个活动隧道，%2$d 个有服务响应</item>
     </plurals>
+    <string name="forwarding_delete_body">删除此转发规则？已保存的配置将被移除。</string>
+
+    <string name="forwarding_rule_actions">%1$s 的操作</string>
 </resources>

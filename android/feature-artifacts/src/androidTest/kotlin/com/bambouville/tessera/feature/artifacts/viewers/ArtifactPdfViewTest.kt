@@ -49,9 +49,9 @@ class ArtifactPdfViewTest {
         writePdf(file, pages = 2, color = Color.RED)
         show(file)
         waitForPage(1)
-        compose.onNodeWithContentDescription("page 1 of 2").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Page 1 of 2").assertIsDisplayed()
         assertPageColor(1, red = true)
-        compose.onAllNodesWithText("open with…").assertCountEquals(0)
+        compose.onAllNodesWithText("Open with…").assertCountEquals(0)
     }
 
     @Test fun scrollingEvictsOldPagesAndDrawsADistantPage() {
@@ -61,7 +61,7 @@ class ArtifactPdfViewTest {
         waitForPage(1)
         compose.onNodeWithTag("artifacts-pdf-pages").performScrollToIndex(10)
         waitForPage(11)
-        compose.onNodeWithContentDescription("page 11 of 12").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Page 11 of 12").assertIsDisplayed()
         assertPageColor(11, red = false)
         compose.onAllNodesWithTag("artifacts-pdf-page-1").assertCountEquals(0)
     }
@@ -87,7 +87,7 @@ class ArtifactPdfViewTest {
         assertTrue(replacement.renameTo(file))
         compose.runOnIdle { reloadToken++ }
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithText("page 1 of 2").fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodesWithText("Page 1 of 2").fetchSemanticsNodes().isNotEmpty() &&
                 compose.onAllNodesWithTag("artifacts-pdf-page-1").fetchSemanticsNodes().isNotEmpty()
         }
         assertPageColor(1, red = false)

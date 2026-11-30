@@ -446,12 +446,12 @@ struct BootstrapNetworkHarnessView: View {
                 Text(verbatim: "Nearby Bootstrap Network Harness")
                     .font(.headline)
                 Text(verbatim: "Role: \(harness.role.rawValue)")
-                    .font(Typography.tesseraMono(size: 15))
+                    .font(Typography.ui(size: 15))
                 Text(verbatim: "Scenario: \(harness.scenario.rawValue)")
-                    .font(Typography.tesseraMono(size: 15))
+                    .font(Typography.ui(size: 15))
                 Text(harness.status)
                     .multilineTextAlignment(.center)
-                    .font(Typography.tesseraMono(size: 17))
+                    .font(Typography.ui(size: 17))
             }
             .padding(32)
             .task { await harness.run() }

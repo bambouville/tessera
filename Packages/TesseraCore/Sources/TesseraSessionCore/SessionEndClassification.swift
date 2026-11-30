@@ -10,8 +10,8 @@ import Foundation
 ///
 ///  * A socket that reaches EOF proves only that the socket is gone. The
 ///    remote shell may still be running, and on mosh it usually is.
-///  * A remote **exit status** is authenticated evidence from the far side
-///    that the shell itself finished. Only that retires a restore record.
+///  * An authenticated remote **exit**, reported as a status or signal,
+///    proves the shell itself finished. Some transports expose only a status.
 ///
 /// Nothing here consults a clock or a transport; the caller supplies what it
 /// observed and gets back a classification it can act on.
@@ -53,7 +53,7 @@ public enum SessionEndClassification {
 /// a lowercase substring test against the failure's `detail` argument, so a
 /// wrapped exception message still matches the marker it contains.
 public enum SessionRetryPolicy {
-    /// Eleven markers, ordered most specific first. Order does not affect the
+    /// Transport error markers, ordered most specific first. Order does not affect the
     /// result — any match retries — but it documents which strings were the
     /// observed ones.
     public static let transientFailureMarkers: [String] = [
@@ -63,8 +63,17 @@ public enum SessionRetryPolicy {
         "socket closed",
         "connection closed",
         "connection abort",
+        "econnaborted",
+        "econnreset",
+        "enetunreach",
+        "ehostunreach",
         "network is unreachable",
+        "network unreachable",
+        "host is unreachable",
+        "host unreachable",
+        "no route to host",
         "network unavailable",
+        "temporary failure in name resolution",
         "timed out",
         "timeout",
         "eof",
@@ -83,6 +92,13 @@ public enum SessionRetryPolicy {
     /// of waiting. Past that the loss is not transient and a silent retry
     /// loop only hides it.
     public static let maxAttempts = backoffLadderSeconds.count
+
+    /// A reconnect counts as healthy after 10 s connected.
+    public static let healthyConnectionDuration: Duration = .seconds(10)
+
+    public static func isHealthyConnection(connectedFor: Duration) -> Bool {
+        connectedFor >= healthyConnectionDuration
+    }
 
     /// True when `detail` contains any transient marker. Case-insensitive by
     /// lowercasing first, exactly as the Kotlin original does.

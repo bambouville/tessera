@@ -420,6 +420,7 @@ final class DuoWorkspaceMountTests: XCTestCase {
         let hostID: UUID
         let store: ArtifactsStore
         let lock: AppLockController
+        let appearance: AppearancePreferences
         let selection: SelectionBox
         let twoColumns: Bool
         var pushed = true
@@ -456,6 +457,7 @@ final class DuoWorkspaceMountTests: XCTestCase {
             }
             .environment(store)
             .environment(lock)
+            .environment(appearance)
             .ignoresSafeArea()
         }
     }
@@ -482,9 +484,10 @@ final class DuoWorkspaceMountTests: XCTestCase {
         let selection = SelectionBox(.tab(tabID))
         let lock = AppLockController(requiresOwnerAuthentication: { false }, locksWhenBackgrounded: { false },
                                      autoLockMinutes: { 5 })
+        let appearance = AppearancePreferences()
         func host(twoColumns: Bool, pushed: Bool = true) -> HeldPageHost {
             HeldPageHost(holder: holder, routeID: route, hostID: bridge.hostID, store: store, lock: lock,
-                         selection: selection, twoColumns: twoColumns, pushed: pushed)
+                         appearance: appearance, selection: selection, twoColumns: twoColumns, pushed: pushed)
         }
         let controller = UIHostingController(rootView: host(twoColumns: false))
         // On a portrait simulator the settled push leaves an 867 pt window's

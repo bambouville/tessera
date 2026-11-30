@@ -4,9 +4,8 @@
 // shared: both platforms build from `SharedAssets/fonts/font/`, so a family
 // added here is the same bytes Android renders.
 //
-// Chrome typography (`Typography.tesseraMono`) deliberately stays on JetBrains
-// Mono no matter what is picked here — this setting governs the terminal grid,
-// not the app's own text, and Android draws the same line.
+// This setting governs the terminal grid. Interface text uses the system face;
+// code, paths and addresses use Typography.code independently of this choice.
 import SwiftUI
 import UIKit
 
@@ -37,7 +36,7 @@ enum TerminalFontCatalog {
             name: "JetBrains Mono",
             postScriptName: "JetBrainsMono-Regular",
             note: LocalizedStringResource(
-                "tall x-height, coding ligatures",
+                "Tall x-height, coding ligatures",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(
@@ -45,7 +44,7 @@ enum TerminalFontCatalog {
             name: "Fira Code",
             postScriptName: "FiraCode-Regular",
             note: LocalizedStringResource(
-                "the widest ligature set",
+                "The widest ligature set",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(
@@ -53,7 +52,7 @@ enum TerminalFontCatalog {
             name: "Hack",
             postScriptName: "Hack-Regular",
             note: LocalizedStringResource(
-                "wide, plain, built for small sizes",
+                "Wide, plain, built for small sizes",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(
@@ -77,7 +76,7 @@ enum TerminalFontCatalog {
             name: "IBM Plex Mono",
             postScriptName: "IBMPlexMono-Regular",
             note: LocalizedStringResource(
-                "warm and slightly narrow",
+                "Warm and slightly narrow",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(
@@ -85,7 +84,7 @@ enum TerminalFontCatalog {
             name: "Geist Mono",
             postScriptName: "GeistMono-Regular",
             note: LocalizedStringResource(
-                "geometric, very open counters",
+                "Geometric, very open counters",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(
@@ -93,7 +92,7 @@ enum TerminalFontCatalog {
             name: "Ubuntu Mono",
             postScriptName: "UbuntuMono-Regular",
             note: LocalizedStringResource(
-                "narrow — fits the most columns",
+                "Narrow — fits the most columns",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(
@@ -101,7 +100,7 @@ enum TerminalFontCatalog {
             name: "Inconsolata",
             postScriptName: "Inconsolata-Regular",
             note: LocalizedStringResource(
-                "light and compact",
+                "Light and compact",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(
@@ -109,7 +108,7 @@ enum TerminalFontCatalog {
             name: "DejaVu Sans Mono",
             postScriptName: "DejaVuSansMono",
             note: LocalizedStringResource(
-                "the broadest Unicode coverage",
+                "The broadest Unicode coverage",
                 comment: "One-line description of a terminal typeface")
         ),
         TerminalFontOption(

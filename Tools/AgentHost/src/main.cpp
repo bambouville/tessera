@@ -20,6 +20,7 @@
 
 int main(int argc, char** argv) {
     (void)::signal(SIGPIPE, SIG_IGN);
+    (void)::signal(SIGCHLD, SIG_DFL); // Keep owned process-group leaders waitable through cleanup.
     const bool contextConnect = (argc == 6 || argc == 8) && !std::strcmp(argv[1], "connect") &&
         !std::strcmp(argv[2], "--stdio") && !std::strcmp(argv[3], "--runtime-base") &&
         !std::strcmp(argv[5], "--context-from-hello");

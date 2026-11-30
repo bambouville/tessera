@@ -21,7 +21,7 @@
     <string name="agent_platform_endpoint_uploads_unavailable">Datei-Uploads sind nicht verfügbar</string>
     <string name="agent_platform_endpoint_process_occupancy_unavailable">Die Prozessbelegung ist für dieses Terminal nicht verfügbar</string>
     <string name="agent_platform_endpoint_process_root_unavailable">Der Stammprozess ist nicht verfügbar</string>
-    <string name="agent_platform_endpoint_mosh_process_root_unavailable">Der mosh-Stammprozess ist nicht verfügbar</string>
+    <string name="agent_platform_endpoint_mosh_process_root_unavailable">Der Mosh-Stammprozess ist nicht verfügbar</string>
     <string name="agent_platform_endpoint_foreground_shell_proof_unavailable">Der Nachweis der Vordergrund-Shell ist nicht verfügbar</string>
     <string name="agent_platform_endpoint_fresh_terminal_evidence_unavailable">Aktuelle Terminaldaten sind nicht verfügbar</string>
     <string name="agent_platform_endpoint_terminal_capture_unavailable">Die Terminalerfassung ist nicht verfügbar</string>

@@ -4,13 +4,13 @@
   "protocol": 3,
   "simdjson": "4.6.4",
   "sqlite": "3.53.4",
-  "sourceSHA256": "8f3b2935ebcafe3c58b76c63da71578bc4702692da8c0a2b9c9f7703c28842d6",
+  "sourceSHA256": "4d6742c07270e28dacfd2306eee565c69bf8a40ef247174b906059e6ba0ddf21",
   "artifacts": [
     {
       "target": "darwin-arm64",
       "file": "tessera-agent-host-darwin-arm64",
-      "bytes": 2718224,
-      "sha256": "75abfa4c445e0fff05765f20125b3fdc53c26065b9b330f04c65546ff48b086b",
+      "bytes": 2850544,
+      "sha256": "1b4ee09a1ba4b540113c3b745e20458df069d3eaa86c6452233602b96874b24e",
       "minimumOS": "macOS 12",
       "libc": "system",
       "cpu": "arm64"
@@ -18,8 +18,8 @@
     {
       "target": "darwin-x86_64",
       "file": "tessera-agent-host-darwin-x86_64",
-      "bytes": 3051280,
-      "sha256": "aafd7f7662cf08942ea222758c276c62455e04938d58da11f84af5cb5b238311",
+      "bytes": 3220112,
+      "sha256": "749a259713714cc04a2033bb05484a3b42ec948954f352d397bf10c83f4063e8",
       "minimumOS": "macOS 12",
       "libc": "system",
       "cpu": "x86_64"
@@ -27,8 +27,8 @@
     {
       "target": "linux-aarch64",
       "file": "tessera-agent-host-linux-aarch64",
-      "bytes": 3191256,
-      "sha256": "82d027e6ed3d2448689124b6f32168c39d24af8303401153313f91fc49db4289",
+      "bytes": 3307992,
+      "sha256": "ef2a7eede3590782bd4599f1402c89768fc58337b418da1e5f2f83812399128d",
       "minimumOS": "Linux 4.19",
       "libc": "static musl (glibc and musl hosts)",
       "cpu": "aarch64 baseline"
@@ -36,8 +36,8 @@
     {
       "target": "linux-x86_64",
       "file": "tessera-agent-host-linux-x86_64",
-      "bytes": 3517768,
-      "sha256": "58e552d929b46483f12ee5e26a293b601e66960d23cf925fa2fc0963ac6fffbb",
+      "bytes": 3662872,
+      "sha256": "6996604f49fee7eaad6a3a185c272999b8f7baeb262f639c6593c99436224a44",
       "minimumOS": "Linux 4.19",
       "libc": "static musl (glibc and musl hosts)",
       "cpu": "x86_64 baseline"

@@ -5,6 +5,80 @@ two disposable Linux VPS fixtures plus run-scoped disposable simulators; it neve
 connects through UI automation and never touches the user's existing simulator
 or local Mac SSH/tmux setup.
 
+## Manual fixture connect (debug builds)
+
+Use this launch-time ingress for manual and agent-driven testing of the **full
+app**, including Agent Center, Artifacts, Files, change-set diffs and document
+comments, against disposable test hosts without UI-initiated connections. It
+mounts the normal app shell and uses the same saved-host Connect action as the
+host list. It does not mount the live-scroll terminal harness. Use only your
+owned disposable device and fixture host.
+
+The payload is base64-encoded UTF-8 JSON, either one object or an array:
+
+```json
+{
+  "name": "Fixture SSH",
+  "mode": "ssh-tmux",
+  "address": "<FIXTURE_ADDRESS>",
+  "port": 22,
+  "user": "<FIXTURE_USER>",
+  "password": "<OPTIONAL_PASSWORD>",
+  "privateKeyPEM": "<OPTIONAL_UNENCRYPTED_PRIVATE_KEY_PEM_WITH_ESCAPED_NEWLINES>",
+  "hostKeySHA256": "SHA256:<OPTIONAL_OPENSSH_SHA256_FINGERPRINT>",
+  "tmuxSessionName": "fixture",
+  "startDirectory": "/tmp/fixture",
+  "connect": true
+}
+```
+
+Required: `name`, `mode`, `address`, `user`. Modes are `ssh`, `ssh-tmux`,
+`mosh`, `mosh-tmux`; port defaults to 22. Omit optional fields rather than
+copying their placeholders. PEM takes precedence over password; iOS imports
+through its normal key importer (currently unencrypted Ed25519 keys). Android
+uses SSHJ's supported unencrypted private-key formats and a debug-only AES-GCM
+credential store protected by Android Keystore, since the normal Android editor
+currently supports generated Keystore keys and prompted passwords only. Secrets
+are never written into host metadata or fixture-connect logs.
+
+Hosts are upserted by name, and repeated launches reuse host/identity/key records.
+With no `connect` flags, only the first array entry opens; if any entry has a
+flag, only entries with `"connect": true` open. Others are saved and logged as
+`skipped`. SSH/mosh without tmux opens an interactive shell; tmux modes use the
+specified session name, or the normal automatic name when omitted. The optional
+start directory is shell-quoted in the saved startup snippet on both platforms.
+A supplied host-key fingerprint authorizes only the matching handshake key,
+which is then saved in the normal known-hosts store; a mismatch cannot auto-trust.
+Saved-only fixtures retain a pending fingerprint pin until their first matching
+handshake, including across debug relaunches.
+Without the field, the normal host-key prompt remains. Normal restore and app
+lock policies remain active; an already restored fixture session is revealed
+rather than opened twice.
+
+**iOS — DEBUG only**, bundle `com.bambouville.TesseraApp` (already installed):
+
+```sh
+B64=$(printf '%s' '{"name":"Fixture SSH","mode":"ssh","address":"<FIXTURE_ADDRESS>","user":"<FIXTURE_USER>","password":"<FIXTURE_PASSWORD>"}' | base64 | tr -d '\r\n')
+SIMCTL_CHILD_TESSERA_FIXTURE_CONNECT_B64="$B64" xcrun simctl launch --terminate-running-process '<DISPOSABLE_IOS_SIMULATOR_UDID>' com.bambouville.TesseraApp
+```
+
+**Android — debug build type only**, application ID
+`com.bambouville.tessera.debug`, activity `com.bambouville.tessera.MainActivity`
+(already installed):
+
+```sh
+B64=$(printf '%s' '{"name":"Fixture Mosh","mode":"mosh-tmux","address":"<FIXTURE_ADDRESS>","user":"<FIXTURE_USER>","password":"<FIXTURE_PASSWORD>","tmuxSessionName":"fixture"}' | base64 | tr -d '\r\n')
+adb -s emulator-NNNN shell am start -n com.bambouville.tessera.debug/com.bambouville.tessera.MainActivity --es tessera.fixture.connect.b64 "$B64"
+```
+
+Android handles both cold launch and an explicit new intent to the running
+activity. Rotation/recomposition does not replay a consumed request. iOS runs
+once per process launch. Missing or malformed base64 is ignored. Diagnostics use
+`fixture-connect host=<name> mode=<mode> result=<started|skipped|error:category>`
+in NSLog/logcat. Release builds have no iOS fixture ingress and ignore the
+Android extra; Android fixture parsing, credential storage and trust overrides
+exist only in debug source sets.
+
 ## One-time fixture setup
 
 ### iOS keyboard dismissal
@@ -40,6 +114,10 @@ subscription must deliver directory-only
 changes; plain transports exercise the no-OSC shell probe. The runner uses
 a disposable landscape Android tablet and exact run-scoped tmux sessions,
 with cleanup on exit. This case also runs in the full native SSH gate.
+The lane also creates run-owned dirty and clean Git repositories and exercises
+production change-set entry lookup through all four registered routes. It checks
+early membership, branch, dirty count 2, clean count 0, and foreground gating,
+with a ten-second lookup bound. Repository cleanup also runs on lane exit.
 It verifies data flow and listings, not physical-device touch behavior.
 Set `TESSERA_FILES_FOLLOW_FIXTURE=chaos` to repeat against tmux 3.6a;
 the default stable fixture runs tmux 3.4.
@@ -567,13 +645,14 @@ case fails review validation.
 
 | Matrix area | Coverage | Automated assertion |
 |---|---|---|
+| Document review host commands | `bash scripts/integration/run-document-review-host-tests.sh` | Opt-in stable Linux app-user SSH lane: exactly 10 tests, zero XCTest skips; shared write/receipt/load/snapshot scripts through `portableCommand`, also with the iOS status trailer, byte equality at the current 256 KiB source limit (1 MiB is rejected), cumulative/stale/concurrent saves, killed-writer and aged/fresh lock handling, symlink refusal, TMPDIR set/unset, and available sh/bash/dash/zsh/fish/tcsh login shells (inventory in the log). Uses existing `fixture.env`/`.state` credentials on port 2222, requires pinned `app_known_hosts`, creates/removes only a unique remote scratch root, and never provisions. Select shared config with `TESSERA_FIXTURE_CONFIG` and matching state with `TESSERA_INTEGRATION_FIXTURE_STATE_DIR` as needed. Manual: fish/tcsh (and any other listed shell) if absent on the fixture; real iOS/iPadOS and Android app UI over SSH, SSH+tmux, mosh, mosh+tmux, including compact phones and keyboard-visible review controls. |
 | C1, C2, HK1, KS1/KS5 | substantial | Live password and generated Ed25519 auth over SSH and mosh; TOFU fingerprint/type; accepted-key persistence; wrong-password classification; idempotent install and revoke. Biometric/Secure Enclave remain device-only. |
 | C4, C5, W1, W3, W4 | substantial | Real SSH+tmux inline control and mosh+tmux side-channel control hydrate against tmux 3.4 and 3.6a; real window names/renames; two control clients on one server remain session-isolated; SSH and mosh env/startup prologues execute remotely. |
 | C6 | fixture boundary | A restricted app user on each host has no tmux executable, providing the deterministic fallback endpoint. Banner presentation remains a UI/manual assertion. |
 | R1 | visual + deterministic | A host-free production-controller capture proves that an impossible zero-row inline viewport preserves the established terminal and visibly recovers on retry. Package tests apply the same required-grid policy to inline shared, inline split-pane, and mosh+tmux side-channel captures while preserving optional alternate saved-primary semantics. |
 | P2 | live + visual + deterministic | The native four-transport render-isolation test creates a fresh window, splits it horizontally and vertically, types into the new pane, switches away/back, zooms/unzooms and collapses the split on SSH+tmux and mosh+tmux. Plain SSH/mosh retain passthrough behavior. `p2-split-notification-batch.sh` captures production iPad pane surfaces after coalesced focus/layout notifications and after window return. Package regressions cover separate reads, cooperative ingestion, nested newer layouts, pane closure and window-details replies. |
 | K1, K5 | transport boundary + host-free UIKit focus | SSH and mosh PTYs preserve an exact multi-KiB payload containing bracketed-paste, SGR mouse, alternate-screen, newline, and printable-byte sequences; the remote SHA-256 oracle verifies every byte. `run-hardware-keyboard-tests.sh RUN_DIR` additionally exercises background-terminal cleanup, mouse focus-only taps, three Home/activate cycles, local text ownership, live input-lock permission, and modifier bytes using real UIKit key presses. K1 aggregate visual captures cover iPad and iPhone landscape; physical cover sleep/attachment and OS eviction remain device-only. |
-| K6 | host-free HID + visual | `k6-shortcut-cheat-sheet.sh` holds ⌘ with AXe simulator HID (it reaches GCKeyboard like a hardware keyboard) on the shared iPad and a disposable iPhone, both landscape. Each liquid glass, frosted, solid and light-mode hold must log its own `[cheat-sheet] show` then `hide: command released` in a fresh, pid-fenced launch; a 0.3 s tap and a ⌘ hold interrupted by ⇧ must log no show, and a hold after them must still work. DEBUG `TESSERA_SHORTCUT_CHEAT_SHEET_PREVIEW=1` pins the sheet for steady-state material captures. ⌘⇧A open/close captures check Agent Center arriving with the sidebar collapsed. Magic Keyboard feel, iPadOS 18's system ⌘ overlay, Stage Manager and iPhone portrait remain manual. |
+| K6 | host-free HID + visual | `k6-shortcut-cheat-sheet.sh` holds ⌘ with AXe simulator HID (it reaches GCKeyboard like a hardware keyboard) on the shared iPad and a disposable iPhone, both landscape. Each liquid glass, frosted, solid and light-mode hold must log its own `[cheat-sheet] show` then `hide: command released` in a fresh, pid-fenced launch; a 0.3 s tap and a ⌘ hold interrupted by ⇧ must log no show, and a hold after them must still work. DEBUG `TESSERA_SHORTCUT_CHEAT_SHEET_PREVIEW=1` pins the sheet for steady-state material captures. ⌘⇧A open/close captures check Agent Center arriving with the sidebar collapsed; `ipad-agents-context-held` checks its local shortcut section during a real hold. Overflow scrolls without shrinking Dynamic Type; largest text and software-keyboard avoidance remain manual. Magic Keyboard feel, iPadOS 18's system ⌘ overlay, Stage Manager and iPhone portrait remain manual. |
 | S1 | live visual + wiring | One continuous recording per transport drives real primary scrollback on SSH, SSH+tmux, mosh, and mosh+tmux; external Metal-aware screenshots prove tail → older numbered history → tail. A deterministic precheck (`primary_motion_precheck` in each `transport.json`) requires the first primary gesture to change at least a quarter of the screen's horizontal bands (a row-aligned reveal only changes row numbers, so raw pixel counts are not used); a frozen reveal fails the capture before review, the attempt is retried once, and every attempt keeps its in-app diagnostics log under `visual/diagnostics/` (failed attempts keep their full artifact set under `visual/failed-attempts/`, outside the reviewed cases). The host-free surface remains a fast offset/wiring assertion. Physical trackpad feel remains manual. |
 | S6 | live visual + touch wiring | The same four live sessions grade htop mouse-wheel scrolling in both directions. SSH, SSH+tmux, and mosh+tmux also grade Vim `mouse=a` wheel forwarding; plain-mosh Vim is diagnostic-only because the fixture cannot reliably advance real htop while it owns that PTY. A host-free iPhone harness separately synthesizes a direct finger swipe in alternate-screen + SGR mouse mode and requires a terminal wheel event, covering the touch recognizer path that indirect-pointer tests cannot exercise; on a primary screen it requires UIScrollView's own finger frames, through the glide and a pull past the oldest row, to reach the host hook that feeds the SSH+tmux history gate. `run-scroll-harness-tests.sh` requires the exact number of passing tests and no skips in each result bundle. A 3x3 evidence sheet per transport is evaluated in the one aggregate review. Plain-mosh Vim and physical feel remain manual. |
 | S9 | correctness oracle | Real `RepaintAssembly` bytes feed a headless SwiftTerm with 36 deep colored row pairs at two widths; every retained short row must end in default background, not a BCE-colored tail. |

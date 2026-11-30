@@ -12,12 +12,12 @@ public enum HostTransport: String, CaseIterable, Codable, Sendable {
         switch self {
         case .ssh:
             return String(
-                localized: "single SSH connection; tmux tabs stay on the main session.",
+                localized: "Single SSH connection; tmux tabs stay on the main session.",
                 comment: "Explains the SSH transport in the host editor"
             )
         case .mosh:
             return String(
-                localized: "mosh terminal over UDP; tmux tabs use a second SSH side channel.",
+                localized: "Mosh terminal over UDP; tmux tabs use a second SSH side channel.",
                 comment: "Explains the mosh transport in the host editor"
             )
         }

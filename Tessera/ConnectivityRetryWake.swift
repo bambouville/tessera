@@ -36,6 +36,21 @@ final class ConnectivityRetryWake {
         return signalCount
     }
     private var signalCount: UInt64 = 0
+    private var networkCount: UInt64 = 0
+    private var foregroundCount: UInt64 = 0
+    private var pathUsable = false
+
+    struct Snapshot: Equatable, Sendable {
+        let generation: UInt64
+        let networkGeneration: UInt64
+        let foregroundGeneration: UInt64
+        let networkAvailable: Bool
+    }
+
+    var snapshot: Snapshot {
+        Snapshot(generation: generation, networkGeneration: networkCount,
+                 foregroundGeneration: foregroundCount, networkAvailable: pathUsable)
+    }
 
     private let observesSystemEvents: Bool
     private var didStart = false
@@ -88,6 +103,7 @@ final class ConnectivityRetryWake {
     /// tests; production code has no other reason to call it.
     func signal(reason: String) {
         signalCount &+= 1
+        if reason == "app-foreground" || reason == "unlock" { foregroundCount &+= 1 }
         guard !waiters.isEmpty else { return }
         MoshDiagnostics.log(
             "connectivity retry wake reason=\(reason) sleepers=\(waiters.count) generation=\(signalCount)"
@@ -136,13 +152,15 @@ final class ConnectivityRetryWake {
 
     private func handlePathUpdate(usable: Bool, signature: String) {
         defer { lastPathSignature = signature }
+        pathUsable = usable
         // The first callback reports the path as it already was.
         guard hasSeenFirstPath else {
             hasSeenFirstPath = true
             return
         }
         guard usable, signature != lastPathSignature else { return }
-        signal(reason: "path")
+        networkCount &+= 1
+        signal(reason: "network-available")
     }
 
     /// Interfaces and DNS support, which is what changes when a VPN comes up
@@ -152,5 +170,30 @@ final class ConnectivityRetryWake {
             .map { "\($0.name):\($0.type)" }
             .joined(separator: ",")
         return "\(path.status)|\(path.supportsDNS)|\(path.supportsIPv4)|\(path.supportsIPv6)|\(interfaces)"
+    }
+}
+
+/// The terminal failure keeps its original attempt's wake stamp until a new
+/// attempt owns the connection. A spent ladder can only reuse a new route.
+struct SessionReconnectWait {
+    let observed: ConnectivityRetryWake.Snapshot
+    let deadline: ContinuousClock.Instant?
+
+    func reason(
+        now: ContinuousClock.Instant,
+        current: ConnectivityRetryWake.Snapshot,
+        inUse: Bool,
+        foreground: Bool,
+        locked: Bool
+    ) -> String? {
+        guard inUse, foreground, !locked else { return nil }
+        if current.networkAvailable && current.networkGeneration != observed.networkGeneration {
+            return "network-available"
+        }
+        guard let deadline else { return nil }
+        if current.foregroundGeneration != observed.foregroundGeneration {
+            return "foreground-or-unlock"
+        }
+        return now >= deadline ? "backoff-elapsed" : nil
     }
 }

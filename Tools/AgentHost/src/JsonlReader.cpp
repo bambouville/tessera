@@ -60,7 +60,8 @@ SourceValidation::Result JsonlReader::validatePrefix(SourceValidation& state, ui
 
 uint64_t JsonlReader::unchanged() {
     struct stat info{};
-    if (::lstat(path_.c_str(), &info) || !S_ISREG(info.st_mode) ||
+    // Speculation stays on the authorized descriptor. Demand verifies the named file on adoption.
+    if ((JsonlContinuation::warmContext() ? ::fstat(descriptor_, &info) : ::lstat(path_.c_str(), &info)) || !S_ISREG(info.st_mode) ||
         static_cast<uint64_t>(info.st_dev) != device_ || static_cast<uint64_t>(info.st_ino) != inode_ ||
         info.st_size < 0 || static_cast<uint64_t>(info.st_size) < snapshotFileSize_) throw std::runtime_error("sourceChanged");
 #ifdef __APPLE__
@@ -96,7 +97,10 @@ void JsonlReader::block(uint64_t position) {
     else if (readBytes_ - operationStart_ + requested > maximumReadWork) throw std::runtime_error("readBudgetExceeded");
     ssize_t count;
     do { count = ::pread(descriptor_, cache().data(), requested, static_cast<off_t>(cacheStart_)); } while (count < 0 && errno == EINTR);
-    if (count < 0 || static_cast<size_t>(count) != requested) throw std::runtime_error("sourceChanged");
+    if (count < 0 || static_cast<size_t>(count) != requested) {
+        if (count > 0 && JsonlContinuation::warmContext()) continuation->charge(static_cast<size_t>(count));
+        throw std::runtime_error("sourceChanged");
+    }
     cacheSize_ = static_cast<size_t>(count); readBytes_ += cacheSize_;
     if (continuation) continuation->charge(cacheSize_);
 }
@@ -141,13 +145,15 @@ uint64_t JsonlReader::previousStart(uint64_t end) {
     return 0;
 }
 PositionedRecord JsonlReader::record(uint64_t start, uint64_t end, bool locateEnd) {
+    ++recordReads_;
     auto* context = JsonlContinuation::active();
     PositionedRecord result;
     result.start = start; result.end = end; result.sourceByteOffset = start;
     result.receiptSourceIdentity = identity_; result.receiptSourceOffset = start;
     // Only the default and named normalizers' output is a function of the
     // bytes alone.
-    const bool remembered = context && !locateEnd && (!normalizer_ || !normalizerKind_.empty());
+    const bool warm = JsonlContinuation::warmContext();
+    const bool remembered = context && !locateEnd && !warm && (!normalizer_ || !normalizerKind_.empty());
     if (remembered) if (const auto* value = context->result(continuationSource(), start, end, normalizerKind_)) {
         result.value = *value; return result;
     }
@@ -193,7 +199,12 @@ PositionedRecord JsonlReader::record(uint64_t start, uint64_t end, bool locateEn
     const auto& bounded = state->bounded;
     const auto oversized = state->oversized;
     const auto& document = oversized ? bounded.json() : state->raw;
+    // Bound parser scratch even for dense arrays. Streaming may have
+    // projected a much larger physical line into this document.
+    if (warm && document.size() > 512 * 1024) throw std::runtime_error("warmLimit");
     simdjson::dom::element value;
+    ++recordsDecoded_;
+    if (context) context->decodedRecord();
     auto error = oversized && (bounded.malformed() || bounded.unsupported()) ? simdjson::TAPE_ERROR : parser_.parse(document).get(value);
     result.end = end;
     if (error || !value.is_object()) {
@@ -240,8 +251,10 @@ JsonlPage JsonlReader::page(uint64_t position, bool forward, size_t limit) {
     result.sourceIdentity = identity_; result.live = forward ? position : boundary;
     result.older = position;
     size_t bytes = 0;
+    auto* warm = JsonlContinuation::warmContext();
     while ((forward ? position < boundary : position > 0) && result.records.size() < limit) {
         try {
+            if (warm) warm->check(0, false);
             const auto start = forward ? position : previousStart(position);
             auto value = record(start, forward ? boundary : position, forward);
             const auto end = value.end;
@@ -253,6 +266,7 @@ JsonlPage JsonlReader::page(uint64_t position, bool forward, size_t limit) {
             bytes += encoded + 1024;
             result.records.push_back(std::move(value));
             position = forward ? end : start;
+            if (warm && forward && position - result.older >= 256 * 1024) break;
         } catch (const std::runtime_error& error) {
             // A page's I/O slice can end between records even though its
             // encoded preview budget has room. Publish the admitted prefix
@@ -260,7 +274,7 @@ JsonlPage JsonlReader::page(uint64_t position, bool forward, size_t limit) {
             // A single record that cannot fit still reports capacity rather
             // than looping without progress or skipping that record.
             if (result.records.empty() || (std::strcmp(error.what(), "readBudgetExceeded") != 0 &&
-                std::strcmp(error.what(), "readPending") != 0)) throw;
+                std::strcmp(error.what(), "readPending") != 0 && std::strcmp(error.what(), "warmLimit") != 0)) throw;
             break;
         }
     }

@@ -63,7 +63,7 @@ enum SSHChainError: Error, LocalizedError {
     }
 }
 
-private struct RepeatedHostKeyApprovalError: Error, LocalizedError {
+struct RepeatedHostKeyApprovalError: Error, LocalizedError {
     let endpoint: String
 
     var errorDescription: String? {

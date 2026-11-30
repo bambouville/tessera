@@ -20,8 +20,8 @@ final class StoredKey {
     /// True when the P-256 private key is backed by this device's
     /// Secure Enclave. Literal default required for SwiftData migration.
     var isSecureEnclave: Bool = false
-    /// Retained only to preserve the shipped SwiftData schema. Agent
-    /// forwarding is not implemented and no UI exposes this inert value.
+    /// Device-local permission to offer this key through an opted-in host.
+    /// Every forwarded signature still requires fresh owner authentication.
     var agentForwarding: Bool = false
 
     init(
@@ -43,7 +43,7 @@ final class StoredKey {
     }
 }
 
-enum KeyAlgorithm: String, Codable, CaseIterable {
+enum KeyAlgorithm: String, Codable, CaseIterable, Sendable {
     case ed25519 = "ssh-ed25519"
     case ecdsaP256 = "ecdsa-sha2-nistp256"
     case rsa = "ssh-rsa"

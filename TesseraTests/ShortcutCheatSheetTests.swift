@@ -1,8 +1,10 @@
 // TesseraTests/ShortcutCheatSheetTests.swift
-// Pin the passive hold behavior and effective-keymap projection without real
+// Pin hold behavior, screen routing and effective-keymap projection without real
 // keyboard timing, shared preferences, or a connected terminal.
 import XCTest
 import GameController
+import SwiftUI
+import UIKit
 @testable import Tessera
 
 final class ShortcutCheatSheetTests: XCTestCase {
@@ -200,9 +202,9 @@ final class ShortcutCheatSheetTests: XCTestCase {
         XCTAssertFalse(ids.contains(ShortcutAction.tmuxMoveWindowLeft.id))
         XCTAssertFalse(ids.contains(ShortcutAction.tmuxMoveWindowRight.id))
         XCTAssertEqual(defaults.first { $0.id == "tmux" }?.note,
-                       String(localized: "— live only while a tmux session is attached"))
+                       String(localized: "— Live only while a tmux session is attached"))
         XCTAssertEqual(defaults.first { $0.id == "panes" }?.note,
-                       String(localized: "— live once a window holds more than one pane"))
+                       String(localized: "— Live once a window holds more than one pane"))
     }
 
     @MainActor
@@ -263,7 +265,7 @@ final class ShortcutCheatSheetTests: XCTestCase {
         XCTAssertEqual(custom.id, ShortcutGroup.custom.id)
         XCTAssertEqual(custom.title, ShortcutGroup.custom.title)
         XCTAssertEqual(custom.rows.map(\.id), [first.chipRawID, nameless.chipRawID])
-        XCTAssertEqual(custom.rows.map(\.title), ["deploy", String(localized: "untitled")])
+        XCTAssertEqual(custom.rows.map(\.title), ["deploy", String(localized: "Untitled")])
         XCTAssertEqual(custom.rows.map(\.chord), ["⌘Y", "⌘U"])
         let words = try XCTUnwrap(ShortcutCheatSheet.sections(store: store, notation: .words).last)
         XCTAssertEqual(words.rows.map(\.id), custom.rows.map(\.id))
@@ -351,6 +353,265 @@ final class ShortcutCheatSheetTests: XCTestCase {
     }
 
     @MainActor
+    func testEveryScreenPrependsItsLocalSectionWithoutChangingRegistry() throws {
+        let expected: [ScreenShortcutContext.Screen: [String]] = [
+            .agentList: ["searchThreads", "newAgent", "previousThread", "nextThread", "openTerminal"],
+            .agentThread: ["searchThreads", "newAgent", "openTerminal"],
+            .agentComposer: ["searchThreads", "newAgent", "sendMessage", "interrupt"],
+            .changeset: ["nextChange", "previousChange", "nextFile", "previousFile", "layout", "fullFile", "viewed"],
+            .files: ["completePath", "previousItem", "nextItem", "openPath", "cancelPath"],
+            .find: ["nextMatch", "previousMatch", "dismiss"],
+            .palette: ["previousItem", "nextItem", "openSelection", "dismiss"],
+            .address: ["previousItem", "nextItem", "openSelection", "dismiss"],
+            .terminal: ["pageUp", "pageDown"], .continuation: ["takeBack"], .artifactOverview: ["dismiss"],
+            .artifacts: ShortcutAction.browserActions.map(\.id)
+        ]
+        let store = try makeStore()
+        store.setBinding(.cmdShift("z"), for: .toggleAgentCenter)
+        store.setBinding(nil, for: .newHost)
+        let registry = ShortcutCheatSheet.sections(store: store, notation: .words)
+        for screen in ScreenShortcutContext.Screen.allCases {
+            let sections = ShortcutCheatSheet.sections(store: store, notation: .words, context: .standard(screen))
+            XCTAssertEqual(sections.first?.id, "screen:" + screen.rawValue)
+            XCTAssertEqual(sections.first?.rows.map(\.id), expected[screen]?.map { "screen:" + $0 })
+            XCTAssertEqual(Array(sections.dropFirst()), registry)
+        }
+        XCTAssertEqual(ShortcutCheatSheet.sections(store: store, notation: .words,
+            context: ScreenShortcutContext(screen: .changeset)), registry)
+        let unknown = ScreenShortcutContext.Screen(rawValue: "future screen").map { ScreenShortcutContext.standard($0) }
+        XCTAssertEqual(ShortcutCheatSheet.sections(store: store, notation: .words, context: unknown), registry)
+    }
+
+    @MainActor
+    func testBrowserLocalRowsUseEffectiveBindingsAndAvailability() throws {
+        let store = try makeStore()
+        store.setBinding(nil, for: .browserNewTab)
+        store.setBinding(.cmdShift("y"), for: .browserReload)
+        let context = ScreenShortcutContext(screen: .artifacts, registryActions: [.browserNewTab, .browserReload])
+        let rows = try XCTUnwrap(ShortcutCheatSheet.sections(store: store, notation: .glyph, context: context).first?.rows)
+        XCTAssertEqual(rows.map(\.id), ["screen:" + ShortcutAction.browserReload.id])
+        XCTAssertEqual(rows.first?.chord, KeyBinding.cmdShift("y").rendered(.glyph))
+    }
+
+    @MainActor
+    func testAgentRowsFollowTheSameFocusGatesAsCommandButtons() {
+        let list = ScreenShortcutContext.agent(focus: .list, detail: true, listNavigation: true, promptDigits: true)
+        XCTAssertEqual(list.shortcuts, [.searchThreads, .newAgent, .previousThread, .nextThread, .answerOption, .openTerminal])
+        let composer = ScreenShortcutContext.agent(focus: .composer, detail: true, listNavigation: false, promptDigits: false)
+        XCTAssertEqual(composer.screen, .agentComposer)
+        XCTAssertEqual(composer.shortcuts, [.searchThreads, .newAgent, .sendMessage, .interrupt])
+        let prompt = ScreenShortcutContext.agent(focus: .promptAnswer, detail: true, listNavigation: false, promptDigits: false)
+        XCTAssertEqual(prompt.shortcuts, [.searchThreads, .newAgent])
+        let action = ScreenShortcutContext.agent(focus: .action, detail: true, listNavigation: false, promptDigits: true)
+        XCTAssertEqual(action.shortcuts, [.searchThreads, .newAgent, .answerOption, .openTerminal, .interrupt])
+        let search = ScreenShortcutContext.agent(focus: .search, detail: false, listNavigation: false, promptDigits: false)
+        XCTAssertEqual(search.shortcuts, [.searchThreads, .newAgent, .openTerminal])
+    }
+
+    func testAgentCommandAndComposerAliasesArePinned() {
+        let expected: [(ScreenShortcut, [KeyBinding])] = [
+            (.searchThreads, [.cmd("f")]), (.newAgent, [.cmd("n")]),
+            (.previousThread, [KeyBinding([], .up)]), (.nextThread, [KeyBinding([], .down)]),
+            (.openTerminal, [KeyBinding([.command], .return)]), (.interrupt, [KeyBinding([], .escape)]),
+            (.sendMessage, [KeyBinding([.command], .return), KeyBinding([.control], .return)]),
+            (.answerOption, (1...9).map { KeyBinding([], .character(String($0))) })
+        ]
+        for (shortcut, bindings) in expected { XCTAssertEqual(shortcut.bindings, bindings) }
+    }
+
+    func testEveryChangesetLegendAliasRoutesThroughTheRealReviewPolicy() {
+        let expected: [(ScreenShortcut, ChangesetReviewKey)] = [
+            (.nextChange, .nextChange), (.previousChange, .previousChange), (.nextFile, .nextFile),
+            (.previousFile, .previousFile), (.layout, .layout), (.fullFile, .fullFile),
+            (.viewed, .viewed), (.comment, .comment), (.cancelComment, .escape)
+        ]
+        for (shortcut, action) in expected {
+            for binding in shortcut.bindings {
+                let key: String
+                switch binding.key {
+                case .character(let value): key = value
+                case .up: key = "up"
+                case .down: key = "down"
+                case .escape: key = "escape"
+                default: XCTFail("unexpected review key"); continue
+                }
+                XCTAssertEqual(ChangesetReviewKey.route(key, editing: false, modified: false, agentCenter: true), action)
+                XCTAssertNil(ChangesetReviewKey.route(key, editing: false, modified: true, agentCenter: true))
+                XCTAssertEqual(ChangesetReviewKey.route(key, editing: true, modified: false, agentCenter: true),
+                               action == .escape ? .escape : nil)
+                XCTAssertEqual(ChangesetReviewKey.route(key, editing: false, modified: false, agentCenter: false),
+                               action == .comment ? nil : action)
+            }
+        }
+    }
+
+    func testReviewRowsRespectEditingReadOnlyAndLayoutCapabilities() {
+        XCTAssertEqual(ScreenShortcutContext.changeset(editing: true, agentCenter: true, canSplit: true,
+            hasFullFile: true, hasComment: true).shortcuts, [.cancelComment])
+        XCTAssertEqual(ScreenShortcutContext.changeset(editing: false, agentCenter: false, canSplit: false,
+            hasFullFile: false, hasComment: false).shortcuts,
+            [.nextChange, .previousChange, .nextFile, .previousFile, .viewed])
+        XCTAssertEqual(ScreenShortcutContext.changeset(editing: false, agentCenter: true, canSplit: true,
+            hasFullFile: true, hasComment: true).shortcuts,
+            [.nextChange, .previousChange, .nextFile, .previousFile, .layout, .fullFile, .viewed, .comment, .cancelComment])
+    }
+
+    func testFieldTablesDriveEveryListedNavigationKey() {
+        let fixtures: [(ScreenShortcutContext.Screen, [(KeyEquivalent, EventModifiers, ScreenShortcut)])] = [
+            (.find, [(.return, [], .nextMatch), (.return, [.shift], .previousMatch), (.escape, [], .dismiss)]),
+            (.files, [(.tab, [], .completePath), (.upArrow, [], .previousItem), (.downArrow, [], .nextItem),
+                      (.return, [], .openPath), (.escape, [], .cancelPath)]),
+            (.palette, [(.upArrow, [], .previousItem), (.downArrow, [], .nextItem), (.return, [], .openSelection), (.escape, [], .dismiss)]),
+            (.address, [(.upArrow, [], .previousItem), (.downArrow, [], .nextItem), (.return, [], .openSelection), (.escape, [], .dismiss)])
+        ]
+        for (screen, cases) in fixtures {
+            let context = ScreenShortcutContext.standard(screen)
+            for (key, modifiers, expected) in cases {
+                XCTAssertEqual(context.route(key, modifiers: modifiers), expected)
+            }
+            XCTAssertEqual(context.routingKeys, Set(cases.map { $0.0 }))
+            XCTAssertNil(context.route("x"))
+            XCTAssertEqual(Set(cases.map { $0.2 }), Set(context.shortcuts))
+        }
+    }
+
+    @MainActor
+    func testAddressUIKitCommandsMatchTheLegend() {
+        let field = ArtifactAddressTextField()
+        let commands = field.keyCommands ?? []
+        for shortcut in [ScreenShortcut.dismiss, .previousItem, .nextItem] {
+            let binding = shortcut.bindings[0]
+            XCTAssertTrue(commands.contains { $0.input == binding.key.keyCommandInput && $0.modifierFlags == binding.modifierFlags })
+        }
+    }
+
+    func testContinuationLegendAgreesWithReclaimPolicy() {
+        for binding in ScreenShortcut.takeBack.bindings {
+            XCTAssertTrue(ContinuedElsewhereKeyPolicy.takesBack(key: ScreenShortcut.equivalent(binding.key),
+                characters: "\r", modifiers: EventModifiers(binding.modifiers)))
+        }
+        XCTAssertTrue(ContinuedElsewhereKeyPolicy.takesBack(key: "a", characters: "a", modifiers: []))
+        XCTAssertFalse(ContinuedElsewhereKeyPolicy.takesBack(key: .escape, characters: "", modifiers: []))
+        XCTAssertFalse(ContinuedElsewhereKeyPolicy.takesBack(key: "a", characters: "a", modifiers: .command))
+    }
+
+    func testTerminalPageAliasesAndBothNotations() {
+        XCTAssertEqual(ScreenShortcut.pageUp.bindings, [KeyBinding([], .pageUp), KeyBinding([.shift], .pageUp)])
+        XCTAssertEqual(ScreenShortcut.pageDown.bindings, [KeyBinding([], .pageDown), KeyBinding([.shift], .pageDown)])
+        XCTAssertEqual(TesseraTerminalHardwareKey.pageUp.escapeSequence, [0x1B, 0x5B, 0x35, 0x7E])
+        XCTAssertEqual(TesseraTerminalHardwareKey.pageDown.escapeSequence, [0x1B, 0x5B, 0x36, 0x7E])
+        for shortcut in ScreenShortcut.allCases {
+            for notation in [ModifierNotation.glyph, .words] { XCTAssertFalse(shortcut.chord(notation).isEmpty) }
+        }
+    }
+
+    @MainActor
+    func testLatestContextIsWindowLocalAndContentUpdatesDoNotStealFocus() {
+        let registry = ScreenShortcutContexts()
+        let first = UIWindow(), second = UIWindow()
+        first.isHidden = false; second.isHidden = false
+        defer { first.isHidden = true; second.isHidden = true }
+        let base = UIView(), overlay = UIView(), other = UIView()
+        first.addSubview(base); first.addSubview(overlay); second.addSubview(other)
+        let a = UUID(), b = UUID(), c = UUID()
+        registry.activate(a, anchor: base, context: .standard(.agentList), activation: "list")
+        registry.activate(b, anchor: overlay, context: .standard(.changeset))
+        registry.activate(c, anchor: other, context: .standard(.palette))
+        XCTAssertEqual(registry.current(in: first)?.screen, .changeset)
+        XCTAssertEqual(registry.current(in: second)?.screen, .palette)
+        registry.activate(a, anchor: base, context: .standard(.agentThread), activation: "list")
+        XCTAssertEqual(registry.current(in: first)?.screen, .changeset)
+        registry.activate(a, anchor: base, context: .standard(.agentComposer), activation: "composer")
+        XCTAssertEqual(registry.current(in: first)?.screen, .agentComposer)
+        registry.remove(a)
+        XCTAssertEqual(registry.current(in: first)?.screen, .changeset)
+        overlay.isHidden = true
+        XCTAssertNil(registry.current(in: first))
+        overlay.isHidden = false
+        overlay.removeFromSuperview()
+        XCTAssertNil(registry.current(in: first))
+        XCTAssertNil(registry.current(in: nil))
+    }
+
+    @MainActor
+    func testPaneThreadTitleAndChordRemainDiscoverableAndRemappable() throws {
+        XCTAssertEqual(ShortcutAction.toggleAgentCenter.title, String(localized: "Agent Center · This Pane’s Thread"))
+        XCTAssertEqual(ShortcutAction.toggleAgentCenter.defaultBinding, .cmdShift("a"))
+        let store = try makeStore()
+        store.setBinding(.cmdShift("z"), for: .toggleAgentCenter)
+        let rows = ShortcutCheatSheet.sections(store: store, notation: .glyph).flatMap(\.rows)
+        XCTAssertEqual(rows.first { $0.id == ShortcutAction.toggleAgentCenter.id }?.chord, KeyBinding.cmdShift("z").rendered(.glyph))
+        store.setBinding(nil, for: .toggleAgentCenter)
+        XCTAssertFalse(ShortcutCheatSheet.sections(store: store, notation: .glyph).flatMap(\.rows).contains { $0.id == ShortcutAction.toggleAgentCenter.id })
+    }
+
+    func testKeyboardInsetIgnoresFloatingAndHiddenKeyboardsAndClampsToWindow() {
+        let bounds = CGRect(x: 0, y: 0, width: 800, height: 400)
+        XCTAssertEqual(ShortcutCheatSheet.keyboardInset(frame: CGRect(x: 0, y: 250, width: 800, height: 150), bounds: bounds, safeAreaBottom: 20), 130)
+        XCTAssertEqual(ShortcutCheatSheet.keyboardInset(frame: CGRect(x: 300, y: 200, width: 250, height: 200), bounds: bounds, safeAreaBottom: 0), 0)
+        XCTAssertEqual(ShortcutCheatSheet.keyboardInset(frame: CGRect(x: 0, y: 400, width: 800, height: 150), bounds: bounds, safeAreaBottom: 0), 0)
+        XCTAssertEqual(ShortcutCheatSheet.keyboardInset(frame: CGRect(x: 0, y: -100, width: 800, height: 500), bounds: bounds, safeAreaBottom: 0), 400)
+    }
+
+    @MainActor
+    func testFocusedChildWinsEitherInitialMountOrderAndDismissalRestoresRoot() {
+        for rootFirst in [true, false] {
+            let contexts = ScreenShortcutContexts(), window = UIWindow()
+            window.isHidden = false
+            defer { window.isHidden = true }
+            let parent = UIView(), child = UIView(), parentID = UUID(), childID = UUID()
+            window.addSubview(parent); window.addSubview(child)
+            if rootFirst { contexts.activate(parentID, anchor: parent, context: .standard(.artifacts), fallback: true) }
+            contexts.activate(childID, anchor: child, context: .standard(.changeset))
+            if !rootFirst { contexts.activate(parentID, anchor: parent, context: .standard(.artifacts), fallback: true) }
+            XCTAssertEqual(contexts.current(in: window)?.screen, .changeset)
+            contexts.remove(childID)
+            XCTAssertEqual(contexts.current(in: window)?.screen, .artifacts)
+        }
+    }
+
+    @MainActor
+    func testPresentedControllerFiltersBehindSheetContexts() {
+        let contexts = ScreenShortcutContexts(), window = UIWindow()
+        let root = ShortcutPresentationFixture(), modal = UIViewController()
+        window.rootViewController = root
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let base = UIView(), front = UIView(), baseID = UUID(), frontID = UUID()
+        root.view.addSubview(base); modal.view.addSubview(front)
+        contexts.activate(baseID, anchor: base, context: .standard(.agentThread), fallback: true)
+        XCTAssertEqual(contexts.current(in: window)?.screen, .agentThread)
+        root.shown = modal
+        XCTAssertNil(contexts.current(in: window))
+        // A presented controller's content is installed in the same source window.
+        window.addSubview(modal.view)
+        contexts.activate(frontID, anchor: front, context: .standard(.address))
+        XCTAssertEqual(contexts.current(in: window)?.screen, .address)
+        contexts.remove(frontID); modal.view.removeFromSuperview(); root.shown = nil
+        XCTAssertEqual(contexts.current(in: window)?.screen, .agentThread)
+    }
+
+    @MainActor
+    func testQuickOpenPopoverPublishesFilesCommandsInsidePresentation() {
+        let contexts = ScreenShortcutContexts(), window = UIWindow()
+        let root = ShortcutPresentationFixture(), popover = UIViewController()
+        window.rootViewController = root; window.isHidden = false
+        defer { window.isHidden = true }
+        let panel = UIView(), field = UIView(), panelID = UUID(), fieldID = UUID()
+        root.view.addSubview(panel)
+        contexts.activate(panelID, anchor: panel, context: .standard(.files))
+        XCTAssertEqual(contexts.current(in: window), .standard(.files)) // compact inline field
+        root.shown = popover
+        XCTAssertNil(contexts.current(in: window))
+        window.addSubview(popover.view); popover.view.addSubview(field)
+        contexts.activate(fieldID, anchor: field, context: .standard(.files))
+        XCTAssertEqual(contexts.current(in: window), .standard(.files))
+        XCTAssertEqual(contexts.current(in: window)?.shortcuts, [.completePath, .previousItem, .nextItem, .openPath, .cancelPath])
+        contexts.remove(fieldID); popover.view.removeFromSuperview(); root.shown = nil
+        XCTAssertEqual(contexts.current(in: window), .standard(.files))
+    }
+
+    @MainActor
     private func makeStore() throws -> ShortcutStore {
         let suite = "tessera.shortcut-cheat-sheet-tests.\(UUID().uuidString)"
         defaultsSuites.append(suite)
@@ -399,4 +660,10 @@ private final class ManualHoldClock {
         jobs.removeAll { $0.deadline <= now }
         for job in ready where includingCancelled || !job.cancelled { job.work() }
     }
+}
+
+@MainActor
+private final class ShortcutPresentationFixture: UIViewController {
+    var shown: UIViewController?
+    override var presentedViewController: UIViewController? { shown }
 }

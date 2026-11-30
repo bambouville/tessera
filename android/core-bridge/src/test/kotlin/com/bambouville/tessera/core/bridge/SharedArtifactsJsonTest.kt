@@ -2,12 +2,24 @@ package com.bambouville.tessera.core.bridge
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Structural JSON coverage deliberately requires no shared native library. */
 class SharedArtifactsJsonTest {
+    @Test fun agentEditTimeIsOptionalAndRoundTripsIndependentlyOfObservationTime() {
+        for (time in listOf(null, 100L)) {
+            val action = SharedArtifactsAction.AgentEditObserved("h", "/a", 999, time)
+            val json = ArtifactsJson.encode(action)
+            assertEquals(time != null, json.has("editedAtMillis"))
+            assertEquals(action, ArtifactsJson.action(JSONObject(ArtifactsJson.canonical(json))))
+        }
+        assertEquals(SharedArtifactsAction.AgentEditObserved("h", "/a", 999),
+            ArtifactsJson.action(JSONObject("""{"type":"agentEditObserved","hostID":"h","path":"/a","nowMillis":999}""")))
+    }
+
     @Test fun persistenceFilesPreserveManifestAndByteExactBlobStringsWithoutPolicy() {
         val digest = "a".repeat(64)
         val files = SharedArtifactsPersistenceFiles("{\"tabs\":[]}", mapOf(digest to "\u0000+café 📄\n"))
@@ -89,5 +101,29 @@ class SharedArtifactsJsonTest {
         val intents = listOf(SharedArtifactsQuickOpenIntent.File("h", "/a"), SharedArtifactsQuickOpenIntent.Directory("h", "/a/"),
             SharedArtifactsQuickOpenIntent.Page("h", "http", 5173, "/?a#b"), SharedArtifactsQuickOpenIntent.Search("a"), SharedArtifactsQuickOpenIntent.Invalid("missingCwd"))
         intents.forEach { assertEquals(it, ArtifactsJson.intent(ArtifactsJson.encode(it))) }
+    }
+}
+
+class ArtifactsExternalJsonTest {
+    @Test fun webTargetsRoundTripTheExplicitHostChoice() {
+        for (through in listOf(false, true)) {
+            val target = SharedArtifactsTarget.Web("https://box.internal/a#two", through)
+            assertEquals(target, ArtifactsJson.target(JSONObject(ArtifactsJson.canonical(ArtifactsJson.encode(target)))))
+        }
+    }
+
+    @Test fun aWebTargetWithNoModeDecodesDeviceDirect() {
+        assertEquals(SharedArtifactsTarget.Web("https://example.com/"),
+            ArtifactsJson.target(JSONObject("""{"type":"web","path":"https://example.com/"}""")))
+    }
+
+    @Test fun committedExternalAddressAndActionRoundTripWithoutNativeCore() {
+        val tab = SharedArtifactTab("e", "h", "host", SharedArtifactsTarget.Web("https://example.com/a"), SharedArtifactsKind.Pages,
+            "page", "quickOpen", null, 1, 1, false, null, false, null, currentURL = "https://other.example/b#two")
+        assertEquals(tab, ArtifactsJson.tab(JSONObject(ArtifactsJson.canonical(ArtifactsJson.encode(tab)))))
+        val legacy = ArtifactsJson.encode(tab).apply { remove("currentURL") }
+        assertNull(ArtifactsJson.tab(legacy).currentURL)
+        val action = SharedArtifactsAction.WebNavigationCommitted("e", "https://other.example/b#two", 2)
+        assertEquals(action, ArtifactsJson.action(ArtifactsJson.encode(action)))
     }
 }

@@ -1,3 +1,4 @@
+import TesseraArtifactsCore
 import Foundation
 import WebKit
 
@@ -20,11 +21,11 @@ enum ArtifactRemoteReadError: Error, Equatable, LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .notFound: return String(localized: "this artifact file was not found")
-        case .forbidden: return String(localized: "this artifact path is not allowed")
+        case .notFound: return String(localized: "This artifact file was not found")
+        case .forbidden: return String(localized: "This artifact path is not allowed")
         case .fileTooLarge(let maxBytes):
             let limit = ByteCountFormatter.string(fromByteCount: Int64(maxBytes), countStyle: .binary)
-            return String(localized: "this artifact file exceeds the \(limit) preview limit")
+            return String(localized: "This artifact file exceeds the \(limit) preview limit")
         }
     }
 }
@@ -199,24 +200,56 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     let resolver: ArtifactPathResolver
     let pageURL: URL
     let maxBytes: Int
+    /// Serves only the tab's cached root, offline. Other requests fail as
+    /// they would on the live page with the host unreachable; public URLs
+    /// load from the network exactly as they do live.
+    let isCachedCopy: Bool
     /// Escalate an oversized subresource to the containing page's error UI.
     /// An HTML error response alone would only appear in the page's console.
     var onFileLimitExceeded: ((String) -> Void)?
 
     private let reader: any ArtifactRemoteReader
     private var loads: [ObjectIdentifier: Load] = [:]
+    private var fileLimitHandlers: [ObjectIdentifier: (String) -> Void] = [:]
+    private var reviewSources: [ObjectIdentifier: [URL: Data]] = [:]
+    func reviewSource(for view: WKWebView, address: URL) -> Data? {
+        var parts = URLComponents(url: address, resolvingAgainstBaseURL: false); parts?.fragment = nil
+        guard let key = parts?.url else { return nil }; return reviewSources[ObjectIdentifier(view)]?[key]
+    }
+    private var reviewSourceHandlers: [ObjectIdentifier: (URL, Data) -> Void] = [:]
+    func setReviewSourceHandler(for view: WKWebView, _ handler: @escaping (URL, Data) -> Void) { reviewSourceHandlers[ObjectIdentifier(view)] = handler }
+    func removeReviewSourceHandler(for view: WKWebView) { reviewSourceHandlers[ObjectIdentifier(view)] = nil; reviewSources[ObjectIdentifier(view)] = nil; oversizedReviewSources[ObjectIdentifier(view)] = nil }
+    /// HTML documents served over the review source limit render normally;
+    /// review reports the limit instead of an unreadable page.
+    private var oversizedReviewSources: [ObjectIdentifier: Set<URL>] = [:]
+    func reviewSourceExceedsLimit(for view: WKWebView, address: URL) -> Bool {
+        var parts = URLComponents(url: address, resolvingAgainstBaseURL: false); parts?.fragment = nil
+        guard let key = parts?.url else { return false }; return oversizedReviewSources[ObjectIdentifier(view)]?.contains(key) == true
+    }
+    private var responseHandlers: [ObjectIdentifier: (URL, Int) -> Bool] = [:]
+
+    func setResponseHandler(for view: WKWebView, _ handler: @escaping (URL, Int) -> Bool) {
+        responseHandlers[ObjectIdentifier(view)] = handler
+    }
+    func removeResponseHandler(for view: WKWebView) { responseHandlers[ObjectIdentifier(view)] = nil }
+
+    func setFileLimitHandler(for view: WKWebView, _ handler: @escaping (String) -> Void) {
+        fileLimitHandlers[ObjectIdentifier(view)] = handler
+    }
     private var scriptLoads: [String: ScriptLoad] = [:]
 
     private final class Load {
         let schemeTask: any WKURLSchemeTask
+        weak var webView: WKWebView?
         var readTask: Task<Void, Never>?
-        init(_ schemeTask: any WKURLSchemeTask) { self.schemeTask = schemeTask }
+        init(_ schemeTask: any WKURLSchemeTask, webView: WKWebView?) { self.schemeTask = schemeTask; self.webView = webView }
     }
 
     private final class ScriptLoad {
         var readTask: Task<Void, Never>?
         var reply: ((Any?, String?) -> Void)?
-        init(reply: @escaping (Any?, String?) -> Void) { self.reply = reply }
+        weak var webView: WKWebView?
+        init(webView: WKWebView?, reply: @escaping (Any?, String?) -> Void) { self.webView = webView; self.reply = reply }
     }
 
     init(
@@ -224,7 +257,8 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         pagePath: String,
         rootDirectory: String? = nil,
         reader: any ArtifactRemoteReader,
-        maxBytes: Int = ArtifactSchemeHandler.defaultMaxBytes
+        maxBytes: Int = ArtifactSchemeHandler.defaultMaxBytes,
+        isCachedCopy: Bool = false
     ) throws {
         let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
         guard !tabID.isEmpty, tabID.unicodeScalars.allSatisfy(allowed.contains), maxBytes > 0 else {
@@ -241,11 +275,12 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         self.pageURL = pageURL
         self.reader = reader
         self.maxBytes = maxBytes
+        self.isCachedCopy = isCachedCopy
         super.init()
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
-        start(urlSchemeTask)
+        start(urlSchemeTask, webView: webView)
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: any WKURLSchemeTask) {
@@ -255,15 +290,15 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     // Separate entry points keep the stop race testable without constructing
     // a WKWebView. WebKit and all callbacks are serialized on the main actor.
     @discardableResult
-    func start(_ schemeTask: any WKURLSchemeTask) -> Task<Void, Never> {
+    func start(_ schemeTask: any WKURLSchemeTask, webView: WKWebView? = nil) -> Task<Void, Never> {
         let key = ObjectIdentifier(schemeTask)
         stop(schemeTask)
-        let load = Load(schemeTask)
+        let load = Load(schemeTask, webView: webView)
         loads[key] = load
         let request = schemeTask.request
         let task = Task { [weak self, weak load] in
             guard let self else { return }
-            let response = await self.response(for: request)
+            let response = await self.response(for: request, webView: load?.webView)
             guard !Task.isCancelled, let load, self.loads[key] === load else { return }
             self.deliver(response, to: load, key: key)
         }
@@ -274,6 +309,30 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     func stop(_ schemeTask: any WKURLSchemeTask) {
         let load = loads.removeValue(forKey: ObjectIdentifier(schemeTask))
         load?.readTask?.cancel()
+    }
+
+    func canServe(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == Self.scheme, url.host?.lowercased() == tabID,
+              url.user == nil, url.password == nil, url.port == nil,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let path = try? resolver.resolve(percentEncodedPath: components.percentEncodedPath) else { return false }
+        // A cached copy holds only its root page: a remembered sibling page
+        // would restore as an error page, so the session reopens the root.
+        return !isCachedCopy || path == resolver.pagePath
+    }
+
+    func removeFileLimitHandler(for webView: WKWebView) { fileLimitHandlers[ObjectIdentifier(webView)] = nil }
+
+    func cancelLoads(for webView: WKWebView) {
+        for (key, load) in Array(loads) where load.webView === webView {
+            loads[key] = nil
+            load.readTask?.cancel()
+        }
+        for (key, load) in Array(scriptLoads) where load.webView === webView {
+            scriptLoads[key] = nil
+            load.readTask?.cancel()
+            load.reply = nil
+        }
     }
 
     func cancelAll() {
@@ -288,7 +347,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         }
     }
 
-    func response(for request: URLRequest) async -> ArtifactResourceResponse {
+    func response(for request: URLRequest, webView: WKWebView? = nil) async -> ArtifactResourceResponse {
         let url = request.url ?? pageURL
         do {
             guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -301,7 +360,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             let method = (request.httpMethod ?? "GET").uppercased()
             if method == "OPTIONS" { return makeResponse(url: url, status: 204, mime: "text/plain", data: Data()) }
             guard method == "GET" || method == "HEAD" else {
-                return errorResponse(url: url, status: 405, message: String(localized: "artifact files are read-only"))
+                return errorResponse(url: url, status: 405, message: String(localized: "Artifact files are read-only"))
             }
             try Task.checkCancellation()
             let data = try await reader.read(absolutePath: path,
@@ -325,7 +384,10 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             case ArtifactRemoteReadError.notFound: status = 404
             case ArtifactRemoteReadError.fileTooLarge:
                 status = 413
-                if !Task.isCancelled { onFileLimitExceeded?(error.localizedDescription) }
+                if !Task.isCancelled {
+                    if let webView { fileLimitHandlers[ObjectIdentifier(webView)]?(error.localizedDescription) }
+                    else { onFileLimitExceeded?(error.localizedDescription) }
+                }
             default:
                 let underlying = error as NSError
                 status = (underlying.domain == NSCocoaErrorDomain && underlying.code == NSFileReadNoSuchFileError)
@@ -337,11 +399,41 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
 
     private func deliver(_ response: ArtifactResourceResponse, to load: Load, key: ObjectIdentifier) {
         guard loads[key] === load else { return }
+        // Custom-scheme status is known here even when WebKit does not expose
+        // an HTTP navigation response. Only the owning view can consume it.
+        if response.statusCode >= 400, let view = load.webView,
+           responseHandlers[ObjectIdentifier(view)]?(response.url, response.statusCode) == true {
+            if loads[key] === load {
+                loads.removeValue(forKey: key)
+                load.schemeTask.didFailWithError(URLError(.cancelled))
+            }
+            return
+        }
         guard let http = HTTPURLResponse(url: response.url, statusCode: response.statusCode,
                                          httpVersion: "HTTP/1.1", headerFields: response.headers) else {
             loads.removeValue(forKey: key)
             load.schemeTask.didFailWithError(URLError(.badServerResponse))
             return
+        }
+        if response.statusCode == 200, let view = load.webView {
+            if response.headers["Content-Type"]?.hasPrefix("text/html") == true {
+                let key = ObjectIdentifier(view)
+                var oversized = oversizedReviewSources[key] ?? []
+                if response.data.count > DocumentReviewLimits.sourceBytes {
+                    if oversized.count >= 16 { oversized.removeAll() }
+                    oversized.insert(response.url)
+                } else { oversized.remove(response.url) }
+                oversizedReviewSources[key] = oversized.isEmpty ? nil : oversized
+            }
+            if response.data.count <= DocumentReviewLimits.sourceBytes, response.headers["Content-Type"]?.hasPrefix("text/html") == true {
+                let key = ObjectIdentifier(view)
+                var sources = reviewSources[key] ?? [:]
+                if sources.count >= 16, sources[response.url] == nil {
+                    if let old = sources.keys.first(where: { $0 != view.url && $0 != load.schemeTask.request.mainDocumentURL }) { sources[old] = nil }
+                }
+                sources[response.url] = response.data; reviewSources[key] = sources
+            }
+            reviewSourceHandlers[ObjectIdentifier(view)]?(response.url, response.data)
         }
         load.schemeTask.didReceive(http)
         // A callback can synchronously reenter stop (also exercised by tests).
@@ -368,7 +460,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         let escaped = message.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
-        let title = String(localized: "artifact unavailable")
+        let title = String(localized: "Artifact unavailable")
         let body = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'><title>\(title)</title><style>:root{color-scheme:light dark}body{font:14px ui-monospace,monospace;padding:24px;overflow-wrap:anywhere}</style><h1>\(status) · \(title)</h1><p>\(escaped)</p>"
         return makeResponse(url: url, status: status, mime: "text/html; charset=utf-8", data: Data(body.utf8))
     }
@@ -402,25 +494,27 @@ extension ArtifactSchemeHandler: WKScriptMessageHandlerWithReply {
             replyHandler(nil, "artifact request origin was refused")
             return
         }
+        let prefix = message.webView.map { String(describing: ObjectIdentifier($0)) } ?? "unmounted"
         if let cancelledID = body["cancel"] {
-            let load = scriptLoads.removeValue(forKey: cancelledID)
+            let load = scriptLoads.removeValue(forKey: prefix + ":" + cancelledID)
             load?.readTask?.cancel()
             load?.reply = nil
             replyHandler(nil, nil)
             return
         }
-        guard let id = body["id"], scriptLoads[id] == nil,
+        guard let requestID = body["id"], scriptLoads[prefix + ":" + requestID] == nil,
               let rawURL = body["url"], let url = URL(string: rawURL) else {
             replyHandler(nil, "invalid artifact request")
             return
         }
         var request = URLRequest(url: url)
         request.httpMethod = body["method"] ?? "GET"
-        let load = ScriptLoad(reply: replyHandler)
+        let id = prefix + ":" + requestID
+        let load = ScriptLoad(webView: message.webView, reply: replyHandler)
         scriptLoads[id] = load
         load.readTask = Task { [weak self, weak load] in
             guard let self else { return }
-            let response = await self.response(for: request)
+            let response = await self.response(for: request, webView: load?.webView)
             guard !Task.isCancelled else { return }
             guard let base64 = try? await Self.encodeBase64(response.data) else { return }
             guard !Task.isCancelled, let load, self.scriptLoads[id] === load else { return }

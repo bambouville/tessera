@@ -138,6 +138,22 @@ class ArtifactsStateFileTest {
         assertEquals(1, File(file.parentFile, "changes").listFiles()!!.size)
     }
 
+    @Test fun productionCodecRestoresThroughHostTabsDeviceFirst() {
+        val core = CoreBridge.inspect()
+        assumeTrue("host-built shared core unavailable: $core", core is CoreBridgeState.Ready)
+        val file = File(temporary.root, "artifacts/state.json")
+        val target = SharedArtifactsTarget.Web("http://nas.home.arpa:8080/start", true)
+        val tab = SharedArtifactTab("t", "h", "dev", target, SharedArtifactsKind.Pages, "nas", "files", null,
+            1, 1, false, null, false, null).copy(currentURL = "http://nas.home.arpa:8080/dashboard?q=1")
+        val state = SharedArtifactsState(tabs = listOf(tab), selectedId = "t")
+        val stateFile = ArtifactsStateFile(file)
+        stateFile.save(state, 1)
+        assertTrue(file.readText().contains("\"throughHost\":true"))
+        val restored = stateFile.load()
+        assertEquals(state.copy(tabs = listOf(tab.copy(target = target.copy(throughHost = false)))), restored)
+        assertTrue(restored.tabs.single().isExternal)
+    }
+
     private fun digest(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.encodeToByteArray())
         .joinToString("") { "%02x".format(it) }
 

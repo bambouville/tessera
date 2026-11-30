@@ -491,3 +491,63 @@ private struct SystemPresentationAnchor<Item: Identifiable>: UIViewRepresentable
         }
     }
 }
+
+// MARK: - Sheet chrome
+//
+// App-only: `stackBoundary()` lives in the app target, and `Btn.swift` is also
+// compiled into the Share extension.
+
+/// Read-only sheets use the system toolbar's close affordance.
+struct SheetCloseButton: View {
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) { Image(systemName: "xmark") }
+            .buttonStyle(.automatic)
+            .accessibilityLabel("Close")
+            .frame(minWidth: 44, minHeight: 44)
+            .keyboardShortcut(.cancelAction)
+    }
+}
+
+/// Shared chrome for read-only sheets; keeps toolbar ownership inside the sheet.
+struct NativeSheetChrome: ViewModifier {
+    var title: Text
+    var onClose: () -> Void
+    func body(content: Content) -> some View {
+        NavigationStack {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { SheetCloseButton(action: onClose) }
+                }
+                .stackBoundary()
+        }
+    }
+}
+
+/// Draft sheets share placement, while each owner keeps its validation/actions.
+struct NativeSheetActions<Confirmation: View>: ViewModifier {
+    var title: Text
+    var cancelTitle: LocalizedStringKey = "Cancel"
+    var cancelDisabled = false
+    var cancelIsClose = false
+    var onCancel: () -> Void
+    @ViewBuilder var confirmation: () -> Confirmation
+
+    func body(content: Content) -> some View {
+        NavigationStack {
+            content
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        if cancelIsClose { SheetCloseButton(action: onCancel).disabled(cancelDisabled) }
+                        else { Button(cancelTitle, action: onCancel).buttonStyle(.automatic).disabled(cancelDisabled) }
+                    }
+                    ToolbarItem(placement: .confirmationAction) { confirmation() }
+                }
+                .stackBoundary()
+        }
+    }
+}

@@ -43,7 +43,13 @@ public enum ArtifactsPersistence {
                 raw["target"] = target
             }
             guard let data = try? JSONSerialization.data(withJSONObject: raw),
-                  let tab = try? decoder.decode(ArtifactTab.self, from: data) else { continue }
+                  var tab = try? decoder.decode(ArtifactTab.self, from: data) else { continue }
+            // Through-host approval belongs to this live launch, never to a state file.
+            if case let .web(url, true) = tab.target {
+                let current = tab.currentURL.flatMap { tab.target.acceptsWebNavigation($0) ? $0 : nil }
+                tab.target = .web(url: url, throughHost: false)
+                tab.currentURL = current ?? url
+            }
             tabs.append(tab)
         }
         let filter = (object["filter"] as? String).flatMap(ArtifactsFilter.init(rawValue:)) ?? .all
@@ -137,6 +143,7 @@ public enum ArtifactsPersistence {
         state.tabs = input.tabs.compactMap { tab in
             var tab = tab
             tab.target = capped(tab.target.normalized)
+            if tab.currentURL.map({ !tab.target.acceptsWebNavigation($0) }) == true { tab.currentURL = nil }
             tab.kind = tab.target.kind
             guard !tab.id.isEmpty, !tab.hostID.isEmpty, tab.target.isValid,
                   tab.cache.map({ $0.size >= 0 }) ?? true, ids.insert(tab.id).inserted,
@@ -204,7 +211,7 @@ public enum ArtifactsPersistence {
         var target: StoredTarget?
         private enum CodingKeys: String, CodingKey {
             case id, hostID, hostLabel, target, kind, title, origin, sessionHint
-            case openedAt, viewedAt, pinned, cache, unseenChange, agentEditedAt
+            case openedAt, viewedAt, pinned, cache, unseenChange, agentEditedAt, currentURL
         }
 
         func encode(to encoder: Encoder) throws {
@@ -224,6 +231,7 @@ public enum ArtifactsPersistence {
             try c.encodeIfPresent(tab.cache, forKey: .cache)
             try c.encode(tab.unseenChange, forKey: .unseenChange)
             try c.encodeIfPresent(tab.agentEditedAt, forKey: .agentEditedAt)
+            try c.encodeIfPresent(tab.currentURL, forKey: .currentURL)
         }
     }
 

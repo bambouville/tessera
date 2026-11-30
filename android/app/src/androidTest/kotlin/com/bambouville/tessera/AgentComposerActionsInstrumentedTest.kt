@@ -190,7 +190,7 @@ class AgentComposerNativeWindowInstrumentedTest {
                 android.os.SystemClock.sleep(1_500)
                 capture("focused", scenario)
                 // "+" offers File or Photo; File opens the document picker.
-                clickSystemNode { it.contentDescription?.toString() == "add attachment" }
+                clickSystemNode { it.contentDescription?.toString() == "Add attachment" }
                 clickSystemNode { it.text?.toString() == "File" }
                 waitForSystemNode { it.packageName?.toString()?.endsWith(".documentsui") == true }
                 capture("picker", scenario)
@@ -198,7 +198,7 @@ class AgentComposerNativeWindowInstrumentedTest {
                 clickSystemNode { it.contentDescription?.toString() in setOf("Show roots", "Show navigation drawer") }
                 clickSystemNode { it.text?.toString() == "Downloads" }
                 clickSystemNode { it.text?.toString() == "tessera-attachment-fixture.txt" }
-                waitForSystemNode { it.contentDescription?.toString() == "uploading attachment" }
+                waitForSystemNode { it.contentDescription?.toString() == "Uploading attachment" }
                 android.os.SystemClock.sleep(1_000)
                 capture("uploading", scenario)
                 android.os.SystemClock.sleep(3_500)

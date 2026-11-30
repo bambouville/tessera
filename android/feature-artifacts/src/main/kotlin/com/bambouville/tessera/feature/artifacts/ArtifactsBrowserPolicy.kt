@@ -12,6 +12,7 @@ import java.io.File
 
 /** Where typed or picked input goes: a new tab, or the address bar's own tab. */
 sealed interface ArtifactOpenPlacement {
+    data object Automatic : ArtifactOpenPlacement
     data object NewTab : ArtifactOpenPlacement
     data class Navigate(val tabId: String) : ArtifactOpenPlacement
 }
@@ -20,7 +21,7 @@ sealed interface ArtifactOpenPlacement {
  * The browser's chrome at one moment. Exactly one new-tab control and at
  * most one way back to the overview are visible: the overview's + is the
  * only + (a tab on a phone reaches new tab from its menu, Ctrl+T, or the
- * overview), and the overview pane beside a wide tab is its own overview.
+ * overview). Every open tab keeps a back target in its single top bar.
  */
 internal data class ArtifactsChrome(
     val overview: Boolean,
@@ -41,7 +42,7 @@ internal fun artifactsChrome(wide: Boolean, tabShown: Boolean): ArtifactsChrome 
     return ArtifactsChrome(
         overview = overview,
         overviewNewTab = overview,
-        overviewBack = !wide && tabShown,
+        overviewBack = tabShown,
         menuNewTab = !overview,
         toolbarHistory = wide && tabShown,
         bottomHistory = !wide && tabShown,
@@ -55,8 +56,10 @@ internal fun artifactsChrome(wide: Boolean, tabShown: Boolean): ArtifactsChrome 
  * is now, which in-page links may have moved from the tab's target.
  */
 internal fun artifactAddressText(tab: SharedArtifactTab, webUrl: String? = null): String = when (val target = tab.target) {
+    is SharedArtifactsTarget.Web -> if (!target.throughHost) webUrl ?: tab.currentURL ?: target.url
+        else if (webUrl == null) target.url else artifactRebasedPageUrl(target.url, artifactPagePathOf(webUrl) ?: "/")
     is SharedArtifactsTarget.Page -> {
-        val path = webUrl?.let(::artifactPagePathOf) ?: target.path.ifEmpty { "/" }
+        val path = (webUrl ?: tab.currentURL)?.let(::artifactPagePathOf) ?: target.path.ifEmpty { "/" }
         if (target.scheme == "https") "https://localhost:${target.port}$path" else "localhost:${target.port}$path"
     }
     else -> "${tab.hostLabel}:${target.path}"
@@ -77,6 +80,42 @@ internal fun artifactRebasedPageUrl(url: String, path: String): String {
     if (schemeEnd <= 0) return url
     val authorityEnd = url.indexOfAny(charArrayOf('/', '?', '#'), schemeEnd + 3).let { if (it < 0) url.length else it }
     return url.substring(0, authorityEnd) + (if (path.startsWith('/')) path else "/$path")
+}
+
+/** Convert a listener's committed location back to the remote page identity. */
+internal fun artifactCommittedPageUrl(target: SharedArtifactsTarget.Page, url: String, loadedUrl: String): String? {
+    val origin = com.bambouville.tessera.feature.artifacts.viewers.artifactWebViewOrigin(url)
+    if (origin != com.bambouville.tessera.feature.artifacts.viewers.artifactWebViewOrigin(loadedUrl)) return null
+    val path = artifactPagePathOf(url) ?: return null
+    return "${target.scheme}://localhost:${target.port}$path"
+}
+
+/** Restore a page or through-host web location using this tab's current listener. */
+internal fun artifactPageReadingUrl(tab: SharedArtifactTab, loadedUrl: String): String? {
+    val target = tab.target
+    val current = tab.currentURL ?: return null
+    if (target is SharedArtifactsTarget.Web) {
+        if (!target.throughHost || !com.bambouville.tessera.feature.artifacts.viewers.artifactSameOrigin(target.url, current)) return null
+        return artifactRebasedPageUrl(loadedUrl, artifactPagePathOf(current) ?: return null)
+    }
+    if (target !is SharedArtifactsTarget.Page) return null
+    val address = runCatching { java.net.URI(current) }.getOrNull() ?: return null
+    if (address.scheme != target.scheme || address.port != target.port ||
+        address.host !in setOf("localhost", "127.0.0.1", "[::1]", "::1")) return null
+    return artifactRebasedPageUrl(loadedUrl, artifactPagePathOf(current) ?: return null)
+}
+
+/** A same-origin address/fragment keeps the tab's existing forward and viewer. */
+internal fun artifactKeepsPageForward(before: SharedArtifactTab, after: SharedArtifactTab): Boolean {
+    if (before.hostId != after.hostId) return false
+    val a = before.target
+    val b = after.target
+    return when {
+        a is SharedArtifactsTarget.Page && b is SharedArtifactsTarget.Page -> a.scheme == b.scheme && a.port == b.port
+        a is SharedArtifactsTarget.Web && b is SharedArtifactsTarget.Web && a.throughHost && b.throughHost ->
+            com.bambouville.tessera.feature.artifacts.viewers.artifactSameOrigin(a.url, b.url)
+        else -> false
+    }
 }
 
 /** Return on a tab retargets it when it can show the new target on its own host. */
@@ -240,7 +279,7 @@ internal fun artifactShare(tab: SharedArtifactTab, content: ArtifactContent, cac
         ArtifactContent.Loading -> ArtifactShare.Unavailable(ARTIFACT_SHARE_DOWNLOADING)
         is ArtifactContent.Unavailable -> cached?.let { ArtifactShare.Ready(it.file, it.displayName.ifBlank { name }) }
             ?: ArtifactShare.Unavailable(if (content.reason is ArtifactUnavailable.TooLarge) ARTIFACT_SHARE_TOO_LARGE else ARTIFACT_SHARE_NOT_DOWNLOADED)
-        is ArtifactContent.ForwardedPage, is ArtifactContent.Change -> null
+        is ArtifactContent.ExternalPage, is ArtifactContent.ForwardedPage, is ArtifactContent.Change -> null
     }
 }
 
@@ -248,3 +287,7 @@ internal fun artifactShare(tab: SharedArtifactTab, content: ArtifactContent, cac
 internal const val ARTIFACT_SHARE_DOWNLOADING = "downloading"
 internal const val ARTIFACT_SHARE_TOO_LARGE = "tooLarge"
 internal const val ARTIFACT_SHARE_NOT_DOWNLOADED = "notDownloaded"
+
+/** Address entry owns every key, including Escape; review composers retain their own shortcuts. */
+internal fun artifactChangesetKey(code: Int, editingReview: Boolean, modified: Boolean, editingAddress: Boolean, control: Boolean = false): ChangesetKey? =
+    if (editingAddress) null else changesetKey(code, editingReview, modified, control)

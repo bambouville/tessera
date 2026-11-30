@@ -34,10 +34,6 @@ struct HostKeyVerificationView: View {
 
                     Spacer(minLength: 24)
 
-                    actions
-                        .frame(maxWidth: 560)
-                        .padding(.horizontal, 32)
-                        .padding(.bottom, 32)
                 }
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)
             }
@@ -46,6 +42,21 @@ struct HostKeyVerificationView: View {
             .background(T.presentationBg.ignoresSafeArea())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(NativeSheetActions(
+            title: Text(request.isChanged ? "Host Key Changed" : "Unknown Host"),
+            cancelTitle: request.peerFingerprintMatches == false ? "Don't Connect" : "Cancel",
+            onCancel: onReject
+        ) {
+            if request.peerFingerprintMatches == false {
+                Button("Trust Anyway", role: .destructive, action: onTrust)
+                    .modifier(NativeButtonStyle()).tint(.red)
+            } else {
+                Button(request.isChanged ? "Trust" : "Trust & Connect", action: onTrust)
+                    .modifier(NativeButtonStyle(prominent: true))
+            }
+        })
+        .presentationDetents([.large])
+        .stackBoundary()
         .onAppear {
             // This blocking sheet has no text input. A terminal or host form
             // can still own first responder when the handshake asks for trust;
@@ -67,12 +78,8 @@ struct HostKeyVerificationView: View {
                 .font(.system(size: 48))
                 .foregroundStyle(request.isChanged ? T.red : T.amber)
 
-            Text(request.isChanged ? "host key changed" : "unknown host")
-                .font(Typography.sheetTitle)
-                .foregroundStyle(T.fg)
-
             Text(request.endpoint)
-                .font(Typography.tesseraMono(size: 12))
+                .font(Typography.code(size: 12))
                 .foregroundStyle(T.fgMuted)
                 .multilineTextAlignment(.center)
         }
@@ -81,8 +88,8 @@ struct HostKeyVerificationView: View {
 
     private var changedWarningPanel: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!")
-                .font(Typography.tesseraMono(size: 12, weight: .medium))
+            Text("Warning: remote host identification has changed!")
+                .font(Typography.ui(size: 12, weight: .medium))
                 .foregroundStyle(T.red)
 
             Text("The host key for this server has changed since the last connection. This could indicate a man-in-the-middle attack, or the server was reinstalled.")
@@ -103,30 +110,13 @@ struct HostKeyVerificationView: View {
     private var keyDetails: some View {
         VStack(alignment: .leading, spacing: 12) {
             if request.isChanged {
-                fingerprintBlock(title: "Old fingerprint:", value: request.oldFingerprint ?? "")
+                fingerprintBlock(title: "Old Fingerprint:", value: request.oldFingerprint ?? "")
             }
 
-            fingerprintBlock(title: "Server fingerprint:", value: request.fingerprint)
-            valueBlock(title: "Key type:", value: request.keyType)
+            fingerprintBlock(title: "Server Fingerprint:", value: request.fingerprint)
+            valueBlock(title: "Key Type:", value: request.keyType)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var actions: some View {
-        VStack(spacing: 12) {
-            if request.peerFingerprintMatches == false {
-                Btn("Don't Connect", style: .primary, full: true, action: onReject)
-                Btn("Trust Anyway", style: .danger, full: true, action: onTrust)
-            } else {
-                Btn(
-                    request.isChanged ? "Trust" : "Trust & Connect",
-                    style: .primary,
-                    full: true,
-                    action: onTrust
-                )
-                Btn("Cancel", full: true, action: onReject)
-            }
-        }
     }
 
     private var peerMatchPanel: AnyView? {
@@ -167,18 +157,18 @@ struct HostKeyVerificationView: View {
     }
 
     private func fingerprintBlock(title: LocalizedStringKey, value: String) -> some View {
-        valueBlock(title: title, value: value)
+        valueBlock(title: title, value: value, mono: true)
             .textSelection(.enabled)
     }
 
-    private func valueBlock(title: LocalizedStringKey, value: String) -> some View {
+    private func valueBlock(title: LocalizedStringKey, value: String, mono: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .tesseraSansScaled(size: 11, weight: .medium)
                 .foregroundStyle(T.fgDim)
 
             Text(verbatim: value)
-                .font(Typography.tesseraMono(size: 12))
+                .font(mono ? Typography.code(size: 12) : Typography.ui(size: 12))
                 .foregroundStyle(T.fg)
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -1,0 +1,26 @@
+{
+  "A question or a permission request": {
+    "de": "Eine Frage oder eine Berechtigungsanfrage",
+    "es": "Una pregunta o una solicitud de permiso",
+    "fr": "Une question ou une demande d’autorisation",
+    "ja": "質問または権限のリクエスト",
+    "zh-Hans": "问题或权限请求",
+    "zh-Hant": "問題或權限要求"
+  },
+  "A turn completed": {
+    "de": "Ein Durchgang wurde abgeschlossen",
+    "es": "Un turno completado",
+    "fr": "Un tour terminé",
+    "ja": "ターンが完了",
+    "zh-Hans": "一轮已完成",
+    "zh-Hant": "一輪已完成"
+  },
+  "A turn ended with an error": {
+    "de": "Ein Durchgang endete mit einem Fehler",
+    "es": "Un turno terminó con un error",
+    "fr": "Un tour terminé avec une erreur",
+    "ja": "ターンがエラーで終了",
+    "zh-Hans": "一轮因错误结束",
+    "zh-Hant": "一輪因錯誤結束"
+  }
+}

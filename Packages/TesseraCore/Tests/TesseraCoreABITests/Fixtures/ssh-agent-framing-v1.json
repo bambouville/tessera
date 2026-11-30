@@ -1,0 +1,164 @@
+[
+  {
+    "name": "zero",
+    "frames": [
+      {
+        "header": [
+          0,
+          0,
+          0,
+          0
+        ],
+        "body": 0
+      }
+    ],
+    "chunks": [
+      1
+    ],
+    "fatal": true,
+    "lengths": []
+  },
+  {
+    "name": "one",
+    "frames": [
+      {
+        "header": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "body": 1
+      }
+    ],
+    "chunks": [
+      1
+    ],
+    "fatal": false,
+    "lengths": [
+      1
+    ]
+  },
+  {
+    "name": "cap",
+    "frames": [
+      {
+        "header": [
+          0,
+          4,
+          0,
+          0
+        ],
+        "body": 262144
+      }
+    ],
+    "chunks": [
+      1,
+      2,
+      17,
+      8192
+    ],
+    "fatal": false,
+    "lengths": [
+      262144
+    ]
+  },
+  {
+    "name": "over-cap",
+    "frames": [
+      {
+        "header": [
+          0,
+          4,
+          0,
+          1
+        ],
+        "body": 0
+      }
+    ],
+    "chunks": [
+      4
+    ],
+    "fatal": true,
+    "lengths": []
+  },
+  {
+    "name": "second-with-first-tail",
+    "frames": [
+      {
+        "header": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "body": 1
+      },
+      {
+        "header": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "body": 1
+      }
+    ],
+    "chunks": [
+      3,
+      7
+    ],
+    "fatal": false,
+    "lengths": [
+      1,
+      1
+    ]
+  },
+  {
+    "name": "eof-mid-header",
+    "frames": [
+      {
+        "header": [
+          0,
+          0,
+          0
+        ],
+        "body": 0
+      }
+    ],
+    "chunks": [
+      1
+    ],
+    "fatal": true,
+    "lengths": []
+  },
+  {
+    "name": "eof-mid-body",
+    "frames": [
+      {
+        "header": [
+          0,
+          0,
+          0,
+          3
+        ],
+        "body": 2
+      }
+    ],
+    "chunks": [
+      2,
+      1
+    ],
+    "fatal": true,
+    "lengths": []
+  },
+  {
+    "name": "empty-eof",
+    "frames": [],
+    "chunks": [
+      1
+    ],
+    "fatal": false,
+    "lengths": []
+  }
+]

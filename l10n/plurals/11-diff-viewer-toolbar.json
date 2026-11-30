@@ -1,0 +1,11 @@
+{
+  "%lld unchanged lines": {
+    "en": {"one": "%lld unchanged line", "other": "%lld unchanged lines"},
+    "fr": {"one": "%lld ligne inchangée", "other": "%lld lignes inchangées"},
+    "de": {"one": "%lld unveränderte Zeile", "other": "%lld unveränderte Zeilen"},
+    "es": {"one": "%lld línea sin cambios", "other": "%lld líneas sin cambios"},
+    "ja": {"other": "未変更の%lld行"},
+    "zh-Hans": {"other": "%lld 行未更改"},
+    "zh-Hant": {"other": "%lld 行未變更"}
+  }
+}

@@ -16,7 +16,7 @@ struct Field<Content: View>: View {
     var body: some View {
         VStack(alignment: .leading) {
             Text(label)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -24,7 +24,7 @@ struct Field<Content: View>: View {
 
             if let sub = sub {
                 Text(sub)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -47,7 +47,7 @@ struct Field<Content: View>: View {
         VStack(alignment: .leading) {
             Field(label: LocalizedStringKey(darkSample), sub: LocalizedStringKey(subSample)) {
                 Text(verbatim: "Placeholder")
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(DesignTokens.make(mode: .dark, accent: .blue).fg)
             }
         }
@@ -58,7 +58,7 @@ struct Field<Content: View>: View {
         VStack(alignment: .leading) {
             Field(label: LocalizedStringKey(lightSample)) {
                 Text(verbatim: "Placeholder")
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(DesignTokens.make(mode: .light, accent: .blue).fg)
             }
         }

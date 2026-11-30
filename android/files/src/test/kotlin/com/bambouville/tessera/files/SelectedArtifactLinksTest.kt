@@ -17,7 +17,7 @@ class SelectedArtifactLinksTest {
     }
 
     @Test fun externalRefusedAndPathsKeepTheirRoutes() {
-        assertEquals(SelectedArtifactLinkRoute.Default,
+        assertEquals(SelectedArtifactLinkRoute.Web(ArtifactOpenRequest.Web("host", "https://example.com/", ArtifactOpenOrigin.TerminalLink)),
             SelectedArtifactLinks.route("https://example.com/", "host", null, openerAvailable = true))
         assertEquals(SelectedArtifactLinkRoute.Refused,
             SelectedArtifactLinks.route("http://viewer@127.0.0.1:3000/", "host", null, openerAvailable = true))

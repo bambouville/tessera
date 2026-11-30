@@ -181,7 +181,7 @@ final class FilesContextMenuProbe: XCTestCase {
         // touch, as it would for a real press that long. Tap again only while
         // the row is still uncovered; a row tap that never opens Quick Look
         // still fails every attempt.
-        let done = app.buttons["Done"]
+        let done = app.buttons["markdown-preview-close"]
         for _ in 0..<3 {
             row.tap()
             if done.waitForExistence(timeout: 8) || !row.isHittable { break }

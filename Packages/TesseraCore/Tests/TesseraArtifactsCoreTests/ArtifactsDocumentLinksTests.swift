@@ -56,6 +56,9 @@ final class ArtifactsDocumentLinksTests: XCTestCase {
             ("", .ignored),
             ("   ", .ignored),
             ("#install", .ignored),
+            ("guide.md#install", .ignored),
+            ("./api/../guide.md#install", .ignored),
+            ("file:///work/atlas/docs/guide.md#install", .ignored),
             ("?plain=1", .ignored),
             ("javascript:alert(1)", .refused),
             ("JavaScript:alert(1)", .refused),
@@ -84,6 +87,8 @@ final class ArtifactsDocumentLinksTests: XCTestCase {
         XCTAssertEqual(ArtifactsDocumentLinks.resolve("b.md", documentPath: "notes/a.md"), .refused)
         XCTAssertEqual(ArtifactsDocumentLinks.resolve("/srv/b.md", documentPath: "notes/a.md"), .file(path: "/srv/b.md"))
         XCTAssertEqual(ArtifactsDocumentLinks.resolve("b.md", documentPath: "/a.md"), .file(path: "/b.md"))
+        XCTAssertEqual(ArtifactsDocumentLinks.resolve("cafe%CC%81.md#top", documentPath: "/docs/café.md"), .file(path: "/docs/cafe\u{301}.md"),
+                       "canonically equivalent filenames can be different remote files")
     }
 
     func testWireIsFlat() throws {

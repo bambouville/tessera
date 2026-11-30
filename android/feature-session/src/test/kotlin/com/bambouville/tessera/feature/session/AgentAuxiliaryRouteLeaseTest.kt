@@ -134,6 +134,34 @@ class AgentAuxiliaryRouteLeaseTest {
         } finally { lease.close() }
     }
 
+    @Test fun speculativeLeaseNeverStartsOrJoinsARenewal() = kotlinx.coroutines.test.runTest {
+        var calls = 0
+        val route = Route()
+        val lease = AgentAuxiliaryRouteLease(route, { true }) { calls++; Route() }
+        assertSame(route, lease.existing())
+        lease.invalidate(route)
+        assertEquals(null, lease.existing())
+        assertEquals(0, calls)
+        lease.close()
+        assertEquals(null, lease.existing())
+    }
+
+    @Test fun speculativeAdmissionCannotQueueBehindAnExecOrTakeTheProofReserve() = kotlinx.coroutines.test.runTest {
+        val channels = kotlinx.coroutines.sync.Semaphore(4)
+        val relays = AgentRelayPermits(3)
+        repeat(4) { channels.acquire() }
+        assertEquals(null, relays.acquire(channels, speculative = true))
+        repeat(4) { channels.release() }
+        val held = List(3) { checkNotNull(relays.acquire(channels, speculative = it == 0)) }
+        assertEquals(null, relays.acquire(channels, speculative = true))
+        assertEquals(1, channels.availablePermits)
+        val proof = channels.tryAcquire()
+        assertEquals(true, proof)
+        channels.release()
+        held.forEach { it.close() }
+        assertEquals(4, channels.availablePermits)
+    }
+
     private class Route : Closeable {
         val closes = AtomicInteger()
         val closed = CompletableDeferred<Unit>()

@@ -17,7 +17,8 @@ enum AgentPromptScreens {
     /// `allowsCroppedTop` also reads a question whose options start the
     /// screen over its key hints, the question itself scrolled off. `styled`,
     /// the text `rows` came from, shows which tab is current.
-    static func claude(_ rows: [String], styled: String? = nil, allowsCroppedTop: Bool = false) -> AgentPromptObservationResult? {
+    static func claude(_ rows: [String], styled: String? = nil, styledRowLimits: [Int?]? = nil,
+                       allowsCroppedTop: Bool = false) -> AgentPromptObservationResult? {
         guard let last = rows.lastIndex(where: { !isBlank($0) }) else { return nil }
         var footer: String?
         var end = last
@@ -163,7 +164,9 @@ enum AgentPromptScreens {
                 placement["answered"] = "\(tabBar.filter { $0 == "☒" }.count - (checked ? 1 : 0))"
             }
             let tabBarRow = ((top + 1)..<firstOption).first { isClaudeTabBar(trimmed(withoutQuoteRail(rows[$0]))) }
-            if let tab = claudeCurrentTab(styled, row: tabBarRow) { placement["tab"] = tab }
+            if let row = tabBarRow, let tab = claudeCurrentTab(styled, row: row, scalarLimit: styledRowLimits?[row]) {
+                placement["tab"] = tab
+            }
             if let title { placement["chip"] = title }
         }
         return .init(signature: signature, options: options, kind: kind, identity: identity, title: title,
@@ -175,9 +178,10 @@ enum AgentPromptScreens {
     /// The tab Claude highlights, which plain text loses: "1" for the first
     /// question, "submit" for the review. The arrows either side keep the
     /// bar's own background.
-    private static func claudeCurrentTab(_ styled: String?, row: Int?) -> String? {
-        guard let styled, let row, styled.unicodeScalars.contains("\u{1b}") else { return nil }
-        let runs = AgentPromptGrammar.backgroundRuns(styled, row: row).filter { !$0.text.allSatisfy(\.isWhitespace) }
+    private static func claudeCurrentTab(_ styled: String?, row: Int, scalarLimit: Int?) -> String? {
+        guard let styled, styled.unicodeScalars.contains("\u{1b}") else { return nil }
+        let runs = AgentPromptGrammar.backgroundRuns(styled, row: row, scalarLimit: scalarLimit)
+            .filter { !$0.text.allSatisfy(\.isWhitespace) }
         guard let bar = runs.first, trimmed(bar.text).hasPrefix("←"),
               let current = runs.firstIndex(where: { $0.background != bar.background }) else { return nil }
         let tab = runs[current].text

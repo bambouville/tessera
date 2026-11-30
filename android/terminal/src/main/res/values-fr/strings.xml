@@ -7,4 +7,7 @@
   <string name="reveal_selected_path">Afficher dans Fichiers</string>
   <string name="terminal_page_up">Page précédente</string>
   <string name="terminal_page_down">Page suivante</string>
+  <string name="open_terminal_link">Ouvrir %1$s</string>
+  <string name="copy_terminal_link">Copier le lien</string>
+    <string name="open_terminal_link_browser">Ouvrir dans le navigateur</string>
 </resources>

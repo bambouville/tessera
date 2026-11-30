@@ -25,58 +25,58 @@
     <string name="host_key_reverted_warning">This server returned the previously trusted key after a replacement. Verify the server before restoring it.</string>
     <string name="host_key_trust">Trust and connect</string>
     <string name="host_key_replace">Replace trusted key</string>
-    <string name="host_key_endpoint_label">endpoint</string>
-    <string name="host_key_algorithm_label">algorithm</string>
-    <string name="host_key_fingerprint_label">fingerprint</string>
-    <string name="host_key_previous_label">previously trusted</string>
+    <string name="host_key_endpoint_label">Endpoint</string>
+    <string name="host_key_algorithm_label">Algorithm</string>
+    <string name="host_key_fingerprint_label">Fingerprint</string>
+    <string name="host_key_previous_label">Previously trusted</string>
     <string name="host_key_unknown_body">Compare this fingerprint with the one printed on the server before trusting it.</string>
     <string name="bell_channel_name">Terminal bells</string>
     <string name="bell_channel_description">Background terminal bell alerts</string>
-    <string name="bell_notification_body">rang a bell that needs attention</string>
+    <string name="bell_notification_body">Rang a bell that needs attention</string>
 
     <!-- Launch and recovery overlay (SessionLaunchOverlay) -->
-    <string name="session_launch_connecting">connecting</string>
-    <string name="session_launch_starting_tmux">starting tmux</string>
-    <string name="session_launch_attaching_tmux">attaching tmux</string>
-    <string name="session_launch_attaching_pane">attaching pane</string>
+    <string name="session_launch_connecting">Connecting</string>
+    <string name="session_launch_starting_tmux">Starting tmux</string>
+    <string name="session_launch_attaching_tmux">Attaching tmux</string>
+    <string name="session_launch_attaching_pane">Attaching pane</string>
     <string name="session_launch_stalled_connecting">Still connecting. This stage has not completed; you can retry without force-closing Tessera.</string>
     <string name="session_launch_stalled_starting_tmux">Still starting tmux. This stage has not completed; you can retry without force-closing Tessera.</string>
     <string name="session_launch_stalled_attaching_tmux">Still attaching tmux. This stage has not completed; you can retry without force-closing Tessera.</string>
     <string name="session_launch_stalled_attaching_pane">Still attaching pane. This stage has not completed; you can retry without force-closing Tessera.</string>
-    <string name="session_launch_connection_failed">connection failed</string>
-    <string name="session_launch_edit_host">edit host</string>
-    <string name="session_launch_retry">retry</string>
-    <string name="session_launch_back">back</string>
+    <string name="session_launch_connection_failed">Connection failed</string>
+    <string name="session_launch_edit_host">Edit host</string>
+    <string name="session_launch_retry">Retry</string>
+    <string name="session_launch_back">Back</string>
 
     <!-- Shared tmux grid held by another device (ContinuedElsewhereOverlay, TmuxResumingIndicator) -->
-    <string name="session_authority_takes_control_when_reconnected">takes control when reconnected</string>
-    <string name="session_authority_taking_back">taking back control…</string>
-    <string name="session_authority_continued_elsewhere">continued elsewhere</string>
-    <string name="session_authority_continued_on">continued on %1$s</string>
-    <string name="session_authority_cancel_pending" tools:ignore="ButtonCase">cancel</string>
+    <string name="session_authority_takes_control_when_reconnected">Takes control when reconnected</string>
+    <string name="session_authority_taking_back">Taking back control…</string>
+    <string name="session_authority_continued_elsewhere">Continued elsewhere</string>
+    <string name="session_authority_continued_on">Continued on %1$s</string>
+    <string name="session_authority_cancel_pending">Cancel</string>
     <string name="session_authority_controlled_elsewhere">This session is being controlled from another device.</string>
-    <string name="session_authority_take_back">take back control</string>
+    <string name="session_authority_take_back">Take back control</string>
     <string name="session_authority_resuming">Resuming…</string>
 
     <!-- Session switcher (SessionSwitcherSheet) -->
-    <string name="session_switcher_placeholder">switch session, window or pane</string>
+    <string name="session_switcher_placeholder">Switch session, window or pane</string>
     <string name="session_switcher_clear_search">Clear switcher search</string>
-    <string name="session_switcher_no_sessions">no active sessions</string>
-    <string name="session_switcher_no_matches">no matches</string>
-    <string name="session_switcher_hosts_home">hosts home</string>
-    <string name="session_switcher_home_subtitle">back to the tab bar · session keeps running</string>
-    <string name="session_switcher_windows_header">windows · %1$s</string>
-    <string name="session_switcher_sessions_header">sessions</string>
-    <string name="session_switcher_tidy_numbers">tidy numbers</string>
+    <string name="session_switcher_no_sessions">No active sessions</string>
+    <string name="session_switcher_no_matches">No matches</string>
+    <string name="session_switcher_hosts_home">Hosts home</string>
+    <string name="session_switcher_home_subtitle">Back to the tab bar · session keeps running</string>
+    <string name="session_switcher_windows_header">Windows · %1$s</string>
+    <string name="session_switcher_sessions_header">Sessions</string>
+    <string name="session_switcher_tidy_numbers">Tidy numbers</string>
     <string name="session_switcher_dismiss">Dismiss switcher</string>
     <string name="session_switcher_show_details">Show details</string>
     <string name="session_switcher_tmux_window">tmux window</string>
     <string name="session_switcher_window_actions">Actions for %1$s</string>
     <string name="session_switcher_pane_actions">Actions for pane %1$s</string>
-    <string name="session_switcher_switch_to">switch to</string>
-    <string name="session_switcher_split_left_right">split left / right</string>
-    <string name="session_switcher_split_top_bottom">split top / bottom</string>
-    <string name="session_switcher_close_pane_menu">close pane</string>
+    <string name="session_switcher_switch_to">Switch to</string>
+    <string name="session_switcher_split_left_right">Split left / right</string>
+    <string name="session_switcher_split_top_bottom">Split top / bottom</string>
+    <string name="session_switcher_close_pane_menu">Close pane</string>
     <string name="session_switcher_label">Switch session, window, or pane</string>
     <string name="session_switcher_label_with_notice">Switch session, window, or pane. %1$s</string>
 
@@ -88,7 +88,7 @@
     <string name="session_integration_missing_title">Agent integration not installed</string>
     <string name="session_integration_install_message_agent_relaunch">Installs Tessera\'s helpers now. If this agent has not loaded the lifecycle hooks, relaunch it to enable status reporting.</string>
     <string name="session_integration_install_message_agent_center">Installs Tessera\'s Agent Center helpers. OpenCode or Pi inventory refreshes automatically when installation completes.</string>
-    <string name="session_integration_install_message_plain_mosh">Installs Tessera\'s Agent Center helpers on this host. Plain mosh cannot carry agent status; agents in this terminal show without it.</string>
+    <string name="session_integration_install_message_plain_mosh">Installs Tessera\'s Agent Center helpers on this host. Plain Mosh cannot carry agent status; agents in this terminal show without it.</string>
     <string name="session_integration_install_message_apply">Installs Tessera\'s local hook files and PATH shims, then loads them here so future agents report accurate status.</string>
     <string name="session_integration_install_message_return_to_shell">Installs Tessera\'s local hook files. Return to a bash or zsh prompt afterward to enable this terminal.</string>
     <string name="session_integration_install_and_enable">Install and enable</string>
@@ -96,7 +96,7 @@
     <string name="session_integration_outdated_title">Agent integration needs an update</string>
     <string name="session_integration_update_message_agent_relaunch">Updates Tessera\'s helpers immediately without interrupting this agent. Existing hooks use the new scripts on their next event. If lifecycle status remains unavailable, relaunch the agent to load its hooks.</string>
     <string name="session_integration_update_message_agent_center">Updates Tessera\'s Agent Center helpers. OpenCode or Pi inventory refreshes automatically when installation completes.</string>
-    <string name="session_integration_update_message_plain_mosh">Updates Tessera\'s Agent Center helpers on this host. Plain mosh cannot carry agent status; agents in this terminal show without it.</string>
+    <string name="session_integration_update_message_plain_mosh">Updates Tessera\'s Agent Center helpers on this host. Plain Mosh cannot carry agent status; agents in this terminal show without it.</string>
     <string name="session_integration_update_message_apply">Updates Tessera\'s local hook files and PATH shims, then loads them here so future agents report accurate status.</string>
     <string name="session_integration_update_message_return_to_shell">Updates Tessera\'s local hook files. Return to a bash or zsh prompt afterward to enable this terminal.</string>
     <string name="session_integration_update_and_enable">Update and enable</string>
@@ -144,13 +144,13 @@
     <string name="session_close">Close</string>
     <string name="session_done">Done</string>
     <string name="session_ok">OK</string>
-    <string name="session_link_not_opened">this link could not be opened</string>
-    <string name="session_upload_path_copied">uploaded — path copied to the clipboard</string>
-    <string name="session_uploaded_to">uploaded to %1$s</string>
-    <string name="session_share_cancelled">share cancelled — the session didn\'t connect</string>
-    <string name="session_share_copied_take_back">copied to the clipboard — take back control to paste</string>
-    <string name="session_clip_label_remote_path">remote path</string>
-    <string name="session_clip_label_shared_text">shared text</string>
+    <string name="session_link_not_opened">This link could not be opened</string>
+    <string name="session_upload_path_copied">Uploaded — path copied to the clipboard</string>
+    <string name="session_uploaded_to">Uploaded to %1$s</string>
+    <string name="session_share_cancelled">Share cancelled — the session didn\'t connect</string>
+    <string name="session_share_copied_take_back">Copied to the clipboard — take back control to paste</string>
+    <string name="session_clip_label_remote_path">Remote path</string>
+    <string name="session_clip_label_shared_text">Shared text</string>
     <string name="session_unlock_key_title">Unlock Tessera key</string>
     <string name="session_unlock_key_reason">Use %1$s@%2$s key</string>
     <string name="session_stop_upload_title">Stop this upload?</string>
@@ -167,9 +167,9 @@
     <string name="session_show_keyboard">Show keyboard</string>
     <string name="session_find_in_terminal">Find in terminal</string>
     <string name="session_continue_on_another_device">Continue on another device</string>
-    <string name="session_continue_on_another_device_lower">continue on another device</string>
-    <string name="session_reconnect_on_another_device">reconnect on another device</string>
-    <string name="session_find_placeholder">find</string>
+    <string name="session_continue_on_another_device_lower">Continue on another device</string>
+    <string name="session_reconnect_on_another_device">Reconnect on another device</string>
+    <string name="session_find_placeholder">Find</string>
     <string name="session_previous_match">Previous match</string>
     <string name="session_next_match">Next match</string>
     <string name="session_close_find">Close find</string>
@@ -181,13 +181,36 @@
     <string name="session_tmux_degraded_nested">This host is already inside tmux — opened a plain shell instead.</string>
     <string name="session_tmux_degraded_start_failed">tmux couldn\'t start a session — opened a plain shell instead.</string>
     <string name="session_mosh_preconnect_overflow">Mosh produced too much terminal output before becoming ready</string>
-    <string name="session_mosh_transport_failed">native Mosh transport failed</string>
+    <string name="session_mosh_transport_failed">Native Mosh transport failed</string>
     <string name="session_mosh_ended_before_ready">Mosh ended before the terminal became ready</string>
-    <string name="session_mosh_cleanup_unverified">remote mosh-server cleanup could not be verified</string>
+    <string name="session_mosh_cleanup_unverified">Remote Mosh-server cleanup could not be verified</string>
     <string name="session_tmux_control_writer_unavailable">tmux control writer is unavailable</string>
     <string name="session_forwarding_side_channel_unavailable">Forwarding side channel is unavailable: %1$s</string>
     <string name="session_forwarding_side_channel_host_key_not_trusted">Forwarding side channel is unavailable: The server\'s host key was not trusted</string>
     <string name="session_forwarding_side_channel_keystore_key_invalidated">Forwarding side channel is unavailable: Android Keystore key was invalidated; generate and select a replacement key</string>
     <string name="session_host_key_not_trusted">The server\'s host key was not trusted</string>
     <string name="session_keystore_key_invalidated">Android Keystore key was invalidated; generate and select a replacement key</string>
+    <string name="pane_thread_this_pane">This pane</string>
+    <string name="pane_thread_open">Open thread</string>
+    <string name="pane_thread_idle">Idle</string>
+    <string name="pane_thread_needs_you">Needs you</string>
+    <string name="pane_thread_state_label">%1$s, %2$s</string>
+    <string name="pane_thread_attention_label">%1$s; %2$s</string>
+    <plurals name="pane_thread_waiting_count">
+        <item quantity="one">%1$d waiting</item>
+        <item quantity="other">%1$d waiting</item>
+    </plurals>
+
+    <string name="pane_thread_shortcut_hint">%1$s opens its thread</string>
+
+    <string name="session_bar_more">More</string>
+    <string name="session_bar_new_window">New window</string>
+    <string name="session_bar_find">Find in terminal</string>
+    <string name="session_bar_tunnels">Tunnels</string>
+    <string name="session_bar_continue">Continue on another device</string>
+    <string name="session_bar_disconnect">Disconnect</string>
+    <plurals name="session_bar_serving">
+        <item quantity="one">%1$d serving</item>
+        <item quantity="other">%1$d serving</item>
+    </plurals>
 </resources>

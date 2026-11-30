@@ -1,0 +1,18 @@
+{
+  "Opening a remote localhost link requires a saved host with Artifacts available.": {
+    "fr": "Pour ouvrir un lien localhost distant, il faut un hôte enregistré avec les Artefacts disponibles.",
+    "de": "Zum Öffnen eines entfernten localhost-Links ist ein gesicherter Host mit verfügbaren Artefakten nötig.",
+    "es": "Para abrir un enlace localhost remoto se necesita un host guardado con Artefactos disponibles.",
+    "ja": "リモートの localhost リンクを開くには、成果物を利用できる保存済みのホストが必要です。",
+    "zh-Hans": "打开远程 localhost 链接需要一个可使用成果的已保存主机。",
+    "zh-Hant": "開啟遠端 localhost 連結需要一個可使用成果的已儲存主機。"
+  },
+  "Unknown website": {
+    "fr": "Site web inconnu",
+    "de": "Unbekannte Website",
+    "es": "Sitio web desconocido",
+    "ja": "不明なウェブサイト",
+    "zh-Hans": "未知网站",
+    "zh-Hant": "未知網站"
+  }
+}

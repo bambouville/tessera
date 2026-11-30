@@ -27,28 +27,28 @@
     <string name="host_key_endpoint_label">Endpunkt</string>
     <string name="host_key_algorithm_label">Algorithmus</string>
     <string name="host_key_fingerprint_label">Fingerabdruck</string>
-    <string name="host_key_previous_label">früher vertraut</string>
+    <string name="host_key_previous_label">Früher vertraut</string>
     <string name="host_key_unknown_body">Vergleiche diesen Fingerabdruck mit dem, den der Server ausgibt, bevor du ihm vertraust.</string>
     <string name="bell_channel_name">Terminal-Signaltöne</string>
     <string name="bell_channel_description">Hinweise auf Signaltöne von Terminals im Hintergrund</string>
-    <string name="bell_notification_body">hat einen Signalton ausgelöst, der Aufmerksamkeit braucht</string>
+    <string name="bell_notification_body">Hat einen Signalton ausgelöst, der Aufmerksamkeit braucht</string>
 
     <!-- Launch and recovery overlay (SessionLaunchOverlay) -->
-    <string name="session_launch_connecting">verbinde</string>
-    <string name="session_launch_starting_tmux">starte tmux</string>
-    <string name="session_launch_attaching_tmux">hänge tmux an</string>
-    <string name="session_launch_attaching_pane">hänge Bereich an</string>
+    <string name="session_launch_connecting">Verbinde</string>
+    <string name="session_launch_starting_tmux">Starte tmux</string>
+    <string name="session_launch_attaching_tmux">Hänge tmux an</string>
+    <string name="session_launch_attaching_pane">Hänge Bereich an</string>
     <string name="session_launch_stalled_connecting">Die Verbindung wird noch hergestellt. Dieser Schritt ist nicht abgeschlossen; du kannst es erneut versuchen, ohne Tessera zwangsweise zu beenden.</string>
     <string name="session_launch_stalled_starting_tmux">tmux wird noch gestartet. Dieser Schritt ist nicht abgeschlossen; du kannst es erneut versuchen, ohne Tessera zwangsweise zu beenden.</string>
     <string name="session_launch_stalled_attaching_tmux">tmux wird noch angehängt. Dieser Schritt ist nicht abgeschlossen; du kannst es erneut versuchen, ohne Tessera zwangsweise zu beenden.</string>
     <string name="session_launch_stalled_attaching_pane">Der Bereich wird noch angehängt. Dieser Schritt ist nicht abgeschlossen; du kannst es erneut versuchen, ohne Tessera zwangsweise zu beenden.</string>
     <string name="session_launch_connection_failed">Verbindung fehlgeschlagen</string>
     <string name="session_launch_edit_host">Host bearbeiten</string>
-    <string name="session_launch_retry">erneut versuchen</string>
-    <string name="session_launch_back">zurück</string>
+    <string name="session_launch_retry">Erneut versuchen</string>
+    <string name="session_launch_back">Zurück</string>
 
     <!-- Shared tmux grid held by another device (ContinuedElsewhereOverlay, TmuxResumingIndicator) -->
-    <string name="session_authority_takes_control_when_reconnected">übernimmt die Steuerung nach dem Neuverbinden</string>
+    <string name="session_authority_takes_control_when_reconnected">Übernimmt die Steuerung nach dem Neuverbinden</string>
     <string name="session_authority_taking_back">Steuerung wird zurückgeholt…</string>
     <string name="session_authority_continued_elsewhere">Anderswo fortgesetzt</string>
     <string name="session_authority_continued_on">Fortgesetzt auf %1$s</string>
@@ -61,9 +61,9 @@
     <string name="session_switcher_placeholder">Sitzung, Fenster oder Bereich wechseln</string>
     <string name="session_switcher_clear_search">Umschalter-Suche löschen</string>
     <string name="session_switcher_no_sessions">Keine aktiven Sitzungen</string>
-    <string name="session_switcher_no_matches">keine Treffer</string>
+    <string name="session_switcher_no_matches">Keine Treffer</string>
     <string name="session_switcher_hosts_home">Host-Übersicht</string>
-    <string name="session_switcher_home_subtitle">zurück zur Tab-Leiste · Sitzung läuft weiter</string>
+    <string name="session_switcher_home_subtitle">Zurück zur Tab-Leiste · Sitzung läuft weiter</string>
     <string name="session_switcher_windows_header">Fenster · %1$s</string>
     <string name="session_switcher_sessions_header">Sitzungen</string>
     <string name="session_switcher_tidy_numbers">Nummern neu ordnen</string>
@@ -87,7 +87,7 @@
     <string name="session_integration_missing_title">Agent-Integration nicht installiert</string>
     <string name="session_integration_install_message_agent_relaunch">Installiert jetzt die Helfer von Tessera. Wenn dieser Agent die Lebenszyklus-Hooks noch nicht geladen hat, starte ihn neu, um Statusmeldungen zu aktivieren.</string>
     <string name="session_integration_install_message_agent_center">Installiert die Agent Center-Helfer von Tessera. Das OpenCode- oder Pi-Inventar wird nach Abschluss der Installation automatisch aktualisiert.</string>
-    <string name="session_integration_install_message_plain_mosh">Installiert die Agent Center-Helfer von Tessera auf diesem Host. Reines mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.</string>
+    <string name="session_integration_install_message_plain_mosh">Installiert die Agent Center-Helfer von Tessera auf diesem Host. Reines Mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.</string>
     <string name="session_integration_install_message_apply">Installiert die lokalen Hook-Dateien und PATH-Shims von Tessera und lädt sie hier, damit künftige Agenten korrekten Status melden.</string>
     <string name="session_integration_install_message_return_to_shell">Installiert die lokalen Hook-Dateien von Tessera. Kehre danach zu einer bash- oder zsh-Eingabeaufforderung zurück, um dieses Terminal zu aktivieren.</string>
     <string name="session_integration_install_and_enable">Installieren und aktivieren</string>
@@ -95,7 +95,7 @@
     <string name="session_integration_outdated_title">Agent-Integration braucht ein Update</string>
     <string name="session_integration_update_message_agent_relaunch">Aktualisiert die Helfer von Tessera sofort, ohne diesen Agenten zu unterbrechen. Vorhandene Hooks verwenden beim nächsten Ereignis die neuen Skripte. Falls der Lebenszyklusstatus weiterhin nicht verfügbar ist, starte den Agenten neu, damit er seine Hooks lädt.</string>
     <string name="session_integration_update_message_agent_center">Aktualisiert die Agent Center-Helfer von Tessera. Das OpenCode- oder Pi-Inventar wird nach Abschluss der Installation automatisch aktualisiert.</string>
-    <string name="session_integration_update_message_plain_mosh">Aktualisiert die Agent Center-Helfer von Tessera auf diesem Host. Reines mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.</string>
+    <string name="session_integration_update_message_plain_mosh">Aktualisiert die Agent Center-Helfer von Tessera auf diesem Host. Reines Mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.</string>
     <string name="session_integration_update_message_apply">Aktualisiert die lokalen Hook-Dateien und PATH-Shims von Tessera und lädt sie hier, damit künftige Agenten korrekten Status melden.</string>
     <string name="session_integration_update_message_return_to_shell">Aktualisiert die lokalen Hook-Dateien von Tessera. Kehre danach zu einer bash- oder zsh-Eingabeaufforderung zurück, um dieses Terminal zu aktivieren.</string>
     <string name="session_integration_update_and_enable">Aktualisieren und aktivieren</string>
@@ -143,13 +143,13 @@
     <string name="session_close">Schließen</string>
     <string name="session_done">Fertig</string>
     <string name="session_ok">OK</string>
-    <string name="session_link_not_opened">dieser Link konnte nicht geöffnet werden</string>
-    <string name="session_upload_path_copied">hochgeladen – Pfad in die Zwischenablage kopiert</string>
-    <string name="session_uploaded_to">hochgeladen nach %1$s</string>
+    <string name="session_link_not_opened">Dieser Link konnte nicht geöffnet werden</string>
+    <string name="session_upload_path_copied">Hochgeladen – Pfad in die Zwischenablage kopiert</string>
+    <string name="session_uploaded_to">Hochgeladen nach %1$s</string>
     <string name="session_share_cancelled">Teilen abgebrochen – die Sitzung wurde nicht verbunden</string>
-    <string name="session_share_copied_take_back">in die Zwischenablage kopiert – hol dir die Steuerung zurück, um einzufügen</string>
-    <string name="session_clip_label_remote_path">entfernter Pfad</string>
-    <string name="session_clip_label_shared_text">geteilter Text</string>
+    <string name="session_share_copied_take_back">In die Zwischenablage kopiert – hol dir die Steuerung zurück, um einzufügen</string>
+    <string name="session_clip_label_remote_path">Entfernter Pfad</string>
+    <string name="session_clip_label_shared_text">Geteilter Text</string>
     <string name="session_unlock_key_title">Tessera-Key entsperren</string>
     <string name="session_unlock_key_reason">Key für %1$s@%2$s verwenden</string>
     <string name="session_stop_upload_title">Diesen Upload stoppen?</string>
@@ -166,9 +166,9 @@
     <string name="session_show_keyboard">Tastatur einblenden</string>
     <string name="session_find_in_terminal">Im Terminal suchen</string>
     <string name="session_continue_on_another_device">Auf einem anderen Gerät fortsetzen</string>
-    <string name="session_continue_on_another_device_lower">auf einem anderen Gerät fortsetzen</string>
-    <string name="session_reconnect_on_another_device">auf einem anderen Gerät neu verbinden</string>
-    <string name="session_find_placeholder">suchen</string>
+    <string name="session_continue_on_another_device_lower">Auf einem anderen Gerät fortsetzen</string>
+    <string name="session_reconnect_on_another_device">Auf einem anderen Gerät neu verbinden</string>
+    <string name="session_find_placeholder">Suchen</string>
     <string name="session_previous_match">Vorheriger Treffer</string>
     <string name="session_next_match">Nächster Treffer</string>
     <string name="session_close_find">Suche schließen</string>
@@ -180,13 +180,36 @@
     <string name="session_tmux_degraded_nested">Dieser Host läuft bereits in tmux – stattdessen wurde eine einfache Shell geöffnet.</string>
     <string name="session_tmux_degraded_start_failed">tmux konnte keine Sitzung starten – stattdessen wurde eine einfache Shell geöffnet.</string>
     <string name="session_mosh_preconnect_overflow">Mosh hat vor der Bereitschaft zu viel Terminalausgabe erzeugt</string>
-    <string name="session_mosh_transport_failed">nativer Mosh-Transport fehlgeschlagen</string>
+    <string name="session_mosh_transport_failed">Nativer Mosh-Transport fehlgeschlagen</string>
     <string name="session_mosh_ended_before_ready">Mosh wurde beendet, bevor das Terminal bereit war</string>
-    <string name="session_mosh_cleanup_unverified">Bereinigung des entfernten mosh-server konnte nicht verifiziert werden</string>
+    <string name="session_mosh_cleanup_unverified">Bereinigung des entfernten Mosh-server konnte nicht verifiziert werden</string>
     <string name="session_tmux_control_writer_unavailable">Schreibkanal der tmux-Steuerung ist nicht verfügbar</string>
     <string name="session_forwarding_side_channel_unavailable">Der Seitenkanal für die Weiterleitung ist nicht verfügbar: %1$s</string>
     <string name="session_forwarding_side_channel_host_key_not_trusted">Der Seitenkanal für die Weiterleitung ist nicht verfügbar: Dem Host-Key des Servers wurde nicht vertraut</string>
     <string name="session_forwarding_side_channel_keystore_key_invalidated">Der Seitenkanal für die Weiterleitung ist nicht verfügbar: Der Android-Keystore-Key wurde ungültig; erzeuge einen Ersatz-Key und wähle ihn aus</string>
     <string name="session_host_key_not_trusted">Dem Host-Key des Servers wurde nicht vertraut</string>
     <string name="session_keystore_key_invalidated">Der Android-Keystore-Key wurde ungültig; erzeuge einen Ersatz-Key und wähle ihn aus</string>
+    <string name="pane_thread_this_pane">Dieses Pane</string>
+    <string name="pane_thread_open">Thread öffnen</string>
+    <string name="pane_thread_idle">Inaktiv</string>
+    <string name="pane_thread_needs_you">Braucht dich</string>
+    <string name="pane_thread_state_label">%1$s, %2$s</string>
+    <string name="pane_thread_attention_label">%1$s; %2$s</string>
+    <plurals name="pane_thread_waiting_count">
+        <item quantity="one">%1$d wartend</item>
+        <item quantity="other">%1$d wartend</item>
+    </plurals>
+
+    <string name="pane_thread_shortcut_hint">%1$s öffnet den Thread</string>
+
+    <string name="session_bar_more">Mehr</string>
+    <string name="session_bar_new_window">Neues Fenster</string>
+    <string name="session_bar_find">Im Terminal suchen</string>
+    <string name="session_bar_tunnels">Tunnel</string>
+    <string name="session_bar_continue">Auf einem anderen Gerät fortsetzen</string>
+    <string name="session_bar_disconnect">Trennen</string>
+    <plurals name="session_bar_serving">
+        <item quantity="one">%1$d aktiv</item>
+        <item quantity="other">%1$d aktiv</item>
+    </plurals>
 </resources>

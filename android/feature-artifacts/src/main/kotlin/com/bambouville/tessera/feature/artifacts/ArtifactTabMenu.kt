@@ -2,11 +2,15 @@ package com.bambouville.tessera.feature.artifacts
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +44,12 @@ internal fun ArtifactTabMenu(
     onKeepAsRule: () -> Unit,
     onCopyPath: () -> Unit,
     onOpenBrowser: (() -> Unit)?,
+    forwardNotice: String? = null,
+    review: DocumentReviewController? = null,
+    reviewNotice: String? = null,
+    cachePresentation: com.bambouville.tessera.core.bridge.SharedArtifactsCachePresentation? = null,
+    nowMillis: Long = System.currentTimeMillis(),
+    hideBrowser: Boolean = false,
 ) {
     var expanded by remember(tab.id) { mutableStateOf(false) }
     // Popup menus own windows above the activity's lock overlay.
@@ -65,16 +75,37 @@ internal fun ArtifactTabMenu(
                 expanded = false; onKeepAsRule()
             }
             ArtifactMenuItem(stringResource(R.string.artifacts_copy_path), "artifacts-menu-copy") { expanded = false; onCopyPath() }
-            if (tab.kind == SharedArtifactsKind.Pages) ArtifactMenuItem(
+            if (tab.kind == SharedArtifactsKind.Pages && !hideBrowser) ArtifactMenuItem(
                 stringResource(R.string.artifacts_open_in_browser), "artifacts-menu-browser", enabled = onOpenBrowser != null,
             ) {
                 expanded = false; onOpenBrowser?.invoke()
+            }
+            val reviewState = review?.state?.collectAsState()?.value
+            if (review != null && reviewState?.reviewAvailable == true) {
+                ArtifactMenuItem(stringResource(R.string.document_comments), "document-menu-comments") {
+                    expanded = false; review.sheet(DocumentReviewSheet.Comments)
+                }
+            }
+            if (review != null && reviewState?.reviewAvailable == true && reviewState.device.document.kind == "markdown") {
+                ArtifactMenuItem(stringResource(if (reviewState.source) R.string.document_rendered else R.string.document_source), "document-source") {
+                    expanded = false; review.toggleSource()
+                }
             }
             TesseraHairline()
             ArtifactMenuItem(stringResource(R.string.artifacts_close_tab), "artifacts-menu-close", danger = true) { expanded = false; onClose() }
             ArtifactMenuItem(stringResource(R.string.artifacts_close_all_on_host, tab.hostLabel), "artifacts-menu-close-host", danger = true) {
                 expanded = false; onCloseAll()
             }
+            TesseraHairline()
+            Column(Modifier.widthIn(max = 300.dp).padding(16.dp).testTag("artifacts-tab-menu-footnote")) {
+                forwardNotice?.let { Text(it, style = TesseraType.rowMicro, color = tokens.fgDim) }
+                reviewNotice?.let { Text(it, style = TesseraType.rowMicro, color = tokens.fgDim) }
+                cachePresentation?.let { ArtifactCacheBadge(it, nowMillis) }
+                val origin = artifactMessageText(artifactOpenedFrom(tab.origin))
+                Text(if (tab.unseenChange) stringResource(R.string.artifacts_unseen_change_opened, origin) else origin,
+                    style = TesseraType.rowMicro, color = tokens.fgDim)
+            }
+
         }
     }
 }

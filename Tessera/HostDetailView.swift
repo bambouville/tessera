@@ -14,13 +14,13 @@ private enum Tab: String, CaseIterable {
     var displayName: LocalizedStringResource {
         switch self {
         case .connection: return LocalizedStringResource(
-            "connection", comment: "Host editor tab")
+            "Connection", comment: "Host editor tab")
         case .advanced:   return LocalizedStringResource(
-            "advanced", comment: "Host editor tab")
+            "Advanced", comment: "Host editor tab")
         case .forwarding: return LocalizedStringResource(
-            "forwarding", comment: "Host editor tab: port forwarding")
+            "Forwarding", comment: "Host editor tab: port forwarding")
         case .snippets:   return LocalizedStringResource(
-            "snippets", comment: "Host editor tab: startup command snippets")
+            "Snippets", comment: "Host editor tab: startup command snippets")
         }
     }
 }
@@ -35,6 +35,63 @@ struct HostEditorCredentialDraft: Equatable {
         self.hostID = hostID
         password = ""
         jumpPasswords = [:]
+    }
+}
+
+/// Keychain writes precede the checked SwiftData save. Undo them if either store fails.
+struct HostEditorCredentialChanges {
+    private let keychain: KeychainClient
+    private var passwords: [(id: UUID, previous: String?)] = []
+    private var identities: [(host: PersistedHost, previous: Identity?, identity: Identity)] = []
+
+    init(keychain: KeychainClient = .live) { self.keychain = keychain }
+
+    mutating func passwordIdentity(for host: PersistedHost, name: String, in context: ModelContext) -> Identity {
+        if let existing = host.identity, case .password = existing.credentialMode { return existing }
+        let identity = Identity(name: name, user: host.user, credentialMode: .password)
+        assignNew(identity, to: host, in: context)
+        ContinuationDraftRecoveryStore().registerCreatedIdentity(identity.id)
+        return identity
+    }
+
+    mutating func selectKey(_ keyID: UUID, name: String, for host: PersistedHost, in context: ModelContext) throws {
+        // Key identities are shared across hosts. Only a row created by this edit is ours to undo.
+        if let existing = try context.fetch(FetchDescriptor<Identity>()).first(where: { $0.credentialMode == .key(keyID) }) {
+            host.identity = existing
+        } else {
+            assignNew(Identity(name: name, credentialMode: .key(keyID)), to: host, in: context)
+        }
+    }
+
+    private mutating func assignNew(_ identity: Identity, to host: PersistedHost, in context: ModelContext) {
+        identities.append((host, host.identity, identity))
+        context.insert(identity)
+        host.identity = identity
+    }
+
+    mutating func setPassword(_ value: String, for id: UUID) throws {
+        let previous = try KeychainHelper.password(forIdentityID: id, keychain: keychain)
+        if let previous, previous.utf8.elementsEqual(value.utf8) { return }
+        try KeychainHelper.setPassword(value, forIdentityID: id, keychain: keychain)
+        passwords.append((id, previous))
+    }
+
+    func rollBack(in context: ModelContext) throws {
+        var failure: Error?
+        for (id, previous) in passwords.reversed() {
+            do {
+                if let previous {
+                    try KeychainHelper.setPassword(previous, forIdentityID: id, keychain: keychain)
+                } else {
+                    try KeychainHelper.deletePassword(forIdentityID: id, keychain: keychain)
+                }
+            } catch { failure = error }
+        }
+        for (host, previous, identity) in identities.reversed() {
+            if host.identity === identity { host.identity = previous }
+            context.delete(identity)
+        }
+        if let failure { throw failure }
     }
 }
 
@@ -59,7 +116,7 @@ struct HostDetailView: View {
     var continuationSourceLabel: String? = nil
     var continuationAction: ContinuationAction? = nil
     var continuationTmuxSessionName: String? = nil
-    var compactPrimaryTitle: LocalizedStringKey = "save"
+    var compactPrimaryTitle: LocalizedStringKey = "Save"
     var onAuthorizeFromPeer: (() -> Void)? = nil
 
     /// Transient password — entered here and never stored in SwiftData.
@@ -88,9 +145,10 @@ struct HostDetailView: View {
     @State private var compactIdentityKeyID: UUID?
     @State private var compactIdentityWasChanged = false
     @State private var compactTransport: HostTransport = .ssh
+    @State private var compactAgentForwarding = HostAgentForwardingDraft()
     @State private var compactPortForwardRules: [PortForwardRule] = []
     @State private var compactDraftLoaded = false
-    @State private var credentialPersistenceError: String?
+    @State private var editorError: String?
 
     private let osHintOptions = ["macos", "ubuntu", "debian", "alpine", "linux", "raspbian"]
 
@@ -118,19 +176,19 @@ struct HostDetailView: View {
             VStack(alignment: .leading, spacing: 0) {
                 PageHeader(
                     title: isContinuationDraft
-                        ? String(localized: "add host & connect")
+                        ? String(localized: "Add Host & Connect")
                         : (isDraft
-                            ? String(localized: "new host")
-                            : (host.name.isEmpty ? String(localized: "host") : host.name)),
+                            ? String(localized: "New Host")
+                            : (host.name.isEmpty ? String(localized: "Host") : host.name)),
                     onCancel: onCancel,
                     onDelete: (isDraft || isContinuationDraft) ? nil : onDelete
                 )
                 if let continuationSourceLabel {
                     HStack(spacing: 7) {
                         Image(systemName: "rectangle.on.rectangle.angled")
-                        Text("from \(continuationSourceLabel)")
+                        Text("From \(continuationSourceLabel)")
                     }
-                    .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+                    .font(Typography.ui(size: 10.5, weight: .medium))
                     .foregroundStyle(T.accent)
                     .padding(.horizontal, isPhone ? 18 : 40)
                     .padding(.vertical, 9)
@@ -152,7 +210,7 @@ struct HostDetailView: View {
                                 "Sent as a secret-free descriptor. No password, private key, or trust pin was included; authentication happens on this device.",
                                 systemImage: "lock.shield"
                             )
-                            .font(Typography.tesseraMono(size: 10.5))
+                            .font(Typography.ui(size: 10.5))
                             .foregroundStyle(T.fgMuted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(11)
@@ -176,18 +234,28 @@ struct HostDetailView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            if isPhone {
-                compactEditorBar
-            } else {
-                connectBar
+            VStack(spacing: 0) {
+                if let editorError {
+                    Text(verbatim: editorError)
+                        .font(Typography.ui(size: 11))
+                        .foregroundStyle(T.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal)
+                }
+                if isPhone {
+                    compactEditorBar
+                } else {
+                    connectBar
+                }
             }
+            .background(T.presentationBg)
         }
         .task(id: host.id) {
             // Secrets are scoped to one explicit host edit. Structural view
             // reuse must never make one host's password observable or usable
             // by the next host.
             credentials.beginEditing(hostID: host.id)
-            credentialPersistenceError = nil
+            editorError = nil
             compactDraftLoaded = false
             isOSManual = HostOSDetectionState.isManuallySet(hostID: host.id)
             jumpHostID = HostJumpChainResolver.link(for: host.id, in: modelContext)?.jumpHostID
@@ -222,8 +290,8 @@ struct HostDetailView: View {
             connectFromEditor()
         }) {
             HStack {
-                Text("connect")
-                    .font(Typography.tesseraMono(size: 13, weight: .semibold))
+                Text("Connect")
+                    .font(Typography.ui(size: 13, weight: .semibold))
                 Spacer()
                 Image(systemName: "arrow.right")
             }
@@ -248,7 +316,7 @@ struct HostDetailView: View {
 
     private var compactEditorBar: some View {
         HStack(spacing: 10) {
-            Btn("cancel", full: true, action: onCancel)
+            Btn("Cancel", full: true, action: onCancel)
             Btn(compactPrimaryTitle, style: .primary, full: true, action: saveCompactDraft)
                 .disabled(!compactSaveEnabled)
                 .opacity(
@@ -283,7 +351,7 @@ struct HostDetailView: View {
 
     private var connectionTab: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Field(label: "name") {
+            Field(label: "Name") {
                 Input(text: hostNameBinding, verbatimPlaceholder: "my-server")
                     .literalTextInput()
             }
@@ -315,26 +383,15 @@ struct HostDetailView: View {
             }
 
             if showsPasswordField {
-                Field(label: "password") {
+                Field(label: "Password") {
                     VStack(alignment: .leading, spacing: 6) {
                         Input(text: $credentials.password, verbatimPlaceholder: "••••••••", secure: true)
                             .textContentType(.password)
 
                         if isPhone {
-                            Text("saving replaces the password stored in this device's keychain.")
-                                .font(Typography.tesseraMono(size: 11))
+                            Text("Saving replaces the password stored in this device's keychain.")
+                                .font(Typography.ui(size: 11))
                                 .foregroundStyle(T.fgDim)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-
-                        // The credential card owns this message when it is on
-                        // screen; here the field is the only place a keychain
-                        // write can report itself, and a Save that aborts
-                        // silently is worse than no field at all.
-                        if let credentialPersistenceError {
-                            Text(verbatim: credentialPersistenceError)
-                                .font(Typography.tesseraMono(size: 11))
-                                .foregroundStyle(T.red)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -345,7 +402,6 @@ struct HostDetailView: View {
                 CredentialCardView(
                     password: $credentials.password,
                     hostName: hostNameBinding.wrappedValue,
-                    errorMessage: credentialPersistenceError,
                     onAuthorizeFromPeer: preparedPeerAuthorizationAction
                 )
             }
@@ -372,30 +428,30 @@ struct HostDetailView: View {
     @ViewBuilder
     private var compactContinuationRouteSummary: some View {
         if let continuationAction {
-            Field(label: "handoff action") {
+            Field(label: "Handoff Action") {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(
                         continuationAction == .continueSession
-                            ? "continue tmux session"
-                            : "reconnect with a new shell"
+                            ? "Continue tmux Session"
+                            : "Reconnect with a New Shell"
                     )
-                    .font(Typography.tesseraMono(size: 12.5, weight: .medium))
+                    .font(Typography.ui(size: 12.5, weight: .medium))
                     .foregroundStyle(T.fg)
 
                     if continuationAction == .continueSession,
                        let sessionName = continuationTmuxSessionName,
                        !sessionName.isEmpty {
                         Text(sessionName)
-                            .font(Typography.tesseraMono(size: 11.5))
+                            .font(Typography.ui(size: 11.5))
                             .foregroundStyle(T.accent)
                     }
 
                     Text(
                         continuationAction == .continueSession
-                            ? "the same server-side screen remains attached on both devices."
-                            : "plain SSH and mosh open a new remote shell on this device."
+                            ? "The same server-side screen remains attached on both devices."
+                            : "Plain SSH and Mosh open a new remote shell on this device."
                     )
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
                 }
@@ -413,11 +469,11 @@ struct HostDetailView: View {
 
     private var advancedTab: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Field(label: "os logo") {
+            Field(label: "OS Logo") {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
-                        osModeButton(manual: false, label: "auto")
-                        osModeButton(manual: true,  label: "manual")
+                        osModeButton(manual: false, label: "Auto")
+                        osModeButton(manual: true,  label: "Manual")
                     }
                     .animation(.easeInOut(duration: 0.15), value: isOSManual)
 
@@ -433,11 +489,11 @@ struct HostDetailView: View {
                         } label: {
                             HStack(spacing: 6) {
                                 Text(host.osHint)
-                                    .font(Typography.tesseraMono(size: 13))
+                                    .font(Typography.ui(size: 13))
                                     .foregroundStyle(T.fg)
                                 Spacer()
                                 Image(systemName: "chevron.up.chevron.down")
-                                    .font(Typography.tesseraMono(size: 11))
+                                    .font(Typography.ui(size: 11))
                                     .foregroundStyle(T.fgDim)
                             }
                             .padding(.horizontal, 12)
@@ -452,8 +508,8 @@ struct HostDetailView: View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Text("auto-detected on connect (currently: \(host.osHint))")
-                            .font(Typography.tesseraMono(size: 11))
+                        Text("Auto-detected on connect (currently: \(host.osHint))")
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(T.fgDim)
                     }
                 }
@@ -461,35 +517,35 @@ struct HostDetailView: View {
 
             terminalBackgroundField
 
-            Field(label: "tags") {
+            Field(label: "Tags") {
                 VStack(alignment: .leading, spacing: 10) {
                     if !host.tags.isEmpty {
                         tagPills
                     }
 
                     HStack(spacing: 8) {
-                        Input(text: $newTag, placeholder: "tag")
+                        Input(text: $newTag, placeholder: "Tag")
                             .literalTextInput()
                             .onSubmit(addTag)
 
-                        Btn("add", style: .default, compact: true, action: addTag)
+                        Btn("Add", style: .default, compact: true, action: addTag)
                             .disabled(trimmedNewTag.isEmpty)
                             .opacity(trimmedNewTag.isEmpty ? 0.5 : 1)
                     }
                 }
             }
 
-            Field(label: "notes", sub: "free-form notes stored with this host") {
-                multilineInput("notes", text: $host.notes)
+            Field(label: "Notes", sub: "Free-form notes stored with this host") {
+                multilineInput("Notes", text: $host.notes)
             }
 
-            Field(label: "environment variables", sub: "one KEY=value per line; an optional leading `export ` is stripped. values are passed to the remote shell verbatim — `$HOME`, `$(…)`, and quotes work as written.") {
+            Field(label: "Environment Variables", sub: "One KEY=value per line; an optional leading `export ` is stripped. Values are passed to the remote shell verbatim — `$HOME`, `$(…)`, and quotes work as written.") {
                 multilineInput(verbatim: "PATH=/opt/local/bin:$PATH\nEDITOR=nvim", text: $host.envVars)
                     .literalTextInput()
             }
 
-            Text("tmux gotcha: env vars and the startup snippet only run when tmux *starts*. if you re-attach to an existing tmux session on this host, the running panes keep their old env. run `tmux kill-server` on the remote (or kill the session) and reconnect to pick up changes.")
-                .font(Typography.tesseraMono(size: 11))
+            Text("tmux gotcha: env vars and the startup snippet only run when tmux *starts*. If you re-attach to an existing tmux session on this host, the running panes keep their old env. Run `tmux kill-server` on the remote (or kill the session) and reconnect to pick up changes.")
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgDim)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, -8)
@@ -497,11 +553,25 @@ struct HostDetailView: View {
     }
 
     private var forwardingTab: some View {
-        ForwardingTabView(
-            host: host,
-            stagedRules: $compactPortForwardRules,
-            transportOverride: compactTransport
-        )
+        VStack(alignment: .leading, spacing: 18) {
+            ToggleRow(
+                title: "Forward SSH Agent",
+                subtitle: "Every signature requires biometrics or passcode on this device.",
+                isOn: Binding(get: { compactAgentForwarding.enabled }, set: { compactAgentForwarding.edit($0) })
+            )
+            .disabled(compactTransport != .ssh)
+            if compactTransport != .ssh {
+                Text("Agent forwarding is unavailable after the Mosh SSH bootstrap.")
+                    .font(Typography.ui(size: 11))
+                    .foregroundStyle(T.fgDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForwardingTabView(
+                host: host,
+                stagedRules: $compactPortForwardRules,
+                transportOverride: compactTransport
+            )
+        }
     }
 
     // MARK: - Terminal background override
@@ -516,30 +586,30 @@ struct HostDetailView: View {
 
     private var globalBackgroundCaption: String {
         if let bg = appearance.globalTerminalBackground {
-            return String(localized: "follows settings → themes (currently: custom image · dim \(Int((bg.dim * 100).rounded()))%).")
+            return String(localized: "Follows Settings → Themes (currently: custom image · dim \(Int((bg.dim * 100).rounded()))%).")
         }
-        return String(localized: "follows settings → themes (currently: theme color).")
+        return String(localized: "Follows Settings → Themes (currently: theme color).")
     }
 
     private var terminalBackgroundField: some View {
-        Field(label: "terminal background") {
+        Field(label: "Terminal Background") {
             VStack(alignment: .leading, spacing: 10) {
                 segmentedRow {
-                    backgroundModeButton(.inherit, label: "global")
-                    backgroundModeButton(.color, label: "theme color")
-                    backgroundModeButton(.image, label: "image")
+                    backgroundModeButton(.inherit, label: "Global")
+                    backgroundModeButton(.color, label: "Theme Color")
+                    backgroundModeButton(.image, label: "Image")
                 }
                 .animation(.easeInOut(duration: 0.15), value: backgroundOverride.mode)
 
                 switch backgroundOverride.mode {
                 case .inherit:
                     Text(verbatim: globalBackgroundCaption)
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.fgDim)
                         .fixedSize(horizontal: false, vertical: true)
                 case .color:
-                    Text("always the theme's solid color on this host, even when a global picture is set.")
-                        .font(Typography.tesseraMono(size: 11))
+                    Text("Always the theme's solid color on this host, even when a global picture is set.")
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.fgDim)
                         .fixedSize(horizontal: false, vertical: true)
                 case .image:
@@ -599,14 +669,14 @@ struct HostDetailView: View {
             hostBackgrounds.set(override, for: host.id)
         }) {
             Text(label)
-                .font(Typography.tesseraMono(size: 13, weight: isSelected ? .semibold : .regular))
+                .font(Typography.ui(size: 13, weight: isSelected ? .semibold : .regular))
         }
     }
 
     private var snippetsTab: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Field(label: "startup snippet", sub: "commands run immediately after connect") {
-                multilineInput("startup snippet", text: $host.startupSnippet)
+            Field(label: "Startup Snippet", sub: "Commands run immediately after connect") {
+                multilineInput("Startup Snippet", text: $host.startupSnippet, mono: true)
                     .literalTextInput()
             }
         }
@@ -615,16 +685,16 @@ struct HostDetailView: View {
     // MARK: - User + identity rows
 
     private var addressField: some View {
-        Field(label: "address") {
-            Input(text: hostAddressBinding, verbatimPlaceholder: "192.168.1.10")
+        Field(label: "Address") {
+            Input(text: hostAddressBinding, verbatimPlaceholder: "192.168.1.10", mono: true)
                 .literalTextInput()
                 .textContentType(.URL)
         }
     }
 
     private var userField: some View {
-        Field(label: "user") {
-            Input(text: hostUserBinding, placeholder: "username")
+        Field(label: "User") {
+            Input(text: hostUserBinding, placeholder: "Username", mono: true)
                 .literalTextInput()
                 .textContentType(.username)
         }
@@ -636,7 +706,7 @@ struct HostDetailView: View {
     /// through to `host.identity`, find-or-creating an Identity that
     /// wraps the chosen key.
     private var identityField: some View {
-        Field(label: "identity") {
+        Field(label: "Identity") {
             Menu {
                 Button("None") { identityKeyBinding.wrappedValue = nil }
                 ForEach(storedKeys) { key in
@@ -645,11 +715,11 @@ struct HostDetailView: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: identityDisplayLabel)
-                        .font(Typography.tesseraMono(size: 13))
+                        .font(Typography.ui(size: 13))
                         .foregroundStyle(T.fg)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.fgDim)
                 }
                 .padding(.horizontal, 12)
@@ -699,33 +769,6 @@ struct HostDetailView: View {
         )
     }
 
-    /// Find an existing Identity whose credentialMode is `.key(id)`,
-    /// or create a fresh one named after the key. Identities
-    /// accumulate one-per-key so reuse across hosts works without
-    /// the user opening any identity-management UI.
-    private func identityForKey(_ keyID: UUID) -> Identity? {
-        let descriptor = FetchDescriptor<Identity>()
-        if let identities = try? modelContext.fetch(descriptor),
-           let existing = identities.first(where: {
-               if case .key(let id) = $0.credentialMode, id == keyID {
-                   return true
-               }
-               return false
-           })
-        {
-            return existing
-        }
-
-        let key = storedKeys.first(where: { $0.id == keyID })
-        let identity = Identity(
-            name: key?.name ?? "",
-            user: "",
-            credentialMode: .key(keyID)
-        )
-        modelContext.insert(identity)
-        return identity
-    }
-
     private var tagPills: some View {
         FlowLayout(spacing: 6) {
             ForEach(Array(host.tags.enumerated()), id: \.offset) { index, tag in
@@ -736,7 +779,7 @@ struct HostDetailView: View {
                         Text(tag)
                         Text(verbatim: "✕")
                     }
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgMuted)
                     .padding(.vertical, 2)
                     .padding(.horizontal, 7)
@@ -774,20 +817,20 @@ struct HostDetailView: View {
     }
 
     /// Prose shown until the field is filled in — extracted and translated.
-    private func multilineInput(_ placeholder: LocalizedStringKey, text: Binding<String>) -> some View {
-        multilineInput(placeholder: Text(placeholder), text: text)
+    private func multilineInput(_ placeholder: LocalizedStringKey, text: Binding<String>, mono: Bool = false) -> some View {
+        multilineInput(placeholder: Text(placeholder), text: text, mono: mono)
     }
 
     /// Sample input that must read the same in every language: shell syntax,
     /// paths, `KEY=value` pairs.
     private func multilineInput(verbatim placeholder: String, text: Binding<String>) -> some View {
-        multilineInput(placeholder: Text(verbatim: placeholder), text: text)
+        multilineInput(placeholder: Text(verbatim: placeholder), text: text, mono: true)
     }
 
-    private func multilineInput(placeholder: Text, text: Binding<String>) -> some View {
+    private func multilineInput(placeholder: Text, text: Binding<String>, mono: Bool) -> some View {
         TextField(text: text, prompt: placeholder, axis: .vertical) { placeholder }
             .lineLimit(4...10)
-            .font(Typography.tesseraMono(size: 13))
+            .font(mono ? Typography.code(size: 13) : Typography.ui(size: 13))
             .foregroundStyle(T.fg)
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -805,8 +848,8 @@ struct HostDetailView: View {
 
     private var transportSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("transport")
-                .font(Typography.tesseraMono(size: 11))
+            Text("Transport")
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
 
             HStack(spacing: 8) {
@@ -816,7 +859,7 @@ struct HostDetailView: View {
             .animation(.easeInOut(duration: 0.15), value: selectedTransport)
 
             Text(selectedTransport.editorDescription)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgDim)
         }
         .padding(.vertical, 4)
@@ -838,12 +881,12 @@ struct HostDetailView: View {
     }
 
     private var selectedJumpHostLabel: String {
-        guard let jumpHostID else { return String(localized: "none") }
+        guard let jumpHostID else { return String(localized: "None") }
         let descriptor = FetchDescriptor<PersistedHost>(
             predicate: #Predicate { $0.id == jumpHostID }
         )
         guard let bastion = (try? modelContext.fetch(descriptor))?.first else {
-            return String(localized: "missing host")
+            return String(localized: "Missing host")
         }
         return jumpHostDisplayName(bastion)
     }
@@ -855,7 +898,7 @@ struct HostDetailView: View {
         let resolution = HostJumpChainResolver.resolve(for: host, in: modelContext)
         if resolution.isBroken {
             let reason = resolution.brokenReason
-                ?? String(localized: "the jump chain could not be resolved.")
+                ?? String(localized: "The jump chain could not be resolved.")
             return String(localized: "⚠ \(reason) connections fail until this is fixed.")
         }
         let path = (resolution.hops.map(jumpHostDisplayName)
@@ -863,10 +906,10 @@ struct HostDetailView: View {
         // Both path forms are whole sentences: the parenthetical is a clause,
         // not a suffix that can be appended in every language.
         var caption = resolution.hops.count > 1
-            ? String(localized: "path: \(path) (the jump host's own jump host extends the chain)")
-            : String(localized: "path: \(path)")
+            ? String(localized: "Path: \(path) (the jump host's own jump host extends the chain)")
+            : String(localized: "Path: \(path)")
         if host.transport == .mosh {
-            caption += "\n" + String(localized: "mosh UDP cannot traverse bastions — if the mosh server is unreachable the session falls back to SSH.")
+            caption += "\n" + String(localized: "Mosh UDP cannot traverse bastions — if the Mosh server is unreachable the session falls back to SSH.")
         }
         return caption
     }
@@ -924,7 +967,7 @@ struct HostDetailView: View {
     @ViewBuilder
     private var jumpPasswordInputs: some View {
         ForEach(jumpHostsNeedingPasswordInput, id: \.id) { jumpHost in
-            Field(label: "password · \(jumpHostDisplayName(jumpHost))") {
+            Field(label: "Password · \(jumpHostDisplayName(jumpHost))") {
                 Input(
                     text: jumpPasswordBinding(for: jumpHost.id),
                     verbatimPlaceholder: "••••••••",
@@ -936,9 +979,9 @@ struct HostDetailView: View {
 
         if !jumpHostsNeedingPasswordInput.isEmpty {
             Text(isContinuationDraft
-                 ? "stored only in this device's keychain — never synced"
-                 : "jump-host passwords are kept only for this live session.")
-                .font(Typography.tesseraMono(size: 11))
+                 ? "Stored only in this device's keychain — never synced"
+                 : "Jump-host passwords are kept only for this live session.")
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgDim)
         }
     }
@@ -946,15 +989,15 @@ struct HostDetailView: View {
     private var compactContinuationJumpCredentials: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !jumpHostsNeedingPasswordInput.isEmpty {
-                Text("jump-host authentication")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Jump-Host Authentication")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                 jumpPasswordInputs
             }
 
             if let jumpChainCaption {
                 Text(verbatim: jumpChainCaption)
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -963,12 +1006,12 @@ struct HostDetailView: View {
 
     private var jumpHostSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("jump host")
-                .font(Typography.tesseraMono(size: 11))
+            Text("Jump Host")
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
 
             Menu {
-                Button("none") { setJumpHost(nil) }
+                Button("None") { setJumpHost(nil) }
                 ForEach(eligibleJumpHosts, id: \.id) { candidate in
                     Button(jumpHostDisplayName(candidate)) {
                         setJumpHost(candidate.id)
@@ -977,11 +1020,11 @@ struct HostDetailView: View {
             } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: selectedJumpHostLabel)
-                        .font(Typography.tesseraMono(size: 13))
+                        .font(Typography.ui(size: 13))
                         .foregroundStyle(T.fg)
                     Spacer()
                     Image(systemName: "chevron.up.chevron.down")
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.fgDim)
                 }
                 .padding(.horizontal, 12)
@@ -1000,12 +1043,12 @@ struct HostDetailView: View {
 
             if let jumpChainCaption {
                 Text(verbatim: jumpChainCaption)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("connect through another saved host (SSH bastion / ProxyJump).")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Connect through another saved host (SSH bastion / ProxyJump).")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1019,8 +1062,8 @@ struct HostDetailView: View {
     /// custom command (replaces auto-tmux entirely).
     private var launchSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("launch")
-                .font(Typography.tesseraMono(size: 11))
+            Text("Launch")
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
 
             // Custom 3-way segmented control. SwiftUI's .segmented
@@ -1030,19 +1073,19 @@ struct HostDetailView: View {
             // rest of the form (white opacity-0.08 field background
             // for unselected, solid white for selected).
             segmentedRow {
-                modeButton(.autoTmux, label: "auto-tmux")
-                modeButton(.pinnedTmux, label: "named tmux")
-                modeButton(.customCommand, label: "custom")
+                modeButton(.autoTmux, label: "Auto-tmux")
+                modeButton(.pinnedTmux, label: "Named tmux")
+                modeButton(.customCommand, label: "Custom")
             }
             .animation(.easeInOut(duration: 0.15), value: host.launchMode)
 
             switch host.launchMode {
             case .autoTmux:
                 Text(verbatim: autoTmuxDescription)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
             case .pinnedTmux:
-                Field(label: "tmux session name") {
+                Field(label: "tmux Session Name") {
                     Input(
                         text: optionalStringBinding($host.tmuxSessionName),
                         verbatimPlaceholder: "dev"
@@ -1050,20 +1093,21 @@ struct HostDetailView: View {
                     .literalTextInput()
                 }
 
-                Text("letters, numbers, dash, underscore, dot only; anything else falls back to the auto-derived name.")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Letters, numbers, dash, underscore, dot only; anything else falls back to the auto-derived name.")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
             case .customCommand:
-                Field(label: "launch command") {
+                Field(label: "Launch Command") {
                     Input(
                         text: optionalStringBinding($host.launchCommand),
-                        verbatimPlaceholder: customLaunchPlaceholder
+                        verbatimPlaceholder: customLaunchPlaceholder,
+                        mono: true
                     )
                     .literalTextInput()
                 }
 
                 Text(customLaunchDescription)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
             }
         }
@@ -1076,7 +1120,7 @@ struct HostDetailView: View {
             compactTransport = transport
         }) {
             Text(verbatim: label)
-                .font(Typography.tesseraMono(size: 13, weight: isSelected ? .semibold : .regular))
+                .font(Typography.ui(size: 13, weight: isSelected ? .semibold : .regular))
         }
     }
 
@@ -1102,7 +1146,7 @@ struct HostDetailView: View {
         // Equal-width on iPad, natural width inside the compact flow row.
         return Btn(style: isSelected ? .primary : .default, full: !isPhone, action: { host.launchMode = mode }) {
             Text(label)
-                .font(Typography.tesseraMono(size: 13, weight: isSelected ? .semibold : .regular))
+                .font(Typography.ui(size: 13, weight: isSelected ? .semibold : .regular))
         }
     }
 
@@ -1119,7 +1163,7 @@ struct HostDetailView: View {
             }
         }) {
             Text(label)
-                .font(Typography.tesseraMono(size: 13, weight: isSelected ? .semibold : .regular))
+                .font(Typography.ui(size: 13, weight: isSelected ? .semibold : .regular))
         }
     }
 
@@ -1132,12 +1176,12 @@ struct HostDetailView: View {
         switch selectedTransport {
         case .ssh:
             return String(
-                localized: "attach to per-host tmux session `\(derivedSessionName)`.",
+                localized: "Attach to per-host tmux session `\(derivedSessionName)`.",
                 comment: "Auto-tmux description on SSH; the argument is a tmux session name"
             )
         case .mosh:
             return String(
-                localized: "start mosh inside per-host tmux session `\(derivedSessionName)`.",
+                localized: "Start Mosh inside per-host tmux session `\(derivedSessionName)`.",
                 comment: "Auto-tmux description on mosh; the argument is a tmux session name"
             )
         }
@@ -1155,9 +1199,9 @@ struct HostDetailView: View {
     private var customLaunchDescription: LocalizedStringResource {
         switch selectedTransport {
         case .ssh:
-            return "sent verbatim to the login shell on connect."
+            return "Sent verbatim to the login shell on connect."
         case .mosh:
-            return "run by `mosh-server new -- <command>` as the initial command."
+            return "Run by `mosh-server new -- <command>` as the initial command."
         }
     }
 
@@ -1168,13 +1212,13 @@ struct HostDetailView: View {
         // so TextField takes its StringProtocol overload rather than treating
         // a bare literal as a translatable key — "22" is a number, not a word.
         let portPlaceholder = "22"
-        return Field(label: "port") {
+        return Field(label: "Port") {
             TextField(
                 portPlaceholder,
                 value: hostPortBinding,
                 formatter: NumberFormatter.port
             )
-            .font(Typography.tesseraMono(size: 13))
+            .font(Typography.code(size: 13))
             .foregroundStyle(T.fg)
             .keyboardType(.numberPad)
             .literalTextInput()
@@ -1216,6 +1260,7 @@ struct HostDetailView: View {
         compactPort = host.port
         compactUser = host.user
         compactTransport = host.transport
+        compactAgentForwarding = HostAgentForwardingDraft(enabled: HostAgentForwardingSettings.enabled(for: host.id, in: modelContext))
         compactPortForwardRules = RuleCodec.decode(host.portForwardRulesData)
         if let identity = host.identity,
            case .key(let keyID) = identity.credentialMode {
@@ -1228,21 +1273,7 @@ struct HostDetailView: View {
     }
 
     private func saveCompactDraft() {
-        guard compactSaveEnabled else { return }
-
-        commitStagedHostFields()
-        // Snapshot before any keychain write: storing a first-time password
-        // flips `destinationNeedsCredentialInput`, and the plain field would
-        // then look present after the fact and rewrite what was just stored.
-        let editedPasswordIdentity = isPhone && showsPasswordField
-            ? editablePasswordIdentity
-            : nil
-        guard persistCredentialPasswordIfNeeded(
-            required: isContinuationDraft
-        ) else { return }
-        guard persistEditedPassword(into: editedPasswordIdentity) else { return }
-        guard prepareContinuationJumpPasswordIdentitiesIfNeeded() else { return }
-        try? modelContext.save()
+        guard compactSaveEnabled, saveHostDraft(requirePassword: isContinuationDraft) else { return }
         let hostID = host.id
         let savedRules = compactPortForwardRules
         Task {
@@ -1257,23 +1288,47 @@ struct HostDetailView: View {
         }
     }
 
-    private func commitStagedHostFields() {
+    private func commitStagedHostFields(changes: inout HostEditorCredentialChanges) throws {
         host.name = compactName.trimmingCharacters(in: .whitespacesAndNewlines)
         host.address = compactAddress.trimmingCharacters(in: .whitespacesAndNewlines)
         host.port = compactPort
         host.user = compactUser.trimmingCharacters(in: .whitespacesAndNewlines)
         host.transport = compactTransport
         host.setPortForwardRules(compactPortForwardRules)
-        if compactIdentityWasChanged {
-            host.identity = compactIdentityKeyID.flatMap(identityForKey(_:))
+        guard compactIdentityWasChanged else { return }
+        if let id = compactIdentityKeyID {
+            let name = storedKeys.first { $0.id == id }?.name ?? ""
+            try changes.selectKey(id, name: name, for: host, in: modelContext)
+        } else { host.identity = nil }
+    }
+
+    private func saveHostDraft(requirePassword: Bool, enrolling: Bool = false) -> Bool {
+        var changes = HostEditorCredentialChanges()
+        do {
+            try compactAgentForwarding.save(host: host, in: modelContext, prepare: {
+                try commitStagedHostFields(changes: &changes)
+                if !enrolling {
+                    // Storing a first-time password changes which field is visible.
+                    let editedIdentity = isPhone && showsPasswordField ? editablePasswordIdentity : nil
+                    try persistCredentialPasswordIfNeeded(required: requirePassword, changes: &changes)
+                    if let editedIdentity, !credentials.password.isEmpty {
+                        try changes.setPassword(credentials.password, for: editedIdentity.id)
+                    }
+                }
+                try prepareContinuationJumpPasswordIdentitiesIfNeeded(changes: &changes)
+            })
+            editorError = nil
+            return true
+        } catch {
+            editorError = error.localizedDescription
+            do { try changes.rollBack(in: modelContext) }
+            catch { editorError = error.localizedDescription }
+            return false
         }
     }
 
     private func connectFromEditor() {
-        guard connectEnabled else { return }
-        commitStagedHostFields()
-        guard persistCredentialPasswordIfNeeded(required: true) else { return }
-        guard prepareContinuationJumpPasswordIdentitiesIfNeeded() else { return }
+        guard connectEnabled, saveHostDraft(requirePassword: true) else { return }
         onConnect(host, credentials.password, credentials.jumpPasswords)
     }
 
@@ -1282,11 +1337,12 @@ struct HostDetailView: View {
     /// local-only credentials before opening the peer stream.
     private var preparedPeerAuthorizationAction: (() -> Void)? {
         guard let onAuthorizeFromPeer,
+              compactAddress.trimmingCharacters(in: .whitespacesAndNewlines) == host.address,
+              compactUser.trimmingCharacters(in: .whitespacesAndNewlines) == host.user,
+              compactPort == host.port, compactTransport == host.transport,
               peerAuthorizationRouteIsRepairable else { return nil }
         return {
-            guard prepareContinuationJumpPasswordIdentitiesIfNeeded() else {
-                return
-            }
+            guard saveHostDraft(requirePassword: false, enrolling: true) else { return }
             onAuthorizeFromPeer()
         }
     }
@@ -1390,132 +1446,45 @@ struct HostDetailView: View {
     /// this device's existing ThisDeviceOnly Keychain boundary. That makes the
     /// one-time continuation setup honest for the complete route; no password
     /// enters SwiftData or either cross-device payload.
-    private func prepareContinuationJumpPasswordIdentitiesIfNeeded() -> Bool {
-        guard isCredentialSetupContext else { return true }
+    private func prepareContinuationJumpPasswordIdentitiesIfNeeded(changes: inout HostEditorCredentialChanges) throws {
+        guard isCredentialSetupContext else { return }
 
         for jumpHost in passwordJumpHosts {
-            let identity: Identity
-            switch jumpHost.identity?.credentialMode {
-            case .some(.password):
-                guard let existing = jumpHost.identity else { return false }
-                identity = existing
-            case nil, .some(.none):
-                let created = Identity(
-                    name: jumpHost.name.isEmpty
-                        ? "\(jumpHost.address) password"
-                        : "\(jumpHost.name) password",
-                    user: jumpHost.user,
-                    credentialMode: .password
-                )
-                modelContext.insert(created)
-                jumpHost.identity = created
-                ContinuationDraftRecoveryStore().registerCreatedIdentity(
-                    created.id
-                )
-                identity = created
-            case .some(.key), .some(.legacyDevKey):
-                continue
-            }
-
+            let label = jumpHost.name.isEmpty ? jumpHost.address : jumpHost.name
+            let identity = changes.passwordIdentity(for: jumpHost, name: "\(label) password", in: modelContext)
             let enteredPassword = credentials.jumpPasswords[jumpHost.id] ?? ""
             if enteredPassword.isEmpty, hasStoredJumpPassword(for: jumpHost) {
                 continue
             }
             guard !enteredPassword.isEmpty else {
-                credentialPersistenceError = String(localized: "Enter a password for every unconfigured jump host.")
-                return false
+                throw CredentialInputError(message: String(localized: "Enter a password for every unconfigured jump host."))
             }
-            do {
-                try KeychainHelper.setPassword(
-                    enteredPassword,
-                    forIdentityID: identity.id
-                )
-            } catch {
-                credentialPersistenceError = error.localizedDescription
-                return false
-            }
-        }
-
-        do {
-            try modelContext.save()
-            credentialPersistenceError = nil
-            return true
-        } catch {
-            credentialPersistenceError = error.localizedDescription
-            return false
+            try changes.setPassword(enteredPassword, for: identity.id)
         }
     }
 
-    /// Save, not Connect, is the compact editor's terminal action, so a
-    /// password typed into the plain field would be dropped on the floor unless
-    /// it is written here — `connectFromEditor` is what carries it on iPad.
-    /// The caller snapshots the target identity first, before any other
-    /// keychain write can move `destinationNeedsCredentialInput` underneath it.
-    /// Only an existing password identity is rewritten, so typing in this form
-    /// can never downgrade a key-backed host to a password, and the secret
-    /// stays inside the ThisDeviceOnly Keychain boundary rather than SwiftData.
-    private func persistEditedPassword(into identity: Identity?) -> Bool {
-        guard let identity, !credentials.password.isEmpty else { return true }
-
-        do {
-            try KeychainHelper.setPassword(
-                credentials.password,
-                forIdentityID: identity.id
-            )
-            credentialPersistenceError = nil
-            return true
-        } catch {
-            credentialPersistenceError = error.localizedDescription
-            return false
-        }
+    private struct CredentialInputError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
     }
 
     /// A password entered for a continuation is a one-time setup cost. Keep it
     /// available for later one-tap continuations on this device, using the
     /// existing ThisDeviceOnly Keychain boundary. Nothing here is encodable by
     /// either cross-device descriptor.
-    private func persistCredentialPasswordIfNeeded(required: Bool) -> Bool {
-        guard destinationNeedsCredentialInput else {
-            credentialPersistenceError = nil
-            return true
-        }
+    private func persistCredentialPasswordIfNeeded(required: Bool, changes: inout HostEditorCredentialChanges) throws {
+        guard destinationNeedsCredentialInput else { return }
         guard !credentials.password.isEmpty else {
-            if required {
-                credentialPersistenceError = onAuthorizeFromPeer == nil
+            guard !required else {
+                throw CredentialInputError(message: onAuthorizeFromPeer == nil
                     ? String(localized: "Enter a password or choose a key before connecting.")
-                    : String(localized: "Enter a password or authorize this device from your other device.")
-                return false
+                    : String(localized: "Enter a password or authorize this device from your other device."))
             }
-            credentialPersistenceError = nil
-            return true
+            return
         }
 
-        let identity: Identity
-        if let existing = host.identity,
-           case .password = existing.credentialMode {
-            identity = existing
-        } else {
-            identity = Identity(
-                name: host.name.isEmpty ? "password" : "\(host.name) password",
-                user: host.user,
-                credentialMode: .password
-            )
-            modelContext.insert(identity)
-            host.identity = identity
-            ContinuationDraftRecoveryStore().registerCreatedIdentity(
-                identity.id
-            )
-        }
-
-        do {
-            try KeychainHelper.setPassword(credentials.password, forIdentityID: identity.id)
-            try modelContext.save()
-            credentialPersistenceError = nil
-            return true
-        } catch {
-            credentialPersistenceError = error.localizedDescription
-            return false
-        }
+        let identity = changes.passwordIdentity(for: host, name: host.name.isEmpty ? "password" : "\(host.name) password", in: modelContext)
+        try changes.setPassword(credentials.password, for: identity.id)
     }
 }
 
@@ -1544,7 +1513,7 @@ private struct PageHeader: View {
                 Spacer()
 
                 if let onDelete, !isPhone {
-                    Btn("delete", style: .danger, compact: true, action: onDelete)
+                    Btn("Delete", style: .danger, compact: true, action: onDelete)
                 }
                 if isPhone {
                     Button(action: onCancel) {
@@ -1560,9 +1529,9 @@ private struct PageHeader: View {
                             )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("cancel")
+                    .accessibilityLabel("Cancel")
                 } else {
-                    Btn("cancel", style: .default, compact: true, action: onCancel)
+                    Btn("Cancel", style: .default, compact: true, action: onCancel)
                 }
             }
             .padding(.top, 28)
@@ -1587,7 +1556,7 @@ private struct SegmentedTabBar: View {
                 Button { selectedTab = tab } label: {
                     VStack(spacing: 0) {
                         Text(tab.displayName)
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(Typography.ui(size: 12))
                             .foregroundStyle(selectedTab == tab ? T.fg : T.fgMuted)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 10)
@@ -1624,10 +1593,10 @@ private struct CompactHostSectionPicker: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    sectionButton(.connection, title: "connection")
-                    sectionButton(.advanced, title: "advanced")
-                    sectionButton(.forwarding, title: "tunnels")
-                    sectionButton(.snippets, title: "snippets")
+                    sectionButton(.connection, title: "Connection")
+                    sectionButton(.advanced, title: "Advanced")
+                    sectionButton(.forwarding, title: "Tunnels")
+                    sectionButton(.snippets, title: "Snippets")
                 }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 8)
@@ -1653,7 +1622,7 @@ private struct CompactHostSectionPicker: View {
             selectedTab = tab
         } label: {
             Text(title)
-                .font(Typography.tesseraMono(size: 12, weight: .medium))
+                .font(Typography.ui(size: 12, weight: .medium))
                 .foregroundStyle(selectedTab == tab ? T.fg : T.fgMuted)
                 .lineLimit(1)
                 .padding(.horizontal, 12)

@@ -30,6 +30,7 @@ struct ContinuationOverlayPresentation: Identifiable, Equatable, Sendable {
 }
 
 struct ContinuationOverlayView: View {
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     let presentation: ContinuationOverlayPresentation
     let onDismiss: () -> Void
 
@@ -56,11 +57,12 @@ struct ContinuationOverlayView: View {
                 statusIcon
 
                 Text(verbatim: title)
-                    .font(Typography.tesseraMono(size: 16, weight: .semibold))
+                    .font(Typography.ui(size: 16, weight: .semibold))
                     .foregroundStyle(T.fg)
 
-                Text(verbatim: "\(presentation.descriptor.name) · \(presentation.descriptor.user)@\(presentation.descriptor.address):\(presentation.descriptor.port)")
-                    .font(Typography.tesseraMono(size: 11))
+                (Text(verbatim: "\(presentation.descriptor.name) · ")
+                + Text(verbatim: "\(presentation.descriptor.user)@\(presentation.descriptor.address):\(presentation.descriptor.port)").font(Typography.code(size: 11)))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .multilineTextAlignment(.center)
 
@@ -68,7 +70,7 @@ struct ContinuationOverlayView: View {
 
                 if canDismiss {
                     Btn(
-                        "close",
+                        "Close",
                         style: .default,
                         full: true,
                         action: onDismiss
@@ -77,12 +79,10 @@ struct ContinuationOverlayView: View {
             }
             .padding(22)
             .frame(maxWidth: 420)
-            .background(T.panelBg)
-            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .stroke(T.borderStrong, lineWidth: 1)
-            }
+            .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                           in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .chromeBorder((appearance?.chromeMaterial ?? .highestSupported), color: T.borderStrong, lineWidth: 1,
+                          in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
             .padding(24)
             // Laptop pose: above the fold, where close is never on the hinge.
@@ -100,7 +100,7 @@ struct ContinuationOverlayView: View {
                     .foregroundStyle(T.fgMuted)
 
                 Text(verbatim: title)
-                    .font(Typography.tesseraMono(size: 11.5, weight: .medium))
+                    .font(Typography.ui(size: 11.5, weight: .medium))
                     .foregroundStyle(T.fg)
 
                 Circle()
@@ -109,12 +109,8 @@ struct ContinuationOverlayView: View {
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
-            .clipShape(Capsule())
-            .overlay {
-                Capsule()
-                    .stroke(T.borderStrong, lineWidth: 0.5)
-            }
+            .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg, solidFill: T.chromeSolidBg, in: Capsule())
+            .chromeBorder((appearance?.chromeMaterial ?? .highestSupported), color: T.borderStrong, in: Capsule())
             .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -151,41 +147,41 @@ struct ContinuationOverlayView: View {
         case .resolving:
             return isContinue
                 ? String(
-                    localized: "preparing to continue from your other device",
+                    localized: "Preparing to continue from your other device",
                     comment: "Continuity overlay title while the route is being resolved"
                 )
                 : String(
-                    localized: "preparing to reconnect from your other device",
+                    localized: "Preparing to reconnect from your other device",
                     comment: "Continuity overlay title while the route is being resolved"
                 )
         case .connecting:
             return isContinue
                 ? String(
-                    localized: "continuing from your other device",
+                    localized: "Continuing from your other device",
                     comment: "Continuity overlay title while connecting"
                 )
                 : String(
-                    localized: "reconnecting from your other device",
+                    localized: "Reconnecting from your other device",
                     comment: "Continuity overlay title while connecting"
                 )
         case .attached:
             return isContinue
                 ? String(
-                    localized: "attached · other device stays attached",
+                    localized: "Attached · other device stays attached",
                     comment: "Continuity overlay title once the tmux session is shared with the other device"
                 )
                 : String(
-                    localized: "reconnected on this device",
+                    localized: "Reconnected on this device",
                     comment: "Continuity overlay title once the session has moved to this device"
                 )
         case .failed:
             return isContinue
                 ? String(
-                    localized: "could not continue",
+                    localized: "Could not continue",
                     comment: "Continuity overlay title when continuing the session failed"
                 )
                 : String(
-                    localized: "could not reconnect",
+                    localized: "Could not reconnect",
                     comment: "Continuity overlay title when reconnecting failed"
                 )
         }
@@ -202,13 +198,13 @@ struct ContinuationOverlayView: View {
         default:
             VStack(alignment: .leading, spacing: 6) {
                 if let tmux = presentation.descriptor.tmuxSessionName {
-                    detailRow("tmux attach", verbatimValue: tmux)
-                    detailRow("geometry", "fits this device")
+                    detailRow("tmux Attach", verbatimValue: tmux)
+                    detailRow("Geometry", "Fits this device")
                 } else {
-                    detailRow("remote shell", "new session")
+                    detailRow("Remote Shell", "New session")
                 }
-                detailRow("transport", verbatimValue: presentation.descriptor.transport.rawValue)
-                detailRow("credentials", "stay on each device")
+                detailRow("Transport", verbatimValue: presentation.descriptor.transport.rawValue)
+                detailRow("Credentials", "Stay on each device")
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -239,7 +235,7 @@ struct ContinuationOverlayView: View {
                 .foregroundStyle(T.fgMuted)
                 .multilineTextAlignment(.trailing)
         }
-        .font(Typography.tesseraMono(size: 10.5))
+        .font(Typography.ui(size: 10.5).monospacedDigit())
     }
 
     private var canDismiss: Bool {
@@ -500,6 +496,7 @@ extension UIResponder {
 /// also moves first responder off the terminal, which is what suppresses
 /// keystrokes from reaching the shared PTY while yielded.
 struct ContinuedElsewhereOverlay: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let T: DesignTokens
     /// Stamp display name of the device holding the grid.
     let peerDisplayName: String
@@ -530,7 +527,7 @@ struct ContinuedElsewhereOverlay: View {
 
     @FocusState private var captureKeys: Bool
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @Environment(AppearancePreferences.self) private var appearance
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(ShortcutStore.self) private var shortcutStore: ShortcutStore?
 
     /// "iPhone" stays "iPhone"; a peer of our own device class reads
@@ -557,9 +554,14 @@ struct ContinuedElsewhereOverlay: View {
 
     var body: some View {
         ZStack {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(Color.black.opacity(0.30))
+            // Only frost blurs the full-screen dimmer. Glass lives on the card.
+            if reduceTransparency || (appearance?.chromeMaterial ?? .highestSupported).resolved == .solid {
+                T.chromeSolidBg
+            } else if (appearance?.chromeMaterial ?? .highestSupported).resolved == .frosted {
+                Rectangle().fill(.ultraThinMaterial).overlay(Color.black.opacity(0.30))
+            } else {
+                Color.black.opacity(0.30)
+            }
             card
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -571,6 +573,7 @@ struct ContinuedElsewhereOverlay: View {
         .focusable(capturesKeys)
         .focusEffectDisabled()
         .focused($captureKeys)
+        .screenShortcutContext(.standard(.continuation), active: captureKeys && !isReclaiming)
         .onKeyPress(phases: .down) { press in
             guard ContinuedElsewhereKeyPolicy.takesBack(
                 key: press.key,
@@ -587,7 +590,7 @@ struct ContinuedElsewhereOverlay: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityDescription)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction(named: Text("cancel")) {
+        .accessibilityAction(named: Text("Cancel")) {
             if awaitingConnection { onCancel?() }
         }
     }
@@ -595,7 +598,7 @@ struct ContinuedElsewhereOverlay: View {
     private var accessibilityDescription: Text {
         if isReclaiming {
             return Text(awaitingConnection
-                ? "takes control when reconnected"
+                ? "Takes control when reconnected"
                 : "Taking back control of this session.")
         }
         if let peerLabel {
@@ -648,19 +651,19 @@ struct ContinuedElsewhereOverlay: View {
 
             Group {
                 if isReclaiming {
-                    Text(awaitingConnection ? "takes control when reconnected" : "taking back control…")
+                    Text(awaitingConnection ? "Takes control when reconnected" : "Taking back control…")
                 } else if let peerLabel {
-                    Text("continued on \(peerLabel)")
+                    Text("Continued on \(peerLabel)")
                 } else {
-                    Text("continued elsewhere")
+                    Text("Continued elsewhere")
                 }
             }
-            .font(Typography.tesseraMono(size: 15, weight: .medium))
+            .font(Typography.ui(size: 15, weight: .medium).monospacedDigit())
             .foregroundStyle(T.fg)
 
             if isReclaiming, awaitingConnection, let onCancel {
                 Button(action: onCancel) {
-                    Text("cancel")
+                    Text("Cancel")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(T.fgMuted)
                         .padding(.horizontal, 16)
@@ -682,31 +685,29 @@ struct ContinuedElsewhereOverlay: View {
                     HStack(spacing: 8) {
                         Image(systemName: "arrow.uturn.backward")
                             .font(.system(size: 12, weight: .medium))
-                        Text("take back control")
+                        Text("Take Back Control")
                             .font(.system(size: 12.5, weight: .medium))
                     }
                     .foregroundStyle(T.fg)
                     .padding(.horizontal, 16)
                     .frame(height: 34)
                     .floatingGlass(
-                        appearance.chromeMaterial,
+                        (appearance?.chromeMaterial ?? .highestSupported),
                         tint: T.sidebarBg,
-                        solidFill: T.inputBg,
+                        solidFill: T.chromeSolidBg,
                         in: Capsule()
                     )
-                    .overlay {
-                        Capsule().stroke(T.borderStrong, lineWidth: 0.5)
-                    }
+                    .chromeBorder((appearance?.chromeMaterial ?? .highestSupported), color: T.borderStrong, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .padding(.top, 18)
 
                 Text(
                     CompactLayout.isPhone(horizontalSizeClass)
-                        ? "tap anywhere"
-                        : "tap anywhere · or press any key"
+                        ? "Tap anywhere"
+                        : "Tap anywhere · or press any key"
                 )
-                .font(Typography.tesseraMono(size: 10.5))
+                .font(Typography.ui(size: 10.5))
                 .foregroundStyle(T.fgFaint)
                 .padding(.top, 11)
             }
@@ -716,14 +717,12 @@ struct ContinuedElsewhereOverlay: View {
         .padding(.horizontal, 34)
         .frame(maxWidth: 340)
         .floatingGlass(
-            appearance.chromeMaterial,
+            (appearance?.chromeMaterial ?? .highestSupported),
             tint: T.sidebarBg,
-            solidFill: T.panelBg,
+            solidFill: T.chromeSolidBg,
             in: cardShape
         )
-        .overlay {
-            cardShape.stroke(T.borderStrong, lineWidth: 0.5)
-        }
+        .chromeBorder((appearance?.chromeMaterial ?? .highestSupported), color: T.borderStrong, in: cardShape)
         .shadow(color: .black.opacity(0.45), radius: 24, y: 12)
         .padding(24)
     }
@@ -758,6 +757,7 @@ private struct ContinuedElsewhereBreathing: ViewModifier {
 /// longer than a beat, and while the show waits for its connection it
 /// offers a cancel (the same as hiding the session).
 struct GridAuthorityResumingIndicator: View {
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     let T: DesignTokens
     let awaitingConnection: Bool
     let onCancel: () -> Void
@@ -770,8 +770,8 @@ struct GridAuthorityResumingIndicator: View {
                 ProgressView()
                     .controlSize(.mini)
                     .tint(T.fgMuted)
-                Text(awaitingConnection ? "takes control when reconnected" : "resuming…")
-                    .font(Typography.tesseraMono(size: 11.5, weight: .medium))
+                Text(awaitingConnection ? "Takes control when reconnected" : "Resuming…")
+                    .font(Typography.ui(size: 11.5, weight: .medium))
                     .foregroundStyle(T.fg)
                 if awaitingConnection {
                     Button(action: onCancel) {
@@ -782,14 +782,14 @@ struct GridAuthorityResumingIndicator: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(Text("cancel"))
+                    .accessibilityLabel(Text("Cancel"))
                 }
             }
             .padding(.leading, 14)
             .padding(.trailing, awaitingConnection ? 0 : 14)
             .frame(minHeight: 32)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay { Capsule().stroke(T.borderStrong, lineWidth: 0.5) }
+            .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg, solidFill: T.chromeSolidBg, in: Capsule())
+            .chromeBorder((appearance?.chromeMaterial ?? .highestSupported), color: T.borderStrong, in: Capsule())
             .padding(.top, 12)
             Spacer(minLength: 0)
         }

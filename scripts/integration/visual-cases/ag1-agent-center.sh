@@ -25,6 +25,12 @@ TESSERA_VISUAL_CAPTURE=1 xcodebuild test-without-building \
   -only-testing:TesseraUITests/VisualCaptureProbe/testAgentCenterV2HarnessCoversThreadHierarchyAndActions \
   -only-testing:TesseraUITests/VisualCaptureProbe/testAgentCenterV2HarnessCoversLoadingAndCompactUrgentFallback \
   -only-testing:TesseraUITests/VisualCaptureProbe/testAgentCenterV2HarnessCoversErrorTraitsAndKeyboardFocus \
+  -only-testing:TesseraUITests/VisualCaptureProbe/testAgentStatusLegendLight \
+  -only-testing:TesseraUITests/VisualCaptureProbe/testAgentStatusLegendDark \
+  -only-testing:TesseraUITests/VisualCaptureProbe/testAgentStatusLegendLightLargestText \
+  -only-testing:TesseraUITests/VisualCaptureProbe/testAgentStatusLegendDarkLargestText \
+  -only-testing:TesseraUITests/VisualCaptureProbe/testAgentCenterTopStripOnIPad \
+  -only-testing:TesseraUITests/VisualCaptureProbe/testAgentCenterTopStripClearsPromptNavigatorOnIPad \
   >"$CASE_DIR/agent-center-v2-xctest.log" 2>&1
 
 xcrun simctl terminate "$UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
@@ -70,6 +76,7 @@ cat >"$CASE_DIR/case.json" <<'JSON'
     "The host-free fixture renders New and Fork sheets, the selected thread's prompt actions, Open Terminal, dictation, Send/Queue, and Interrupt controls without a host connection or remote mutation.",
     "The loading, error, and degraded scenes assert searching, a source-changed safe error, and the no-proven-transcript live-terminal fallback; the compact scene asserts list-to-detail navigation and Open terminal to answer when the prompt lacks a prompt-answer capability.",
     "Deterministic fixture runs force dark/accessibility Dynamic Type and light/standard Dynamic Type, then verify action, list, and composer keyboard-focus ownership through the fixture's DEBUG accessibility state.",
+    "Status legend XCTest attachments cover light/dark and standard/largest text, scroll through every legend section, and assert the help control's 44pt target. Run the same four tests on a disposable iPhone for the compact sheet.",
     "The retained SwipePad screenshots cover only a three-option fan and an idle fan, including their compact radial packing."
   ],
   "capture_notes": "DEBUG Agent Center v2 and SwipePad fixtures use deterministic shared-domain snapshots only; no host connection, remote mutation, notification delivery, lifecycle-install UI, command-palette route, or background assertion is represented here. Frames are normalized to upright landscape whichever shape simctl returns.",

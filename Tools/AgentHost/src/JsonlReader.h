@@ -46,6 +46,10 @@ public:
     uint64_t size() const { return size_; }
     uint64_t snapshotFileSize() const { return snapshotFileSize_; }
     uint64_t bytesRead() const { return readBytes_; }
+    // Includes cached and interrupted record attempts, not just records a
+    // completed page returns. Lets index work account for nested UUID scans.
+    uint64_t recordReads() const { return recordReads_; }
+    uint64_t recordsDecoded() const { return recordsDecoded_; }
     std::string identity() const { return identity_; }
     const std::string& mutationStamp() const { return mutationStamp_; }
     // A normalizer named by a kind has its results remembered by a
@@ -76,6 +80,7 @@ private:
     std::string path_, provider_, identity_;
     std::string mutationStamp_;
     uint64_t size_ = 0, sourceLimit_ = 0, snapshotFileSize_ = 0, device_ = 0, inode_ = 0, readBytes_ = 0, operationStart_ = 0;
+    uint64_t recordReads_ = 0, recordsDecoded_ = 0;
     uint64_t cacheStart_ = 0;
     size_t cacheSize_ = 0;
     // Keep the prior block: locating a newline and then decoding a record

@@ -1,0 +1,90 @@
+{
+  "Compare with Branch…": {
+    "fr": "Comparer avec une branche…",
+    "de": "Mit Branch vergleichen…",
+    "es": "Comparar con rama…",
+    "ja": "ブランチと比較…",
+    "zh-Hans": "与分支比较…",
+    "zh-Hant": "與分支比較…"
+  },
+  "Commits only · uncommitted changes are left out": {
+    "fr": "Commits uniquement · changements non commités exclus",
+    "de": "Nur Commits · uncommittete Änderungen bleiben ausgenommen",
+    "es": "Solo commits · se excluyen los cambios sin commit",
+    "ja": "コミットのみ · 未コミットの変更は含みません",
+    "zh-Hans": "仅比较提交 · 不包含未提交的更改",
+    "zh-Hant": "僅比較提交 · 不含尚未提交的變更"
+  },
+  "Swap Sides": {
+    "fr": "Inverser la comparaison",
+    "de": "Vergleich umkehren",
+    "es": "Invertir comparación",
+    "ja": "比較方向を切り替え",
+    "zh-Hans": "交换比较方向",
+    "zh-Hant": "交換比較方向"
+  },
+  "Main checkout": {
+    "fr": "Arbre de travail principal",
+    "de": "Hauptarbeitsverzeichnis",
+    "es": "Árbol de trabajo principal",
+    "ja": "メインの作業ツリー",
+    "zh-Hans": "主工作树",
+    "zh-Hant": "主要工作樹"
+  },
+  "Working Tree": {
+    "fr": "Arbre de travail",
+    "de": "Arbeitsverzeichnis",
+    "es": "Árbol de trabajo",
+    "ja": "作業ツリー",
+    "zh-Hans": "工作树",
+    "zh-Hant": "工作樹"
+  },
+  "All Working Trees…": {
+    "fr": "Tous les arbres de travail…",
+    "de": "Alle Arbeitsverzeichnisse…",
+    "es": "Todos los árboles de trabajo…",
+    "ja": "すべての作業ツリー…",
+    "zh-Hans": "所有工作树…",
+    "zh-Hant": "所有工作樹…"
+  },
+  "Compare with %@": {
+    "fr": "Comparer avec %@",
+    "de": "Mit %@ vergleichen",
+    "es": "Comparar con %@",
+    "ja": "%@ と比較",
+    "zh-Hans": "与 %@ 比较",
+    "zh-Hant": "與 %@ 比較"
+  },
+  "Uncommitted changes": {
+    "fr": "Modifications non commitées",
+    "de": "Nicht committete Änderungen",
+    "es": "Cambios sin commit",
+    "ja": "未コミットの変更",
+    "zh-Hans": "未提交的更改",
+    "zh-Hant": "尚未提交的變更"
+  },
+  "Showing: %@": {
+    "fr": "Affichage : %@",
+    "de": "Anzeige: %@",
+    "es": "Mostrando: %@",
+    "ja": "表示中：%@",
+    "zh-Hans": "正在显示：%@",
+    "zh-Hant": "顯示中：%@"
+  },
+  "1 commit": {
+    "fr": "1 commit",
+    "de": "1 Commit",
+    "es": "1 commit",
+    "ja": "1 件のコミット",
+    "zh-Hans": "1 个提交",
+    "zh-Hant": "1 個提交"
+  },
+  "… commits": {
+    "fr": "… commits",
+    "de": "… Commits",
+    "es": "… commits",
+    "ja": "… 件のコミット",
+    "zh-Hans": "… 个提交",
+    "zh-Hant": "… 個提交"
+  }
+}

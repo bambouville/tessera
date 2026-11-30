@@ -1,5 +1,7 @@
 package com.bambouville.tessera.core.bridge
 
+import java.io.File
+
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -10,6 +12,75 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class SharedAgentMarkdownTest {
+    @Test
+    fun documentSourcePositionsMatchTheSwiftGoldenVectors() {
+        val state = CoreBridge.inspect()
+        assumeTrue("host-built shared core unavailable: $state", state is CoreBridgeState.Ready)
+        val fixture = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
+            .map { File(it, "Packages/TesseraCore/Tests/TesseraCoreABITests/Fixtures/markdown-source-positions-v1.json") }
+            .first { it.exists() }
+        val vectors = JSONArray(fixture.readText())
+        val blockKinds = setOf("paragraph", "heading", "quote", "unorderedList", "orderedList", "listItem",
+            "codeBlock", "thematicBreak", "table", "tableRow", "tableCell")
+        for (index in 0 until vectors.length()) {
+            val vector = vectors.getJSONObject(index)
+            val source = vector.getString("source")
+            val document = checkNotNull(SharedAgentMarkdown.parseDocument(source))
+            val actual = mutableListOf<Triple<String, Int?, Int?>>()
+            val destinations = mutableListOf<String>()
+            fun collect(nodes: List<SharedAgentMarkdownNode>) {
+                for (node in nodes) {
+                    if (node.kind in blockKinds) actual += Triple(node.kind, node.sourceStartLine, node.sourceEndLine)
+                    else {
+                        assertNull(node.sourceStartLine)
+                        assertNull(node.sourceEndLine)
+                    }
+                    if (node.kind == "link") node.destination?.let { destinations += it }
+                    collect(node.children)
+                }
+            }
+            collect(document.blocks)
+            val ranges = vector.getJSONArray("ranges")
+            val expected = (0 until ranges.length()).map { item ->
+                val range = ranges.getJSONObject(item)
+                Triple(range.getString("kind"), range.getInt("sourceStartLine"), range.getInt("sourceEndLine"))
+            }
+            assertEquals(vector.getString("name"), expected, actual)
+            vector.optJSONArray("destinations")?.let { values ->
+                assertEquals((0 until values.length()).map { values.getString(it) }, destinations)
+            }
+            // Distinct caches: a document's source fields never reach transcript output.
+            val transcript = checkNotNull(SharedAgentMarkdown.parse(source))
+            fun hasSource(nodes: List<SharedAgentMarkdownNode>): Boolean = nodes.any {
+                it.sourceStartLine != null || it.sourceEndLine != null || hasSource(it.children)
+            }
+            assertFalse(hasSource(transcript.blocks))
+        }
+    }
+
+    @Test
+    fun decoderAcceptsOptionalOriginalSourceLinesAndRejectsInvalidRanges() {
+        fun json(start: Any? = null, end: Any? = null): String {
+            val node = JSONObject().put("kind", "paragraph")
+            if (start != null) node.put("sourceStartLine", start)
+            if (end != null) node.put("sourceEndLine", end)
+            return JSONObject().put("blocks", JSONArray().put(node)).put("truncated", false).toString()
+        }
+        val positioned = checkNotNull(SharedAgentMarkdown.decodeJSONForTesting(json(3, 5))).blocks.single()
+        assertEquals(3, positioned.sourceStartLine)
+        assertEquals(5, positioned.sourceEndLine)
+        val absent = checkNotNull(SharedAgentMarkdown.decodeJSONForTesting(json())).blocks.single()
+        assertNull(absent.sourceStartLine)
+        assertNull(absent.sourceEndLine)
+        for ((start, end) in listOf(0 to 1, 3 to 2, -1 to 3)) {
+            assertNull(SharedAgentMarkdown.decodeJSONForTesting(json(start, end)))
+        }
+        assertNull(SharedAgentMarkdown.decodeJSONForTesting(json(1)))
+        assertNull(SharedAgentMarkdown.decodeJSONForTesting(json(end = 1)))
+        assertNull(SharedAgentMarkdown.decodeJSONForTesting(json("3", 5)))
+        assertNull(SharedAgentMarkdown.decodeJSONForTesting(json(3, 5.5)))
+    }
+
     @Test
     fun aBareWebAddressArrivesAsALinkFromTheSharedParser() {
         val state = CoreBridge.inspect()

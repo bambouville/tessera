@@ -12,8 +12,8 @@ android {
         targetSdk {
             version = release(37)
         }
-        versionCode = 8
-        versionName = "0.4.1"
+        versionCode = 9
+        versionName = "0.4.2"
         // The shared core and Mosh are built for arm64 only. Without this,
         // dependency .so files for other ABIs make Play serve the app to
         // x86/32-bit devices, where loading the core throws at launch.
@@ -133,6 +133,7 @@ dependencies {
     implementation(project(":feature-pairing"))
     implementation(project(":data"))
     implementation(project(":security"))
+    implementation(project(":networking"))
     implementation(project(":design"))
     implementation(project(":lifecycle"))
     implementation(project(":terminal"))
@@ -161,4 +162,5 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.json)
 }

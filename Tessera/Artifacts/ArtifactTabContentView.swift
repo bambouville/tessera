@@ -4,12 +4,16 @@ import TesseraArtifactsCore
 @MainActor
 struct ArtifactTabContentView: View {
     @Environment(\.designTokens) private var T
-    @Environment(\.openArtifact) private var openArtifact
+    @Environment(\.artifactBrowserChromeTopInset) private var browserChromeInset
+    @Environment(\.reviewBrowserChromeCollapsed) private var reviewChromeCollapsed
     let store: any ArtifactsBrowserStore
     let tab: ArtifactTab
     let webModel: ArtifactWebViewModel?
     let onRefresh: () -> Void
+    @State private var changeEntryHeight: CGFloat = 0
+    @State private var reviewShareRequest: ArtifactFileShareRequest?
     @State private var linkFailure: LinkFailure?
+    @State private var documentURLOpener = StableOpenURLAction()
 
     /// Each failure restarts its banner's timer, even with the same text.
     private struct LinkFailure: Equatable {
@@ -17,10 +21,13 @@ struct ArtifactTabContentView: View {
         let id = UUID()
     }
 
+    /// The review attaches to whichever web model shows the page. On iPad the model can
+    /// arrive after the first render, so it is part of the task's identity, not just the review.
+    private struct ReviewAttachment: Hashable { var review: String?; var web: ObjectIdentifier? }
+
     var body: some View {
         VStack(spacing: 0) {
-            cacheBanner
-            if let linkFailure {
+            if let linkFailure, !reviewChromeCollapsed {
                 banner(symbol: "link", text: linkFailure.text)
                     .task(id: linkFailure) {
                         try? await Task.sleep(for: .seconds(4))
@@ -31,65 +38,93 @@ struct ArtifactTabContentView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(T.presentationBg)
+        // A container: on a plain stack the identifier replaces its top
+        // element's own, such as the change-set review's.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifacts-content")
         .onChange(of: tab.id) { linkFailure = nil }
     }
 
     @ViewBuilder
     private var content: some View {
+        if let review = store.changesetReview(tab.id) {
+            ChangesetReviewView(model: review, usesBrowserChrome: true, sessionID: tab.sessionHint.flatMap(UUID.init(uuidString:)))
+        } else if let review = store.documentReview(tab.id) {
+            DocumentReviewView(model: review, title: tab.title, sessionID: tab.sessionHint.flatMap(UUID.init(uuidString:)),
+                mode: Binding(get: { store.browserReading.commentMode(tab.id) }, set: { store.browserReading.setCommentMode(tab.id, $0) }),
+                retryPage: onRefresh,
+                tabActions: AnyView(ArtifactTabMenu(store: store, tab: tab, currentPageURL: webModel?.url, shareRequest: $reviewShareRequest))) { available in artifactContent(review: available ? review : nil) }
+        } else { artifactContent(review: nil) }
+    }
+
+    @ViewBuilder
+    private func artifactContent(review: DocumentReviewModel?) -> some View {
         switch store.content(for: tab.id) {
         case .loading:
             VStack(spacing: 12) {
                 ProgressView().tint(T.fgMuted)
-                Text("loading artifact")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Loading artifact")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
             }
         case let .document(localURL, title, reloadToken, prepareImages):
-            ArtifactDocumentView(localURL: localURL, title: title, prepareImages: prepareImages, reloadToken: reloadToken)
-                .environment(\.openURL, OpenURLAction(handler: openDocumentLink))
-        case .servedPage:
-            page
-        case let .forwardedPage(_, ruleLabel, isEphemeral):
-            VStack(spacing: 0) {
-                forwardBanner(ruleLabel: ruleLabel, isEphemeral: isEphemeral)
-                page
-            }
+            ZStack {
+                if let review, review.resource.kind != .html {
+                    DocumentReviewFileView(url: localURL, title: title, reloadToken: reloadToken, prepareImages: prepareImages, model: review)
+                } else {
+                    ArtifactDocumentView(localURL: localURL, title: title, prepareImages: prepareImages, reloadToken: reloadToken)
+                }
+            }.environment(\.openURL, documentURLOpener.update(openDocumentLink))
+        case .servedPage, .externalPage:
+            page.task(id: ReviewAttachment(review: review?.key, web: webModel.map(ObjectIdentifier.init))) { webModel?.configureDocumentReview(review) }
+        case .forwardedPage:
+            page.task(id: ReviewAttachment(review: review?.key, web: webModel.map(ObjectIdentifier.init))) { webModel?.configureDocumentReview(review) }
         case let .change(path, diff):
             ArtifactDiffView(path: path, diff: diff)
+                .environment(\.artifactBrowserChromeTopInset, browserChromeInset + changeEntryHeight)
+                .overlay(alignment: .top) {
+                    if let hostID = UUID(uuidString: tab.hostID) {
+                        ChangesetFolderEntryView(hostID: hostID, directory: (path as NSString).deletingLastPathComponent,
+                            file: path, sessionID: tab.sessionHint.flatMap(UUID.init(uuidString:)), style: .allChanges)
+                            .background { GeometryReader { g in
+                                Color.clear.preference(key: ArtifactChangeEntryHeight.self, value: g.size.height)
+                            } }
+                            .padding(.top, browserChromeInset)
+                    }
+                }
+                .onPreferenceChange(ArtifactChangeEntryHeight.self) { changeEntryHeight = $0 }
         case let .unavailable(reason):
-            unavailable(reason)
+            unavailable(reason).padding(.top, browserChromeInset)
         }
     }
 
-    /// A document's links are its host's, as a browser reads a link in a
-    /// file it shows: its paths and localhost pages open as tabs, and only
-    /// the internet or a mail address leaves for the device. Markdown
-    /// resolves a relative link against the cached copy, so the link is
-    /// read as written.
-    private func openDocumentLink(_ url: URL) -> OpenURLAction.Result {
-        guard case let .file(documentPath) = tab.target else { return .discarded }
-        let home = store.quickOpenHosts.first { $0.id == tab.hostID }?.home
-        let target: ArtifactOpenRequest.Target
-        switch ArtifactsDocumentLinks.resolve(url.relativeString, documentPath: documentPath, home: home) {
-        case let .file(path): target = .file(path: path)
-        case let .page(scheme, port, path): target = .page(scheme: scheme, port: Int(port), path: path)
-        case .external: return .systemAction
-        case .ignored: return .discarded
-        case .refused: return failedLink()
+    /// File links replace this document. Other host/routes open separately.
+    /// Read Markdown links as written, relative to the remote document.
+    /// Built from this render's values: `documentURLOpener` keeps one stable
+    /// action across renders and calls the latest closure.
+    private var openDocumentLink: @MainActor (URL) -> OpenURLAction.Result {
+        { [tab, store, linkFailure = $linkFailure] url in
+            func failedLink() -> OpenURLAction.Result {
+                linkFailure.wrappedValue = LinkFailure(text: String(localized: "This link could not be opened"))
+                return .discarded
+            }
+            guard case let .file(documentPath) = tab.target else { return .discarded }
+            let home = store.quickOpenHosts.first { $0.id == tab.hostID }?.home
+            let target: ArtifactOpenRequest.Target
+            switch ArtifactDocumentLinkRouting.destination(url, documentPath: documentPath, home: home) {
+            case let .artifact(value): target = value
+            case .system: return .systemAction
+            case .ignored: return .discarded
+            case .refused: return failedLink()
+            }
+            guard let hostID = UUID(uuidString: tab.hostID) else { return failedLink() }
+            guard store.openDocumentLink(ArtifactOpenRequest(
+                hostID: hostID, target: target, origin: .documentLink,
+                sessionID: tab.sessionHint.flatMap { UUID(uuidString: $0) }
+            ), from: tab) else { return failedLink() }
+            linkFailure.wrappedValue = nil
+            return .handled
         }
-        guard let openArtifact, let hostID = UUID(uuidString: tab.hostID) else { return failedLink() }
-        linkFailure = nil
-        openArtifact(ArtifactOpenRequest(
-            hostID: hostID, target: target, origin: .documentLink,
-            sessionID: tab.sessionHint.flatMap { UUID(uuidString: $0) }
-        ))
-        return .handled
-    }
-
-    private func failedLink() -> OpenURLAction.Result {
-        linkFailure = LinkFailure(text: String(localized: "this link could not be opened"))
-        return .discarded
     }
 
     @ViewBuilder
@@ -104,88 +139,16 @@ struct ArtifactTabContentView: View {
     }
 
     @ViewBuilder
-    private var cacheBanner: some View {
-        let presentation = store.presentation(for: tab.id)
-        if case .document = store.content(for: tab.id) {
-            if presentation.state == .cached, let reconnect = store.filesReconnect(for: tab.id) {
-                // The host's terminal is connected; only Files is not.
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: "clock").accessibilityHidden(true)
-                    Text(verbatim: reconnectBannerText(reconnect))
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    reconnectControl(reconnect, label: "refresh")
-                }
-                .font(Typography.tesseraMono(size: 10))
-                .foregroundStyle(T.fgMuted)
-                .padding(.horizontal, 12)
-                .artifactsChromeSurface()
-            } else if presentation.state == .cached {
-                banner(symbol: "clock", text: String(localized: "\(tab.hostLabel) is offline; viewing the cached copy"))
-            } else if presentation.state == .stale {
-                let reconnect = store.filesReconnect(for: tab.id)
-                HStack(alignment: .center, spacing: 8) {
-                    Image(systemName: "clock.badge.exclamationmark").accessibilityHidden(true)
-                    if case let .failed(message)? = reconnect {
-                        Text(verbatim: message)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    } else {
-                        Text("this copy is stale; the host has a newer version")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    if presentation.canRefresh {
-                        bannerButton("refresh", minWidth: 60, action: onRefresh)
-                    } else if let reconnect {
-                        reconnectControl(reconnect, label: "refresh")
-                    }
-                }
-                .font(Typography.tesseraMono(size: 10))
-                .foregroundStyle(T.fgMuted)
-                .padding(.horizontal, 12)
-                .artifactsChromeSurface()
-            }
-        }
-    }
-
-    private func reconnectBannerText(_ reconnect: ArtifactFilesReconnect) -> String {
-        if case let .failed(message) = reconnect { return message }
-        return String(localized: "viewing the cached copy")
-    }
-
-    @ViewBuilder
     private func reconnectControl(_ reconnect: ArtifactFilesReconnect, label: LocalizedStringKey) -> some View {
         if reconnect == .connecting {
             ProgressView()
                 .controlSize(.small)
                 .tint(T.fgMuted)
                 .frame(minWidth: 60, minHeight: 44)
-                .accessibilityLabel("connecting")
+                .accessibilityLabel("Connecting")
         } else {
             bannerButton(label, minWidth: 60, action: onRefresh)
         }
-    }
-
-    /// Two lines at most, so a short pane (the laptop's upper half) keeps
-    /// its page: the address bar already shows the tab title and ⇄.
-    private func forwardBanner(ruleLabel: String, isEphemeral: Bool) -> some View {
-        let isPlainHTTP = if case let .page(scheme, _, _) = tab.target { scheme == "http" } else { false }
-        let detail = Self.forwardDetail(ruleLabel: ruleLabel, tabTitle: tab.title, isPlainHTTP: isPlainHTTP)
-        return HStack(alignment: .center, spacing: 8) {
-            Image(systemName: "arrow.left.arrow.right").accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                if isEphemeral { Text("forwarded for this tab until it closes") }
-                else { Text("forwarded by a saved rule") }
-                if !detail.isEmpty { Text(verbatim: detail).foregroundStyle(T.fgDim) }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
-            if store.canKeepAsRule(tab.id) {
-                bannerButton("keep as a rule") { store.keepAsRule(tab.id) }
-            }
-        }
-        .font(Typography.tesseraMono(size: 10))
-        .foregroundStyle(T.fgMuted)
-        .padding(.horizontal, 12)
-        .artifactsChromeSurface()
     }
 
     /// The banner's dim line: the rule's own name, unless it only repeats the
@@ -193,7 +156,7 @@ struct ArtifactTabContentView: View {
     nonisolated static func forwardDetail(ruleLabel: String, tabTitle: String, isPlainHTTP: Bool) -> String {
         var parts: [String] = []
         if !ruleLabel.isEmpty, ruleLabel != tabTitle { parts.append(ruleLabel) }
-        if isPlainHTTP { parts.append(String(localized: "the SSH tunnel encrypts this connection")) }
+        if isPlainHTTP { parts.append(String(localized: "The SSH tunnel encrypts this connection")) }
         return parts.joined(separator: " · ")
     }
 
@@ -209,7 +172,7 @@ struct ArtifactTabContentView: View {
 
     private func banner(symbol: String, text: String) -> some View {
         Label { Text(verbatim: text) } icon: { Image(systemName: symbol) }
-            .font(Typography.tesseraMono(size: 10))
+            .font(Typography.ui(size: 10))
             .foregroundStyle(T.fgMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
@@ -224,25 +187,26 @@ struct ArtifactTabContentView: View {
                     .font(.system(size: 28, weight: .light))
                     .foregroundStyle(T.fgDim)
                 Text(verbatim: message.title)
-                    .font(Typography.tesseraMono(size: 16, weight: .medium))
+                    .font(Typography.ui(size: 16, weight: .medium))
                     .foregroundStyle(T.fg)
                 Text(verbatim: message.detail)
-                    .font(Typography.tesseraMono(size: 12))
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgMuted)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                 if reason == .offline || reason == .noForwarding, let reconnect = store.filesReconnect(for: tab.id) {
-                    reconnectControl(reconnect, label: "load")
-                        .font(Typography.tesseraMono(size: 12, weight: .medium))
+                    reconnectControl(reconnect, label: "Load")
+                        .font(Typography.ui(size: 12, weight: .medium))
                 } else if store.canRetry(tab.id) {
-                    bannerButton("retry", minWidth: 60, action: onRefresh)
-                        .font(Typography.tesseraMono(size: 12, weight: .medium))
+                    bannerButton("Retry", minWidth: 60, action: onRefresh)
+                        .font(Typography.ui(size: 12, weight: .medium))
                 }
             }
             .padding(28)
             .frame(maxWidth: 480)
             .frame(maxWidth: .infinity)
             .padding(.top, 36)
+            .preventHiddenStatusBarScrollToTop()
         }
         .scrollDismissesKeyboard(.interactively)
     }
@@ -252,32 +216,59 @@ struct ArtifactTabContentView: View {
         case .offline:
             if let reconnect = store.filesReconnect(for: tab.id) {
                 if case let .failed(message) = reconnect {
-                    return ("exclamationmark.circle", String(localized: "could not load this artifact"), message)
+                    return ("exclamationmark.circle", String(localized: "Could not load this artifact"), message)
                 }
-                return ("arrow.down.circle", String(localized: "not loaded"),
+                return ("arrow.down.circle", String(localized: "Not loaded"),
                         String(localized: "\(tab.hostLabel) is connected; load opens its Files connection"))
             }
-            return ("bolt.slash", String(localized: "offline"),
-                    String(localized: "connect a session to \(tab.hostLabel) to load it"))
+            return ("bolt.slash", String(localized: "Offline"),
+                    String(localized: "Connect a session to \(tab.hostLabel) to load it"))
         case .noForwarding:
             if let reconnect = store.filesReconnect(for: tab.id) {
                 if case let .failed(message) = reconnect {
-                    return ("exclamationmark.circle", String(localized: "could not load this artifact"), message)
+                    return ("exclamationmark.circle", String(localized: "Could not load this artifact"), message)
                 }
-                return ("arrow.left.arrow.right", String(localized: "no page connection"),
+                return ("arrow.left.arrow.right", String(localized: "No page connection"),
                         String(localized: "\(tab.hostLabel) is connected; load opens its Files connection"))
             }
-            return ("arrow.left.arrow.right", String(localized: "no page connection"),
-                    String(localized: "pages on mosh hosts open while Files or an ssh session is connected"))
+            return ("arrow.left.arrow.right", String(localized: "No page connection"),
+                    String(localized: "Pages on Mosh hosts open while Files or an SSH session is connected"))
         case let .tooLarge(bytes):
             let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-            return ("doc", String(localized: "too large to preview"),
-                    String(localized: "this file is \(size); open a smaller file to preview it here"))
+            return ("doc", String(localized: "Too large to preview"),
+                    String(localized: "This file is \(size); open a smaller file to preview it here"))
         case .missing:
-            return ("doc.badge.ellipsis", String(localized: "file not found"),
-                    String(localized: "this file is no longer at \(tab.target.path)"))
+            return ("doc.badge.ellipsis", String(localized: "File not found"),
+                    String(localized: "This file is no longer at \(tab.target.path)"))
         case let .failed(message):
-            return ("exclamationmark.circle", String(localized: "could not load this artifact"), message)
+            return ("exclamationmark.circle", String(localized: "Could not load this artifact"), message)
         }
     }
+}
+
+
+/// The same validated destination policy as terminal and Agent Center links.
+enum ArtifactDocumentLinkRouting {
+    enum Destination: Equatable {
+        case artifact(ArtifactOpenRequest.Target)
+        case system, ignored, refused
+    }
+
+    static func destination(_ url: URL, documentPath: String, home: String?) -> Destination {
+        if ["http", "https"].contains(url.scheme?.lowercased() ?? ""), !ArtifactsWebPolicy.valid(url.relativeString) { return .refused }
+        switch ArtifactsDocumentLinks.resolve(url.relativeString, documentPath: documentPath, home: home) {
+        case let .file(path): return .artifact(.file(path: path))
+        case let .page(scheme, port, path): return .artifact(.page(scheme: scheme, port: Int(port), path: path))
+        case .external:
+            if ["mailto", "tel"].contains(url.scheme?.lowercased() ?? "") { return .system }
+            return ArtifactsWebPolicy.valid(url.absoluteString) ? .artifact(.web(url: url.absoluteString)) : .refused
+        case .ignored: return .ignored
+        case .refused: return .refused
+        }
+    }
+}
+
+private struct ArtifactChangeEntryHeight: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

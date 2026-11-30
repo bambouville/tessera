@@ -105,13 +105,13 @@ enum MoshBootstrapError: Error, Equatable, LocalizedError, Sendable {
             }
             return HostKeyRejectionMessage.server
         case .missingServer:
-            return String(localized: "Could not start mosh: the remote host does not have `mosh-server` installed or on PATH.")
+            return String(localized: "Could not start Mosh: the remote host does not have `mosh-server` installed or on PATH.")
         case .missingConnect:
-            return String(localized: "Could not start mosh: `mosh-server` never printed a MOSH CONNECT line.")
+            return String(localized: "Could not start Mosh: `mosh-server` never printed a MOSH CONNECT line.")
         case .malformedConnect:
-            return String(localized: "Could not start mosh: `mosh-server` printed a malformed MOSH CONNECT line.")
+            return String(localized: "Could not start Mosh: `mosh-server` printed a malformed MOSH CONNECT line.")
         case .remoteCommandFailed(let exitCode):
-            return String(localized: "Could not start mosh: the remote bootstrap command failed with exit status \(exitCode).")
+            return String(localized: "Could not start Mosh: the remote bootstrap command failed with exit status \(exitCode).")
         }
     }
 }

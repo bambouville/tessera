@@ -70,11 +70,11 @@ struct TunnelsPageView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Text("tunnels")
+                Text("Tunnels")
                     .font(Typography.pageTitle)
                     .foregroundStyle(T.fg)
-                Text("all forwarding rules across your hosts.")
-                    .font(Typography.tesseraMono(size: 12))
+                Text("All forwarding rules across your hosts.")
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgMuted)
                     .padding(.bottom, 12)
 
@@ -115,11 +115,11 @@ struct TunnelsPageView: View {
     @ViewBuilder
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("no tunnels yet")
-                .font(Typography.tesseraMono(size: 13))
+            Text("No tunnels yet")
+                .font(Typography.ui(size: 13))
                 .foregroundStyle(T.fg)
-            Text("open a host's editor → forwarding tab to add a rule. tunnels start automatically when you connect.")
-                .font(Typography.tesseraMono(size: 11))
+            Text("Open a host's editor → forwarding tab to add a rule. Tunnels start automatically when you connect.")
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -136,13 +136,13 @@ struct TunnelsPageView: View {
             HStack(spacing: 10) {
                 Rectangle().fill(T.border).frame(height: 1)
                 Text(group.host.name)
-                    .font(Typography.tesseraMono(size: 11, weight: .medium))
+                    .font(Typography.ui(size: 11, weight: .medium))
                     .foregroundStyle(group.isConnected ? T.fg : T.fgMuted)
                 Circle()
                     .fill(group.isConnected ? T.green : T.fgFaint)
                     .frame(width: 6, height: 6)
-                Text(group.isConnected ? "connected" : "disconnected")
-                    .font(Typography.tesseraMono(size: 10))
+                Text(group.isConnected ? "Connected" : "Disconnected")
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgDim)
                 Rectangle().fill(T.border).frame(height: 1)
             }
@@ -156,7 +156,8 @@ struct TunnelsPageView: View {
 
     @ViewBuilder
     private func ruleRow(_ rule: PortForwardRule, in group: HostGroup) -> some View {
-        let runtimeState = group.manager?.forwarders[rule.id]?.state
+        let forwarder = group.manager?.forwarders[rule.id]
+        let runtimeState = forwarder?.state
         let isRunning: Bool = {
             guard let s = runtimeState else { return false }
             switch s {
@@ -171,23 +172,23 @@ struct TunnelsPageView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 0) {
                     Text(String(rule.bind.port))
-                        .font(Typography.tesseraMono(size: 13, weight: .semibold))
+                        .font(Typography.code(size: 13, weight: .semibold))
                         .foregroundStyle(group.isConnected && rule.enabled ? T.accent : T.fgMuted)
                     Text(verbatim: " → ")
-                        .font(Typography.tesseraMono(size: 13))
+                        .font(Typography.ui(size: 13))
                         .foregroundStyle(T.fgDim)
                     Text(verbatim: rule.targetDisplayText)
-                        .font(Typography.tesseraMono(size: 13))
+                        .font(Typography.code(size: 13))
                         .foregroundStyle(T.fg)
                     if !rule.label.isEmpty {
                         Text(verbatim: "  \"\(rule.label)\"")
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(Typography.ui(size: 12))
                             .foregroundStyle(T.fgMuted)
                     }
                 }
-                Text(subStatusText(rule: rule, runtime: runtimeState, group: group))
-                    .font(Typography.tesseraMono(size: 11))
-                    .foregroundStyle(subStatusColor(runtime: runtimeState))
+                Text(PortForwardRuleStatus.text(rule: rule, forwarder: forwarder, isConnected: group.isConnected))
+                    .font(Typography.ui(size: 11))
+                    .foregroundStyle(PortForwardRuleStatus.color(runtime: runtimeState, tokens: T))
             }
 
             Spacer(minLength: 12)
@@ -241,29 +242,6 @@ struct TunnelsPageView: View {
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.border, lineWidth: 1))
     }
 
-    private func subStatusText(rule: PortForwardRule, runtime: PortForwarder.State?, group: HostGroup) -> String {
-        if let runtime {
-            switch runtime {
-            case .active(let n):
-                let f = group.manager?.forwarders[rule.id]
-                return "\u{2191} \(byteString(f?.bytesUp ?? 0))   \u{2193} \(byteString(f?.bytesDown ?? 0))   ·   \(n) active"
-            case .listening:
-                return group.manager?.forwarders[rule.id]?.listeningStatusText
-                    ?? String(localized: "listening · 0 active")
-            case .idle: return String(localized: "idle")
-            case .error(let reason): return reason
-            }
-        }
-        if !rule.enabled { return String(localized: "disabled") }
-        if !group.isConnected { return String(localized: "host not connected") }
-        return String(localized: "idle")
-    }
-
-    private func subStatusColor(runtime: PortForwarder.State?) -> Color {
-        if case .error = runtime { return T.amber }
-        return T.fgDim
-    }
-
     private func enabledBinding(for rule: PortForwardRule, in group: HostGroup) -> Binding<Bool> {
         Binding(
             get: { group.rules.first(where: { $0.id == rule.id })?.enabled ?? rule.enabled },
@@ -282,8 +260,46 @@ struct TunnelsPageView: View {
             }
         )
     }
+}
 
-    private func byteString(_ n: UInt64) -> String {
+@MainActor
+enum PortForwardRuleStatus {
+    /// The forwarder only describes `rule` while it serves the same
+    /// endpoints. A staged edit keeps the rule's ID, but until the host is
+    /// saved the forwarder still runs the old ports.
+    static func forwarder(for rule: PortForwardRule, in manager: PortForwarderManager?) -> PortForwarder? {
+        guard let forwarder = manager?.forwarders[rule.id],
+              forwarder.rule.direction == rule.direction,
+              forwarder.rule.bind == rule.bind,
+              forwarder.rule.target == rule.target else { return nil }
+        return forwarder
+    }
+
+    static func text(rule: PortForwardRule, forwarder: PortForwarder?, isConnected: Bool) -> String {
+        if let forwarder {
+            switch forwarder.state {
+            case .active(let n):
+                return "\u{2191} \(byteString(forwarder.bytesUp))   \u{2193} \(byteString(forwarder.bytesDown))   ·   \(n) active"
+            case .listening: return forwarder.listeningStatusText
+            case .idle:
+                // Disabling stops a forwarder but keeps it around, idle.
+                if !rule.enabled { return String(localized: "Disabled") }
+                return String(localized: "Idle")
+            case .error(let reason): return reason
+            }
+        }
+        // Unsaved rules have no forwarder yet, even on a connected host.
+        if !rule.enabled { return String(localized: "Disabled") }
+        if !isConnected { return String(localized: "Host not connected") }
+        return String(localized: "Idle")
+    }
+
+    static func color(runtime: PortForwarder.State?, tokens: DesignTokens) -> Color {
+        if case .error = runtime { return tokens.amber }
+        return tokens.fgDim
+    }
+
+    private static func byteString(_ n: UInt64) -> String {
         let units: [(UInt64, String)] = [
             (1024 * 1024 * 1024, "GB"),
             (1024 * 1024, "MB"),

@@ -7,6 +7,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SharedAgentEventDecoderTest {
+    @Test fun attentionReasonCrossesTheSnapshotABI() {
+        val fixture = generateSequence(java.io.File(System.getProperty("user.dir"))) { it.parentFile }
+            .map { java.io.File(it, "Packages/TesseraCore/Tests/TesseraCoreABITests/Fixtures/agent-attention-reasons-v1.json") }
+            .first { it.exists() }
+        val cases = JSONArray(fixture.readText())
+        for (index in 0 until cases.length()) {
+            val case = cases.getJSONObject(index)
+            val reason = case.getJSONObject("event").optString("reason").takeIf { it.isNotEmpty() }
+            val thread = JSONObject().put("attentionEpoch", 3).putOpt("attentionReason", reason)
+            val wire = JSONObject().put("v", 1).put("kind", "threadSnapshot").put("generation", 4)
+                .put("thread", thread).toString().encodeToByteArray()
+            val decoded = SharedAgentEventDecoder.decode(wire) as SharedAgentRuntimeEvent.Snapshot
+            val snapshot = decoded.snapshot.payload.fields.getValue("thread") as SharedAgentValue.ObjectValue
+            assertEquals(reason?.let { SharedAgentValue.StringValue(it) }, snapshot.fields["attentionReason"])
+        }
+    }
+
+    @Test fun windowRecordPositionsPreserveLongIDsAsEntryValues() {
+        val recordID = "r".repeat(480)
+        fun event(records: Any) = JSONObject().put("v", 1).put("kind", "threadSnapshot").put("generation", 1)
+            .put("thread", JSONObject().put("ingestionWindow", JSONObject().put("positions", JSONObject()
+                .put("records", records).put("oldest", "0").put("newest", "18446744073709551615"))))
+            .toString().encodeToByteArray()
+        val position = "18446744073709551614"
+        val decoded = SharedAgentEventDecoder.decode(event(JSONArray().put(JSONObject()
+            .put("id", recordID).put("position", position)))) as SharedAgentRuntimeEvent.Snapshot
+        assertEquals(SharedAgentSnapshotKind.Thread, decoded.snapshot.kind)
+        val thread = decoded.snapshot.payload.fields.getValue("thread") as SharedAgentValue.ObjectValue
+        val window = thread.fields.getValue("ingestionWindow") as SharedAgentValue.ObjectValue
+        val positions = window.fields.getValue("positions") as SharedAgentValue.ObjectValue
+        val entries = positions.fields.getValue("records") as SharedAgentValue.ArrayValue
+        assertEquals(1, entries.values.size)
+        val entry = entries.values.single() as SharedAgentValue.ObjectValue
+        assertEquals(SharedAgentValue.StringValue(recordID), entry.fields["id"])
+        assertEquals(SharedAgentValue.StringValue(position), entry.fields["position"])
+
+        // The same ID exceeds the decoder's 256-character object-key bound.
+        // Keep this control so the entry fixture cannot pass vacuously.
+        val failure = runCatching { SharedAgentEventDecoder.decode(event(JSONObject().put(recordID, position))) }
+            .exceptionOrNull() as SharedAgentEventDecodeException
+        assertEquals("keyTooLong", failure.code)
+    }
+
     @Test fun retirementEventsPreserveTokensSuccessorsAndReasons() {
         val thread = JSONObject().put("hostID", "host").put("providerID", JSONObject().put("rawValue", "codex"))
             .put("providerSessionID", "root")

@@ -130,4 +130,8 @@
     <string name="files_terminal_not_connected">終端機工作階段未連線</string>
     <string name="files_route_unavailable">已驗證的 SSH 路由無法使用</string>
     <string name="files_connection_unavailable">「檔案」連線無法使用</string>
+    <string name="files_changes_here">此資料夾中的更改</string>
+    <plurals name="files_changes_count">
+        <item quantity="other">%1$d 項更改</item>
+    </plurals>
 </resources>

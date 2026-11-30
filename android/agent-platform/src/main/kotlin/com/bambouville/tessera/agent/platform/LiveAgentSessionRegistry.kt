@@ -9,6 +9,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 interface AgentSessionDirectory {
     val sessions: StateFlow<List<AgentEndpointBinding>>
+    val registrationChanges: Flow<List<AgentEndpointBinding>> get() = sessions
     fun resolve(key: AgentSessionKey): AgentSessionEndpoint?
 }
 
@@ -32,11 +35,14 @@ class LiveAgentSessionRegistry : AutoCloseable, AgentSessionDirectory {
     private val mutableSessions = MutableStateFlow<List<AgentEndpointBinding>>(emptyList())
     override val sessions: StateFlow<List<AgentEndpointBinding>> = mutableSessions.asStateFlow()
 
+    private val revision = MutableStateFlow(0L)
+    override val registrationChanges = revision.map { sessions.value }
+
     fun register(endpoint: AgentSessionEndpoint): AgentSessionRegistration {
         synchronized(lock) {
             check(endpoints[endpoint.key] == null) { "Agent endpoint already registered" }
             endpoints[endpoint.key] = endpoint
-            publishLocked()
+            publishLocked(registrationChanged = true)
         }
         return AgentSessionRegistration(this, endpoint.key)
     }
@@ -52,7 +58,7 @@ class LiveAgentSessionRegistry : AutoCloseable, AgentSessionDirectory {
 
     fun unregister(key: AgentSessionKey) {
         val endpoint = synchronized(lock) {
-            endpoints.remove(key).also { publishLocked() }
+            endpoints.remove(key)?.also { publishLocked(registrationChanged = true) }
         }
         endpoint?.close()
     }
@@ -62,14 +68,17 @@ class LiveAgentSessionRegistry : AutoCloseable, AgentSessionDirectory {
         val detached = synchronized(lock) {
             endpoints.values.toList().also {
                 endpoints.clear()
-                publishLocked()
+                publishLocked(registrationChanged = true)
             }
         }
         detached.forEach { it.close() }
     }
 
-    private fun publishLocked() {
-        mutableSessions.value = endpoints.values.map { it.binding.value }
+    private fun publishLocked(registrationChanged: Boolean = false) {
+        val bindings = endpoints.values.map { it.binding.value }
+        if (!registrationChanged && bindings == mutableSessions.value) return
+        mutableSessions.value = bindings
+        revision.value++
     }
 }
 
@@ -94,6 +103,7 @@ class AndroidAgentSessionCoordinator(
     /** Read-only facade: presentation code cannot register a self-attesting endpoint. */
     val directory: AgentSessionDirectory = object : AgentSessionDirectory {
         override val sessions: StateFlow<List<AgentEndpointBinding>> get() = registry.sessions
+        override val registrationChanges get() = registry.registrationChanges
         override fun resolve(key: AgentSessionKey): AgentSessionEndpoint? = registry.resolve(key)
     }
     private var runtime: SharedAgentRuntime? = null
@@ -180,11 +190,12 @@ class AndroidAgentSessionCoordinator(
         // presentation path, bounded in time rather than by binding identity so
         // an agent that exits cannot stay actionable on a remembered proof.
         val cacheKey = IssuedRouteKey(binding, IssuedRouteMemo.threadIdentity(threadID), providerID, claimedPID)
-        issuedRoutes.remembered(cacheKey)?.let { return AgentEndpointResult.Success(it) }
+        issuedRoutes.remembered(cacheKey, endpoint)?.let { return AgentEndpointResult.Success(it) }
         val issued = AgentRouteBindingAuthority(current).issue(endpoint, threadID, binding, claimedPID)
+        if (registry.resolve(binding.key) !== endpoint) return AgentEndpointResult.StaleBinding
         if (issued is AgentEndpointResult.Success) {
             issuedRoutes.retireOthers(cacheKey.threadIdentity, issued.value)
-            issuedRoutes.remember(cacheKey, issued.value)
+            issuedRoutes.remember(cacheKey, issued.value, endpoint)
         }
         return issued
     }
@@ -284,17 +295,19 @@ internal class IssuedRouteMemo(
     private val capacity: Int = DEFAULT_CAPACITY,
     private val clock: () -> Long = System::nanoTime,
 ) {
-    private class Entry(val value: AgentIssuedBinding, val freshUntilNanos: Long)
+    private class Entry(val value: AgentIssuedBinding, endpoint: AgentSessionEndpoint, val freshUntilNanos: Long) {
+        val issuer = java.lang.ref.WeakReference(endpoint)
+    }
 
     private val entries = ConcurrentHashMap<IssuedRouteKey, Entry>()
 
-    fun remembered(key: IssuedRouteKey): AgentIssuedBinding? =
-        entries[key]?.takeIf { it.freshUntilNanos > clock() }?.value
+    fun remembered(key: IssuedRouteKey, endpoint: AgentSessionEndpoint): AgentIssuedBinding? =
+        entries[key]?.takeIf { it.issuer.get() === endpoint && it.freshUntilNanos > clock() }?.value
 
-    fun remember(key: IssuedRouteKey, value: AgentIssuedBinding) {
+    fun remember(key: IssuedRouteKey, value: AgentIssuedBinding, endpoint: AgentSessionEndpoint) {
         val now = clock()
         if (entries.size >= capacity) entries.entries.removeAll { it.value.freshUntilNanos <= now }
-        if (entries.size < capacity) entries[key] = Entry(value, now + freshNanos)
+        if (entries.size < capacity) entries[key] = Entry(value, endpoint, now + freshNanos)
     }
 
     /**

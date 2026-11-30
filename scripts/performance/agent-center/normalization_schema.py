@@ -63,9 +63,10 @@ def codex_auxiliary_issues(source, kind):
     if source.get('type') != ('event_msg' if event else kind) or event and payload.get('type') != kind:
         issues['source_invalid_auxiliary_namespace'] += 1
     if kind in ('task_started', 'turn_started'):
-        shape(payload, dict(type='str', turn_id='str'), dict(started_at='int', trace_id='str', model_context_window='int', collaboration_mode_kind='str'))
+        shape(payload, dict(type='str', turn_id='str'), dict(started_at='int', trace_id='str', model_context_window='int', collaboration_mode_kind='str',
+                                                           root_turn_id='str', turn_attribution='object'))
     elif kind == 'turn_aborted':
-        shape(payload, dict(type='str', reason='str'), dict(turn_id='str', started_at='int', completed_at='int', duration_ms='int'))
+        shape(payload, dict(type='str', reason='str'), dict(turn_id='str', started_at='int', completed_at='int', duration_ms='int', root_turn_id='str'))
         if payload.get('reason') not in ('interrupted', 'replaced', 'review_ended', 'budget_limited'): issues['source_unknown_abort_reason'] += 1
     elif kind == 'thread_settings_applied':
         shape(payload, dict(type='str', thread_settings='object'), dict(thread_id='str'))

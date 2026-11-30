@@ -128,6 +128,39 @@ struct AppleAgentSessionRoute {
     let source: AgentSessionSource
     let profiles: @MainActor () -> [SwipePadProfile]
     let carrierGeneration: UInt64
+    var existingExec: AppleAgentExistingExec?
+}
+
+typealias AppleAgentExistingExec = @MainActor (AgentTerminalBinding,
+    @escaping @MainActor @Sendable (AgentTerminalBinding) -> Bool) -> AppleAgentExecAvailability
+
+struct AppleAgentWarmTarget: Equatable {
+    let thread: AgentThreadID
+    let locator: String
+    let scope: String?
+    let registrationID: UUID
+    let key: AppleAgentIngestionHostKey
+    let installationKey: String
+
+    var wire: AgentJSONValue {
+        .object(["provider": .string(thread.providerID.rawValue), "sessionID": .string(thread.providerSessionID),
+                 "transcriptRef": .string(locator)])
+    }
+}
+
+@MainActor
+final class AppleAgentWarmAttempt {
+    let registrationID: UUID
+    let carrier: AgentTerminalBinding
+    let started = ContinuousClock.now
+    weak var host: AppleAgentIngestionHost?
+    var sent: [AppleAgentWarmTarget]?
+    var refined = false
+    var task: Task<Void, Never>?
+    init(registrationID: UUID, carrier: AgentTerminalBinding) {
+        self.registrationID = registrationID
+        self.carrier = carrier
+    }
 }
 
 @MainActor
@@ -173,6 +206,125 @@ struct AppleAgentProjectionRoute {
     }
 }
 
+@MainActor
+final class ApplePromptScanRecovery {
+    static let delays = [1_000, 3_000, 10_000, 30_000]
+
+    enum Wake { case page, requested, timer }
+    private var waiter: AsyncStream<Wake>.Continuation?
+    private var acceptsPage = false
+    private var attemptPeer: ObjectIdentifier?
+    private var replacementAcknowledged = false
+    private(set) var canonicalPage: String?
+
+    func beginAttempt() {
+        attemptPeer = nil
+        replacementAcknowledged = false
+        canonicalPage = nil
+    }
+
+    func using(_ peer: AppleAgentIngestionConnection) { attemptPeer = ObjectIdentifier(peer) }
+    func pageSucceeded() { if acceptsPage { waiter?.yield(.page) } }
+
+    func pageAcknowledged(on peer: AppleAgentIngestionConnection, canonicalSource: String?) {
+        if let attemptPeer {
+            if attemptPeer != ObjectIdentifier(peer) {
+                // The old request can still be unwinding when its successor
+                // successfully reads. Only a different current peer proves that handoff.
+                replacementAcknowledged = true
+            } else if let canonicalSource {
+                canonicalPage = canonicalSource
+            }
+        }
+        pageSucceeded()
+    }
+
+    func listRequested() { waiter?.yield(.requested) }
+
+    /// Only a page acknowledged after a failure can wake that attempt's wait.
+    func wait(delayMs: Int?, acceptsPage: Bool, sleep: @escaping @Sendable (Duration) async throws -> Void) async -> Wake? {
+        if acceptsPage, replacementAcknowledged { return .page }
+        let (stream, continuation) = AsyncStream<Wake>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        waiter = continuation
+        self.acceptsPage = acceptsPage
+        let timer = delayMs.map { delayMs in
+            Task {
+                do {
+                    try await sleep(.milliseconds(delayMs))
+                    continuation.yield(.timer)
+                } catch { continuation.finish() }
+            }
+        }
+        defer { timer?.cancel(); continuation.finish(); waiter = nil; self.acceptsPage = false }
+        var iterator = stream.makeAsyncIterator()
+        let wake = await iterator.next()
+        return Task.isCancelled ? nil : wake
+    }
+}
+
+@MainActor
+struct ApplePromptScanRefusal {
+    let route: AppleAgentProjectionRoute
+    let epoch: String
+    let sourceLevel: Bool
+    let checkedCanonicalSource: String?
+
+    func matches(_ route: AppleAgentProjectionRoute, epoch: String) -> Bool {
+        self.epoch == epoch && self.route.matchesInventorySource(transcriptRef: route.transcriptRef,
+            binding: route.binding, registrationID: route.source.registrationID)
+    }
+}
+
+private enum ApplePromptScanStop: String, Error {
+    case staleBinding, cancelled, remote, timeout, other, unsupported
+
+    init(_ error: Error) {
+        switch error {
+        case let reason as Self: self = reason
+        case is CancellationError, AgentActionError.cancelled, AppleAgentPlatformError.cancelled: self = .cancelled
+        case AgentActionError.staleBinding, AgentActionError.unavailable, AppleAgentPlatformError.staleBinding,
+             AgentIngestionError.remote("staleBinding"), AgentIngestionError.remote("staleEpoch"),
+             AppleAgentPlatformError.staleCarrierGeneration, AgentIngestionError.staleEpoch: self = .staleBinding
+        case AgentIngestionError.remote("deadlineExceeded"): self = .timeout
+        case AgentIngestionError.remote("unsupported"), AgentIngestionError.remote("searchUnsupported"): self = .unsupported
+        case AgentIngestionError.remote("cancelled"): self = .cancelled
+        case AgentIngestionError.remote(_): self = .remote
+        default: self = .other
+        }
+    }
+}
+
+@MainActor
+final class AppleNativeInterestPass {
+    struct Demand: Equatable {
+        let desired: Set<AgentThreadID>
+        let ordered: [AgentThreadID]
+        let fast: Set<AgentThreadID>
+        let parked: Set<AgentThreadID>
+        let draining: Set<AgentThreadID>
+    }
+
+    var demand: Demand
+    private(set) var thread: AgentThreadID?
+    private(set) var operation: Task<Void, Error>?
+    var revoked = false
+
+    init(_ demand: Demand) { self.demand = demand }
+
+    /// Only the control for this handle, including its local commit, is a read barrier.
+    func perform(_ thread: AgentThreadID, _ body: @escaping @MainActor () async throws -> Void) async throws {
+        self.thread = thread
+        revoked = false
+        let task = Task {
+            try Task.checkCancellation()
+            try await body()
+        }
+        operation = task
+        defer { self.thread = nil; operation = nil }
+        try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() }
+    }
+}
+
 /// The matches a host search accepted so far, kept when an outer deadline
 /// ends the search before it returns them.
 @MainActor
@@ -182,6 +334,8 @@ final class AgentSearchAccepted {
 
 @MainActor
 extension AgentCenterV2Coordinator {
+    private static let nativeRelayLimit = 3
+
     private func uniqueIngestionHosts(sessionID: UUID? = nil) -> [AppleAgentIngestionHost] {
         var seen = Set<ObjectIdentifier>()
         return ingestionHosts.compactMap { key, host in
@@ -194,10 +348,41 @@ extension AgentCenterV2Coordinator {
         ingestionHosts.contains { $0.key.sessionID == sessionID && $0.value === host }
     }
 
-    private func discardNativeHost(_ host: AppleAgentIngestionHost) {
-        for thread in host.threads.keys { cancelInitialPrefetch(thread) }
+    private func closeNativeRelay(_ host: AppleAgentIngestionHost) {
+        let id = ObjectIdentifier(host)
+        guard closingIngestionHosts[id] == nil else { return }
+        let close = host.close()
+        closingIngestionHosts[id] = (host.binding.liveSessionID, Task { @MainActor in
+            await close.value
+            closingIngestionHosts.removeValue(forKey: id)
+        })
+    }
+
+    private func discardNativeHost(_ host: AppleAgentIngestionHost, preservingSuspendedHolds: Bool = false) {
+        if let restore = pendingSelectedWatch, let peer = host.connection, restore.peer == ObjectIdentifier(peer) {
+            finishSelectedWatchRestore(restore)
+        }
+        if let connection = host.connection {
+            committedWindowPeers = committedWindowPeers.filter { $0.value != ObjectIdentifier(connection) }
+        }
+        // Relay disposal is not conversation or binding retirement.
+        for thread in host.threads.keys {
+            if let route = readRoute(for: thread) {
+                guard ingestionHosts[.init(sessionID: route.source.sessionID, binding: route.binding)] === host else { continue }
+            } else if uniqueIngestionHosts().contains(where: {
+                $0 !== host && $0.connection?.isClosed == false && $0.claimedThreads.contains(thread)
+            }) { continue }
+            if let hold = presentationHolds[thread], hold.replacement != nil,
+               hold.suspendedForInvisibility != true, hold.protectingDiscardedProjection != true,
+               !preservingSuspendedHolds || !hold.suspended {
+                if preservingSuspendedHolds || (host.connection?.isClosed == true && ingestionHosts.values.contains(where: { $0 === host })) {
+                    protectInterruptedReplacement(thread, token: hold.token, includingSuspended: true)
+                } else { finishReplacementHold(thread, shows: false) }
+            }
+            cancelInitialPrefetch(thread)
+        }
         ingestionHosts = ingestionHosts.filter { $0.value !== host }
-        host.close()
+        closeNativeRelay(host)
         let retained = Set(uniqueIngestionHosts().filter { $0.connection?.isClosed == false }.flatMap { $0.threads.keys })
         let retired = Set(host.threads.keys).subtracting(retained)
         presentation.ingestionReadStatuses = presentation.ingestionReadStatuses.filter {
@@ -208,7 +393,10 @@ extension AgentCenterV2Coordinator {
     private func releaseNativeBorrow(_ host: AppleAgentIngestionHost, waiter: UUID, sessionID: UUID) {
         guard host.openingWaiters.remove(waiter) != nil else { return }
         if host.openingWaiters.isEmpty, host.connection == nil,
-           isNativeHostCurrent(host, sessionID: sessionID) { discardNativeHost(host) }
+           isNativeHostCurrent(host, sessionID: sessionID),
+           hasSurfaceDemand || !isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID) {
+            discardNativeHost(host)
+        }
     }
 
     func claimNativeThread(_ thread: AgentThreadID, host: AppleAgentIngestionHost) throws {
@@ -219,36 +407,52 @@ extension AgentCenterV2Coordinator {
     private func validateNativeThreadClaim(_ thread: AgentThreadID, host: AppleAgentIngestionHost) throws {
         guard !uniqueIngestionHosts().contains(where: {
             $0 !== host && $0.claimedThreads.contains(thread) && $0.connection?.isClosed == false &&
-            $0.connection?.epoch != host.connection?.epoch
+            ($0.connection?.epoch != host.connection?.epoch || $0.connection?.contextScope != host.connection?.contextScope)
         }) else { throw AgentIngestionError.remote("contextIdentityConflict") }
     }
 
-    private func closeIngestionHosts(sessionID: UUID) {
-        for (thread, route) in projectionRoutes.merging(historicalRoutes, uniquingKeysWith: { current, _ in current })
-            where route.source.sessionID == sessionID {
+    private func closeIngestionHosts(sessionID: UUID, preservingSuspendedHolds: Bool = false) {
+        for (id, attempt) in warmAttempts where attempt.carrier.liveSessionID == sessionID {
+            attempt.task?.cancel()
+            warmAttempts.removeValue(forKey: id)
+        }
+        let work = Set(presentationHolds.keys).union(initialPrefetchTasks.keys).union(ingestionReadRetryTasks.keys)
+        for thread in work where readRoute(for: thread)?.source.sessionID == sessionID {
+            if preservingSuspendedHolds, let hold = presentationHolds[thread] {
+                protectInterruptedReplacement(thread, token: hold.token)
+            } else { finishReplacementHold(thread, shows: false) }
             cancelInitialPrefetch(thread)
             ingestionReadRetryTasks.removeValue(forKey: thread)?.task.cancel()
         }
-        for host in uniqueIngestionHosts(sessionID: sessionID) { discardNativeHost(host) }
+        for host in uniqueIngestionHosts(sessionID: sessionID) {
+            discardNativeHost(host, preservingSuspendedHolds: preservingSuspendedHolds)
+        }
+        if let owner = pendingSelectedWatch, owner.key.sessionID == sessionID { finishSelectedWatchRestore(owner) }
     }
 
-    func closeIngestionHosts() {
+    func closeIngestionHosts(preservingSuspendedHolds: Bool = true) {
+        warmAttempts.values.forEach { $0.task?.cancel() }
+        warmAttempts.removeAll()
         let hosts = uniqueIngestionHosts()
+        for thread in Array(presentationHolds.keys)
+            where !preservingSuspendedHolds || (presentationHolds[thread]?.suspendedForInvisibility != true
+                && presentationHolds[thread]?.protectingDiscardedProjection != true) {
+            finishReplacementHold(thread, shows: false)
+        }
         ingestionHosts.removeAll()
-        for host in hosts { host.close() }
+        committedWindowPeers.removeAll()
+        for host in hosts { closeNativeRelay(host) }
         // Closed readers cannot finish their displayed preparation. Keep
         // terminal failures and their recovery instructions across resume.
         presentation.ingestionReadStatuses = presentation.ingestionReadStatuses.filter { $0.value.survivesReaderClosure }
     }
 
-    /// Old process incarnations are no longer addressable once their routes
-    /// retire. Reclaim only those aliases under pressure; a live/historical
-    /// route or pending borrower must keep its authenticated provider scope.
+    /// Bound the alias table independently of the three relay channels.
     private func reclaimUnusedNativeContexts(sessionID: UUID, keeping requested: AppleAgentIngestionHostKey) {
         let keys = Set(ingestionHosts.keys).union(ingestionScopes.keys).filter { $0.sessionID == sessionID }
-        guard keys.count >= 128 || uniqueIngestionHosts(sessionID: sessionID).count >= 8 else { return }
+        guard keys.count >= 128 else { return }
         let bindings = threadRoutes.values.map(\.binding) + projectionRoutes.values.map(\.binding)
-            + historicalRoutes.values.map(\.binding)
+            + historicalRoutes.values.map(\.binding) + initialProjectionRoutes.values.map(\.binding)
         var retained = Set(bindings.filter { $0.liveSessionID == sessionID }.map {
             AppleAgentIngestionHostKey(sessionID: sessionID, binding: $0)
         })
@@ -258,41 +462,123 @@ extension AgentCenterV2Coordinator {
         retained.insert(AppleAgentIngestionHostKey(sessionID: sessionID))
         for key in keys where !retained.contains(key) {
             if let host = ingestionHosts[key] {
-                guard host.openingWaiters.isEmpty else { continue }
+                guard host.openingWaiters.isEmpty,
+                      ingestionHosts.contains(where: { $0.key != key && $0.value === host }) else { continue }
                 ingestionHosts.removeValue(forKey: key)
-                if !isNativeHostCurrent(host, sessionID: sessionID) { host.close() }
             }
             ingestionScopes.removeValue(forKey: key)
         }
     }
 
-    func nativeHost(source: AgentSessionSource, context: AgentTerminalBinding? = nil) async throws -> (AppleAgentIngestionHost, AppleAgentIngestionConnection) {
-        guard let carrier = source.readCarrier?() else { throw AgentActionError.unavailable }
+    private func retireIdleRelay(for key: AppleAgentIngestionHostKey, forInventory: Bool) async throws -> Bool {
+        func demanded() -> Bool {
+            guard hasSurfaceDemand, applicationActive else { return false }
+            if forInventory { return !hasWaitingForegroundRead(sessionID: key.sessionID) }
+            if pendingSelectedWatch?.key == key { return true }
+            if projectionTaskIDs.contains(where: { thread, owner in
+                waitingProjectionReads[owner]?.key == key && projectionTasks[thread]?.isCancelled == false &&
+                    (presentation.selectedThreadID == thread || isDisplayingThread(thread))
+            }) { return true }
+            return outgoingReceiptLeases.keys.contains { thread in
+                guard let live = threadRoutes[thread] else { return false }
+                return AppleAgentIngestionHostKey(sessionID: live.binding.liveSessionID, binding: live.binding) == key
+            }
+        }
+        func idle(_ host: AppleAgentIngestionHost) -> Bool {
+            guard let peer = host.connection, !peer.isClosed, !peer.hasPendingTransaction,
+                  host.openingWaiters.isEmpty, host.windowReleases.isEmpty, host.windowReservations.isEmpty,
+                  !hasWaitingForegroundRead(on: peer),
+                  !nativeWindowReads.values.contains(where: { $0.relay == ObjectIdentifier(host) }) else { return false }
+            var protected = ingestionOpenDetails.union(outgoingReceiptLeases.keys).union(presentation.pendingSends.keys)
+            protected.formUnion(presentationHolds.compactMap { $0.value.suspended ? nil : $0.key })
+            if let returningDetail { protected.insert(returningDetail) }
+            if presentation.threadDetailVisible, let selected = presentation.selectedThreadID { protected.insert(selected) }
+            return !protected.contains { thread in
+                guard let route = readRoute(for: thread) else { return host.bootstrapped.contains(thread) }
+                return ingestionHosts[.init(sessionID: route.source.sessionID, binding: route.binding)] === host
+            }
+        }
+        guard demanded() else { return false }
+        let hosts = uniqueIngestionHosts(sessionID: key.sessionID).sorted { $0.lastUse < $1.lastUse }
+        for host in hosts where idle(host) {
+            let use = host.lastUse
+            let windows = Set(host.windowOrder).union(host.bootstrapped)
+            let places = await runtime.releasableReaderPlaces(for: windows)
+            try Task.checkCancellation()
+            guard demanded() else { return false }
+            // Another admission may have retired a peer or acquired this key during the Core read.
+            if ingestionHosts[key] != nil || uniqueIngestionHosts(sessionID: key.sessionID).count < Self.nativeRelayLimit { return true }
+            guard let places, host.lastUse == use, isNativeHostCurrent(host, sessionID: key.sessionID),
+                  windows == Set(host.windowOrder).union(host.bootstrapped), idle(host) else { continue }
+            for (thread, place) in places where !readerPlacesGivenUp.contains(thread) { readerPlaces[thread] = place }
+            discardNativeHost(host, preservingSuspendedHolds: true)
+            return true
+        }
+        return false
+    }
+
+    private func readCarrier(for source: AgentSessionSource) -> AgentTerminalBinding? {
+        guard let next = source.readCarrier?() else { return nil }
+        // Inline tmux attaches on the same SSH client. Only its terminal binding changes.
+        if let old = sessionReadCarriers[source.sessionID], old.liveSessionID == next.liveSessionID,
+           old.incarnation == next.incarnation, old.carrierGeneration == next.carrierGeneration,
+           old.capabilities == [.observe], next.capabilities == [.observe], old.agentPID == nil, next.agentPID == nil,
+           [.ssh, .sshTmux].contains(old.transport), [.ssh, .sshTmux].contains(next.transport) { return old }
+        return next
+    }
+
+    func nativeHost(source: AgentSessionSource, context: AgentTerminalBinding? = nil, forInventory: Bool = false,
+                    existingExec: (carrier: AgentTerminalBinding, factory: AppleAgentStreamingExecFactory)? = nil) async throws -> (AppleAgentIngestionHost, AppleAgentIngestionConnection) {
         let key = AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: context)
-        sessionReadCarriers[source.sessionID] = carrier
-        for stale in uniqueIngestionHosts().filter({ $0.connection?.isClosed == true || $0.opening.isCancelled }) {
-            discardNativeHost(stale)
-        }
-        if let existing = ingestionHosts[key],
-           existing.binding != carrier || existing.registrationID != source.registrationID {
-            discardNativeHost(existing)
-        }
-        if ingestionHosts[key] == nil {
-            reclaimUnusedNativeContexts(sessionID: source.sessionID, keeping: key)
+        var reclaimedForInventory = false
+        while true {
+            guard isSessionRegistrationCurrent(source.sessionID, registrationID: source.registrationID),
+                  applicationActive, let carrier = readCarrier(for: source) else { throw AgentActionError.unavailable }
+            if let existingExec, existingExec.carrier != carrier { throw AgentActionError.staleBinding }
+            sessionReadCarriers[source.sessionID] = carrier
+            for stale in uniqueIngestionHosts().filter({ $0.connection?.isClosed == true || $0.opening.isCancelled }) {
+                discardNativeHost(stale)
+            }
+            if let existing = ingestionHosts[key] {
+                if existing.binding == carrier, existing.registrationID == source.registrationID { break }
+                discardNativeHost(existing)
+            }
+            if existingExec != nil, hasWaitingForegroundRead(sessionID: source.sessionID) { throw CancellationError() }
+            if existingExec == nil { reclaimUnusedNativeContexts(sessionID: source.sessionID, keeping: key) }
+            let closing = closingIngestionHosts.values.filter { $0.sessionID == source.sessionID }
+            let occupied = uniqueIngestionHosts(sessionID: source.sessionID).count + closing.count
+            if forInventory, occupied >= Self.nativeRelayLimit - 1, hasWaitingForegroundRead(sessionID: source.sessionID) {
+                throw AgentIngestionError.capacityExceeded
+            }
+            if occupied >= Self.nativeRelayLimit, existingExec == nil {
+                if let retiring = closing.first {
+                    try await AppleAgentIngestionConnection.withSearchDeadline(.seconds(15)) { await retiring.task.value }
+                } else {
+                    guard !reclaimedForInventory, try await retireIdleRelay(for: key, forInventory: forInventory)
+                    else { throw AgentIngestionError.capacityExceeded }
+                    reclaimedForInventory = forInventory
+                }
+                try Task.checkCancellation()
+                continue
+            }
             guard Set(ingestionHosts.keys).union(ingestionScopes.keys).contains(key) ||
                   Set(ingestionHosts.keys).union(ingestionScopes.keys).filter({ $0.sessionID == source.sessionID }).count < 128 else { throw AgentIngestionError.capacityExceeded }
             guard ingestionHosts.keys.filter({ $0.sessionID == source.sessionID }).count < 128,
-                  uniqueIngestionHosts(sessionID: source.sessionID).count < 8 else { throw AgentIngestionError.capacityExceeded }
+                  occupied < Self.nativeRelayLimit else { throw AgentIngestionError.capacityExceeded }
             let current: @MainActor @Sendable (AgentTerminalBinding) -> Bool = { [weak self] candidate in
                 self?.isSessionReadCarrierCurrent(candidate, registrationID: source.registrationID) == true
             }
-            guard current(carrier), case .available(let factory) = source.projectorExecAvailability(carrier, current) else {
-                throw AgentActionError.unavailable
-            }
+            guard current(carrier) else { throw AgentActionError.unavailable }
+            let factory: AppleAgentStreamingExecFactory
+            if let existingExec { factory = existingExec.factory }
+            else if hasSurfaceDemand, case .available(let normal) = source.projectorExecAvailability(carrier, current) { factory = normal }
+            else { throw AgentActionError.unavailable }
             ingestionHosts[key] = AppleAgentIngestionHost(binding: carrier, registrationID: source.registrationID, factory: factory,
-                contextPID: context?.agentPID, contextScope: ingestionScopes[key])
+                contextPID: context?.agentPID, contextScope: ingestionScopes[key], speculative: existingExec != nil, heartbeatSleep: heartbeatSleep)
+            break
         }
         guard var host = ingestionHosts[key] else { throw AgentActionError.unavailable }
+        let carrier = host.binding
         let borrowed = host
         let waiter = UUID()
         borrowed.openingWaiters.insert(waiter)
@@ -311,7 +597,7 @@ extension AgentCenterV2Coordinator {
             // awaiting the same opening. Borrow its winner, not the closed relay.
             if let winner = ingestionHosts[key], winner !== host,
                winner.binding == carrier, winner.registrationID == source.registrationID,
-               let shared = winner.connection, shared.epoch == connection.epoch {
+               let shared = winner.connection, shared.epoch == connection.epoch, shared.contextScope == connection.contextScope {
                 host = winner; connection = shared
             }
             guard ingestionHosts[key] === host, !connection.isClosed,
@@ -321,56 +607,134 @@ extension AgentCenterV2Coordinator {
             // process IDs and app-local UUIDs never define remote cardinality.
             if host.connection == nil, let shared = uniqueIngestionHosts(sessionID: source.sessionID).first(where: {
                 $0 !== host && $0.binding == carrier && $0.registrationID == source.registrationID &&
-                $0.connection?.isClosed == false && $0.connection?.epoch == connection.epoch
+                $0.connection?.isClosed == false && $0.connection?.epoch == connection.epoch && $0.connection?.contextScope == connection.contextScope
             }), let sharedConnection = shared.connection {
                 let redundant = host
                 ingestionHosts[key] = shared; host = shared; connection = sharedConnection
-                redundant.close()
+                closeNativeRelay(redundant)
+            }
+            if host.connection == nil, let scope = connection.contextScope {
+                for (alias, known) in ingestionScopes where alias.sessionID == source.sessionID && known == scope && ingestionHosts[alias] == nil {
+                    ingestionHosts[alias] = host
+                }
             }
             host.connection = connection
             if context?.agentPID != nil, let scope = connection.contextScope { ingestionScopes[key] = scope }
+            // Hello already recorded the capabilities. An ordinary borrower installs observers and starts discovery.
+            if existingExec != nil { return (host, connection) }
+            host.lastUse = .now
+            connection.onClose = { [weak self, weak host, weak connection] in
+                guard let self, let host, let connection, self.isNativeHostCurrent(host, sessionID: source.sessionID),
+                      self.isSessionRegistrationCurrent(source.sessionID, registrationID: host.registrationID),
+                      let route = self.sessionRoutes[source.sessionID] else { return }
+                self.dirtyInventoryHosts.insert(route.hostID)
+                if self.ingestionHosts[AppleAgentIngestionHostKey(sessionID: source.sessionID)] === host {
+                    self.nativeInventoryWorked.removeValue(forKey: source.sessionID)
+                    if !self.ingestionOpenDetails.contains(where: { $0.hostID == route.hostID }) {
+                        self.scheduleInventoryRetry(sessionID: source.sessionID, registrationID: host.registrationID)
+                    }
+                }
+                if let restore = self.pendingSelectedWatch, restore.peer == ObjectIdentifier(connection) {
+                    self.finishSelectedWatchRestore(restore)
+                }
+            }
+            connection.onInventoryInvalidated = { [weak self, weak host] in
+                guard let self, let host, !self.hasSurfaceDemand, self.isNativeHostCurrent(host, sessionID: source.sessionID),
+                      let route = self.sessionRoutes[source.sessionID] else { return }
+                self.dirtyInventoryHosts.insert(route.hostID)
+            }
             connection.onPage = { [weak self, weak host] handle, page in
                 guard let self, let host, self.isNativeHostCurrent(host, sessionID: source.sessionID),
                       self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
                       let thread = host.threads.first(where: { $0.value == handle })?.key,
-                      host.bootstrapped.contains(thread) else { return false }
-                return await self.apply(page: page, to: thread).accepted
+                      host.bootstrapped.contains(thread), self.matchesWindowRoute(thread, on: host) else { return false }
+                return await self.apply(page: page, to: thread, whenCurrent: {
+                    self.hasSurfaceDemand && self.isNativeHostCurrent(host, sessionID: source.sessionID) &&
+                        self.matchesWindowRoute(thread, on: host)
+                }).accepted
             }
             connection.onWindowPage = { [weak self, weak host] handle, page in
                 guard let self, let host, self.isNativeHostCurrent(host, sessionID: source.sessionID),
                       self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
                       let thread = host.threads.first(where: { $0.value == handle })?.key,
-                      host.bootstrapped.contains(thread) else { return nil }
-                let result = await self.apply(page: page, to: thread)
-                guard result.accepted || result == .capacityExceeded,
-                      let snapshot = await self.runtime.ingestionWindowSnapshot(for: thread) else { return nil }
+                      host.bootstrapped.contains(thread), let peer = host.connection,
+                      self.committedWindowPeers[thread] == ObjectIdentifier(peer), self.matchesWindowRoute(thread, on: host) else { return nil }
+                let scanRoute = self.readRoute(for: thread)
+                let (result, window) = await self.applyWindowPage(page, to: thread, whenCurrent: {
+                    self.hasSurfaceDemand && self.isNativeHostCurrent(host, sessionID: source.sessionID) &&
+                        self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID) &&
+                        host.threads[thread] == handle && self.matchesWindowRoute(thread, on: host)
+                })
+                guard result.accepted || result == .capacityExceeded, let snapshot = window else { return nil }
+                if result.accepted, let scanRoute {
+                    // The connection's reader must return before it can process
+                    // window.acked. Drain the watch, then verify this exact ACK.
+                    let sourceIdentity = page.sourceIdentity
+                    Task { @MainActor [weak self, weak host, weak peer] in
+                        guard let host, let peer else { return }
+                        await peer.waitForWatchCommit(handle)
+                        self?.promptScanPageSucceeded(thread, sourceIdentity: sourceIdentity, snapshot: snapshot,
+                            from: scanRoute, host: host, connection: peer, handle: handle)
+                    }
+                }
                 return .init(snapshot: snapshot, accepted: result.accepted)
             }
             connection.onResync = { [weak self, weak host] handle in
                 guard let self, let host, self.isNativeHostCurrent(host, sessionID: source.sessionID),
-                      let thread = host.threads.first(where: { $0.value == handle })?.key else { return }
+                      let peer = host.connection, !peer.isClosed,
+                      self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
+                      let thread = host.threads.first(where: { $0.value == handle })?.key, self.matchesWindowRoute(thread, on: host) else { return }
+                if self.committedWindowPeers[thread].map({ $0 != ObjectIdentifier(peer) }) == true {
+                    host.bootstrapped.remove(thread)
+                    host.interests.removeValue(forKey: thread)
+                    self.scheduleNativeInterests()
+                    return
+                }
+                // Retire the read owner while its gate remains in place.
+                // The successor joins cleanup before replacing that gate.
+                let retired = self.presentationHolds[thread]?.replacement != nil
+                    ? self.projectionTasks.removeValue(forKey: thread) : nil
+                if retired != nil { self.projectionTaskIDs.removeValue(forKey: thread) }
+                retired?.cancel()
+                self.suspendReplacementForBootstrap(thread)
                 self.cancelInitialPrefetch(thread)
                 host.bootstrapped.remove(thread)
                 host.initialPrefetchStarted.remove(thread)
-                host.interests.removeValue(forKey: thread)
-                self.refreshVisibleTranscript(thread)
+                let wasInstalled = host.interests.removeValue(forKey: thread) != nil
+                if let pass = self.nativeInterestPasses[ObjectIdentifier(host)],
+                   pass.thread == thread || (wasInstalled && pass.demand.ordered.contains(thread)) {
+                    if pass.thread == thread { pass.revoked = true }
+                    host.interestRevision &+= 1
+                }
+                self.refreshVisibleTranscript(thread, after: retired)
                 self.scheduleNativeInterests()
             }
             connection.onCapacity = { [weak self, weak host] handle in
                 guard let self, let host, self.isNativeHostCurrent(host, sessionID: source.sessionID),
-                      let thread = host.threads.first(where: { $0.value == handle })?.key else { return }
+                      host.connection?.isClosed == false, self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
+                      let thread = host.threads.first(where: { $0.value == handle })?.key, self.matchesWindowRoute(thread, on: host) else { return }
+                self.finishReplacementHold(thread, shows: true)
                 self.cancelInitialPrefetch(thread)
                 host.pausedThreads.insert(thread); host.interests.removeValue(forKey: thread)
-                host.interestRevision &+= 1
+                if host.windowReleases[thread] != nil { host.capacityDuringRelease.insert(thread) }
+                if let pass = self.nativeInterestPasses[ObjectIdentifier(host)], pass.thread == thread {
+                    pass.revoked = true
+                    host.interestRevision &+= 1
+                }
                 self.presentation.ingestionCapacityThreads.insert(thread)
+                self.finishSelectedWatchRestore(self.selectedWatchOwner(thread, host: host))
+                self.scheduleNativeInterests()
             }
             connection.onReadStatus = { [weak self, weak host, weak connection] handle, status in
                 guard let self, let host, let connection,
                       self.isNativeHostCurrent(host, sessionID: source.sessionID), host.connection === connection,
                       !connection.isClosed,
                       self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
-                      let thread = host.threads.first(where: { $0.value == handle })?.key else { return }
-                self.handleNativeReadStatus(status, threadID: thread, host: host)
+                      let thread = host.threads.first(where: { $0.value == handle })?.key, self.matchesWindowRoute(thread, on: host) else { return }
+                // The bootstrap owner can reclaim one window before entering typed recovery.
+                if status.code != "windowCapacity" || !host.windowReservations.contains(thread) {
+                    self.handleNativeReadStatus(status, threadID: thread, host: host)
+                }
             }
             connection.onReadComplete = { [weak self, weak host, weak connection] handle in
                 guard let self, let host, let connection,
@@ -378,6 +742,7 @@ extension AgentCenterV2Coordinator {
                       !connection.isClosed,
                       self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
                       let thread = host.threads.first(where: { $0.value == handle })?.key,
+                      self.matchesWindowRoute(thread, on: host),
                       self.presentation.ingestionReadStatuses[thread]?.isProgress == true else { return }
                 // An unchanged read ended successfully, but only a committed
                 // page resets read-failure backoff or releases a manual error.
@@ -386,7 +751,7 @@ extension AgentCenterV2Coordinator {
             connection.onSummary = { [weak self, weak host] handle, summary in
                 guard let self, let host, self.isNativeHostCurrent(host, sessionID: source.sessionID),
                       self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
-                      let thread = host.threads.first(where: { $0.value == handle })?.key else { return false }
+                      let thread = host.threads.first(where: { $0.value == handle })?.key, self.matchesWindowRoute(thread, on: host) else { return false }
                 // A card whose native title the host could not read (for
                 // example a Codex state store it refused) shows a generated
                 // title with no trace in the log; name the host's code once,
@@ -410,7 +775,7 @@ extension AgentCenterV2Coordinator {
             connection.onHook = { [weak self, weak host] handle, hook in
                 guard let self, let host, self.isNativeHostCurrent(host, sessionID: source.sessionID),
                       self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
-                      let thread = host.threads.first(where: { $0.value == handle })?.key else { return }
+                      let thread = host.threads.first(where: { $0.value == handle })?.key, self.matchesWindowRoute(thread, on: host) else { return }
                 if await self.runtime.apply(hook: hook, to: thread) { await self.synchronizePresentation() }
             }
             if connection.supportsPiSessions {
@@ -432,11 +797,246 @@ extension AgentCenterV2Coordinator {
         } catch {
             // This task only borrows the shared opening. Cancelling a history
             // or selection waiter must not dispose sibling subscriptions.
-            if !Task.isCancelled, isNativeHostCurrent(host, sessionID: source.sessionID) {
+            let failedOpening: Bool
+            if case .failure = await borrowed.opening.result { failedOpening = true } else { failedOpening = false }
+            if failedOpening || !Task.isCancelled, isNativeHostCurrent(host, sessionID: source.sessionID) {
                 discardNativeHost(host)
+            }
+            if borrowed.speculative, borrowed.connection == nil, existingExec == nil, !Task.isCancelled, hasSurfaceDemand,
+               isSessionReadCarrierCurrent(carrier, registrationID: source.registrationID) {
+                return try await nativeHost(source: source, context: context, forInventory: forInventory)
             }
             throw error
         }
+    }
+
+    private func readRoute(for thread: AgentThreadID) -> AppleAgentProjectionRoute? {
+        if let live = threadRoutes[thread], let locator = live.lifecycleEvent?.transcriptRef,
+           let source = sessionRoutes[live.binding.liveSessionID]?.source, source.registrationID == live.registrationID {
+            return .init(transcriptRef: locator, providerID: thread.providerID, binding: live.binding, source: source)
+        }
+        return projectionRoutes[thread] ?? initialProjectionRoutes[thread] ?? historicalRoutes[thread]
+    }
+
+    func noteWindowSelection(_ thread: AgentThreadID) {
+        guard let route = readRoute(for: thread) else { return }
+        let key = AppleAgentIngestionHostKey(sessionID: route.source.sessionID, binding: route.binding)
+        guard let host = ingestionHosts[key], host.connection?.isClosed == false, host.threads[thread] != nil,
+              host.registrationID == route.source.registrationID, matchesWindowRoute(thread, on: host) else { return }
+        if host.bootstrapped.contains(thread) { host.touchWindow(thread) }
+        host.lastUse = .now
+        guard let target = warmTarget(thread, locator: route.transcriptRef, binding: route.binding, source: route.source) else { return }
+        recentWarmTargets.removeAll { $0.thread == thread }
+        recentWarmTargets.insert(target, at: 0)
+        if recentWarmTargets.count > 32 { recentWarmTargets.removeLast() }
+    }
+
+    private func warmTarget(_ thread: AgentThreadID, locator: String, binding: AgentTerminalBinding,
+                            source: AgentSessionSource) -> AppleAgentWarmTarget? {
+        guard [.claude, .pi].contains(thread.providerID), !locator.isEmpty,
+              locator.utf8.count <= 2732, !locator.hasPrefix("native:") else { return nil }
+        if locator.hasPrefix("/") {
+            guard locator.utf8.count <= 2048, !locator.utf8.contains(0) else { return nil }
+        } else {
+            var encoded = locator.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+            encoded += String(repeating: "=", count: (4 - encoded.utf8.count % 4) % 4)
+            guard let path = Data(base64Encoded: encoded), path.first == 47, path.count <= 2048, !path.contains(0),
+                  path.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+                    .replacingOccurrences(of: "=", with: "") == locator else { return nil }
+        }
+        let key = AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: binding)
+        return AppleAgentWarmTarget(thread: thread, locator: locator, scope: ingestionHosts[key]?.connection?.contextScope ?? ingestionScopes[key],
+            registrationID: source.registrationID, key: key, installationKey: source.lifecycleIntegrationCacheKey)
+    }
+
+    private func warmCandidates(_ route: AppleAgentSessionRoute) -> [AppleAgentWarmTarget] {
+        let source = route.source
+        var candidates = recentWarmTargets.filter {
+            [.claude, .pi].contains($0.thread.providerID) && $0.scope != nil && $0.thread.hostID == route.hostID &&
+                $0.installationKey == source.lifecycleIntegrationCacheKey
+        }
+        if let selected = presentation.selectedThreadID ?? restoredSelection,
+           let known = readRoute(for: selected),
+           known.source.registrationID == source.registrationID,
+           ingestionHosts[AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: known.binding)]?.threads[selected] != nil,
+           let target = warmTarget(selected, locator: known.transcriptRef, binding: known.binding, source: source) {
+            candidates.insert(target, at: 0)
+        }
+        for (thread, live) in threadRoutes where live.registrationID == source.registrationID &&
+            live.binding.agentPID != nil && !live.restoredFromRetiredConnection {
+            if let locator = live.lifecycleEvent?.transcriptRef,
+               let target = warmTarget(thread, locator: locator, binding: live.binding, source: source) { candidates.append(target) }
+        }
+        if let selected = presentation.selectedThreadID ?? restoredSelection, let first = candidates.firstIndex(where: { $0.thread == selected }) {
+            let target = candidates.remove(at: first)
+            candidates.insert(target, at: 0)
+        }
+        return candidates
+    }
+
+    func noteWarmInstallation(_ installation: AgentLifecycleHostInstallation, source: AgentSessionSource) {
+        guard isSessionRegistrationCurrent(source.sessionID, registrationID: source.registrationID) else { return }
+        warmInstallations[source.sessionID] = installation == .current ? source.registrationID : nil
+        scheduleWarm(sessionID: source.sessionID)
+    }
+
+    func agentCarrierChanged(sessionID: UUID, registrationID: UUID, connected: Bool, transport: AgentTransportKind? = nil) {
+        guard let route = sessionRoutes[sessionID], route.source.registrationID == registrationID,
+              transport == nil || route.source.readCarrier?()?.transport == transport else { return }
+        // A plain Mosh TCP lease can turn over inside the foreground relay factory.
+        // Its UDP binding and borrowers acquiring the successor are still current.
+        let auxiliary = transport == .mosh
+        let carrier = connected || auxiliary ? readCarrier(for: route.source) : nil
+        if !connected || sessionReadCarriers[sessionID] != carrier {
+            nativeInventoryWorked.removeValue(forKey: sessionID)
+            dirtyInventoryHosts.insert(route.hostID)
+            if auxiliary, sessionReadCarriers[sessionID] == carrier {
+                if let attempt = warmAttempts[route.hostID], attempt.registrationID == registrationID {
+                    attempt.task?.cancel()
+                    warmAttempts.removeValue(forKey: route.hostID)
+                }
+                for host in uniqueIngestionHosts(sessionID: sessionID) where host.connection != nil {
+                    discardNativeHost(host, preservingSuspendedHolds: true)
+                }
+            } else { closeIngestionHosts(sessionID: sessionID, preservingSuspendedHolds: true) }
+        }
+        sessionReadCarriers[sessionID] = carrier
+        guard connected, carrier != nil else { return }
+        warmSuppressed = false
+        Task(priority: .utility) { @MainActor [weak self] in
+            guard let self, self.isSessionRegistrationCurrent(sessionID, registrationID: registrationID),
+                  self.sessionReadCarriers[sessionID] == carrier else { return }
+            if self.hasSurfaceDemand, self.dirtyInventoryHosts.contains(route.hostID) {
+                if let selected = self.presentation.selectedThreadID, self.isDisplayingThread(selected),
+                   self.readRoute(for: selected)?.source.registrationID == registrationID {
+                    self.beginSelectedWatchRestore(selected)
+                }
+                self.startInventory(sessionID: sessionID, native: self.nativeInventoryListers().contains(sessionID))
+            }
+            self.scheduleWarm(sessionID: sessionID)
+        }
+    }
+
+    func scheduleWarm(sessionID: UUID) {
+        guard isEnabled, applicationActive, !warmSuppressed, let route = sessionRoutes[sessionID],
+              warmInstallations[sessionID] == route.source.registrationID,
+              let carrier = readCarrier(for: route.source), sessionReadCarriers[sessionID] == carrier,
+              let existingExec = route.existingExec else { return }
+        let source = route.source
+        let current: @MainActor @Sendable (AgentTerminalBinding) -> Bool = { [weak self] candidate in
+            self?.isSessionReadCarrierCurrent(candidate, registrationID: source.registrationID) == true
+        }
+        if let attempt = warmAttempts[route.hostID] {
+            guard attempt.registrationID == source.registrationID, attempt.carrier == carrier, attempt.task == nil,
+                  let host = attempt.host, let connection = host.connection else { return }
+            sendWarmHints(attempt, route: route, host: host, connection: connection)
+            return
+        }
+        guard case .available(let factory) = existingExec(carrier, current) else { return }
+        let candidates = warmCandidates(route)
+        let known = uniqueIngestionHosts(sessionID: sessionID).filter { $0.registrationID == source.registrationID && $0.binding == carrier && $0.connection?.isClosed == false }
+        let preferred = candidates.first { $0.registrationID == source.registrationID }
+        let established = preferred.flatMap { ingestionHosts[$0.key] }.flatMap { $0.connection?.isClosed == false ? $0 : nil } ?? known.first
+        if established == nil, let other = sessionRoutes.values.first(where: { other in
+            other.hostID == route.hostID && other.source.sessionID != sessionID &&
+                warmInstallations[other.source.sessionID] == other.source.registrationID && other.existingExec != nil &&
+                uniqueIngestionHosts(sessionID: other.source.sessionID).contains { $0.connection?.isClosed == false }
+        }) {
+            scheduleWarm(sessionID: other.source.sessionID)
+            return
+        }
+        let context = preferred.flatMap { candidate in
+            [threadRoutes[candidate.thread]?.binding, projectionRoutes[candidate.thread]?.binding,
+             historicalRoutes[candidate.thread]?.binding].compactMap { $0 }.first {
+                $0.liveSessionID == sessionID && AppleAgentIngestionHostKey(sessionID: sessionID, binding: $0) == candidate.key
+            }
+        }
+        guard established != nil || !hasWaitingForegroundRead(sessionID: sessionID) else { return }
+        let attempt = AppleAgentWarmAttempt(registrationID: source.registrationID, carrier: carrier)
+        warmAttempts[route.hostID] = attempt
+        attempt.task = Task(priority: .utility) { @MainActor [weak self] in
+            guard let self else { return }
+            defer { attempt.task = nil }
+            do {
+                try Task.checkCancellation()
+                let host: AppleAgentIngestionHost, connection: AppleAgentIngestionConnection
+                if let established, let open = established.connection {
+                    host = established
+                    connection = open
+                } else {
+                    (host, connection) = try await self.nativeHost(source: source, context: context, existingExec: (carrier, factory))
+                }
+                guard self.warmAttempts[route.hostID] === attempt else { return }
+                attempt.host = host
+                try await self.writeWarmHints(attempt, route: route, host: host, connection: connection)
+            } catch is CancellationError {
+                if attempt.host == nil, self.warmAttempts[route.hostID] === attempt { self.warmAttempts.removeValue(forKey: route.hostID) }
+            } catch { /* Speculation ends on this carrier. */ }
+        }
+    }
+
+    private func sendWarmHints(_ attempt: AppleAgentWarmAttempt, route: AppleAgentSessionRoute,
+                               host: AppleAgentIngestionHost, connection: AppleAgentIngestionConnection) {
+        guard connection.supportsWarm, !attempt.refined, ContinuousClock.now - attempt.started < .seconds(20) else { return }
+        attempt.task = Task(priority: .utility) { @MainActor [weak self] in
+            defer { attempt.task = nil }
+            try? await self?.writeWarmHints(attempt, route: route, host: host, connection: connection)
+        }
+    }
+
+    private func writeWarmHints(_ attempt: AppleAgentWarmAttempt, route: AppleAgentSessionRoute,
+                                host: AppleAgentIngestionHost, connection: AppleAgentIngestionConnection) async throws {
+        guard !Task.isCancelled, connection.supportsWarm, !connection.isClosed, host.connection === connection,
+              warmAttempts[route.hostID] === attempt, warmInstallations[route.source.sessionID] == host.registrationID,
+              isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
+              ContinuousClock.now - attempt.started < .seconds(20), !hasWaitingForegroundRead(on: connection) else { return }
+        var seen = Set<AgentThreadID>()
+        let targets = warmCandidates(route).filter {
+            let sameAlias = $0.registrationID == host.registrationID && ingestionHosts[$0.key] === host
+            let sameScope = $0.scope != nil && $0.scope == connection.contextScope
+            return ($0.scope == nil ? sameAlias : sameScope) && seen.insert($0.thread).inserted
+        }.prefix(2)
+        let selected = Array(targets)
+        guard !attempt.refined, selected != attempt.sent else { return }
+        _ = try await connection.request(["kind": .string("warm"), "targets": .array(selected.map(\.wire)),
+            "recent": .number(selected.count < 2 ? 1 : 0)], beforeSend: {
+                guard self.warmAttempts[route.hostID] === attempt, self.warmInstallations[route.source.sessionID] == host.registrationID,
+                      self.isNativeHostCurrent(host, sessionID: route.source.sessionID),
+                      self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
+                      ContinuousClock.now - attempt.started < .seconds(20), !self.hasWaitingForegroundRead(on: connection) else { return false }
+                if attempt.sent != nil { attempt.refined = true }
+                attempt.sent = selected
+                return true
+            })
+    }
+
+    private func hasWaitingForegroundRead(on connection: AppleAgentIngestionConnection) -> Bool {
+        if let owner = pendingSelectedWatch, ingestionHosts[owner.key]?.connection === connection {
+            return true
+        }
+        return projectionTaskIDs.contains { thread, owner in
+            guard let read = waitingProjectionReads[owner], projectionTasks[thread]?.isCancelled == false else { return false }
+            return (read.connection ?? ingestionHosts[read.key]?.connection) === connection
+        }
+    }
+
+    private func hasWaitingForegroundRead(sessionID: UUID) -> Bool {
+        pendingSelectedWatch?.key.sessionID == sessionID ||
+        outgoingReceiptLeases.keys.contains { threadRoutes[$0]?.binding.liveSessionID == sessionID } ||
+        presentation.pendingSends.keys.contains { threadRoutes[$0]?.binding.liveSessionID == sessionID } ||
+        projectionTaskIDs.contains { thread, owner in
+            waitingProjectionReads[owner]?.key.sessionID == sessionID && projectionTasks[thread]?.isCancelled == false
+        }
+    }
+
+    /// A foreground owner can join cancelled prefetch cleanup, or keep seeking
+    /// after its first page. Waiting for the whole task would couple those lifetimes.
+    private func yieldToForegroundReads(on connection: AppleAgentIngestionConnection) async throws {
+        while !connection.isClosed && hasWaitingForegroundRead(on: connection) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try Task.checkCancellation()
+        guard !connection.isClosed else { throw AgentIngestionError.remote("disconnected") }
     }
 
     /// Reads the thread's page for `direction`; true when a seek landed the
@@ -445,7 +1045,10 @@ extension AgentCenterV2Coordinator {
     private func projectNative(transcriptRef: String, providerID: AgentProviderID, threadID: AgentThreadID,
                                binding: AgentTerminalBinding, source: AgentSessionSource, cursor: String?, direction: String = "before",
                                seek: AgentSearchResult? = nil,
-                               requiredConnection: AppleAgentIngestionConnection? = nil) async throws -> Bool {
+                               requiredConnection: AppleAgentIngestionConnection? = nil, owningHold: UUID? = nil,
+                               pagedPrompt: AgentSearchResult? = nil, discovery: Bool = false) async throws -> Bool {
+        try Task.checkCancellation()
+        let readOwner = requiredConnection == nil ? projectionTaskIDs[threadID] : initialPrefetchTaskIDs[threadID]
         // The optional prefetch passes its connection and is not the read the view waits on.
         let stage = { (name: String) in if requiredConnection == nil { self.noteProjectionStage(threadID, name) } }
         let host: AppleAgentIngestionHost, connection: AppleAgentIngestionConnection
@@ -455,51 +1058,129 @@ extension AgentCenterV2Coordinator {
                   let current = uniqueIngestionHosts(sessionID: source.sessionID).first(where: { $0.connection === requiredConnection })
             else { throw AgentActionError.staleBinding }
             host = current; connection = requiredConnection
-        } else { (host, connection) = try await nativeHost(source: source, context: binding) }
+        } else {
+            (host, connection) = try await nativeHost(source: source, context: binding)
+            if let readOwner { waitingProjectionReads[readOwner]?.connection = connection }
+            if let owner = pendingSelectedWatch, owner.thread == threadID, owner.registrationID == source.registrationID,
+               owner.generation == visibilityGeneration, ingestionHosts[owner.key] === host, owner.peer == nil,
+               projectionTaskIDs[threadID] == readOwner, !Task.isCancelled {
+                pendingSelectedWatch?.peer = ObjectIdentifier(connection)
+            }
+        }
         try Task.checkCancellation()
         guard providerID != .pi || connection.supportsPiSessions else { throw AgentIngestionError.remote("unsupportedPiReader") }
         guard providerID != .opencode || connection.supportsOpenCodeSessions else { throw AgentIngestionError.remote("unsupportedOpenCodeReader") }
         guard providerID != .kimi || connection.supportsKimiSessions else { throw AgentIngestionError.remote("unsupportedKimiReader") }
-        if host.threads[threadID] == nil {
+        func ownsReadSource() -> Bool {
+            let currentOwner = requiredConnection == nil ? projectionTaskIDs[threadID] : initialPrefetchTaskIDs[threadID]
+            return readOwner != nil && currentOwner == readOwner &&
+                matchesReadSource(threadID, locator: transcriptRef, binding: binding, registrationID: source.registrationID)
+        }
+        guard ownsReadSource() else { throw AgentActionError.staleBinding }
+        let changedLocator = host.handleLocators[threadID].map { $0 != transcriptRef } == true
+        if host.threads[threadID] == nil || changedLocator {
             stage("resolve")
-            let nativeLocator = [.codex, .opencode].contains(providerID) && transcriptRef.hasPrefix("native:")
-            let reply = try await connection.request(["kind": .string("resolve"), "provider": .string(providerID.rawValue),
-                nativeLocator ? "nativeSessionID" : "transcriptRef": .string(nativeLocator ? String(transcriptRef.dropFirst(7)) : transcriptRef)],
-                onReadStatus: { [weak self] status in
-                    guard let self, self.isProjectionEndpointCurrent(binding, threadID: threadID,
+            let handle = try await connection.resolve(threadID, locator: transcriptRef,
+                onReadStatus: { [weak self, weak host] status in
+                    guard let self, let host, self.isNativeHostCurrent(host, sessionID: source.sessionID),
+                          self.projectionTaskIDs[threadID] == readOwner,
+                          self.isProjectionEndpointCurrent(binding, threadID: threadID,
                         registrationID: source.registrationID),
-                        (self.initialProjectionRoutes[threadID] ?? self.projectionRoutes[threadID] ?? self.historicalRoutes[threadID])?
-                            .matchesInventorySource(transcriptRef: transcriptRef, binding: binding, registrationID: source.registrationID) == true
+                        self.matchesReadSource(threadID, locator: transcriptRef, binding: binding, registrationID: source.registrationID)
                     else { return }
-                    self.presentation.ingestionReadStatuses[threadID] = status
+                    if self.presentationHolds[threadID]?.suspended == true {
+                        self.handleNativeReadStatus(status, threadID: threadID, host: host)
+                    } else { self.presentation.ingestionReadStatuses[threadID] = status }
                 })
-            guard let handle = reply.object["thread"]?.stringValue,
-                  reply.object["provider"]?.stringValue == providerID.rawValue,
-                  reply.object["sessionID"]?.stringValue == threadID.providerSessionID else { throw AgentIngestionError.remote("contextIdentityConflict") }
+            guard !Task.isCancelled, ownsReadSource() else { throw AgentActionError.staleBinding }
+            if let old = host.threads[threadID], old != handle {
+                guard requiredConnection == nil, let readOwner, projectionTaskIDs[threadID] == readOwner,
+                      host.handleLocators[threadID].map({ $0 != transcriptRef }) == true else { throw AgentActionError.staleBinding }
+                try host.reserveHandles([(threadID, handle)], changingSources: [threadID])
+                stage("release")
+                guard try await releaseNativeWindow(threadID, host: host, connection: connection, evicted: false, replacing: readOwner)
+                else { throw AgentActionError.staleBinding }
+                try Task.checkCancellation()
+                guard ownsReadSource(), isNativeHostCurrent(host, sessionID: source.sessionID),
+                      host.connection === connection, !connection.isClosed else { throw AgentActionError.staleBinding }
+                host.retireHandle(old, for: threadID)
+            }
+            guard ownsReadSource(), isNativeHostCurrent(host, sessionID: source.sessionID),
+                  isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID) else { throw AgentActionError.staleBinding }
             try claimNativeThread(threadID, host: host)
-            try host.reserveHandles([(threadID, handle)])
+            try host.reserveHandles([(threadID, handle)], locators: [threadID: transcriptRef])
             host.threads[threadID] = handle
         } else { try claimNativeThread(threadID, host: host) }
+        host.handleLocators[threadID] = transcriptRef
+        if changedLocator { host.bootstrapped.remove(threadID) }
         guard let handle = host.threads[threadID] else { throw AgentIngestionError.malformedFrame }
+        for peer in uniqueIngestionHosts() {
+            if let release = peer.windowReleases[threadID] { _ = try await release.value }
+        }
+        func ownsCarrier() -> Bool {
+            ingestionHosts[.init(sessionID: source.sessionID, binding: binding)] === host &&
+                host.connection === connection && !connection.isClosed &&
+                host.registrationID == source.registrationID && host.threads[threadID] == handle &&
+                isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID) &&
+                isRouteEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID)
+        }
+        func publishCommittedRoute() throws {
+            guard ownsCarrier(), ownsReadSource(), host.handleLocators[threadID] == transcriptRef else {
+                throw AgentActionError.staleBinding
+            }
+            projectionRoutes[threadID] = readRoute(for: threadID)
+            initialProjectionRoutes.removeValue(forKey: threadID)
+        }
+        try Task.checkCancellation()
+        guard ownsCarrier(), hasSurfaceDemand else { throw AgentActionError.staleBinding }
+        let mayReclaim: @MainActor () -> Bool = {
+            !discovery || self.isDisplayingThread(threadID) || self.pendingSelectedWatch?.thread == threadID
+        }
+        if !mayReclaim(), connection.atWindowCapacity || projectionRoutes[threadID] != nil ||
+            (!host.windowOrder.contains(threadID) && Set(host.windowOrder).union(host.bootstrapped).count >= 4) {
+            scheduleNativeInterests()
+            return false
+        }
         if requiredConnection == nil, direction == "bootstrap" || cursor != nil, presentation.ingestionCapacityThreads.contains(threadID) {
             presentation.ingestionCapacityThreads.remove(threadID)
         }
         // A host from before seeks reads no page around a match: the thread
         // opens at its newest page, as for a refused seek.
         let seeking = direction == "seek" && connection.supportsWindowSeek
-        if host.bootstrapped.contains(threadID), direction != "bootstrap", !seeking, cursor == nil,
-           await runtime.ingestionCheckpoint(for: threadID)?.epoch == connection.epoch {
-            if direction == "seek", let seek,
-               presentation.searchLanding.map({ $0.threadID == threadID && $0.recordID == seek.recordID }) == true,
-               presentation.threadSnapshots[threadID]?.ingestionWindow?.atLiveHead == false {
-                pendingLatestRequests.insert(threadID)
+        let openAtLatest = readerPlacesGivenUp.contains(threadID) && cursor == nil && seek == nil &&
+            presentation.threadSnapshots[threadID]?.ingestionWindow?.atLiveHead == false
+        if host.bootstrapped.contains(threadID), direction != "bootstrap", !openAtLatest, !seeking, cursor == nil,
+           presentationHolds[threadID]?.suspended != true, host.handleLocators[threadID] == transcriptRef {
+            await connection.waitForWatchCommit(handle)
+            let window = await runtime.ingestionWindowSnapshot(for: threadID)
+            guard ownsCarrier(), !Task.isCancelled, hasSurfaceDemand else { throw AgentActionError.staleBinding }
+            if committedWindowPeers[threadID] == ObjectIdentifier(connection), connection.ownsWindow(handle, snapshot: window) {
+                try publishCommittedRoute()
+                if window?.atLiveHead == true { readerPlacesGivenUp.remove(threadID) }
+                if DiagnosticLogStore.isVerboseEnabled {
+                    DiagnosticLogStore.appendAgentCenter("v2-open provider=\(providerID.rawValue) direction=\(direction) reused=true")
+                }
+                if direction == "seek", let seek,
+                   presentation.searchLanding.map({ $0.threadID == threadID && $0.recordID == seek.recordID }) == true,
+                   presentation.threadSnapshots[threadID]?.ingestionWindow?.atLiveHead == false {
+                    pendingLatestRequests.insert(threadID)
+                }
+                scheduleNativeInterests(); return false
             }
-            scheduleNativeInterests(); return false
         }
-        host.pausedThreads.insert(threadID)
-        defer { host.pausedThreads.remove(threadID); scheduleNativeInterests() }
+        let relay = ObjectIdentifier(host)
+        let readToken = readOwner ?? UUID()
+        nativeWindowReads[readToken] = (relay, threadID)
+        defer {
+            nativeWindowReads.removeValue(forKey: readToken)
+            if !isReadingNativeWindow(threadID, on: relay) { host.pausedThreads.remove(threadID) }
+            scheduleNativeInterests()
+        }
         stage("interest")
-        await host.interestTask?.value
+        if let pass = nativeInterestPasses[relay] {
+            scheduleNativeInterests(for: host)
+            if pass.thread == threadID { _ = await pass.operation?.result }
+        }
         try Task.checkCancellation()
         stage("unsubscribe")
         // A control abandoned in flight leaves the remote watch unknown, so
@@ -507,17 +1188,36 @@ extension AgentCenterV2Coordinator {
         // cancelled by any tap or selection; its unsubscribe runs to the reply.
         _ = try await Task { try await connection.request(["kind": .string("unsubscribe"), "thread": .string(handle)]) }.value
         host.interests.removeValue(forKey: threadID)
+        host.parkedWatches.remove(threadID)
         try Task.checkCancellation()
-        if await runtime.ingestionCheckpoint(for: threadID)?.epoch != connection.epoch {
+        let previous = await runtime.ingestionWindowSnapshot(for: threadID)
+        guard ownsCarrier(), hasSurfaceDemand else { throw AgentActionError.staleBinding }
+        if committedWindowPeers[threadID] != ObjectIdentifier(connection) || !connection.ownsWindow(handle, snapshot: previous) ||
+            host.handleLocators[threadID] != transcriptRef ||
+            presentationHolds[threadID]?.suspended == true {
             host.bootstrapped.remove(threadID)
         }
-        let initial = !host.bootstrapped.contains(threadID) || direction == "bootstrap"
-        // An opening read ends a place a notification gave up, however it ends.
-        defer { if initial && requiredConnection == nil { readerPlacesGivenUp.remove(threadID) } }
+        let initial = !host.bootstrapped.contains(threadID) || direction == "bootstrap" || openAtLatest
+        if initial, requiredConnection != nil {
+            await connection.onResync?(handle)
+            throw AgentActionError.staleBinding
+        }
+        var bootstrapMayOwnWindow = false
         if initial {
+            try await reserveNativeWindow(threadID, host: host, connection: connection, mayReclaim: mayReclaim)
             host.initialPrefetchStarted.remove(threadID)
             // A bootstrap sizes the new window from this connection's hello.
             await runtime.setIngestionHostSegments(connection.maxWindowSegments, for: threadID.hostID, thread: threadID)
+        }
+        defer {
+            if initial {
+                host.windowReservations.remove(threadID)
+                if !connection.hasAcknowledgedWindow(handle) {
+                    if bootstrapMayOwnWindow, ownsCarrier() {
+                        drainUncommittedBootstrap(threadID, handle: handle, host: host, connection: connection)
+                    } else { host.windowOrder.removeAll { $0 == threadID } }
+                }
+            }
         }
         // Any other read that opens the thread here opens a reader who was in
         // history at their place instead (`readerPlace`), where the host can
@@ -525,19 +1225,37 @@ extension AgentCenterV2Coordinator {
         let place = initial && seek == nil && direction != "bootstrap" && requiredConnection == nil && connection.supportsWindowSeek
             && Self.seeksNatively(providerID) ? await readerPlace(threadID) : nil
         let target = seek ?? place
+        if DiagnosticLogStore.isVerboseEnabled {
+            DiagnosticLogStore.appendAgentCenter("v2-open provider=\(providerID.rawValue) direction=\(direction) initial=\(initial) seek=\(seek != nil) place=\(place?.recordID ?? "-") givenUp=\(readerPlacesGivenUp.contains(threadID))")
+        }
+        let begunReplacement: UUID?
+        if initial, place == nil, requiredConnection == nil, seek == nil, direction != "bootstrap", !openAtLatest {
+            begunReplacement = beginReplacementHold(threadID, connection: connection)
+        } else { begunReplacement = nil }
         // A seek that opens the thread here reads its newest page first; the
         // detail shows none of it (`presentationHolds`).
-        let hold = (seeking || place != nil) && initial && requiredConnection == nil ? UUID() : nil
-        if let hold { presentationHolds[threadID] = hold }
+        let replacementToken = requiredConnection == nil ? begunReplacement : owningHold
+        let hold = replacementToken == nil && (seeking || place != nil) && initial && requiredConnection == nil ? UUID() : nil
+        if let hold {
+            presentationHoldDeadlines.removeValue(forKey: threadID)?.cancel()
+            presentationHoldDeadlineDueTimes.removeValue(forKey: threadID)
+            presentationHolds[threadID] = .init(token: hold, ownerTaskID: projectionTaskIDs[threadID], replacement: nil,
+                positions: presentedTranscriptPositions[threadID] ?? .init())
+        }
+        let pageHoldToken = hold ?? replacementToken
         var outcome = NativeSeekOutcome.interrupted
         defer {
+            if Task.isCancelled || connection.isClosed, let replacementToken, readOwner != nil,
+               (requiredConnection == nil ? projectionTaskIDs[threadID] : initialPrefetchTaskIDs[threadID]) == readOwner {
+                protectInterruptedReplacement(threadID, token: replacementToken)
+            }
             if let hold {
                 // An interrupted read leaves the place, and the rows before,
                 // to the next read; any other end settles it. A place that
                 // did not land leaves no landing behind.
                 let kept = place != nil && outcome == .interrupted
-                if let place, presentationHolds[threadID] == hold {
-                    if !kept { readerPlaces.removeValue(forKey: threadID) }
+                if let place, presentationHolds[threadID]?.token == hold {
+                    if outcome == .ended { readerPlaces.removeValue(forKey: threadID) }
                     if outcome != .landed, let landing = presentation.searchLanding, landing.threadID == threadID,
                        !landing.marked, landing.recordID == place.recordID { presentation.dropSearchLanding(threadID) }
                 }
@@ -550,47 +1268,103 @@ extension AgentCenterV2Coordinator {
                 "thread": .string(handle), "windowVersion": .number(Decimal(initial ? 0 : window?.version ?? 0))]
             if !initial, let cursor { fields["cursor"] = .string(cursor) }
             var limit = 100
+            var reclaimed = false
             while true {
             fields["limit"] = .number(Decimal(limit))
             stage("read")
-            let reply = try await connection.request(fields)
-            guard !Task.isCancelled, isNativeHostCurrent(host, sessionID: source.sessionID),
-                  isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID),
-                  let page = reply.page else { throw AgentActionError.staleBinding }
+            let reply: AppleAgentIngestionConnection.Reply
+            var capacityStatus: AgentIngestionReadStatus?
+            do {
+                if initial { bootstrapMayOwnWindow = true }
+                reply = try await connection.request(fields, onReadStatus: { if $0.code == "windowCapacity" { capacityStatus = $0 } })
+            } catch AgentIngestionError.remote("windowCapacity") where initial {
+                bootstrapMayOwnWindow = false
+                guard mayReclaim() else { return false }
+                if !reclaimed, ownsCarrier(), !Task.isCancelled, hasSurfaceDemand,
+                   (try? await reclaimNativeWindow(on: host, connection: connection, except: threadID, whenNeeded: mayReclaim)) == true {
+                    try Task.checkCancellation()
+                    guard ownsCarrier(), hasSurfaceDemand else { throw AgentActionError.staleBinding }
+                    reclaimed = true
+                    continue
+                }
+                try Task.checkCancellation()
+                if let capacityStatus, ownsCarrier() { handleNativeReadStatus(capacityStatus, threadID: threadID, host: host) }
+                throw AgentIngestionError.remote("windowCapacity")
+            }
+            if requiredConnection == nil, projectionTaskIDs[threadID] == readOwner {
+                let bytesRead = reply.object["bytesRead"]?.numberValue.map { NSDecimalNumber(decimal: $0).uint64Value }
+                openTimings[threadID]?.note(reply.timing, records: reply.page?.records.count ?? 0, bytesRead: bytesRead)
+            }
+            guard let page = reply.page else { throw AgentIngestionError.malformedFrame }
+            guard !Task.isCancelled, ownsCarrier(), ownsReadSource(),
+                  hasSurfaceDemand else {
+                if let transaction = page.ingestion?.requestID { try? await connection.cancelWindow(transaction, thread: handle) }
+                throw AgentActionError.staleBinding
+            }
+            if let pagedPrompt, !isPagingToPrompt(pagedPrompt) {
+                if let transaction = page.ingestion?.requestID { try? await connection.cancelWindow(transaction, thread: handle) }
+                return false
+            }
             stage("apply")
-            let applied = await apply(page: page, to: threadID)
+            let (applied, committed) = await applyWindowPage(page, to: threadID, owningHold: pageHoldToken, whenCurrent: {
+                !Task.isCancelled && self.hasSurfaceDemand && ownsCarrier() && ownsReadSource()
+            })
             if !applied.accepted {
                 if let transaction = page.ingestion?.requestID { try? await connection.cancelWindow(transaction, thread: handle) }
+                try Task.checkCancellation()
                 if applied == .capacityExceeded {
+                    if let replacementToken { endReplacementHold(threadID, token: replacementToken, shows: true) }
                     guard limit > 1 else { throw AgentIngestionError.capacityExceeded }
                     limit = max(1, limit / 2); continue
+                }
+                // Cache eviction can invalidate a navigation already on the
+                // wire. Keep its presented range protected through bootstrap.
+                if applied == .resyncRequired, !initial, let replacementToken,
+                   presentationHolds[threadID]?.token == replacementToken {
+                    await connection.onResync?(handle)
                 }
                 host.bootstrapped.remove(threadID); throw AgentIngestionError.remote("resyncRequired")
             }
             // A cancellation after Core accepted this page still finalizes its
             // ACK. Explicit navigation joins only this local cleanup, never the
             // remaining optional history requests.
-            guard isNativeHostCurrent(host, sessionID: source.sessionID),
-                  isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID),
-                  let committed = await runtime.ingestionWindowSnapshot(for: threadID) else { throw AgentActionError.staleBinding }
+            guard let committed else { throw AgentIngestionError.staleEpoch }
             stage("ack")
             try await connection.acknowledgeWindow(page, thread: handle, snapshot: committed)
-            guard !Task.isCancelled, isNativeHostCurrent(host, sessionID: source.sessionID),
-                  isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID) else { throw AgentActionError.staleBinding }
+            // A seek keeps foreground priority through the landing page's ACK.
+            if requiredConnection == nil, target == nil, let readOwner { waitingProjectionReads.removeValue(forKey: readOwner) }
+            try publishCommittedRoute()
             host.bootstrapped.insert(threadID)
-            projectionRoutes[threadID] = AppleAgentProjectionRoute(transcriptRef: transcriptRef, providerID: providerID,
-                binding: binding, source: source)
-            initialProjectionRoutes.removeValue(forKey: threadID)
+            if initial, committed.atLiveHead, requiredConnection == nil { readerPlacesGivenUp.remove(threadID) }
+            host.evictedWindows.remove(threadID)
+            committedWindowPeers[threadID] = ObjectIdentifier(connection)
+            if initial, mayReclaim(), isDisplayingThread(threadID) || presentation.selectedThreadID == threadID { noteWindowSelection(threadID) }
+            try Task.checkCancellation()
+            guard hasSurfaceDemand else { throw AgentActionError.staleBinding }
+            if let route = readRoute(for: threadID) {
+                promptScanPageSucceeded(threadID, sourceIdentity: page.sourceIdentity, snapshot: committed,
+                    from: route, host: host, connection: connection, handle: handle)
+            }
             if initial, providerID == .codex {
                 // Provider names are out-of-band metadata. The first page is
                 // already committed, and metadata failure must not erase it.
                 if host.metadataTasks[threadID] == nil {
                     let taskID = UUID()
-                    let task = Task(priority: .utility) { [weak host, weak connection] in
+                    let task = Task(priority: .utility) { @MainActor [weak self, weak host, weak connection] in
                         defer {
                             if host?.metadataTasks[threadID]?.id == taskID { host?.metadataTasks.removeValue(forKey: threadID) }
                         }
-                        _ = try? await connection?.request(["kind": .string("summary"), "thread": .string(handle)])
+                        guard let self, let host, let connection else { return }
+                        do {
+                            try await self.yieldToForegroundReads(on: connection)
+                            guard host.metadataTasks[threadID]?.id == taskID, host.connection === connection,
+                                  self.isNativeHostCurrent(host, sessionID: source.sessionID),
+                                  self.isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
+                                  let current = self.projectionRoutes[threadID] ?? self.historicalRoutes[threadID],
+                                  self.ingestionHosts[AppleAgentIngestionHostKey(sessionID: current.source.sessionID, binding: current.binding)] === host,
+                                  host.threads[threadID] == handle, self.isSearchRouteCurrent(current, threadID: threadID) else { return }
+                            _ = try await connection.request(["kind": .string("summary"), "thread": .string(handle)])
+                        } catch { /* Metadata is best effort. */ }
                     }
                     host.metadataTasks[threadID] = (taskID, task)
                 }
@@ -600,18 +1374,16 @@ extension AgentCenterV2Coordinator {
         }
         if seeking || place != nil, let target {
             stage("seek")
-            outcome = try await seekNative(target, handle: handle, host: host, connection: connection, binding: binding, source: source)
-            if outcome == .landed { readerPlaces.removeValue(forKey: threadID) }
+            outcome = try await seekNative(target, handle: handle, host: host, connection: connection, binding: binding,
+                                           source: source, owningHold: pageHoldToken, readOwner: readOwner)
         } else { outcome = .ended }
-        // A new selection demotes the previous thread on the same connection;
-        // it neither starts another host service nor steals another app's lease.
-        scheduleNativeInterests()
         return outcome == .landed
     }
 
     @discardableResult
     func cancelInitialPrefetch(_ threadID: AgentThreadID) -> Task<Void, Never>? {
         let task = initialPrefetchTasks[threadID]
+        if task != nil, presentationHolds[threadID]?.suspended != true { finishReplacementHold(threadID, shows: false) }
         task?.cancel()
         // Keep it addressable until its defer releases the native read pause.
         // An explicit page request may join that cleanup; Send never joins it.
@@ -623,6 +1395,7 @@ extension AgentCenterV2Coordinator {
     func noteProjectionStage(_ threadID: AgentThreadID, taskID: UUID? = nil, _ stage: String) {
         guard let current = projectionTaskIDs[threadID], taskID.map({ $0 == current }) ?? true else { return }
         projectionStages[threadID] = stage
+        openTimings[threadID]?.enter(stage)
     }
 
     func cancelInitialPrefetches(except retained: AgentThreadID? = nil) {
@@ -657,11 +1430,12 @@ extension AgentCenterV2Coordinator {
                 "v2-read-status provider=\(threadID.providerID.rawValue) status=\(Self.diagnosticToken([status.state.rawValue, status.domain.rawValue, status.recovery.rawValue, Self.diagnosticCode(status.code)]))"
             )
         }
-        cancelInitialPrefetch(threadID)
         switch status.recovery {
         case .continue: break
         case .manual:
+            finishReplacementHold(threadID, shows: true)
             ingestionManualReadThreads.insert(threadID)
+            finishSelectedWatchRestore(selectedWatchOwner(threadID, host: host))
             ingestionReadRetryTasks.removeValue(forKey: threadID)?.task.cancel()
             ingestionRetryPageRequests.removeValue(forKey: threadID)
             pendingProjectionRefreshes.remove(threadID)
@@ -674,8 +1448,11 @@ extension AgentCenterV2Coordinator {
             cancelInitialPrefetch(threadID)
             scheduleNativeInterests()
         case .retryRead:
+            finishReplacementHold(threadID, shows: true)
+            cancelInitialPrefetch(threadID)
             scheduleNativeReadRetry(threadID)
         case .renewConnection:
+            finishReplacementHold(threadID, shows: true)
             let affected = Array(host.threads.keys)
             discardNativeHost(host)
             restartNativeInventoryAfterConnectionLoss(sessionID: host.binding.liveSessionID)
@@ -685,7 +1462,6 @@ extension AgentCenterV2Coordinator {
             ingestionManualReadThreads.remove(threadID)
             ingestionReadRetryTasks.removeValue(forKey: threadID)?.task.cancel()
             ingestionRetryPageRequests.removeValue(forKey: threadID)
-            cancelInitialPrefetch(threadID)
         }
     }
 
@@ -706,8 +1482,11 @@ extension AgentCenterV2Coordinator {
                   !self.ingestionManualReadThreads.contains(threadID),
                   self.presentation.selectedThreadID == threadID || self.ingestionOpenDetails.contains(threadID) || self.ingestionVisibleCards.contains(threadID) else { return }
             for host in self.uniqueIngestionHosts(sessionID: route.source.sessionID) {
-                if let handle = host.threads[threadID], host.connection?.isSubscribed(handle) == false {
-                    host.interests.removeValue(forKey: threadID)
+                // Demand is unchanged, so a pass already past this thread must
+                // start over to subscribe it again.
+                if let handle = host.threads[threadID], host.connection?.isSubscribed(handle) == false,
+                   host.interests.removeValue(forKey: threadID) != nil {
+                    host.interestRevision &+= 1
                 }
             }
             if self.presentation.selectedThreadID == threadID || self.ingestionOpenDetails.contains(threadID) {
@@ -745,7 +1524,7 @@ extension AgentCenterV2Coordinator {
                   self.isProjectionEndpointCurrent(route.binding, threadID: threadID, registrationID: route.source.registrationID)
             else { return }
             self.project(transcriptRef: route.transcriptRef, providerID: route.providerID, threadID: threadID,
-                binding: route.binding, source: route.source, cursor: nil)
+                binding: route.binding, source: route.source, cursor: nil, discovery: true)
         }
         ingestionReadRetryTasks[threadID] = (id, task)
     }
@@ -760,21 +1539,33 @@ extension AgentCenterV2Coordinator {
 
     private func scheduleInitialPrefetch(threadID: AgentThreadID, route: AppleAgentProjectionRoute,
                                          nativeConnection: AppleAgentIngestionConnection? = nil) {
-        guard initialPrefetchTasks[threadID] == nil,
+        guard hasSurfaceDemand, applicationActive, initialPrefetchTasks[threadID] == nil, presentationHolds[threadID]?.suspended != true,
+              pendingSelectedWatch == nil || presentationHolds[threadID]?.replacement != nil,
               presentation.selectedThreadID == threadID || ingestionOpenDetails.contains(threadID) else { return }
         if let nativeConnection {
             guard let host = uniqueIngestionHosts(sessionID: route.source.sessionID).first(where: { $0.connection === nativeConnection }),
-                  host.initialPrefetchStarted.insert(threadID).inserted else { return }
+                  host.initialPrefetchStarted.insert(threadID).inserted || presentationHolds[threadID]?.replacement != nil else { return }
         }
         let taskID = UUID()
         initialPrefetchTaskIDs[threadID] = taskID
         let foreground = projectionTasks[threadID]
+        let replacementToken = presentationHolds[threadID]?.replacement == nil ? nil : presentationHolds[threadID]?.token
         initialPrefetchTasks[threadID] = Task(priority: .utility) { @MainActor [weak self] in
             guard let self else { return }
+            var rearmUnusedPrefetch = false
             defer {
                 if self.initialPrefetchTaskIDs[threadID] == taskID {
                     self.initialPrefetchTasks.removeValue(forKey: threadID)
                     self.initialPrefetchTaskIDs.removeValue(forKey: threadID)
+                    // A pending send can retire this owner before it reads any
+                    // history. Return that unused budget only after ownership ends.
+                    if rearmUnusedPrefetch, let nativeConnection {
+                        for host in self.ingestionHosts.values where host.connection === nativeConnection {
+                            host.initialPrefetchStarted.remove(threadID)
+                        }
+                    }
+                    self.scheduleNativeInterests()
+                    if replacementToken != nil { self.drainReplacementNavigation(threadID) }
                     if self.pendingFillRequests.remove(threadID) != nil { self.requestOlderPage(threadID, fill: true) }
                 }
             }
@@ -793,14 +1584,27 @@ extension AgentCenterV2Coordinator {
                         self.pendingHistoryRequests.contains(threadID) || self.pendingLatestRequests.contains(threadID) ||
                         self.presentation.pendingSends[threadID] != nil || self.presentation.ingestionCapacityThreads.contains(threadID) ||
                         self.ingestionManualReadThreads.contains(threadID) || self.ingestionReadRetryTasks[threadID] != nil
-                    guard AgentInitialLoadPolicy.shouldPrefetch(completedPages: completedPages,
-                        hasOlder: snapshot?.hasMore == true, isCurrent: current, hasPriorityDemand: priorityDemand),
-                        let cursor = snapshot?.cursor else { return }
+                    let replacement = self.presentationHolds[threadID]?.token == replacementToken
+                        ? self.presentationHolds[threadID]?.replacement : nil
+                    let replacing = replacement != nil
+                    let allowed = replacing ? current :
+                        AgentInitialLoadPolicy.shouldPrefetch(completedPages: completedPages,
+                            hasOlder: snapshot?.hasMore == true, isCurrent: current, hasPriorityDemand: priorityDemand)
+                    if replacing, self.presentation.pendingSends[threadID] != nil || self.outgoingReceiptLeases[threadID] != nil {
+                        rearmUnusedPrefetch = completedPages == 1
+                        if let replacementToken { self.endReplacementHold(threadID, token: replacementToken, shows: true) }
+                        return
+                    }
+                    guard allowed, let cursor = snapshot?.cursor else { return }
+                    if !replacing, let nativeConnection, self.hasWaitingForegroundRead(on: nativeConnection) {
+                        try await self.yieldToForegroundReads(on: nativeConnection)
+                        continue // Recheck the cursor, ownership and demand with the same page budget.
+                    }
                     requestedCursor = cursor
                     if let nativeConnection {
                         try await self.projectNative(transcriptRef: route.transcriptRef, providerID: route.providerID,
                             threadID: threadID, binding: route.binding, source: route.source, cursor: cursor,
-                            requiredConnection: nativeConnection)
+                            requiredConnection: nativeConnection, owningHold: replacementToken)
                     } else {
                         let isCurrent: @MainActor @Sendable (AgentTerminalBinding) -> Bool = { [weak self] binding in
                             self?.isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: route.source.registrationID) == true
@@ -816,14 +1620,21 @@ extension AgentCenterV2Coordinator {
                         for try await page in try await channel.project(request) {
                             try Task.checkCancellation()
                             guard self.initialPrefetchTaskIDs[threadID] == taskID, isCurrent(route.binding),
-                                  await self.apply(page: page, to: threadID).accepted else { return }
+                                  await self.apply(page: page, to: threadID, owningHold: replacementToken).accepted else { return }
                         }
                     }
                     completedPages += 1
                 }
             } catch {
+                guard self.initialPrefetchTaskIDs[threadID] == taskID,
+                      self.isProjectionEndpointCurrent(route.binding, threadID: threadID, registrationID: route.source.registrationID) else { return }
                 if self.presentation.ingestionReadStatuses[threadID]?.recovery == .retryRead, let requestedCursor {
                     self.ingestionRetryPageRequests[threadID] = (requestedCursor, "before")
+                }
+                if let replacementToken {
+                    if error is CancellationError || nativeConnection?.isClosed == true {
+                        self.protectInterruptedReplacement(threadID, token: replacementToken)
+                    } else { self.endReplacementHold(threadID, token: replacementToken, shows: true) }
                 }
                 if error is CancellationError { return }
                 // Optional history leaves the acknowledged newest page usable.
@@ -832,123 +1643,387 @@ extension AgentCenterV2Coordinator {
         }
     }
 
-    func scheduleNativeInterests() {
-        guard isEnabled, applicationActive, hasSurfaceDemand else { return }
+    func parkNativeInterests() {
         for host in uniqueIngestionHosts() {
-            let sessionID = host.binding.liveSessionID
-            host.interestRevision &+= 1
-            guard host.interestTask == nil else { continue }
-            host.interestTask = Task { @MainActor [weak self, weak host] in
-                guard let self, let host else { return }
-                defer { host.interestTask = nil }
-                interestPass: repeat {
-                    let revision = host.interestRevision
+            host.metadataTasks.values.forEach { $0.task.cancel() }
+            host.metadataTasks.removeAll()
+            host.connection?.parkWatches()
+            host.watchGeneration &+= 1
+            host.parkedWatches.formUnion(host.interests.keys)
+        }
+        scheduleNativeInterests()
+    }
+
+    func beginSelectedWatchRestore(_ thread: AgentThreadID) {
+        guard pendingSelectedWatch == nil, applicationActive, hasSurfaceDemand, presentation.selectedThreadID == thread,
+              presentation.threadSnapshots[thread]?.ingestionWindow != nil,
+              let route = readRoute(for: thread),
+              isProjectionEndpointCurrent(route.binding, threadID: thread, registrationID: route.source.registrationID),
+              presentationHolds[thread] == nil, !ingestionManualReadThreads.contains(thread),
+              !presentation.ingestionCapacityThreads.contains(thread), ingestionReadRetryTasks[thread] == nil,
+              outgoingReceiptLeases[thread] == nil else { return }
+        let key = AppleAgentIngestionHostKey(sessionID: route.source.sessionID, binding: route.binding)
+        let host = ingestionHosts[key]
+        let peer = host?.connection.flatMap { $0.isClosed ? nil : ObjectIdentifier($0) }
+        if let host, let handle = host.threads[thread], host.interests[thread] == true, !host.parkedWatches.contains(thread),
+           host.connection?.isSubscribed(handle) == true { return }
+        pendingSelectedWatch = .init(thread: thread, key: key, registrationID: route.source.registrationID,
+                                     generation: visibilityGeneration, peer: peer)
+        refreshVisibleTranscript(thread)
+        pendingSelectedWatch?.readTaskID = projectionTaskIDs[thread]
+    }
+
+    private func selectedWatchOwner(_ thread: AgentThreadID, host: AppleAgentIngestionHost) -> SelectedWatchRestore? {
+        guard let owner = pendingSelectedWatch, owner.thread == thread, owner.generation == visibilityGeneration,
+              owner.registrationID == host.registrationID, ingestionHosts[owner.key] === host,
+              let connection = host.connection, ObjectIdentifier(connection) == owner.peer else { return nil }
+        return owner
+    }
+
+    func finishSelectedWatchRestore(_ owner: SelectedWatchRestore?) {
+        guard let owner, pendingSelectedWatch?.id == owner.id else { return }
+        pendingSelectedWatch = nil
+        scheduleNativeInterests()
+        guard hasSurfaceDemand, applicationActive else { return }
+        refreshDirtyInventories()
+        if searchAwaitsRerun { scheduleSearch(query: presentation.searchQuery) }
+        scheduleTrailingLaunchTargetsRefresh()
+    }
+
+    private func refreshDirtyInventories() {
+        guard pendingSelectedWatch == nil, hasSurfaceDemand, applicationActive, !dirtyInventoryHosts.isEmpty else { return }
+        let listers = nativeInventoryListers()
+        let dirty = dirtyInventoryHosts
+        for (id, route) in sessionRoutes where dirty.contains(route.hostID) {
+            startInventory(sessionID: id, native: listers.contains(id))
+        }
+    }
+
+    func scheduleNativeInterests() {
+        for host in uniqueIngestionHosts() { scheduleNativeInterests(for: host) }
+    }
+
+    private func isReadingNativeWindow(_ thread: AgentThreadID, on relay: ObjectIdentifier) -> Bool {
+        nativeWindowReads.values.contains { $0.relay == relay && $0.thread == thread }
+    }
+
+    private func scheduleNativeInterests(for host: AppleAgentIngestionHost) {
+        let sessionID = host.binding.liveSessionID
+        guard isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID), isNativeHostCurrent(host, sessionID: sessionID),
+              let connection = host.connection, !connection.isClosed else { return }
+        let relay = ObjectIdentifier(host)
+        let reading = Set(nativeWindowReads.values.compactMap { $0.relay == relay ? $0.thread : nil }).union(host.windowReleases.keys)
+        for thread in host.evictedWindows.subtracting(reading) where projectionTasks[thread] == nil && initialPrefetchTasks[thread] == nil &&
+            outgoingReceiptLeases[thread] == nil && presentation.pendingSends[thread] == nil && host.drainingEvictions.insert(thread).inserted {
+            Task {
+                defer { host.drainingEvictions.remove(thread) }
+                while host.evictedWindows.contains(thread), !connection.isClosed {
                     do {
-                        let connection = try await host.opening.value
-                        guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                        let candidates = host.threads.keys.filter {
-                            !host.pausedThreads.contains($0) && !self.presentation.ingestionCapacityThreads.contains($0) &&
-                            !self.ingestionManualReadThreads.contains($0) && self.ingestionReadRetryTasks[$0] == nil &&
-                            (self.ingestionVisibleCards.contains($0) || self.ingestionOpenDetails.contains($0))
-                        }
-                            .sorted { left, right in
-                                if self.ingestionOpenDetails.contains(left) != self.ingestionOpenDetails.contains(right) {
-                                    return self.ingestionOpenDetails.contains(left)
-                                }
-                                return (host.threads[left] ?? "") < (host.threads[right] ?? "")
-                            }
-                        let desired = Set(candidates.prefix(64))
-                        for thread in host.bootstrapped where !host.pausedThreads.contains(thread) {
-                            guard await self.runtime.ingestionWindowSnapshot(for: thread) == nil,
-                                  let handle = host.threads[thread] else { continue }
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            guard revision == host.interestRevision else { continue interestPass }
-                            _ = try await connection.request(["kind": .string("unsubscribe"), "thread": .string(handle)])
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            host.interests.removeValue(forKey: thread)
-                            guard revision == host.interestRevision else { continue interestPass }
-                            _ = try await connection.request(["kind": .string("window.release"), "thread": .string(handle)])
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            host.bootstrapped.remove(thread); host.interests.removeValue(forKey: thread)
-                            host.initialPrefetchStarted.remove(thread)
-                            guard revision == host.interestRevision else { continue interestPass }
-                            if self.ingestionOpenDetails.contains(thread) { self.refreshVisibleTranscript(thread) }
-                        }
-                        for thread in host.bootstrapped where !self.ingestionOpenDetails.contains(thread) &&
-                            (!host.pausedThreads.contains(thread) || self.presentation.ingestionCapacityThreads.contains(thread)) {
-                            guard let handle = host.threads[thread],
-                                  await self.runtime.ingestionWindowSnapshot(for: thread)?.retainsOutgoing != true else { continue }
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            guard revision == host.interestRevision else { continue interestPass }
-                            _ = try await connection.request(["kind": .string("unsubscribe"), "thread": .string(handle)])
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            host.interests.removeValue(forKey: thread)
-                            guard revision == host.interestRevision else { continue interestPass }
-                            _ = try await connection.request(["kind": .string("window.release"), "thread": .string(handle)])
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            host.bootstrapped.remove(thread); host.interests.removeValue(forKey: thread)
-                            host.initialPrefetchStarted.remove(thread)
-                            await self.runtime.releaseIngestionWindow(for: thread)
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            // The remote window is gone, but a newer capacity
-                            // pause must survive this earlier release's ACK.
-                            guard revision == host.interestRevision else { continue interestPass }
-                            let wasPaused = host.pausedThreads.remove(thread) != nil
-                            let wasCapacityPaused = self.presentation.ingestionCapacityThreads.contains(thread)
-                                && self.presentation.ingestionCapacityThreads.remove(thread) != nil
-                            if wasPaused || wasCapacityPaused {
-                                host.interestRevision &+= 1
-                                continue interestPass
-                            }
-                        }
-                        for thread in host.interests.keys.filter({ !desired.contains($0) }) {
-                            guard let handle = host.threads[thread] else { continue }
-                            _ = try await connection.request(["kind": .string("unsubscribe"), "thread": .string(handle)])
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            host.interests.removeValue(forKey: thread)
-                            guard revision == host.interestRevision else { continue interestPass }
-                        }
-                        for thread in desired {
-                            guard let handle = host.threads[thread] else { continue }
-                            let fast = self.ingestionOpenDetails.contains(thread) && host.bootstrapped.contains(thread)
-                            guard host.interests[thread] != fast else { continue }
-                            var request: [String: AgentJSONValue] = ["kind": .string("subscribe"), "thread": .string(handle),
-                                "interest": .string(fast ? "fast" : "slow")]
-                            if fast {
-                                guard let checkpoint = await self.runtime.ingestionCheckpoint(for: thread), checkpoint.epoch == connection.epoch else { continue }
-                                request["liveCursor"] = .string(checkpoint.cursor)
-                                guard let window = await self.runtime.ingestionWindowSnapshot(for: thread) else { continue }
-                                request["windowVersion"] = .number(Decimal(window.version))
-                            }
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            guard revision == host.interestRevision else { continue interestPass }
-                            _ = try await connection.request(request)
-                            guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                            host.interests[thread] = fast
-                            if revision != host.interestRevision {
-                                // The remote watch exists even if demand or
-                                // resync changed during its ACK. Tear it down
-                                // before reconciling the latest intent.
-                                _ = try await connection.request(["kind": .string("unsubscribe"), "thread": .string(handle)])
-                                guard !Task.isCancelled, self.isNativeHostCurrent(host, sessionID: sessionID) else { return }
-                                host.interests.removeValue(forKey: thread)
-                                continue interestPass
-                            }
-                        }
+                        _ = try await releaseNativeWindow(thread, host: host, connection: connection, evicted: true)
+                        return
+                    } catch AgentIngestionError.remote(let code) where ["busy", "controlBusy", "windowBusy"].contains(code) {
+                        try? await Task.sleep(for: .milliseconds(400))
                     } catch { return }
-                    if revision == host.interestRevision { return }
-                } while !Task.isCancelled
+                }
             }
         }
+        var details = ingestionOpenDetails
+        if let returningDetail, hasSurfaceDemand { details.insert(returningDetail) }
+        let candidates = hasSurfaceDemand ? ingestionVisibleCards.union(details) : []
+        let ordered = candidates.filter {
+            host.threads[$0] != nil && !reading.contains($0) && !host.evictedWindows.contains($0) && !host.pausedThreads.contains($0) &&
+                !presentation.ingestionCapacityThreads.contains($0) && !ingestionManualReadThreads.contains($0) &&
+                ingestionReadRetryTasks[$0] == nil && presentationHolds[$0]?.replacement == nil &&
+                matchesWindowRoute($0, on: host)
+        }.sorted { left, right in
+            if left == presentation.selectedThreadID { return right != left }
+            if right == presentation.selectedThreadID { return false }
+            if details.contains(left) != details.contains(right) { return details.contains(left) }
+            return (host.threads[left] ?? "") < (host.threads[right] ?? "")
+        }.prefix(64)
+        let desired = Set(ordered)
+        let draining = reading.filter { host.interests[$0] != nil || nativeInterestPasses[relay]?.thread == $0 }
+        let parked = host.parkedWatches.intersection(host.interests.keys).subtracting(reading)
+        let admissions = ordered.filter { pendingSelectedWatch == nil || (host.bootstrapped.contains($0) && selectedWatchOwner($0, host: host) != nil) }
+        let demand = AppleNativeInterestPass.Demand(desired: desired, ordered: Array(admissions),
+            fast: desired.intersection(details).intersection(host.bootstrapped), parked: parked, draining: draining)
+        if let pass = nativeInterestPasses[relay] {
+            if pass.demand != demand {
+                pass.demand = demand
+                host.interestRevision &+= 1
+            }
+            return
+        }
+        guard !parked.isEmpty || host.interests.keys.contains(where: { !desired.contains($0) && !reading.contains($0) }) ||
+                admissions.contains(where: { host.interests[$0] != demand.fast.contains($0) }) else { return }
+
+        let pass = AppleNativeInterestPass(demand)
+        nativeInterestPasses[relay] = pass
+        host.interestRevision &+= 1
+        host.interestTask = Task { @MainActor [weak self] in
+            defer {
+                self?.nativeInterestPasses.removeValue(forKey: relay)
+                host.interestTask = nil
+            }
+            guard let self else { return }
+            interestPass: repeat {
+                let revision = host.interestRevision
+                let demand = pass.demand
+                var retryDrain = false
+                do {
+                    let desired = demand.desired
+                    let obsolete = host.interests.keys.filter { !desired.contains($0) && !demand.draining.contains($0) }
+                    for thread in Set(obsolete).union(demand.parked) {
+                        guard revision == host.interestRevision else { continue interestPass }
+                        guard let handle = host.threads[thread], host.interests[thread] != nil,
+                              !desired.contains(thread) || host.parkedWatches.contains(thread) else { continue }
+                        do {
+                            try await pass.perform(thread) {
+                                try await self.updateNativeWatch(thread, handle: handle, fast: nil, host: host,
+                                                                 connection: connection, pass: pass, revision: revision)
+                            }
+                        } catch {
+                            if connection.isClosed || Task.isCancelled { return }
+                            retryDrain = true
+                        }
+                    }
+                    for thread in demand.ordered {
+                        guard revision == host.interestRevision else { continue interestPass }
+                        let fast = demand.fast.contains(thread)
+                        guard host.interests[thread] != fast, !host.parkedWatches.contains(thread), !self.isReadingNativeWindow(thread, on: relay),
+                              let handle = host.threads[thread] else { continue }
+                        try await pass.perform(thread) {
+                            try await self.updateNativeWatch(thread, handle: handle, fast: fast, host: host,
+                                                             connection: connection, pass: pass, revision: revision)
+                        }
+                    }
+                } catch AgentIngestionError.remote("busy") {
+                    retryDrain = true
+                } catch { /* A failed admission ends with its owner. */ }
+                if retryDrain, revision == host.interestRevision {
+                    do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+                    self.scheduleNativeInterests(for: host)
+                    continue interestPass
+                }
+                if revision == host.interestRevision { return }
+            } while !Task.isCancelled
+        }
+    }
+
+    private func matchesWindowRoute(_ thread: AgentThreadID, on host: AppleAgentIngestionHost) -> Bool {
+        guard let route = readRoute(for: thread) else { return true }
+        let key = AppleAgentIngestionHostKey(sessionID: route.source.sessionID, binding: route.binding)
+        guard route.source.registrationID == host.registrationID, ingestionHosts[key] === host else { return false }
+        return host.handleLocators[thread].map { $0 == route.transcriptRef } ?? true
+    }
+
+    private func updateNativeWatch(_ thread: AgentThreadID, handle: String, fast: Bool?, host: AppleAgentIngestionHost,
+                                   connection: AppleAgentIngestionConnection, pass: AppleNativeInterestPass, revision: UInt64) async throws {
+        func current() -> Bool {
+            !Task.isCancelled && host.connection === connection && !connection.isClosed &&
+                isNativeHostCurrent(host, sessionID: host.binding.liveSessionID) && host.threads[thread] == handle &&
+                isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID)
+        }
+        guard current(), revision == host.interestRevision else { return }
+        if let fast {
+            let restore = fast ? selectedWatchOwner(thread, host: host) : nil
+            var request: [String: AgentJSONValue] = ["kind": .string("subscribe"), "thread": .string(handle),
+                "interest": .string(fast ? "fast" : "slow")]
+            let generation = host.watchGeneration
+            if fast {
+                await connection.waitForWatchCommit(handle)
+                let snapshot = await runtime.ingestionWindowSnapshot(for: thread)
+                guard current(), revision == host.interestRevision else { return }
+                guard committedWindowPeers[thread] == ObjectIdentifier(connection), let window = snapshot,
+                      let cursor = window.liveCursor, connection.ownsWindow(handle, snapshot: window) else {
+                    host.bootstrapped.remove(thread)
+                    if projectionTasks[thread] == nil { refreshVisibleTranscript(thread) }
+                    return
+                }
+                request["liveCursor"] = .string(cursor)
+                request["windowVersion"] = .number(Decimal(window.version))
+            }
+            await connection.waitForControl(handle)
+            guard current(), revision == host.interestRevision else { return }
+            do {
+                _ = try await connection.request(request, beforeSend: {
+                    current() && self.hasSurfaceDemand && generation == host.watchGeneration &&
+                        self.matchesWindowRoute(thread, on: host) &&
+                        (pass.demand.ordered.contains(thread) || pass.demand.draining.contains(thread))
+                })
+            } catch AgentIngestionError.remote(let code) where code == "busy" || code == "controlBusy" {
+                throw AgentIngestionError.remote("busy")
+            }
+            catch { finishSelectedWatchRestore(restore); throw error }
+            guard current() else { return }
+            host.interests[thread] = fast
+            if generation != host.watchGeneration { host.parkedWatches.insert(thread) }
+            // A valid ACK survives a sibling's revision. A manual reader that
+            // arrived in the meantime owns its own watch drain.
+            let wanted = pass.demand.desired.contains(thread) && pass.demand.fast.contains(thread) == fast
+            if !pass.revoked, generation == host.watchGeneration, connection.isSubscribed(handle),
+               wanted || pass.demand.draining.contains(thread) {
+                if fast, let owner = selectedWatchOwner(thread, host: host), restore?.id != owner.id {
+                    host.parkedWatches.insert(thread)
+                    scheduleNativeInterests(for: host)
+                } else { finishSelectedWatchRestore(restore) }
+                return
+            }
+            host.parkedWatches.insert(thread)
+            scheduleNativeInterests(for: host)
+            return
+        }
+        // A refused local control still belongs to the caller that sent it.
+        // Resume the drain when that caller finishes and recheck its owner.
+        await connection.waitForControl(handle)
+        guard current(), revision == host.interestRevision else { return }
+        _ = try await connection.request(["kind": .string("unsubscribe"), "thread": .string(handle)])
+        if current() {
+            host.interests.removeValue(forKey: thread)
+            host.parkedWatches.remove(thread)
+        }
+    }
+
+    private func reserveNativeWindow(_ thread: AgentThreadID, host: AppleAgentIngestionHost,
+                                     connection: AppleAgentIngestionConnection, mayReclaim: @escaping @MainActor () -> Bool) async throws {
+        // Recheck the count on the actor after each release. Two bootstraps
+        // waiting on the same victim cannot both take its slot.
+        while !host.bootstrapped.contains(thread), !host.windowOrder.contains(thread), Set(host.windowOrder).union(host.bootstrapped).count >= 4 {
+            guard mayReclaim() else { throw CancellationError() }
+            let released: Bool
+            if let other = host.windowReleases.values.first { released = try await other.value }
+            else { released = try await reclaimNativeWindow(on: host, connection: connection, except: thread, whenNeeded: mayReclaim) }
+            try Task.checkCancellation()
+            guard hasSurfaceDemand, isNativeHostCurrent(host, sessionID: host.binding.liveSessionID),
+                  !connection.isClosed else { throw AgentActionError.staleBinding }
+            guard released else {
+                if let route = initialProjectionRoutes[thread] { scheduleInitialProjectionRetry(thread, route: route) }
+                else { scheduleNativeReadRetry(thread) }
+                throw AgentIngestionError.remote("windowCapacity")
+            }
+        }
+        if !host.windowOrder.contains(thread) { host.windowOrder.insert(thread, at: 0) }
+        if mayReclaim(), isDisplayingThread(thread) || presentation.selectedThreadID == thread { host.touchWindow(thread) }
+        host.windowReservations.insert(thread)
+    }
+
+    private func drainUncommittedBootstrap(_ thread: AgentThreadID, handle: String, host: AppleAgentIngestionHost,
+                                           connection: AppleAgentIngestionConnection) {
+        // Cancel discards a staged page. The peer's empty window still occupies a slot.
+        host.windowReleases[thread] = Task {
+            defer {
+                host.windowReleases.removeValue(forKey: thread)
+                scheduleNativeInterests()
+            }
+            let deadline = ContinuousClock.now + .seconds(30)
+            while isNativeHostCurrent(host, sessionID: host.binding.liveSessionID), !connection.isClosed {
+                do {
+                    _ = try await connection.request(["kind": .string("window.release"), "thread": .string(handle)])
+                    host.windowOrder.removeAll { $0 == thread }
+                    return true
+                } catch AgentIngestionError.remote(let code) where ["busy", "windowBusy"].contains(code) && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            return false
+        }
+    }
+
+    func reclaimNativeWindow(on host: AppleAgentIngestionHost, connection: AppleAgentIngestionConnection,
+                             except opening: AgentThreadID, whenNeeded: @escaping @MainActor () -> Bool = { true }) async throws -> Bool {
+        let owner = projectionTaskIDs[opening]
+        let candidates = host.windowOrder + host.bootstrapped.filter { !host.windowOrder.contains($0) }
+        for thread in candidates where thread != opening {
+            try Task.checkCancellation()
+            guard hasSurfaceDemand else { return false }
+            if try await releaseNativeWindow(thread, host: host, connection: connection, evicted: false, needed: {
+                whenNeeded() && (owner == nil || (self.projectionTaskIDs[opening] == owner && self.projectionTasks[opening]?.isCancelled == false))
+            }) { return true }
+        }
+        return false
+    }
+
+    @discardableResult
+    func releaseNativeWindow(_ thread: AgentThreadID, host: AppleAgentIngestionHost,
+                             connection: AppleAgentIngestionConnection, evicted: Bool, replacing owner: UUID? = nil,
+                             needed: @escaping @MainActor () -> Bool = { true }) async throws -> Bool {
+        func current() -> Bool {
+            isNativeHostCurrent(host, sessionID: host.binding.liveSessionID) && host.connection === connection &&
+                !connection.isClosed && isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID)
+        }
+        let relay = ObjectIdentifier(host)
+        guard let handle = host.threads[thread] else { return false }
+        if evicted { await connection.waitForWatchCommit(handle) }
+        func eligible() -> Bool {
+            guard current(), needed(), !connection.isCommittingWatch(handle), !isReadingNativeWindow(thread, on: relay), !host.windowReservations.contains(thread),
+                  outgoingReceiptLeases[thread] == nil, presentation.pendingSends[thread] == nil else { return false }
+            if let owner { return hasSurfaceDemand && projectionTaskIDs[thread] == owner && projectionTasks[thread]?.isCancelled == false }
+            return projectionTasks[thread] == nil && initialPrefetchTasks[thread] == nil &&
+                (evicted || (hasSurfaceDemand && !isDisplayingThread(thread) && pendingSelectedWatch?.thread != thread &&
+                    !(presentation.threadDetailVisible && presentation.selectedThreadID == thread) && presentationHolds[thread] == nil))
+        }
+        if let release = host.windowReleases[thread] { return try await release.value }
+        guard eligible(), host.threads[thread] == handle else { return false }
+        let control = nativeInterestPasses[relay].flatMap { $0.thread == thread ? $0.operation : nil }
+        let release = Task { @MainActor in
+            defer {
+                host.windowReleases.removeValue(forKey: thread)
+                host.capacityDuringRelease.remove(thread)
+                scheduleNativeInterests()
+            }
+            _ = await control?.result
+            let before = await runtime.ingestionWindowSnapshot(for: thread)
+            guard eligible(), host.threads[thread] == handle,
+                  committedWindowPeers[thread] != ObjectIdentifier(connection) || (before?.retainsOutgoing != true && (!evicted || before == nil))
+            else { return false }
+            let place = await runtime.ingestionReaderPlace(for: thread)
+            guard eligible(), host.threads[thread] == handle else { return false }
+            _ = try await connection.request(["kind": .string("unsubscribe"), "thread": .string(handle)])
+            host.interests.removeValue(forKey: thread)
+            host.parkedWatches.remove(thread)
+            let retained = await runtime.ingestionWindowSnapshot(for: thread)
+            guard eligible(), host.threads[thread] == handle,
+                  committedWindowPeers[thread] != ObjectIdentifier(connection) || (retained?.retainsOutgoing != true && (!evicted || retained == nil))
+            else { return false }
+            do {
+                _ = try await connection.request(["kind": .string("window.release"), "thread": .string(handle)], beforeSend: {
+                    eligible() && host.threads[thread] == handle
+                })
+            } catch is CancellationError { return false }
+            guard current(), host.threads[thread] == handle else { return false }
+            let ownedProjection = committedWindowPeers[thread] == ObjectIdentifier(connection)
+            if ownedProjection {
+                committedWindowPeers.removeValue(forKey: thread)
+                if let place { readerPlaces[thread] = place }
+            }
+            host.bootstrapped.remove(thread)
+            host.windowOrder.removeAll { $0 == thread }
+            host.evictedWindows.remove(thread)
+            host.initialPrefetchStarted.remove(thread)
+            if !host.capacityDuringRelease.contains(thread) {
+                host.pausedThreads.remove(thread)
+                presentation.ingestionCapacityThreads.remove(thread)
+            }
+            if ownedProjection, !evicted, owner == nil {
+                if isDisplayingThread(thread) || presentation.selectedThreadID == thread && hasSurfaceDemand {
+                    suspendReplacementForBootstrap(thread)
+                }
+                await runtime.releaseIngestionWindow(for: thread)
+                await bridge.refresh(thread, refreshList: false)
+            }
+            if owner == nil, current(), isDisplayingThread(thread) { refreshVisibleTranscript(thread) }
+            return true
+        }
+        host.windowReleases[thread] = release
+        scheduleNativeInterests(for: host)
+        return try await release.value
     }
 
     /// Search uses the same carrier-fenced persistent native connection as
     /// transcript projection. It never falls back to cached blocks when a
     /// connected source can answer, so cross-host results remain current.
     private func isSearchRouteCurrent(_ route: AppleAgentProjectionRoute, threadID: AgentThreadID) -> Bool {
-        guard let current = projectionRoutes[threadID] ?? historicalRoutes[threadID] else { return false }
-        return current.matchesInventorySource(transcriptRef: route.transcriptRef, binding: route.binding,
-            registrationID: route.source.registrationID) &&
+        matchesReadSource(threadID, locator: route.transcriptRef, binding: route.binding, registrationID: route.source.registrationID) &&
             isProjectionEndpointCurrent(route.binding, threadID: threadID, registrationID: route.source.registrationID)
     }
 
@@ -963,12 +2038,8 @@ extension AgentCenterV2Coordinator {
         guard providerSearchable(route, on: connection) else {
             throw AgentIngestionError.remote("unsupportedNativeReader")
         }
-        let nativeLocator = [.codex, .opencode].contains(route.providerID) && route.transcriptRef.hasPrefix("native:")
-        let resolved = try await connection.request(["kind": .string("resolve"), "provider": .string(route.providerID.rawValue),
-            nativeLocator ? "nativeSessionID" : "transcriptRef": .string(nativeLocator ? String(route.transcriptRef.dropFirst(7)) : route.transcriptRef)])
-        guard resolved.object["provider"]?.stringValue == route.providerID.rawValue, resolved.object["sessionID"]?.stringValue == threadID.providerSessionID,
-              let handle = resolved.object["thread"]?.stringValue else { throw AgentIngestionError.malformedFrame }
-        try host.reserveHandles([(threadID, handle)])
+        let handle = try await connection.resolve(threadID, locator: route.transcriptRef)
+        try host.reserveHandles([(threadID, handle)], changingSources: [threadID])
         var results: [AgentSearchResult] = []
         var cursor: String?
         var identity: String?
@@ -1047,6 +2118,246 @@ extension AgentCenterV2Coordinator {
         return (outcome.results, paged + outcome.paged.compactMap { held[$0] }, outcome.complete)
     }
 
+    /// Lists a thread's user prompts for the prompt bar: its Agent Host scans
+    /// the transcript newest first (`search` with `prompts`, `prompts.v1`) in
+    /// replies of up to 192 KiB, which shared Core classifies as the
+    /// transcript does, up to `AgentUserPromptIndex.maximumPrompts`. Each
+    /// reply shows as it lands. A scan runs once per thread activity: a later
+    /// request with no new activity keeps the list it made. Without a host
+    /// that lists prompts, the bar covers loaded history.
+    func scanUserPrompts(_ threadID: AgentThreadID, requested: Bool = false, canonicalSource: String? = nil) {
+        guard isEnabled, isDisplayingThread(threadID) else { return }
+        if promptScanTasks[threadID] != nil {
+            if requested { promptScanRecoveries[threadID]?.listRequested() }
+            return
+        }
+        guard let route = readRoute(for: threadID), isSearchRouteCurrent(route, threadID: threadID) else {
+            promptScansAwaitingPage.insert(threadID)
+            return
+        }
+        promptScansAwaitingPage.remove(threadID)
+        let taskID = UUID()
+        let generation = enablementGeneration
+        let recovery = ApplePromptScanRecovery()
+        let task = Task(priority: .utility) { @MainActor [weak self] in
+            defer {
+                if let self, self.promptScanTasks[threadID]?.id == taskID {
+                    self.promptScanTasks.removeValue(forKey: threadID)
+                    self.promptScanRecoveries.removeValue(forKey: threadID)
+                    self.presentation.scanningPromptThreads.remove(threadID)
+                }
+            }
+            // Main-actor isolated like the task: its reads are the endpoint's state.
+            @MainActor func wanted() -> Bool {
+                guard let self else { return false }
+                return !Task.isCancelled && self.isEnabled && self.enablementGeneration == generation &&
+                    self.applicationActive && self.hasSurfaceDemand && self.ingestionOpenDetails.contains(threadID) &&
+                    self.isSearchRouteCurrent(route, threadID: threadID)
+            }
+            var timedRetries = 0
+            var retries = 0
+            var usedEarlyPage = false
+            var usedLatePage = false
+            var canonicalRecheck = canonicalSource
+            while wanted() {
+                recovery.beginAttempt()
+                let retry = await self?.runPromptScan(threadID, route: route, recovery: recovery, requested: requested,
+                                                      canonicalSource: canonicalRecheck, wanted: wanted)
+                guard wanted(), let sleep = self?.promptScanRetrySleep else { return }
+                if retry != true {
+                    // Canonical history may have been ACKed while a refusal was decoding.
+                    guard let identity = recovery.canonicalPage, let refusal = self?.promptScanRefusals[threadID],
+                          refusal.sourceLevel, refusal.checkedCanonicalSource != identity else { return }
+                    canonicalRecheck = identity
+                    continue
+                }
+                self?.presentation.scanningPromptThreads.remove(threadID)
+                let delays = ApplePromptScanRecovery.delays
+                let delayMs = timedRetries < delays.count ? delays[timedRetries] : nil
+                let acceptsPage = delayMs == nil ? !usedLatePage : !usedEarlyPage
+                guard let wake = await recovery.wait(delayMs: delayMs, acceptsPage: acceptsPage, sleep: sleep),
+                      wanted() else { return }
+                switch wake {
+                case .timer: timedRetries += 1
+                case .page:
+                    if delayMs == nil { usedLatePage = true } else { usedEarlyPage = true }
+                case .requested: break
+                }
+                retries += 1
+                DiagnosticLogStore.appendAgentCenter("v2-prompts result=retry provider=\(route.providerID.rawValue) attempt=\(retries) delayMs=\(wake == .timer ? delayMs ?? 0 : 0)")
+            }
+        }
+        promptScanTasks[threadID] = (taskID, task)
+        promptScanRecoveries[threadID] = recovery
+    }
+
+    func cancelPromptScan(_ threadID: AgentThreadID) {
+        promptScansAwaitingPage.remove(threadID)
+        promptScanRefusals.removeValue(forKey: threadID)
+        promptScanRecoveries.removeValue(forKey: threadID)
+        promptScanTasks.removeValue(forKey: threadID)?.task.cancel()
+        presentation.scanningPromptThreads.remove(threadID)
+    }
+
+    func cancelPromptScans() {
+        promptScansAwaitingPage.removeAll()
+        promptScanRefusals.removeAll()
+        for threadID in Array(promptScanTasks.keys) { cancelPromptScan(threadID) }
+    }
+
+    /// A replacement binding must acquire its own scan after its first page.
+    /// The detail can keep its rows throughout, so its mount will not request one again.
+    private func invalidatePromptScanRoute(_ threadID: AgentThreadID) {
+        cancelPromptScan(threadID)
+        if isEnabled, isDisplayingThread(threadID) { promptScansAwaitingPage.insert(threadID) }
+    }
+
+    private func promptScanPageSucceeded(_ threadID: AgentThreadID, sourceIdentity: String, snapshot: AgentIngestionWindowSnapshot,
+                                         from route: AppleAgentProjectionRoute, host: AppleAgentIngestionHost,
+                                         connection: AppleAgentIngestionConnection, handle: String) {
+        guard isDisplayingThread(threadID), host.connection === connection, host.threads[threadID] == handle,
+              isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID),
+              isSearchRouteCurrent(route, threadID: threadID), matchesWindowRoute(threadID, on: host),
+              connection.ownsWindow(handle, snapshot: snapshot) else { return }
+        let canonicalSource = threadID.providerID == .codex &&
+            (sourceIdentity.hasPrefix("codex-history:") || sourceIdentity.hasPrefix("jsonl:")) ? sourceIdentity : nil
+        if let recovery = promptScanRecoveries[threadID] {
+            recovery.pageAcknowledged(on: connection, canonicalSource: canonicalSource)
+        }
+        else if promptScansAwaitingPage.contains(threadID) { scanUserPrompts(threadID) }
+        else if let canonicalSource, let epoch = connection.epoch,
+                let refusal = promptScanRefusals[threadID], refusal.sourceLevel, refusal.matches(route, epoch: epoch),
+                refusal.checkedCanonicalSource != canonicalSource {
+            scanUserPrompts(threadID, canonicalSource: canonicalSource)
+        }
+    }
+
+    /// Returns whether this attempt stopped with unfinished work to retry.
+    private func runPromptScan(_ threadID: AgentThreadID, route: AppleAgentProjectionRoute, recovery: ApplePromptScanRecovery,
+                               requested: Bool, canonicalSource: String?, wanted: @MainActor () -> Bool) async -> Bool {
+        var index = AgentUserPromptIndex()
+        var foundCount = 0
+        var attemptedEpoch: String?
+        do {
+            let (host, connection) = try await nativeHost(source: route.source, context: route.binding)
+            recovery.using(connection)
+            func requireCurrent() throws {
+                try Task.checkCancellation()
+                guard wanted(), isNativeHostCurrent(host, sessionID: route.source.sessionID),
+                      host.connection === connection, !connection.isClosed,
+                      isSessionReadCarrierCurrent(host.binding, registrationID: host.registrationID)
+                else { throw ApplePromptScanStop.staleBinding }
+            }
+            try requireCurrent()
+            guard let epoch = connection.epoch else { throw ApplePromptScanStop.staleBinding }
+            attemptedEpoch = epoch
+            if let refusal = promptScanRefusals[threadID], refusal.matches(route, epoch: epoch),
+               !refusal.sourceLevel || (!requested && canonicalSource == nil) { return false }
+            guard connection.supportsPrompts, providerSearchable(route, on: connection) else {
+                throw ApplePromptScanStop.unsupported
+            }
+            try await yieldToForegroundReads(on: connection)
+            // A held landing may still own the thread's first presentation.
+            if presentation.threadSnapshots[threadID] == nil, let read = projectionTasks[threadID] { await read.value }
+            try requireCurrent()
+            guard let activity = presentation.threadSnapshots[threadID]?.summary.lastActivitySequence else {
+                throw ApplePromptScanStop.other
+            }
+            let mark = AgentCenterV2PresentationModel.PromptScanMark(activity: activity, epoch: epoch, connection: connection.instanceID,
+                registrationID: route.source.registrationID, binding: route.binding, transcriptRef: route.transcriptRef)
+            if let previous = presentation.promptScanMarks[threadID] {
+                guard previous != mark else { return false }
+                if previous.binding != mark.binding || previous.registrationID != mark.registrationID ||
+                    previous.transcriptRef != mark.transcriptRef {
+                    presentation.setPromptIndex(nil, for: threadID)
+                }
+            }
+            index = presentation.promptIndexes[threadID] ?? AgentUserPromptIndex()
+            // Keep a finished list visible until its replacement is ready.
+            var rescan = index.hasScan && (index.scanComplete || index.capped)
+            presentation.scanningPromptThreads.insert(threadID)
+            let handle: String
+            if let held = host.threads[threadID], host.handleLocators[threadID].map({ $0 == route.transcriptRef }) != false {
+                handle = held
+            } else {
+                try await yieldToForegroundReads(on: connection)
+                try requireCurrent()
+                let resolvedHandle = try await connection.resolve(threadID, locator: route.transcriptRef)
+                try requireCurrent()
+                try host.reserveHandles([(threadID, resolvedHandle)], changingSources: [threadID])
+                handle = resolvedHandle
+            }
+            var cursor: String?
+            var first = true
+            // The host keeps one cursor for the whole scan and always reads on:
+            // a reply's first record fits its budget. The bound covers 2,000
+            // prompts of about 20 KB each.
+            for attempt in 0..<256 {
+                try await yieldToForegroundReads(on: connection)
+                try requireCurrent()
+                var fields: [String: AgentJSONValue] = ["kind": .string("search")]
+                if let cursor { fields["cursor"] = .string(cursor) }
+                else { fields["prompts"] = .bool(true); fields["threads"] = .array([.string(handle)]) }
+                let reply: AppleAgentIngestionConnection.Reply
+                do { reply = try await connection.request(fields) }
+                catch AgentIngestionError.remote("busy") where attempt < 255 {
+                    // Admission busy consumes no cursor. Retry the same batch
+                    // after giving foreground reads first use of the connection.
+                    try await Task.sleep(for: .milliseconds(400))
+                    continue
+                }
+                catch AgentIngestionError.remote("cursorExpired") where cursor != nil {
+                    // The host can expire the cursor during a long foreground read.
+                    cursor = nil; first = true; rescan = true
+                    continue
+                }
+                try requireCurrent()
+                guard let id = reply.object["id"]?.stringValue else { throw ApplePromptScanStop.other }
+                let decoded = try await Self.searchReply(frames: reply.search, epoch: epoch, requestID: id)
+                try requireCurrent()
+                if let skipped = decoded.skipped.first(where: { $0.thread == handle }) {
+                    throw AgentIngestionError.remote(skipped.code)
+                }
+                let found = await Self.promptEntries(decoded, thread: handle, threadID: threadID)
+                try requireCurrent()
+                if first { index.beginScan(); first = false }
+                let done = index.appendScan(found, finished: decoded.cursor == nil, omitted: decoded.oversizedRecords > 0)
+                foundCount = index.scanned.count
+                if !rescan || done { presentation.setPromptIndex(index, for: threadID, mark: done ? mark : nil) }
+                if done {
+                    promptScanRefusals.removeValue(forKey: threadID)
+                    DiagnosticLogStore.appendAgentCenter("v2-prompts result=completed provider=\(route.providerID.rawValue) found=\(index.scanned.count) capped=\(index.capped)")
+                    return false
+                }
+                guard decoded.cursor != nil else { throw ApplePromptScanStop.other }
+                cursor = decoded.cursor
+            }
+            throw ApplePromptScanStop.other
+        } catch {
+            let reason: ApplePromptScanStop = Task.isCancelled ? .cancelled : .init(error)
+            if reason == .unsupported, wanted() {
+                let sourceLevel = (error as? AgentIngestionError) == .remote("searchUnsupported")
+                if let attemptedEpoch {
+                    let previous = promptScanRefusals[threadID].flatMap { $0.matches(route, epoch: attemptedEpoch) ? $0 : nil }
+                    promptScanRefusals[threadID] = .init(route: route, epoch: attemptedEpoch, sourceLevel: sourceLevel,
+                        checkedCanonicalSource: canonicalSource ?? previous?.checkedCanonicalSource)
+                }
+                let mark = presentation.promptScanMarks[threadID]
+                let finishedSameSource = mark?.binding == route.binding && mark?.registrationID == route.source.registrationID &&
+                    mark?.transcriptRef == route.transcriptRef
+                if !sourceLevel || !finishedSameSource {
+                    presentation.setPromptIndex(nil, for: threadID)
+                }
+            }
+            DiagnosticLogStore.appendAgentCenter("v2-prompts result=stopped provider=\(route.providerID.rawValue) found=\(foundCount) reason=\(reason.rawValue)")
+            return reason != .unsupported && (error as? AgentIngestionError) != .remote("busy")
+        }
+    }
+
+    nonisolated private static func promptEntries(_ reply: AgentHostSearchReply, thread: String, threadID: AgentThreadID) async -> [AgentUserPrompt] {
+        AgentUserPromptIndex.entries(in: reply, thread: thread, threadID: threadID)
+    }
+
     /// A reply of up to a megabyte decodes off the main actor.
     nonisolated private static func searchReply(frames: [[String: AgentJSONValue]], epoch: String, requestID: String) async throws
         -> AgentHostSearchReply {
@@ -1081,7 +2392,8 @@ extension AgentCenterV2Coordinator {
                 && (threadRoutes[threadID]?.binding == route.binding || historicalRoutes[threadID]?.binding == route.binding)
             guard routeIsCurrent else { markUnavailable(threadID.hostID); continue }
             let sessionID = route.source.sessionID
-            guard let host = uniqueIngestionHosts(sessionID: sessionID).first(where: { $0.threads[threadID] != nil }),
+            guard let host = ingestionHosts[.init(sessionID: sessionID, binding: route.binding)],
+                  host.threads[threadID] != nil, host.handleLocators[threadID].map({ $0 == route.transcriptRef }) != false,
                   let connection = host.connection, !connection.isClosed else { paged.append((threadID, route)); continue }
             let key = ObjectIdentifier(host)
             if grouped[key] == nil { hosts.append(key); grouped[key] = (host, connection, sessionID, []) }
@@ -1169,6 +2481,7 @@ extension AgentCenterV2Coordinator {
         _ source: AgentSessionSource,
         hostID: UUID,
         hostDisplayLabel: String = "",
+        existingExec: AppleAgentExistingExec? = nil,
         profiles: @escaping @MainActor () -> [SwipePadProfile]
     ) {
         if let previous = sessionRoutes[source.sessionID],
@@ -1202,7 +2515,7 @@ extension AgentCenterV2Coordinator {
             hostDisplayLabel: String(hostDisplayLabel.prefix(512)),
             source: source,
             profiles: profiles,
-            carrierGeneration: nextCarrierGeneration
+            carrierGeneration: nextCarrierGeneration, existingExec: existingExec
         )
         if let readCarrier = source.readCarrier?() {
             sessionReadCarriers[source.sessionID] = readCarrier
@@ -1212,6 +2525,8 @@ extension AgentCenterV2Coordinator {
         scheduleSessionRefresh(sessionID: source.sessionID)
         scheduleIntegrationRefresh(sessionID: source.sessionID)
         if !pendingNotificationRoutes.isEmpty { startNotificationRouteRetry() }
+        warmSuppressed = false
+        scheduleWarm(sessionID: source.sessionID)
         if hasSurfaceDemand { startInventory(sessionID: source.sessionID) }
     }
 
@@ -1471,7 +2786,7 @@ extension AgentCenterV2Coordinator {
                           sessionRefreshTaskIDs[sessionID] == taskID,
                           sessionRoutes[sessionID]?.source.registrationID == registrationID else { return }
                 } while !applicationActive
-                if request.lifecycle == nil { sessionDiscoveryAfter.removeValue(forKey: sessionID) }
+                if hasSurfaceDemand, request.lifecycle == nil, !livenessOnly { sessionDiscoveryAfter.removeValue(forKey: sessionID) }
                 if livenessOnly {
                     livenessAfter = .distantPast
                 } else {
@@ -1557,7 +2872,7 @@ extension AgentCenterV2Coordinator {
                 for (key, retired) in remembered {
                     retiredPaneHolders.removeValue(forKey: key)
                     // A remembered conversation whose process still runs in
-                    // the pane comes back observe-only, also beside another
+                    // the pane comes back for confirmation, also beside another
                     // proved agent there (a background or suspended holder):
                     // only its process's absence, read by occupancy, ends it.
                     if target.processIDs.contains(retired.agentPID) {
@@ -1631,12 +2946,22 @@ extension AgentCenterV2Coordinator {
                target.processSnapshotTakenAt == .distantPast {
                 event = nil
             }
-            // A restored holder stays observe-only, also while later passes
-            // keep the pane with its event, until the agent's own frame.
-            let unconfirmed = restoredThisPass || threadRoutes.values.contains { held in
+            // A memo (including one a stale read has not consumed yet) is
+            // identity, never authority from the retired carrier. Confirm it
+            // only against this pass's process proof and the pane's own frame,
+            // not the holder fallback used to protect it from foreign writers.
+            let restoring = restoredThisPass || threadRoutes.values.contains { held in
                 held.restoredFromRetiredConnection && held.registrationID == route.source.registrationID
                     && held.location.paneID == target.location.paneID && held.lifecycleEvent == event
+            } || retiredPaneHolders.contains { key, retired in
+                key.hostID == route.hostID && key.paneID == target.location.paneID
+                    && retired.lifecycleEvent.provider == event?.provider && retired.agentPID == event?.agentPID
             }
+            let currentFrameConfirmsRestore = target.location.paneID != nil
+                && target.processSnapshotTakenAt.map { $0 >= discoveryStarted } == true
+                && event?.agentPID.map(target.processIDs.contains) == true
+                && (target.lifecycleEvent == event || (paneID == target.location.paneID && lifecycle == event))
+            let unconfirmed = restoring && !currentFrameConfirmsRestore
             guard let profile = matchingProfile(target.processNames, profiles: route.profiles()),
                   let providerID = providerID(event: event, processNames: target.processNames),
                   let provider = providerManifest(for: providerID, sessionID: sessionID)
@@ -1785,7 +3110,7 @@ extension AgentCenterV2Coordinator {
             if let current = await runtime.snapshot(for: threadID)?.binding,
                !AgentCenterRuntime.sameProcess(current, binding),
                !AgentCenterRuntime.competesForLiveRoute(held: current, incoming: binding) {
-                await runtime.replaceBinding(nil, for: threadID)
+                await runtime.replaceBinding(nil, for: threadID, ifCurrent: current)
             }
             var registration = await runtime.register(summary, binding: binding)
             if case .liveElsewhere = registration {
@@ -1838,7 +3163,9 @@ extension AgentCenterV2Coordinator {
                 guard case .accepted = acceptance else {
                     if provenAgentPID == nil { scheduleLivenessSweep(sessionID: sessionID) }
                     if await runtime.snapshot(for: threadID)?.binding != threadRoutes[threadID]?.binding {
-                        await runtime.replaceBinding(nil, for: threadID)
+                        // Undo only this pass's own registration: another
+                        // connection may have registered since.
+                        await runtime.replaceBinding(nil, for: threadID, ifCurrent: binding)
                         await retirePlatformRoute(threadID, matching: threadRoutes[threadID]?.binding)
                     }
                     await bridge.refresh(threadID, refreshList: false)
@@ -1853,11 +3180,40 @@ extension AgentCenterV2Coordinator {
                   await runtime.snapshot(for: threadID)?.binding == binding else { return false }
             seenThreadIDs.insert(threadID)
             if let previous = threadRoutes[threadID],
-               previous.binding != binding || previous.registrationID != threadRoute.registrationID
-                   || previous.lifecycleEvent?.transcriptRef != event.transcriptRef {
+               AgentCenterRuntime.confirmsObservation(held: previous.binding, incoming: binding) {
+                // Captures fence the exact binding. Restart the watcher on
+                // confirmation, while retaining Core's prompt and reader state.
                 cancelLivePromptWatch(threadID)
+            }
+            func displaced(_ held: AgentTerminalBinding, registration: UUID) -> Bool {
+                registration != threadRoute.registrationID ||
+                    (held != binding && !AgentCenterRuntime.confirmsObservation(held: held, incoming: binding))
+            }
+            let previous = threadRoutes[threadID]
+            let stored = projectionRoutes[threadID] ?? initialProjectionRoutes[threadID] ?? historicalRoutes[threadID]
+            let replacedSource = stored.map { read in
+                guard let locator = event.transcriptRef else { return previous?.lifecycleEvent?.transcriptRef != nil }
+                return read.transcriptRef != locator || displaced(read.binding, registration: read.source.registrationID)
+            } ?? false
+            let changedLive = previous.map {
+                $0.lifecycleEvent?.transcriptRef != event.transcriptRef || displaced($0.binding, registration: $0.registrationID)
+            } ?? false
+            if event.transcriptRef != nil, previous == nil || changedLive {
+                // Inventory reserves claims before it publishes routes. Only the accepted live peer can keep this claim.
+                let liveHost = ingestionHosts[.init(sessionID: sessionID, binding: binding)]
+                for host in uniqueIngestionHosts() where host !== liveHost { host.claimedThreads.remove(threadID) }
+            }
+            if replacedSource || changedLive {
+                cancelLivePromptWatch(threadID)
+                invalidatePromptScanRoute(threadID)
                 clearNativeReadFailure(threadID)
                 initialProjectionRoutes.removeValue(forKey: threadID)
+                if replacedSource {
+                    if let owner = pendingSelectedWatch, owner.thread == threadID { finishSelectedWatchRestore(owner) }
+                    readerPlaces.removeValue(forKey: threadID)
+                    cancelInitialPrefetch(threadID)
+                    projectionRoutes.removeValue(forKey: threadID)
+                }
                 if projectionRoutes[threadID] == nil {
                     projectionTasks.removeValue(forKey: threadID)?.cancel()
                     projectionTaskIDs.removeValue(forKey: threadID)
@@ -1880,11 +3236,16 @@ extension AgentCenterV2Coordinator {
                    binding: binding, registrationID: route.source.registrationID) == true {
                 clearNativeReadFailure(threadID)
             }
+            let newPromptFrame = threadRoutes[threadID]?.lifecycleEvent != event
             threadRoutes[threadID] = threadRoute
+            if replacedSource { scheduleNativeInterests() }
+            if provenAgentPID != nil { scheduleWarm(sessionID: sessionID) }
             historicalRoutes.removeValue(forKey: threadID)
             terminalAdapters[threadID] = makeTerminalAdapter(threadID: threadID, session: route, thread: threadRoute)
-            livePromptLifecycleSequences[threadID] = arrivalSequence
-            livePromptFrameTimes[threadID] = .now
+            if newPromptFrame {
+                livePromptLifecycleSequences[threadID] = arrivalSequence
+                livePromptFrameTimes[threadID] = .now
+            }
             // A candidate's process set changes before its PID is named.
             for (candidateID, candidate) in candidateRoutes
             where candidate.registrationID == route.source.registrationID
@@ -1892,7 +3253,7 @@ extension AgentCenterV2Coordinator {
                 candidateRoutes.removeValue(forKey: candidateID)
                 await runtime.removeCandidate(candidateID)
             }
-            startLivePromptWatch(threadID)
+            if newPromptFrame { wakeLivePromptWatch(threadID) } else { startLivePromptWatch(threadID) }
             guard !Task.isCancelled,
                   isSessionRegistrationCurrent(sessionID, registrationID: route.source.registrationID),
                   threadRoutes[threadID]?.binding == binding
@@ -1908,16 +3269,9 @@ extension AgentCenterV2Coordinator {
             // Bootstrap metadata once. The visible transcript owns its
             // periodic refresh; output discovery must not continuously scan
             // every agent's entire remote transcript in the background.
-            if applicationActive, hasSurfaceDemand, projectionRoutes[threadID] == nil,
-               let transcriptRef = event.transcriptRef {
-                project(
-                    transcriptRef: transcriptRef,
-                    providerID: providerID,
-                    threadID: threadID,
-                    binding: binding,
-                    source: route.source,
-                    cursor: nil
-                )
+            if let transcriptRef = event.transcriptRef {
+                projectDiscoveredTranscript(threadID, route: .init(transcriptRef: transcriptRef, providerID: providerID,
+                    binding: binding, source: route.source))
             }
         }
         await retireAbsentRoutes(
@@ -2014,10 +3368,15 @@ extension AgentCenterV2Coordinator {
 
     private func retirePlatformRoute(_ threadID: AgentThreadID, matching binding: AgentTerminalBinding?) async {
         guard let route = threadRoutes[threadID], route.binding == binding else { return }
+        if let owner = pendingSelectedWatch, owner.thread == threadID, owner.registrationID == route.registrationID {
+            finishSelectedWatchRestore(owner)
+        }
+        finishReplacementHold(threadID, shows: false)
         let place = AgentInstanceID(sessionID: route.location.sessionID, paneID: route.location.paneID)
         lastLifecycleDeliveries.removeValue(forKey: place)
         foreignLifecyclePIDs.removeValue(forKey: place)
         cancelInitialPrefetch(threadID)
+        invalidatePromptScanRoute(threadID)
         clearNativeReadFailure(threadID)
         threadRoutes.removeValue(forKey: threadID)
         terminalAdapters.removeValue(forKey: threadID)
@@ -2071,8 +3430,10 @@ extension AgentCenterV2Coordinator {
             foreignLifecyclePIDs.removeValue(forKey: place)
         }
         for threadID in absentThreads {
-            let binding = threadRoutes[threadID]?.binding
-            await runtime.replaceBinding(nil, for: threadID)
+            // An earlier iteration's awaits may have let this registration
+            // retire, or a replacement register: clear only this route's own.
+            guard let binding = threadRoutes[threadID]?.binding else { continue }
+            await runtime.replaceBinding(nil, for: threadID, ifCurrent: binding)
             await retirePlatformRoute(threadID, matching: binding)
         }
 
@@ -2114,8 +3475,19 @@ extension AgentCenterV2Coordinator {
     }
 
     private func retireRoutes(forRegistrationID registrationID: UUID, rememberingHostID hostID: UUID? = nil) {
-        let removed = threadRoutes.filter { $0.value.registrationID == registrationID }.map(\.key)
-        for threadID in removed {
+        let readRoutes = projectionRoutes.merging(initialProjectionRoutes) { current, _ in current }
+            .merging(historicalRoutes) { current, _ in current }
+        let historicalReaders = readRoutes.keys.filter { threadRoutes[$0] == nil && readRoutes[$0]?.source.registrationID == registrationID }
+        let live = threadRoutes.filter { $0.value.registrationID == registrationID }.keys
+        historicalRoutes = historicalRoutes.filter { $0.value.source.registrationID != registrationID }
+        projectionRoutes = projectionRoutes.filter { $0.value.source.registrationID != registrationID }
+        initialProjectionRoutes = initialProjectionRoutes.filter { $0.value.source.registrationID != registrationID }
+        if let owner = pendingSelectedWatch, owner.registrationID == registrationID { finishSelectedWatchRestore(owner) }
+        for threadID in Set(live).union(historicalReaders) {
+            invalidatePromptScanRoute(threadID)
+            if returningDetail == threadID { returningDetail = nil }
+            let retiredBinding = threadRoutes[threadID]?.binding
+            finishReplacementHold(threadID, shows: false)
             if let hostID, let route = threadRoutes[threadID] {
                 rememberRetiredPaneHolder(route, hostID: hostID)
             }
@@ -2135,8 +3507,7 @@ extension AgentCenterV2Coordinator {
             pendingSeekRequests.removeValue(forKey: threadID)
             presentation.abandonSearchLanding(threadID)
             outgoingReceiptLeases.removeValue(forKey: threadID)
-            projectionRoutes.removeValue(forKey: threadID)
-            initialProjectionRoutes.removeValue(forKey: threadID)
+            guard let retiredBinding else { continue }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 // A replacement source can rediscover the same stable thread
@@ -2146,7 +3517,12 @@ extension AgentCenterV2Coordinator {
                 await self.invalidateAttentionIfPresent(for: threadID)
                 // The replacement may have restored the thread meanwhile.
                 guard self.threadRoutes[threadID] == nil else { return }
-                await self.replaceBinding(nil, terminal: nil, for: threadID)
+                // Its discovery registers the new binding in Core several awaits
+                // before it records the route here: clear only the retired one.
+                if case .heldElsewhere(let held)? = await self.clearRetiredBinding(retiredBinding, for: threadID) {
+                    DiagnosticLogStore.appendAgentCenter(
+                        "route-retire kept-newer-binding provider=\(threadID.providerID.rawValue) retired=\(retiredBinding.liveSessionID.uuidString.prefix(8)):\(retiredBinding.carrierGeneration) held=\(held.liveSessionID.uuidString.prefix(8)):\(held.carrierGeneration)")
+                }
             }
         }
         let removedCandidates = candidateRoutes.filter {
@@ -2173,14 +3549,19 @@ extension AgentCenterV2Coordinator {
         let registrationID = thread.registrationID
         let operations = AppleAgentTerminalOperations(
             inspect: { [weak self] expected in
+                // Read-only inspection/navigation may finish across an exact
+                // observation confirmation. Old observe-only bindings still
+                // cannot pass any mutation's independent capability checks.
                 guard let self,
-                      self.isCurrent(expected, threadID: threadID, registrationID: registrationID)
+                      self.isCurrent(expected, threadID: threadID, registrationID: registrationID,
+                        allowingObservationConfirmation: true)
                 else { throw AgentActionError.staleBinding }
                 // No settled frame (tmux moved the cursor mid-capture, a redraw
                 // was in flight, or a process probe missed). Callers may retry.
                 guard let target = await AppleAgentPromptCapture.inspection(threadID.providerID, source)(location, expected.agentPID)
                 else { throw AppleAgentInspectionUnavailable.capture }
-                guard self.isCurrent(expected, threadID: threadID, registrationID: registrationID),
+                guard self.isCurrent(expected, threadID: threadID, registrationID: registrationID,
+                        allowingObservationConfirmation: true),
                       self.target(target, stillMatches: profile, binding: expected),
                       expected.agentPID.map(target.processIDs.contains) ?? true
                 else { throw AgentActionError.staleBinding }
@@ -2282,11 +3663,13 @@ extension AgentCenterV2Coordinator {
                 var fresh: AgentProbeTarget?
                 for attempt in 0..<3 where fresh == nil {
                     if attempt > 0 { try await Task.sleep(for: .milliseconds(150)) }
-                    guard let self, self.isCurrent(expected, threadID: threadID, registrationID: registrationID) else { return .staleBinding }
+                    guard let self, self.isCurrent(expected, threadID: threadID, registrationID: registrationID,
+                        allowingObservationConfirmation: true) else { return .staleBinding }
                     fresh = await source.inspectInputTarget(location, expected.agentPID)
                 }
                 guard let self,
-                      self.isCurrent(expected, threadID: threadID, registrationID: registrationID)
+                      self.isCurrent(expected, threadID: threadID, registrationID: registrationID,
+                        allowingObservationConfirmation: true)
                 else { return .staleBinding }
                 guard let fresh else { return .inputNotReady }
                 guard self.target(fresh, stillMatches: profile, binding: expected),
@@ -2317,13 +3700,37 @@ extension AgentCenterV2Coordinator {
             && (binding.agentPID.map(fresh.processIDs.contains) ?? true)
     }
 
+    func projectDiscoveredTranscript(_ thread: AgentThreadID, route: AppleAgentProjectionRoute) {
+        guard projectionRoutes[thread] == nil, isSessionRegistrationCurrent(route.source.sessionID, registrationID: route.source.registrationID)
+        else { return }
+        initialProjectionRoutes[thread] = route
+        if let host = ingestionHosts[.init(sessionID: route.source.sessionID, binding: route.binding)],
+           host.connection?.atWindowCapacity == true, host.connection?.isClosed == false, host.handleLocators[thread] == route.transcriptRef,
+           !isDisplayingThread(thread), pendingSelectedWatch?.thread != thread { return }
+        project(transcriptRef: route.transcriptRef, providerID: route.providerID, threadID: thread,
+                binding: route.binding, source: route.source, cursor: nil, discovery: true)
+    }
+
+    func recoverVisibleCard(_ thread: AgentThreadID) {
+        guard pendingSelectedWatch == nil, ingestionVisibleCards.contains(thread), !isDisplayingThread(thread),
+              projectionTasks[thread] == nil, projectionRoutes[thread] != nil,
+              let route = readRoute(for: thread), route.binding.agentPID != nil,
+              isProjectionEndpointCurrent(route.binding, threadID: thread, registrationID: route.source.registrationID) else { return }
+        let key = AppleAgentIngestionHostKey(sessionID: route.source.sessionID, binding: route.binding)
+        if let host = ingestionHosts[key], host.connection?.isClosed == false,
+           host.threads[thread] != nil, matchesWindowRoute(thread, on: host) { return }
+        project(transcriptRef: route.transcriptRef, providerID: route.providerID, threadID: thread,
+                binding: route.binding, source: route.source, cursor: nil, discovery: true)
+    }
+
     private func project(
         transcriptRef: String,
         providerID: AgentProviderID,
         threadID: AgentThreadID,
         binding: AgentTerminalBinding,
         source: AgentSessionSource,
-        cursor: String?, nativeDirection: String = "before", seek: AgentSearchResult? = nil
+        cursor: String?, nativeDirection: String = "before", seek: AgentSearchResult? = nil,
+        after predecessor: Task<Void, Never>? = nil, pagedPrompt: AgentSearchResult? = nil, discovery: Bool = false
     ) {
         guard AgentCenterV2ReadPolicy.allows(
             isEnabled: isEnabled,
@@ -2338,7 +3745,7 @@ extension AgentCenterV2Coordinator {
         // A newest-page refresh must let its bounded in-flight read finish.
         // Source retirement cancels the old task separately; repeatedly
         // replacing it on terminal output can otherwise starve projection.
-        if projectionTasks[threadID] != nil || outgoingReceiptLeases[threadID] != nil {
+        if projectionTasks[threadID]?.isCancelled == false || outgoingReceiptLeases[threadID] != nil {
             if nativeDirection == "bootstrap" { pendingLatestRequests.insert(threadID) }
             else if let seek { pendingSeekRequests[threadID] = seek }
             else if cursor == nil { pendingProjectionRefreshes.insert(threadID) }
@@ -2351,12 +3758,29 @@ extension AgentCenterV2Coordinator {
                 providerID: providerID, binding: binding, source: source)
         }
         let cancelledPrefetch = cancelInitialPrefetch(threadID)
-        projectionTasks[threadID]?.cancel()
+        let retired = projectionTasks[threadID]
         let registrationID = source.registrationID
         let taskID = UUID()
+        let protectedToken = presentationHolds[threadID].flatMap { $0.suspended ? $0.token : nil }
         projectionTaskIDs[threadID] = taskID
+        let displayGeneration = visibilityGeneration
+        if let owner = pendingSelectedWatch, owner.thread == threadID, owner.registrationID == registrationID,
+           owner.key == AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: binding), owner.generation == displayGeneration {
+            pendingSelectedWatch?.readTaskID = taskID
+        }
+        // Only a thread the reader opened holds optional work back; a card's
+        // discovery read does not.
+        if Self.readsNatively(providerID), (!discovery && presentation.selectedThreadID == threadID) ||
+            ingestionOpenDetails.contains(threadID) || pendingSelectedWatch?.thread == threadID {
+            waitingProjectionReads[taskID] = (AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: binding), nil)
+        }
         projectionStages[threadID] = "queued"
-        if cursor != nil || nativeDirection == "seek" || presentation.threadSnapshots[threadID]?.messages.isEmpty != false {
+        var timing = AgentOpenTiming()
+        timing.concurrent = projectionTasks.values.count
+        timing.retry = ingestionReadFailureCounts[threadID, default: 0]
+        timing.initial = cursor == nil && presentation.threadSnapshots[threadID]?.messages.isEmpty != false
+        openTimings[threadID] = timing
+        if cursor != nil || nativeDirection == "seek" || pagedPrompt != nil || presentation.threadSnapshots[threadID]?.messages.isEmpty != false {
             if !presentation.loadingTranscriptThreads.contains(threadID) { presentation.loadingTranscriptThreads.insert(threadID) }
         }
         // A read that outlasts these marks logs where it waits.
@@ -2371,21 +3795,47 @@ extension AgentCenterV2Coordinator {
         }
         projectionTasks[threadID] = Task { @MainActor [weak self] in
             guard let self else { slowRead.cancel(); return }
+            @MainActor func protectInterruptedRead() {
+                guard self.visibilityGeneration == displayGeneration else { return }
+                self.endInterruptedReplacementRead(threadID, taskID: taskID, protectedToken: protectedToken)
+            }
             let started = Date()
+            var timingResult = "ok"
             defer {
+                self.waitingProjectionReads.removeValue(forKey: taskID)
+                if Task.isCancelled {
+                    protectInterruptedRead()
+                }
                 slowRead.cancel()
                 self.performanceDiagnostics.record(cursor == nil ? "refresh" : "history", since: started)
                 if AgentCenterV2TaskOwnership.owns(
                     currentTaskID: self.projectionTaskIDs[threadID], taskID: taskID
                 ) {
+                    if var timing = self.openTimings.removeValue(forKey: threadID),
+                       timing.initial || timing.elapsed >= .seconds(1) || DiagnosticLogStore.isVerboseEnabled {
+                        DiagnosticLogStore.appendAgentCenter(timing.line(provider: providerID.rawValue,
+                            direction: cursor == nil && nativeDirection == "before" ? "latest" : nativeDirection,
+                            result: Task.isCancelled ? "cancelled" : timingResult))
+                    }
                     self.projectionTasks.removeValue(forKey: threadID)
                     self.projectionTaskIDs.removeValue(forKey: threadID)
+                    let key = AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: binding)
+                    if let owner = self.pendingSelectedWatch, owner.thread == threadID, owner.key == key,
+                       owner.generation == displayGeneration, owner.registrationID == registrationID, owner.readTaskID == taskID,
+                       timingResult != "ok" || self.ingestionHosts[key]?.connection?.isClosed != false ||
+                        self.ingestionHosts[key]?.bootstrapped.contains(threadID) != true || self.presentationHolds[threadID] != nil ||
+                        self.ingestionManualReadThreads.contains(threadID) || self.presentation.ingestionCapacityThreads.contains(threadID) {
+                        self.finishSelectedWatchRestore(owner)
+                    }
+                    self.scheduleWarm(sessionID: source.sessionID)
+                    if self.isDisplayingThread(threadID) { self.refreshDirtyInventories() }
+                    if self.ingestionHosts.values.contains(where: { $0.evictedWindows.contains(threadID) }) { self.scheduleNativeInterests() }
                     self.projectionStages.removeValue(forKey: threadID)
                     if self.presentation.loadingTranscriptThreads.contains(threadID) { self.presentation.loadingTranscriptThreads.remove(threadID) }
                     let queuedSeek = self.pendingSeekRequests.removeValue(forKey: threadID)
                     // A read that ended short of the match opens at the newest
                     // page, as does a queued match a cancelled read won't replay.
-                    for ended in [queuedSeek == nil ? seek : nil, Task.isCancelled ? queuedSeek : nil].compactMap({ $0 }) {
+                    for ended in [queuedSeek == nil ? seek : nil, Task.isCancelled ? queuedSeek : nil, pagedPrompt].compactMap({ $0 }) {
                         self.presentation.abandonSearchLanding(threadID, recordID: ended.recordID)
                     }
                     if let queuedSeek, !Task.isCancelled { self.requestSeek(queuedSeek, replayed: true) }
@@ -2401,7 +3851,7 @@ extension AgentCenterV2Coordinator {
                     } else if idle, self.pendingProjectionRefreshes.remove(threadID) != nil {
                         self.project(
                             transcriptRef: transcriptRef, providerID: providerID,
-                            threadID: threadID, binding: binding, source: source, cursor: nil
+                            threadID: threadID, binding: binding, source: source, cursor: nil, discovery: discovery
                         )
                     } else if idle, self.pendingFillRequests.remove(threadID) != nil {
                         self.requestOlderPage(threadID, fill: true)
@@ -2419,15 +3869,29 @@ extension AgentCenterV2Coordinator {
             // ownership. Its unanswered read is canceled independently.
             self.noteProjectionStage(threadID, taskID: taskID, "prefetch-join")
             await cancelledPrefetch?.value
+            await retired?.value
+            await predecessor?.value
             self.noteProjectionStage(threadID, taskID: taskID, "started")
             guard !Task.isCancelled else { return }
-            guard case .available(let factory) = source.projectorExecAvailability(binding, isCurrent) else { return }
+            guard case .available(let factory) = source.projectorExecAvailability(binding, isCurrent) else {
+                if self.ingestionHosts[AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: binding)]?.connection?.isClosed == true {
+                    protectInterruptedRead()
+                } else if let protectedToken { self.endReplacementHold(threadID, token: protectedToken, shows: true, includingSuspended: true) }
+                return
+            }
             do {
+                if let pagedPrompt {
+                    let route = AppleAgentProjectionRoute(transcriptRef: transcriptRef, providerID: providerID,
+                        binding: binding, source: source)
+                    try await self.pageToOpenCodePrompt(pagedPrompt, route: route)
+                    return
+                }
                 if [.codex, .claude, .pi, .opencode, .kimi].contains(providerID) {
                     // A page read around a row (a match, the reader's place)
                     // is not the newest page older history prefetches from.
                     let apart = try await self.projectNative(transcriptRef: transcriptRef, providerID: providerID,
-                        threadID: threadID, binding: binding, source: source, cursor: cursor, direction: nativeDirection, seek: seek)
+                        threadID: threadID, binding: binding, source: source, cursor: cursor, direction: nativeDirection, seek: seek,
+                        discovery: discovery)
                     if cursor == nil, !apart, let route = self.projectionRoutes[threadID],
                        let connection = self.ingestionHosts[AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: binding)]?.connection {
                         self.scheduleInitialPrefetch(threadID: threadID, route: route, nativeConnection: connection)
@@ -2466,11 +3930,25 @@ extension AgentCenterV2Coordinator {
                     }
                 }
             } catch is CancellationError {
+                timingResult = "cancelled"
+                protectInterruptedRead()
                 return
             } catch {
+                // A closed set: a host can send any word as an error code. The
+                // `v2-project` failure line carries the classified reason.
+                timingResult = error as? AgentIngestionError == .remote("busy") ? "busy" : "failed"
+                if Task.isCancelled || error as? AgentIngestionError == .remote("disconnected") ||
+                    self.ingestionHosts[AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: binding)]?.connection?.isClosed == true {
+                    protectInterruptedRead()
+                    return
+                }
                 guard !Task.isCancelled,
                       self.isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: registrationID),
                       self.projectionTaskIDs[threadID] == taskID else { return }
+                if let hold = self.presentationHolds[threadID], hold.ownerTaskID == taskID {
+                    self.endReplacementHold(threadID, token: hold.token, shows: true)
+                }
+                if let protectedToken { self.endReplacementHold(threadID, token: protectedToken, shows: true, includingSuspended: true) }
                 // Before a first page lands no thread handle exists for the
                 // connection's typed recovery to act on, so a first read that
                 // raced a transcript replacement, an interrupted read or a
@@ -2490,6 +3968,10 @@ extension AgentCenterV2Coordinator {
                 } else if self.initialProjectionRoutes[threadID] != nil,
                           self.presentation.ingestionReadStatuses[threadID]?.recovery == .manual {
                     self.ingestionManualReadThreads.insert(threadID)
+                }
+                if self.presentationHolds[threadID]?.suspended == true,
+                   self.presentation.ingestionReadStatuses[threadID].map({ [.manual, .retryRead, .renewConnection].contains($0.recovery) }) == true {
+                    self.finishReplacementHold(threadID, shows: true)
                 }
                 if self.presentation.ingestionReadStatuses[threadID]?.recovery == .retryRead {
                     // A retried seek has lost its landing; it reads the newest page.
@@ -2524,16 +4006,16 @@ extension AgentCenterV2Coordinator {
     }
 
     func startInventory(sessionID: UUID, native: Bool = true) {
-        guard AgentCenterV2ReadPolicy.allows(
-            isEnabled: isEnabled,
-            applicationActive: applicationActive,
-            hasSurfaceDemand: hasSurfaceDemand
-        ),
-              let session = sessionRoutes[sessionID] else { return }
+        guard isEnabled, let session = sessionRoutes[sessionID] else { return }
+        guard applicationActive, hasSurfaceDemand, pendingSelectedWatch == nil else {
+            dirtyInventoryHosts.insert(session.hostID)
+            return
+        }
+        if native { dirtyInventoryHosts.remove(session.hostID) }
         // A session can move into or out of tmux after registration. Refresh
         // the read-only carrier at demand time; it remains deliberately
         // distinct from a pane-authorized action binding.
-        if let refreshedCarrier = session.source.readCarrier?() {
+        if let refreshedCarrier = readCarrier(for: session.source) {
             sessionReadCarriers[sessionID] = refreshedCarrier
         }
         let carrier = threadRoutes.values.first(where: {
@@ -2567,7 +4049,7 @@ extension AgentCenterV2Coordinator {
                 }
                 let binding = carrier
                 let isCurrent: @MainActor @Sendable (AgentTerminalBinding) -> Bool = { [weak self] candidate in
-                    guard let self, candidate == binding else { return false }
+                    guard let self, self.applicationActive, self.hasSurfaceDemand, candidate == binding else { return false }
                     if self.threadRoutes.values.contains(where: {
                         $0.registrationID == session.source.registrationID && $0.binding == binding
                     }) {
@@ -2707,6 +4189,11 @@ extension AgentCenterV2Coordinator {
         var staged: [(AgentThreadID, String, AppleAgentProjectionRoute)] = []
         var summaries: [AgentThreadSummary] = []
         var seen = Set<AgentThreadID>()
+        func canList(_ thread: AgentThreadID, locator: String) -> Bool {
+            guard let live = threadRoutes[thread], let liveLocator = live.lifecycleEvent?.transcriptRef else { return true }
+            return liveLocator == locator && live.registrationID == session.source.registrationID &&
+                ingestionHosts[.init(sessionID: live.binding.liveSessionID, binding: live.binding)] === host
+        }
         for object in objects {
             guard let rawProvider = object["provider"]?.stringValue,
                   let provider = AgentProviderRegistry.builtIn.allManifests.first(where: { $0.id.rawValue == rawProvider }),
@@ -2728,10 +4215,14 @@ extension AgentCenterV2Coordinator {
             // surrounding space, or one rollout in two directories): keep the
             // first rather than fail the page for good.
             guard seen.insert(thread).inserted else { continue }
-            try validateNativeThreadClaim(thread, host: host)
             let locator = path.isEmpty ? "native:" + sessionID : Data(path.utf8).base64EncodedString()
                 .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
                 .replacingOccurrences(of: "=", with: "")
+            guard canList(thread, locator: locator) else { continue }
+            // Another live context owns this thread (it resumed there) and
+            // lists it itself. Skip the row; failing the page would hide
+            // every other thread on it until a tab reconnects.
+            guard (try? validateNativeThreadClaim(thread, host: host)) != nil else { continue }
             let route = AppleAgentProjectionRoute(transcriptRef: locator, providerID: provider.id,
                 binding: host.binding, source: session.source)
             staged.append((thread, handle, route))
@@ -2748,15 +4239,37 @@ extension AgentCenterV2Coordinator {
         }
         // Reserve all claims without suspension so another context cannot win
         // the same identity while Core processes this page.
-        try host.reserveHandles(staged.map { ($0.0, $0.1) })
+        let changedSources = Set(staged.compactMap { thread, _, route -> AgentThreadID? in
+            guard host.handleLocators[thread].map({ $0 != route.transcriptRef }) == true,
+                  threadRoutes[thread] == nil || threadRoutes[thread]?.lifecycleEvent?.transcriptRef == route.transcriptRef
+            else { return nil }
+            return thread
+        })
+        try host.reserveHandles(staged.map { ($0.0, $0.1) }, changingSources: changedSources,
+                                locators: Dictionary(uniqueKeysWithValues: staged.map { ($0.0, $0.2.transcriptRef) }))
         for (thread, _, _) in staged { host.claimedThreads.insert(thread) }
         for offset in stride(from: 0, to: summaries.count, by: 100) {
             try await bridge.registerInventoryPage(Array(summaries[offset..<min(offset + 100, summaries.count)]))
             guard isCurrent() else { return false }
         }
         guard isCurrent() else { return false }
-        for (thread, handle, route) in staged {
-            host.threads[thread] = handle
+        for (thread, handle, route) in staged where host.claimedThreads.contains(thread) {
+            guard canList(thread, locator: route.transcriptRef) else { continue }
+            if changedSources.contains(thread), threadRoutes[thread] == nil,
+               readRoute(for: thread)?.transcriptRef != route.transcriptRef {
+                invalidatePromptScanRoute(thread)
+            }
+            if threadRoutes[thread] == nil, initialProjectionRoutes[thread]?.transcriptRef != route.transcriptRef {
+                initialProjectionRoutes.removeValue(forKey: thread)
+            }
+            if changedSources.contains(thread), host.threads[thread] != nil {
+                if projectionRoutes[thread]?.transcriptRef != route.transcriptRef {
+                    projectionRoutes.removeValue(forKey: thread)
+                }
+            } else if threadRoutes[thread] == nil || host.threads[thread] == nil {
+                host.threads[thread] = handle
+                host.handleLocators[thread] = route.transcriptRef
+            }
             historicalRoutes[thread] = route
         }
         return true
@@ -2790,7 +4303,7 @@ extension AgentCenterV2Coordinator {
     }
 
     private func startNativeInventory(sessionID: UUID) {
-        guard let session = sessionRoutes[sessionID] else { return }
+        guard isEnabled, applicationActive, hasSurfaceDemand, let session = sessionRoutes[sessionID] else { return }
         let key = "\(sessionID.uuidString):native"
         guard inventoryTasks[key] == nil else {
             inventoryRerunRequests.insert(sessionID)
@@ -2818,7 +4331,8 @@ extension AgentCenterV2Coordinator {
                 }
             }
             do {
-                let (host, connection) = try await self.nativeHost(source: session.source)
+                let (host, connection) = try await self.nativeHost(source: session.source, forInventory: true)
+                try await self.yieldToForegroundReads(on: connection)
                 var cursor: String?
                 var seen = Set<String>()
                 for _ in 0..<164 {
@@ -2838,6 +4352,9 @@ extension AgentCenterV2Coordinator {
                     self.scheduleNativeInterests()
                     guard reply.object["hasMore"]?.boolValue == true else {
                         self.nativeInventoryWorked[sessionID] = true
+                        for card in self.ingestionVisibleCards where card.hostID == session.hostID {
+                            self.recoverVisibleCard(card)
+                        }
                         // The host skipped a source still being written: one
                         // retry lists it once written. Only one: a source the
                         // host cannot read while its agent keeps writing ends
@@ -2920,7 +4437,9 @@ extension AgentCenterV2Coordinator {
             }
         )
         for threadID in affected {
+            finishReplacementHold(threadID, shows: true)
             cancelInitialPrefetch(threadID)
+            cancelPromptScan(threadID)
             clearNativeReadFailure(threadID)
             historicalRoutes.removeValue(forKey: threadID)
             projectionRoutes.removeValue(forKey: threadID)
@@ -3001,12 +4520,14 @@ extension AgentCenterV2Coordinator {
     /// Optional history is canceled, but its network reply is never a Send gate.
     func prepareOutgoingReceipt(_ lease: AgentActionLease) async throws {
         let threadID = lease.threadID, binding = lease.binding
+        finishReplacementHold(threadID, shows: true)
         cancelInitialPrefetch(threadID)
         guard outgoingReceiptLeases[threadID] == nil else { throw AgentActionError.actionInFlight }
         outgoingReceiptLeases[threadID] = lease.token
         defer {
             if outgoingReceiptLeases[threadID] == lease.token {
                 outgoingReceiptLeases.removeValue(forKey: threadID)
+                scheduleNativeInterests()
                 if Task.isCancelled, let seek = pendingSeekRequests.removeValue(forKey: threadID) {
                     presentation.abandonSearchLanding(threadID, recordID: seek.recordID)
                 }
@@ -3028,46 +4549,40 @@ extension AgentCenterV2Coordinator {
                 }
             }
         }
-        let route: AppleAgentProjectionRoute?
-        if let existing = projectionRoutes[threadID] ?? historicalRoutes[threadID], existing.binding == binding {
-            route = existing
-        } else if let live = threadRoutes[threadID], live.binding == binding,
-                  let source = sessionRoutes[binding.liveSessionID]?.source,
-                  source.registrationID == live.registrationID,
-                  let transcriptRef = live.lifecycleEvent?.transcriptRef {
-            route = AppleAgentProjectionRoute(transcriptRef: transcriptRef, providerID: threadID.providerID,
-                binding: binding, source: source)
-        } else { route = nil }
+        let route = readRoute(for: threadID).flatMap { $0.binding == binding ? $0 : nil }
         var frontier = AgentOutgoingFrontier.unavailable(for: lease)
         if let route, [.codex, .claude, .pi, .opencode, .kimi].contains(route.providerID) {
+            @MainActor func ownsAction(on host: AppleAgentIngestionHost, peer: AppleAgentIngestionConnection) -> Bool {
+                outgoingReceiptLeases[threadID] == lease.token && host.connection === peer && !peer.isClosed &&
+                    isNativeHostCurrent(host, sessionID: route.source.sessionID) &&
+                    isSessionReadCarrierCurrent(host.binding, registrationID: route.source.registrationID) &&
+                    isCurrent(binding, threadID: threadID, registrationID: route.source.registrationID) &&
+                    matchesReadSource(threadID, locator: route.transcriptRef, binding: binding, registrationID: route.source.registrationID)
+            }
             do {
-                frontier = try await AppleAgentIngestionConnection.withSearchDeadline(.seconds(2)) { [self] in
+                let (observed, host, peer) = try await AppleAgentIngestionConnection.withSearchDeadline(.seconds(2)) { [self] in
                     let (host, connection) = try await nativeHost(source: route.source, context: binding)
                     try Task.checkCancellation()
-                    if host.threads[threadID] == nil {
-                        let nativeLocator = [.codex, .opencode].contains(route.providerID) && route.transcriptRef.hasPrefix("native:")
-                        let reply = try await connection.request(["kind": .string("resolve"), "provider": .string(route.providerID.rawValue),
-                            nativeLocator ? "nativeSessionID" : "transcriptRef": .string(nativeLocator ? String(route.transcriptRef.dropFirst(7)) : route.transcriptRef)])
-                        guard let handle = reply.object["thread"]?.stringValue,
-                              reply.object["provider"]?.stringValue == route.providerID.rawValue,
-                              reply.object["sessionID"]?.stringValue == threadID.providerSessionID else {
-                            throw AgentActionError.staleBinding
-                        }
+                    guard ownsAction(on: host, peer: connection) else { throw AgentActionError.staleBinding }
+                    let handle: String
+                    if let cached = host.threads[threadID], host.handleLocators[threadID] == route.transcriptRef {
+                        handle = cached
+                    } else {
+                        handle = try await connection.resolve(threadID, locator: route.transcriptRef)
+                        guard ownsAction(on: host, peer: connection) else { throw AgentActionError.staleBinding }
                         try claimNativeThread(threadID, host: host)
-                        try host.reserveHandles([(threadID, handle)])
-                        host.threads[threadID] = handle
+                        try host.reserveHandles([(threadID, handle)], changingSources: [threadID])
                     }
-                    guard let handle = host.threads[threadID] else { throw AgentActionError.unavailable }
                     let reply = try await connection.request(["kind": .string("receipt.frontier"), "thread": .string(handle),
                         "actionID": .string(lease.token.uuidString)])
                     try Task.checkCancellation()
-                    guard isNativeHostCurrent(host, sessionID: route.source.sessionID), !connection.isClosed,
-                          isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: route.source.registrationID),
-                          let raw = reply.object["frontier"] else { throw AgentActionError.staleBinding }
+                    guard let raw = reply.object["frontier"] else { throw AgentActionError.staleBinding }
                     let observed = try JSONDecoder().decode(AgentOutgoingFrontier.self, from: JSONEncoder().encode(raw))
                     guard observed.serviceEpoch == nil || observed.serviceEpoch == connection.epoch else { throw AgentActionError.staleBinding }
-                    return observed
+                    return (observed, host, connection)
                 }
+                guard ownsAction(on: host, peer: peer) else { throw AgentActionError.staleBinding }
+                frontier = observed
             } catch {
                 // Relay cancellation is distinct from caller cancellation. A
                 // canceled optional control can retire that child while the
@@ -3079,29 +4594,42 @@ extension AgentCenterV2Coordinator {
             }
         }
         try Task.checkCancellation()
-        if let route {
-            guard isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: route.source.registrationID) else {
-                throw AgentActionError.staleBinding
-            }
-        } else {
-            guard let live = threadRoutes[threadID], live.binding == binding,
-                  isLiveRouteCurrent(binding, registrationID: live.registrationID) else { throw AgentActionError.staleBinding }
+        // A send needs its route, not a reader. Reads wait for an Agent Center surface on
+        // screen; a document review is sent from the review, with none showing, and that read
+        // policy refused every such send as "the terminal changed" before its first byte
+        // (peer r9/r10 R-09: Android delivered to the same pane). The terminal adapter still
+        // proves the exact pane, process and composer before writing.
+        // The live route is the write's own; a transcript route must also still be this one.
+        let live = threadRoutes[threadID]
+        let refusal: String? = if !isEnabled { "enabled=false" }
+            else if let live, live.binding != binding { AppleAgentCenterRuntimeBridge.bindingDrift(held: binding, current: live.binding) }
+            else if let live, !isLiveRouteCurrent(binding, registrationID: live.registrationID) { "registration=stale" }
+            else if live == nil { "live=none" }
+            else if let route, !isRouteEndpointCurrent(binding, threadID: threadID, registrationID: route.source.registrationID) { "route=stale" }
+            else { nil }
+        if let refusal {
+            DiagnosticLogStore.appendAgentCenter("send-receipt-refused provider=\(threadID.providerID.rawValue) step=endpoint \(refusal)")
+            throw AgentActionError.staleBinding
         }
         try await runtime.armOutgoing(lease, frontier: frontier)
     }
 
-    func refreshVisibleTranscript(_ threadID: AgentThreadID) {
+    func refreshVisibleTranscript(_ threadID: AgentThreadID, after predecessor: Task<Void, Never>? = nil) {
         guard presentation.selectedThreadID == threadID,
-              let route = projectionRoutes[threadID] ?? historicalRoutes[threadID] ?? initialProjectionRoutes[threadID],
+              let route = readRoute(for: threadID),
               isProjectionEndpointCurrent(route.binding, threadID: threadID, registrationID: route.source.registrationID)
         else { return }
         project(
             transcriptRef: route.transcriptRef, providerID: route.providerID,
-            threadID: threadID, binding: route.binding, source: route.source, cursor: nil
+            threadID: threadID, binding: route.binding, source: route.source, cursor: nil, after: predecessor
         )
     }
 
     func requestOlderPage(_ threadID: AgentThreadID, fill: Bool = false) {
+        if presentationHolds[threadID]?.replacement != nil {
+            if fill { pendingFillRequests.insert(threadID) } else { pendingHistoryRequests.insert(threadID) }
+            return
+        }
         if fill {
             // Filling a short transcript is optional: it stops where a page
             // would trim the live head, never clears a failed read or its
@@ -3130,9 +4658,8 @@ extension AgentCenterV2Coordinator {
         // Pagination belongs to the shared transcript snapshot. A connection
         // route can be retired/recreated independently and is not a second
         // authority for what history is already loaded.
-        guard let snapshot = presentation.threadSnapshots[threadID],
-              snapshot.hasMore, let cursor = snapshot.cursor else { return }
-        guard let route = projectionRoutes[threadID] ?? historicalRoutes[threadID],
+        guard let snapshot = presentation.threadSnapshots[threadID], snapshot.hasMore, let cursor = snapshot.cursor else { return }
+        guard let route = readRoute(for: threadID),
               isProjectionEndpointCurrent(
                   route.binding,
                   threadID: threadID,
@@ -3152,6 +4679,8 @@ extension AgentCenterV2Coordinator {
     }
 
     func requestNewerPage(_ threadID: AgentThreadID, latest: Bool = false, bridge: Bool = false) {
+        if latest { finishReplacementHold(threadID, shows: true) }
+        else if presentationHolds[threadID]?.replacement != nil { return }
         if bridge {
             // Retaining bridged rows is optional, like a fill.
             guard presentation.threadSnapshots[threadID]?.ingestionWindow?.bridgesToHead == true,
@@ -3175,7 +4704,7 @@ extension AgentCenterV2Coordinator {
         // A bridged window reads as live, but its newest rows are not
         // retained until a newer page arrives (bridgesToHead).
         guard latest || (window?.hasNewer == true && window?.atLiveHead == false) || window?.bridgesToHead == true,
-              let route = projectionRoutes[threadID] ?? historicalRoutes[threadID] ?? initialProjectionRoutes[threadID],
+              let route = readRoute(for: threadID),
               isProjectionEndpointCurrent(route.binding, threadID: threadID, registrationID: route.source.registrationID) else { return }
         project(transcriptRef: route.transcriptRef, providerID: route.providerID, threadID: threadID, binding: route.binding,
             source: route.source, cursor: latest ? nil : window?.after, nativeDirection: latest ? "bootstrap" : "after")
@@ -3183,9 +4712,10 @@ extension AgentCenterV2Coordinator {
 
     /// A tapped result is marked in the same turn its open is decided, and
     /// only while its thread is still the one selected.
-    func openSearchResult(_ result: AgentSearchResult) {
-        guard presentation.beginSearchLanding(result) else { return }
+    func openSearchResult(_ result: AgentSearchResult, onPromptLand: (() -> Void)? = nil) {
+        guard presentation.beginSearchLanding(result, onPromptLand: onPromptLand) else { return }
         // The match supersedes navigation queued before it, and the place.
+        readerPlacesGivenUp.remove(result.threadID)
         readerPlaces.removeValue(forKey: result.threadID)
         pendingLatestRequests.remove(result.threadID)
         pendingHistoryRequests.remove(result.threadID)
@@ -3217,15 +4747,16 @@ extension AgentCenterV2Coordinator {
             return
         }
         let messages = presentation.threadSnapshots[threadID]?.messages ?? []
-        let route = projectionRoutes[threadID] ?? historicalRoutes[threadID] ?? initialProjectionRoutes[threadID]
+        let route = readRoute(for: threadID)
         // Rows no host holds open are an earlier window's, which the next
         // read replaces: a match among them is read again.
         let stale = !messages.isEmpty && Self.readsNatively(threadID.providerID) && !(route.map { route in
             uniqueIngestionHosts(sessionID: route.source.sessionID).contains { $0.bootstrapped.contains(threadID) }
         } ?? false)
         guard stale || !messages.contains(where: { $0.recordID == result.recordID }) else { return }
+        let pages = threadID.providerID == .opencode && isPagingToPrompt(result)
         let seeks = result.sequence != nil && Self.seeksNatively(threadID.providerID)
-        guard seeks || ((messages.isEmpty || stale) && !replayed),
+        guard seeks || pages || ((messages.isEmpty || stale) && !replayed),
               AgentCenterV2ReadPolicy.allows(isEnabled: isEnabled, applicationActive: applicationActive,
                   hasSurfaceDemand: hasSurfaceDemand),
               let route,
@@ -3240,11 +4771,50 @@ extension AgentCenterV2Coordinator {
         pendingHistoryRequests.remove(threadID)
         pendingFillRequests.remove(threadID)
         project(transcriptRef: route.transcriptRef, providerID: route.providerID, threadID: threadID, binding: route.binding,
-            source: route.source, cursor: nil, nativeDirection: seeks ? "seek" : "before", seek: seeks ? result : nil)
-        if !seeks {
+            source: route.source, cursor: nil, nativeDirection: seeks ? "seek" : "before", seek: seeks ? result : nil,
+            pagedPrompt: pages ? result : nil)
+        if pages, projectionTasks[threadID] == nil {
+            presentation.dropSearchLanding(threadID)
+        } else if !seeks, !pages {
             // The newest page's end checks it once more.
             if projectionTasks[threadID] != nil { pendingSeekRequests[threadID] = result }
             else { presentation.abandonSearchLanding(threadID, recordID: result.recordID) }
+        }
+    }
+
+    private func isPagingToPrompt(_ result: AgentSearchResult) -> Bool {
+        !Task.isCancelled && isEnabled && applicationActive && hasSurfaceDemand
+            && ingestionOpenDetails.contains(result.threadID) && presentation.isPromptLanding(result)
+    }
+
+    /// OpenCode's search and window use different relative positions. Walk
+    /// the normal history windows and match the stable SQLite record ID.
+    private func pageToOpenCodePrompt(_ result: AgentSearchResult, route: AppleAgentProjectionRoute) async throws {
+        let threadID = result.threadID
+        func read(_ direction: String, cursor: String?) async throws {
+            _ = try await projectNative(transcriptRef: route.transcriptRef, providerID: route.providerID, threadID: threadID,
+                binding: route.binding, source: route.source, cursor: cursor, direction: direction, pagedPrompt: result)
+        }
+        guard isPagingToPrompt(result) else { return }
+        // A detached window can be older than this target. Starting at the
+        // head is the only direction that works without comparable order.
+        let window = await runtime.ingestionWindowSnapshot(for: threadID)
+        let bootstrapped = uniqueIngestionHosts(sessionID: route.source.sessionID).contains { $0.bootstrapped.contains(threadID) }
+        if !bootstrapped || window?.atLiveHead != true {
+            guard isPagingToPrompt(result) else { return }
+            try await read("bootstrap", cursor: nil)
+        }
+        await runtime.setIngestionViewportAnchor(nil, for: threadID)
+        var visited = Set<String>()
+        while isPagingToPrompt(result), let snapshot = await runtime.snapshot(for: threadID) {
+            guard isPagingToPrompt(result) else { return }
+            if snapshot.messages.contains(where: { $0.recordID == result.recordID }) {
+                await runtime.setIngestionViewportAnchor(result.recordID, for: threadID)
+                return
+            }
+            let window = snapshot.ingestionWindow
+            guard window?.hasOlder == true, let cursor = window?.before, visited.insert(cursor).inserted else { return }
+            try await read("before", cursor: cursor)
         }
     }
 
@@ -3277,17 +4847,22 @@ extension AgentCenterV2Coordinator {
     /// notification never waits on a read of that place (`readerPlace`). A
     /// place read already under way shows the newest page it read first.
     func openNotificationThread(_ threadID: AgentThreadID) async {
-        let shown = uniqueIngestionHosts().contains { $0.connection?.isClosed == false && $0.bootstrapped.contains(threadID) }
-        guard !shown || readerPlaces[threadID] != nil else { return }
-        readerPlacesGivenUp.insert(threadID)
+        let retained = uniqueIngestionHosts().contains { $0.connection?.isClosed == false && $0.bootstrapped.contains(threadID) }
+        let seekingPlace = presentation.searchLanding.map { $0.threadID == threadID && !$0.marked } == true
+        let shown = isDisplayingThread(threadID) && presentation.selectedThreadID == threadID
+        guard !retained || !shown || seekingPlace else { return }
+        if !retained || presentation.threadSnapshots[threadID]?.ingestionWindow?.atLiveHead == false {
+            readerPlacesGivenUp.insert(threadID)
+        }
+        if !shown { finishReplacementHold(threadID, shows: true) }
         readerPlaces.removeValue(forKey: threadID)
         presentation.requestLatestOpening(threadID)
         if let landing = presentation.searchLanding, landing.threadID == threadID, !landing.marked {
             presentation.dropSearchLanding(threadID)
             if let hold = presentationHolds[threadID] {
-                releasePresentationHold(threadID, hold, shows: true)
+                releasePresentationHold(threadID, hold.token, shows: true)
                 // The newest page shows; the seek's reply, dropped, is not waited on.
-                if shown { presentation.loadingTranscriptThreads.remove(threadID) }
+                if retained { presentation.loadingTranscriptThreads.remove(threadID) }
             }
         }
         await runtime.setIngestionViewportAnchor(nil, for: threadID)
@@ -3313,13 +4888,15 @@ extension AgentCenterV2Coordinator {
     /// page.
     private func seekNative(_ target: AgentSearchResult, handle: String, host: AppleAgentIngestionHost,
                             connection: AppleAgentIngestionConnection, binding: AgentTerminalBinding,
-                            source: AgentSessionSource) async throws -> NativeSeekOutcome {
+                            source: AgentSessionSource, owningHold: UUID?, readOwner: UUID?) async throws -> NativeSeekOutcome {
         let threadID = target.threadID
+        let scanRoute = readRoute(for: threadID)
         // A reader who left the match (another thread, the newest page)
         // keeps the window they chose.
         var landingID = target.recordID
         // Not a [weak self] closure: Swift 6.4 reads self as nil in one that
-        // also captures a mutated local.
+        // also captures a mutated local (swiftlang/swift#94251, open and
+        // still reproducing on Swift 6.4.2 as of 2026-11-24).
         func awaited() -> Bool {
             presentation.searchLanding.map { $0.threadID == threadID && $0.recordID == landingID } == true
         }
@@ -3336,33 +4913,60 @@ extension AgentCenterV2Coordinator {
             while true {
                 fields["limit"] = .number(Decimal(limit))
                 let reply = try await connection.request(fields)
-                guard !Task.isCancelled, isNativeHostCurrent(host, sessionID: source.sessionID),
-                      isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID),
-                      let page = reply.page else { throw AgentActionError.staleBinding }
+                if let readOwner, projectionTaskIDs[threadID] == readOwner {
+                    let bytesRead = reply.object["bytesRead"]?.numberValue.map { NSDecimalNumber(decimal: $0).uint64Value }
+                    openTimings[threadID]?.note(reply.timing, records: reply.page?.records.count ?? 0, bytesRead: bytesRead)
+                }
+                func current() -> Bool {
+                    host.connection === connection && host.threads[threadID] == handle && !connection.isClosed &&
+                        isNativeHostCurrent(host, sessionID: source.sessionID) &&
+                        isSessionReadCarrierCurrent(host.binding, registrationID: source.registrationID) &&
+                        isRouteEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID)
+                }
+                guard let page = reply.page else { throw AgentIngestionError.malformedFrame }
+                guard !Task.isCancelled, hasSurfaceDemand, current() else {
+                    if let transaction = page.ingestion?.requestID { try? await connection.cancelWindow(transaction, thread: handle) }
+                    throw AgentActionError.staleBinding
+                }
                 guard awaited() else {
                     if let transaction = page.ingestion?.requestID { try? await connection.cancelWindow(transaction, thread: handle) }
                     DiagnosticLogStore.appendAgentCenter("v2-seek result=dropped provider=\(threadID.providerID.rawValue)")
                     return .ended
                 }
-                let applied = await apply(page: page, to: threadID)
+                let (applied, committed) = await applyWindowPage(page, to: threadID, owningHold: owningHold, whenCurrent: {
+                    !Task.isCancelled && self.hasSurfaceDemand && current() && awaited()
+                })
                 if !applied.accepted {
                     if let transaction = page.ingestion?.requestID { try? await connection.cancelWindow(transaction, thread: handle) }
                     guard applied == .capacityExceeded, limit > 4 else { throw AgentIngestionError.remote("seekRejected") }
                     limit /= 2; continue
                 }
-                guard isNativeHostCurrent(host, sessionID: source.sessionID),
-                      isProjectionEndpointCurrent(binding, threadID: threadID, registrationID: source.registrationID),
-                      let committed = await runtime.ingestionWindowSnapshot(for: threadID) else { throw AgentActionError.staleBinding }
+                guard let committed else { throw AgentIngestionError.staleEpoch }
                 try await connection.acknowledgeWindow(page, thread: handle, snapshot: committed)
+                if let readOwner { waitingProjectionReads.removeValue(forKey: readOwner) }
+                try Task.checkCancellation()
+                guard current(), hasSurfaceDemand else { throw AgentActionError.staleBinding }
+                if let scanRoute {
+                    promptScanPageSucceeded(threadID, sourceIdentity: page.sourceIdentity, snapshot: committed,
+                        from: scanRoute, host: host, connection: connection, handle: handle)
+                }
                 // An index the host rebuilt since the search (its cache
                 // evicted it) numbers the same record under a new ID.
-                if let landed = page.records.first(where: { $0.sequence == order })?.recordID, landed != landingID,
+                let record = page.records.first(where: { $0.sequence == order })
+                if let landed = record?.recordID, landed != landingID,
                    presentation.retargetSearchLanding(threadID, from: landingID, to: landed) { landingID = landed }
                 // Core clears the anchor with the old viewport; a head that
                 // rolls before the reader lands keeps the match. A reader who
                 // left it while the page applied goes back to the newest page;
                 // one who tapped another match here lands there instead.
-                if awaited() { await runtime.setIngestionViewportAnchor(landingID, for: threadID); return .landed }
+                if awaited() {
+                    if let record, record.recordID == landingID, !readerPlacesGivenUp.contains(threadID) {
+                        readerPlaces[threadID] = .init(threadID: threadID, recordID: landingID, excerpt: "",
+                            sequence: record.sequence, sourceOffset: record.sourceOffset, seekToken: record.seekToken)
+                    }
+                    await runtime.setIngestionViewportAnchor(landingID, for: threadID)
+                    return .landed
+                }
                 if presentation.searchLanding?.threadID != threadID { pendingLatestRequests.insert(threadID) }
                 return .ended
             }
@@ -3395,6 +4999,13 @@ extension AgentCenterV2Coordinator {
         applicationActive && hasSurfaceDemand && ingestionOpenDetails.contains(threadID)
     }
 
+    func wakeLivePromptWatch(_ threadID: AgentThreadID) {
+        if let watch = livePromptWatchTasks[threadID], sleepingLivePromptWatches.remove(watch.id) != nil {
+            livePromptWatchTasks.removeValue(forKey: threadID)?.task.cancel()
+        }
+        startLivePromptWatch(threadID)
+    }
+
     func startLivePromptWatch(_ threadID: AgentThreadID) {
         guard livePromptWatchTasks[threadID] == nil else { return }
         guard applicationActive, let route = threadRoutes[threadID],
@@ -3418,6 +5029,7 @@ extension AgentCenterV2Coordinator {
                 let frameTime = self.livePromptFrameTimes[threadID]
                 let elapsed = frameTime.map { $0.duration(to: .now) } ?? .seconds(3)
                 let snapshot = await self.runtime.snapshot(for: threadID)
+                guard self.livePromptLifecycleSequences[threadID] == sequence else { continue }
                 let displayed = self.isDisplayingThread(threadID)
                 guard snapshot?.summary.livePromptWatch == true || elapsed < .milliseconds(1_500) || displayed else {
                     exit = "unwatched"
@@ -3468,12 +5080,12 @@ extension AgentCenterV2Coordinator {
                     }
                 }
                 self.noteLivePromptWatch(threadID, outcome)
-                // Check for a newer frame every fast tick even in the slow
-                // phase, so that frame restarts the cadence without a second task.
-                for _ in 0..<(elapsed < .seconds(2) ? 1 : 4) {
-                    try? await Task.sleep(for: .milliseconds(250))
-                    if self.livePromptLifecycleSequences[threadID] != sequence { break }
-                }
+                guard self.livePromptLifecycleSequences[threadID] == sequence,
+                      displayed == self.isDisplayingThread(threadID) else { continue }
+                let interval: Duration = elapsed < .seconds(2) ? .milliseconds(250) : .seconds(self.hasSurfaceDemand ? 1 : 5)
+                self.sleepingLivePromptWatches.insert(id)
+                try? await self.livePromptSleep(interval)
+                self.sleepingLivePromptWatches.remove(id)
             }
             if exit == "cancelled", !Task.isCancelled { exit = self.applicationActive ? "not-current" : "inactive" }
         }
@@ -3512,15 +5124,23 @@ extension AgentCenterV2Coordinator {
     private func isCurrent(
         _ binding: AgentTerminalBinding,
         threadID: AgentThreadID,
-        registrationID: UUID
+        registrationID: UUID,
+        allowingObservationConfirmation: Bool = false
     ) -> Bool {
         guard isEnabled,
               let route = threadRoutes[threadID],
               route.registrationID == registrationID,
-              route.binding == binding,
+              (route.binding == binding || allowingObservationConfirmation
+                && AgentCenterRuntime.confirmsObservation(held: binding, incoming: route.binding)),
               sessionRoutes[binding.liveSessionID]?.source.registrationID == registrationID
         else { return false }
         return true
+    }
+
+    private func matchesReadSource(_ thread: AgentThreadID, locator: String, binding: AgentTerminalBinding, registrationID: UUID) -> Bool {
+        guard let route = readRoute(for: thread), route.source.registrationID == registrationID,
+              route.transcriptRef == locator else { return false }
+        return route.binding == binding || AgentCenterRuntime.confirmsObservation(held: binding, incoming: route.binding)
     }
 
     /// Historical inventory rows have no live terminal route. Their reads are
@@ -3531,13 +5151,26 @@ extension AgentCenterV2Coordinator {
         threadID: AgentThreadID,
         registrationID: UUID
     ) -> Bool {
-        guard AgentCenterV2ReadPolicy.allows(
+        AgentCenterV2ReadPolicy.allows(
             isEnabled: isEnabled,
             applicationActive: applicationActive,
             hasSurfaceDemand: hasSurfaceDemand
-        ),
-        sessionRoutes[binding.liveSessionID]?.source.registrationID == registrationID else {
+        ) && isRouteEndpointCurrent(binding, threadID: threadID, registrationID: registrationID)
+    }
+
+    /// The thread still reaches `binding` through this registration, whether or not a
+    /// surface wants reads: what a send checks.
+    private func isRouteEndpointCurrent(
+        _ binding: AgentTerminalBinding,
+        threadID: AgentThreadID,
+        registrationID: UUID
+    ) -> Bool {
+        guard isEnabled, sessionRoutes[binding.liveSessionID]?.source.registrationID == registrationID else {
             return false
+        }
+        if let live = threadRoutes[threadID], live.lifecycleEvent?.transcriptRef != nil {
+            return live.registrationID == registrationID &&
+                (live.binding == binding || AgentCenterRuntime.confirmsObservation(held: binding, incoming: live.binding))
         }
         return threadRoutes[threadID]?.binding == binding
             || projectionRoutes[threadID]?.binding == binding
@@ -3844,6 +5477,7 @@ extension AgentCenterV2Coordinator {
             eventSequence: arrivalSequence,
             sourceTimestampNanoseconds: event.timestampNanoseconds
         )?.withInputHint(AgentLifecycleInputHint(reason: event.reason, event: kind), toolUseID: event.toolUseID)
+            .withTurnID(event.turnID)
     }
 
     private func coreStatus(_ status: AgentStatus, event: String) -> TesseraCore.AgentStatus {

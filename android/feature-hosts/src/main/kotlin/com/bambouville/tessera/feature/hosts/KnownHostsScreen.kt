@@ -205,7 +205,7 @@ fun KnownHostsScreen(
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(
                                 host.normalizedEndpoint,
-                                style = TesseraType.rowTitle,
+                                style = TesseraType.code,
                                 color = tokens.fg,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -435,20 +435,29 @@ private fun KnownHostDetails(
     val scope = rememberCoroutineScope()
     val fingerprint = host.canonicalKeyBlob.fingerprint()
     val fingerprintClipLabel = stringResource(R.string.hosts_known_fingerprint_clip_label)
+    var confirmingForget by remember(host.normalizedEndpoint) { mutableStateOf(false) }
+    if (confirmingForget) {
+        com.bambouville.tessera.design.TesseraConfirmDialog(
+            title = stringResource(R.string.hosts_known_forget),
+            body = stringResource(R.string.hosts_known_forget_body, host.normalizedEndpoint),
+            confirmLabel = stringResource(R.string.hosts_known_forget),
+            cancelLabel = stringResource(R.string.host_cancel), destructive = true,
+            onDismiss = { confirmingForget = false },
+            onConfirm = {
+                val (hostname, port) = KnownHostKeys.splitEndpoint(host.normalizedEndpoint)
+                    ?: (host.normalizedEndpoint to 22)
+                scope.launch { repository.forget(hostname, port); onDismiss() }
+            },
+        )
+        return
+    }
     TesseraDialog(
         title = host.normalizedEndpoint,
         onDismissRequest = onDismiss,
         actions = {
             TesseraButton(
                 text = stringResource(R.string.hosts_known_forget),
-                onClick = {
-                    val (hostname, port) = KnownHostKeys.splitEndpoint(host.normalizedEndpoint)
-                        ?: (host.normalizedEndpoint to 22)
-                    scope.launch {
-                        repository.forget(hostname, port)
-                        onDismiss()
-                    }
-                },
+                onClick = { confirmingForget = true },
                 style = TesseraButtonStyle.Danger,
                 compact = true,
             )

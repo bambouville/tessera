@@ -28,9 +28,8 @@ typealias OSDetectionResult = TesseraDomainCore.OSDetectionResult
 
 /// Side-channel SSH probe that derives the remote host's OS family
 /// from the same connection that's being used for the user's shell.
-/// Reusable across SSH and mosh transports — mosh runs the probe
-/// during bootstrap (before closing the bootstrap SSH client), SSH
-/// fires it as a detached task in parallel with `withPTY`.
+/// Mosh probes before closing the bootstrap SSH client. SSH probes
+/// once the first PTY has its session slot.
 ///
 /// Returns `nil` on any failure (channel error, parse miss). Failures
 /// must never propagate to the main session lifecycle — the user

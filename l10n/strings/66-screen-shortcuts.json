@@ -1,0 +1,202 @@
+{
+  "Agent Center · This Pane’s Thread": {
+    "de": "Agent Center · Thread dieses Panes",
+    "es": "Agent Center · hilo de este panel",
+    "fr": "Agent Center · fil de ce panneau",
+    "ja": "Agent Center · このペインのスレッド",
+    "zh-Hans": "Agent Center · 此窗格的会话",
+    "zh-Hant": "Agent Center · 此窗格的討論串"
+  },
+  "Agent Composer": {
+    "de": "Agent-Eingabe",
+    "es": "Redactor del agente",
+    "fr": "Rédaction pour l’agent",
+    "ja": "エージェント入力",
+    "zh-Hans": "代理消息输入",
+    "zh-Hant": "代理訊息輸入"
+  },
+  "Agent Thread": {
+    "de": "Agent-Thread",
+    "es": "Hilo del agente",
+    "fr": "Fil de l’agent",
+    "ja": "エージェントスレッド",
+    "zh-Hans": "代理会话",
+    "zh-Hant": "代理討論串"
+  },
+  "Agent Threads": {
+    "de": "Agent-Threads",
+    "es": "Hilos de agentes",
+    "fr": "Fils des agents",
+    "ja": "エージェントスレッド",
+    "zh-Hans": "代理会话列表",
+    "zh-Hant": "代理討論串列表"
+  },
+  "Answer Agent Prompt Option": {
+    "de": "Agent-Antwort wählen",
+    "es": "Elegir respuesta al agente",
+    "fr": "Choisir une réponse à l’agent",
+    "ja": "エージェントへの回答を選択",
+    "zh-Hans": "选择代理提示选项",
+    "zh-Hant": "選擇代理提示選項"
+  },
+  "Artifact Address": {
+    "de": "Artefaktadresse",
+    "es": "Dirección del artefacto",
+    "fr": "Adresse de l’artefact",
+    "ja": "アーティファクトのアドレス",
+    "zh-Hans": "产物地址",
+    "zh-Hant": "產物位址"
+  },
+  "Cancel Comment": {
+    "de": "Kommentar abbrechen",
+    "es": "Cancelar comentario",
+    "fr": "Annuler le commentaire",
+    "ja": "コメントをキャンセル",
+    "zh-Hans": "取消评论",
+    "zh-Hant": "取消註解"
+  },
+  "Change-Set Review": {
+    "de": "Änderungsprüfung",
+    "es": "Revisión de cambios",
+    "fr": "Revue des modifications",
+    "ja": "変更セットのレビュー",
+    "zh-Hans": "更改集审查",
+    "zh-Hant": "變更集審查"
+  },
+  "Command Palette": {
+    "de": "Befehlspalette",
+    "es": "Paleta de comandos",
+    "fr": "Palette de commandes",
+    "ja": "コマンドパレット",
+    "zh-Hans": "命令面板",
+    "zh-Hant": "指令面板"
+  },
+  "Complete Path": {
+    "de": "Pfad vervollständigen",
+    "es": "Completar ruta",
+    "fr": "Compléter le chemin",
+    "ja": "パスを補完",
+    "zh-Hans": "补全路径",
+    "zh-Hant": "補完路徑"
+  },
+  "Dismiss Suggestions or Cancel Path": {
+    "de": "Vorschläge schließen oder Pfad abbrechen",
+    "es": "Cerrar sugerencias o cancelar ruta",
+    "fr": "Fermer les suggestions ou annuler le chemin",
+    "ja": "候補を閉じる・パスをキャンセル",
+    "zh-Hans": "关闭建议或取消路径",
+    "zh-Hant": "關閉建議或取消路徑"
+  },
+  "Interrupt Agent": {
+    "de": "Agent unterbrechen",
+    "es": "Interrumpir agente",
+    "fr": "Interrompre l’agent",
+    "ja": "エージェントを中断",
+    "zh-Hans": "中断代理",
+    "zh-Hant": "中斷代理"
+  },
+  "Next Agent Thread": {
+    "de": "Nächster Agent-Thread",
+    "es": "Siguiente hilo de agente",
+    "fr": "Fil d’agent suivant",
+    "ja": "次のエージェントスレッド",
+    "zh-Hans": "下一个代理会话",
+    "zh-Hant": "下一個代理討論串"
+  },
+  "Next Item": {
+    "de": "Nächster Eintrag",
+    "es": "Siguiente elemento",
+    "fr": "Élément suivant",
+    "ja": "次の項目",
+    "zh-Hans": "下一项",
+    "zh-Hant": "下一項"
+  },
+  "Open Exact Agent Terminal": {
+    "de": "Zugehöriges Agent-Terminal öffnen",
+    "es": "Abrir terminal del agente",
+    "fr": "Ouvrir le terminal de cet agent",
+    "ja": "このエージェントの terminal を開く",
+    "zh-Hans": "打开对应代理终端",
+    "zh-Hant": "開啟對應代理終端機"
+  },
+  "Open Path": {
+    "de": "Pfad öffnen",
+    "es": "Abrir ruta",
+    "fr": "Ouvrir le chemin",
+    "ja": "パスを開く",
+    "zh-Hans": "打开路径",
+    "zh-Hant": "開啟路徑"
+  },
+  "Open Selection": {
+    "de": "Auswahl öffnen",
+    "es": "Abrir selección",
+    "fr": "Ouvrir la sélection",
+    "ja": "選択項目を開く",
+    "zh-Hans": "打开所选项",
+    "zh-Hant": "開啟所選項目"
+  },
+  "Previous Agent Thread": {
+    "de": "Vorheriger Agent-Thread",
+    "es": "Hilo de agente anterior",
+    "fr": "Fil d’agent précédent",
+    "ja": "前のエージェントスレッド",
+    "zh-Hans": "上一个代理会话",
+    "zh-Hant": "上一個代理討論串"
+  },
+  "Previous Item": {
+    "de": "Vorheriger Eintrag",
+    "es": "Elemento anterior",
+    "fr": "Élément précédent",
+    "ja": "前の項目",
+    "zh-Hans": "上一项",
+    "zh-Hant": "上一項"
+  },
+  "Send Agent Message": {
+    "de": "Nachricht an Agent senden",
+    "es": "Enviar mensaje al agente",
+    "fr": "Envoyer un message à l’agent",
+    "ja": "エージェントにメッセージを送信",
+    "zh-Hans": "发送代理消息",
+    "zh-Hant": "傳送代理訊息"
+  },
+  "Session continued elsewhere": {
+    "de": "Sitzung anderswo fortgesetzt",
+    "es": "Sesión continuada en otro dispositivo",
+    "fr": "Session reprise ailleurs",
+    "ja": "別の端末で継続中のセッション",
+    "zh-Hans": "会话已在其他设备继续",
+    "zh-Hant": "工作階段已在其他裝置繼續"
+  },
+  "Side-by-Side": {
+    "de": "Nebeneinander",
+    "es": "En paralelo",
+    "fr": "Côte à côte",
+    "ja": "左右に並べる",
+    "zh-Hans": "并排",
+    "zh-Hant": "並排"
+  },
+  "Terminal Page Down": {
+    "de": "Terminal: Seite ab",
+    "es": "Terminal: página abajo",
+    "fr": "Terminal : page suivante",
+    "ja": "terminal を1ページ下へ",
+    "zh-Hans": "终端向下翻页",
+    "zh-Hant": "終端機向下翻頁"
+  },
+  "Terminal Page Up": {
+    "de": "Terminal: Seite auf",
+    "es": "Terminal: página arriba",
+    "fr": "Terminal : page précédente",
+    "ja": "terminal を1ページ上へ",
+    "zh-Hans": "终端向上翻页",
+    "zh-Hant": "終端機向上翻頁"
+  },
+  "Typing": {
+    "de": "Texteingabe",
+    "es": "Escribir",
+    "fr": "Saisie de texte",
+    "ja": "文字入力",
+    "zh-Hans": "输入文字",
+    "zh-Hant": "輸入文字"
+  }
+}

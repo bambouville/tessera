@@ -1,0 +1,26 @@
+{
+  "Working · blinks": {
+    "de": "Arbeitet · blinkt",
+    "es": "Trabajando · parpadea",
+    "fr": "En cours · clignote",
+    "ja": "作業中 · 点滅",
+    "zh-Hans": "工作中 · 闪烁",
+    "zh-Hant": "工作中 · 閃爍"
+  },
+  "A working dot blinks, even when amber. With reduce motion, it glows.": {
+    "de": "Ein Punkt für laufende Arbeit blinkt auch in Amber. Bei reduzierter Bewegung leuchtet er.",
+    "es": "El punto de trabajo parpadea, incluso en ámbar. Con movimiento reducido, brilla.",
+    "fr": "Le point clignote pendant le travail, même en ambre. Avec les animations réduites, il brille.",
+    "ja": "作業中の点は、琥珀色でも点滅します。視差効果を減らす設定では光ります。",
+    "zh-Hans": "工作中的圆点即使为琥珀色也会闪烁。减少动态效果时，圆点会发光。",
+    "zh-Hant": "工作中的圓點即使為琥珀色也會閃爍。減少動態效果時，圓點會發光。"
+  },
+  "The working pane glyph breathes; with reduce motion, ••• appears below it.": {
+    "de": "Bei Arbeit pulsiert das Pane-Symbol; bei reduzierter Bewegung erscheint ••• darunter.",
+    "es": "El símbolo del panel pulsa al trabajar; con movimiento reducido, aparece ••• debajo.",
+    "fr": "Le symbole du panneau pulse pendant le travail ; avec les animations réduites, ••• apparaît dessous.",
+    "ja": "作業中のペインの記号は明滅し、視差効果を減らす設定ではその下に ••• が表示されます。",
+    "zh-Hans": "工作时窗格图标会呼吸闪烁；减少动态效果时，图标下方显示 •••。",
+    "zh-Hant": "工作時窗格圖示會呼吸閃爍；減少動態效果時，圖示下方顯示 •••。"
+  }
+}

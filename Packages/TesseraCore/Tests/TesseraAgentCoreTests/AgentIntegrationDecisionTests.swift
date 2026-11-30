@@ -179,6 +179,40 @@ final class AgentIntegrationDecisionTests: XCTestCase {
         XCTAssertEqual(AgentIntegrationForegroundClassifier.classify(executables: ["sh", "vim"]).foreground, .unsupportedShell)
     }
 
+    /// A shell reads its terminal only without a script operand or `-c`
+    /// command; the words after an option that takes a value are not one.
+    func testAShellIsAtItsPromptOnlyWithoutAScriptOrCommand() {
+        let prompts: [[String]] = [
+            [], ["-l"], ["-i"], ["--login"], ["-li"], ["-o", "vi"], ["+O", "extglob"], ["--rcfile", "_", "-i"],
+            ["--init-file=", "-l"], ["-s"], ["-s", "--", "fixture"], ["-is", "x"], ["--"], ["-"], ["-NoLogo"],
+            ["-oautocd"], ["--emulate", "sh", "-i"],
+        ]
+        for arguments in prompts {
+            XCTAssertTrue(AgentIntegrationForegroundClassifier.isInteractiveShellInvocation(arguments: arguments), "\(arguments)")
+        }
+        let programs: [[String]] = [
+            ["_"], ["./install.sh"], ["-c", "_"], ["-lc", "_"], ["-ic", "_"], ["-e", "_"], ["--", "_"], ["-", "_"],
+            ["-o", "vi", "_"], ["--rcfile", "_", "_"], ["--norc", "_"], ["--command", "_"], ["--command=", "_"],
+            ["-s", "-c", "_"], ["-is", "-c", "_"], ["-s", "-x", "-c", "_"],
+        ]
+        for arguments in programs {
+            XCTAssertFalse(AgentIntegrationForegroundClassifier.isInteractiveShellInvocation(arguments: arguments), "\(arguments)")
+        }
+
+        // The host's flag decides; a malformed one is ignored, as unread.
+        let scope = AgentIntegrationProcessDiscoveryScope(rootProcessID: 42)
+        func foreground(_ args: String) -> AgentIntegrationForegroundKind? {
+            RemoteAgentLifecycleIntegrationInstaller.parseProcessDiscovery(
+                "TESSERA_AGENT_PROCESS_DISCOVERY {\"v\":1,\"kind\":\"processDiscovery\",\"processes\":[{\"pid\":42,\"ppid\":1,\"executable\":\"bash\",\"foreground\":true\(args)}]}\n",
+                scope: scope
+            )?.foreground
+        }
+        XCTAssertEqual(foreground(""), .shell)
+        XCTAssertEqual(foreground(#","prompt":true"#), .shell)
+        XCTAssertEqual(foreground(#","prompt":false"#), .other)
+        XCTAssertEqual(foreground(#","prompt":"no""#), .shell)
+    }
+
     func testCoreConfigParserPreservesMissingEmptyAndRejectsMalformedOrOversize() throws {
         let valid = """
         TESSERA_AGENT_CODEX_HOOKS missing

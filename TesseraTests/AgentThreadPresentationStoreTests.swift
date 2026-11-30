@@ -1,4 +1,5 @@
 import XCTest
+import SwiftUI
 import TesseraCore
 @testable import Tessera
 
@@ -165,5 +166,34 @@ final class AgentThreadPresentationStoreTests: XCTestCase {
         state.pageRetryDelay = 16
         state.bridgeRetryDelay = 8
         return state
+    }
+}
+
+@MainActor
+final class AgentSectionReadingLifetimeTests: XCTestCase {
+    func testNewRootWithSameModelRestoresPlaceFractionDisclosuresAndDrafts() throws {
+        let model = AgentCenterV2Fixture.makeModel(scene: .history)
+        let id = try XCTUnwrap(model.selectedThreadID)
+        var first: AgentCenterV2RootView<EmptyView>? = AgentCenterV2RootView(model: model) { EmptyView() }
+        let owner = UUID()
+        var place = AgentThreadPresentationState(followingLatest: false)
+        place.visibleRowID = "older-row-73"
+        place.visibleRowFraction = 0.375
+        place.expandedToolEntries = ["tool-17"]
+        place.expandedBlocks = ["record-9#2"]
+        let reading = try XCTUnwrap(first?.readingPresentationForTesting)
+        _ = reading.threadPresentationStates.mountReader(for: id, owner: owner, snapshot: { place })
+        reading.threadPresentationStates.unmountReader(for: id, owner: owner)
+        reading.compactPath = [.thread(id)]
+        reading.promptAnswerDrafts[.init(thread: id, token: "prompt-3")] = .init(isOpen: true, text: "next Tuesday")
+        model.drafts[id] = "unsent composer"
+        first = nil
+        let rebuilt = AgentCenterV2RootView(model: model) { EmptyView() }
+        let restored = rebuilt.readingPresentationForTesting
+        XCTAssertTrue(restored === reading)
+        XCTAssertEqual(restored.threadPresentationStates.mountReader(for: id, owner: UUID(), snapshot: { .init() }), place)
+        XCTAssertEqual(restored.compactPath, [.thread(id)])
+        XCTAssertEqual(restored.promptAnswerDrafts[.init(thread: id, token: "prompt-3")].text, "next Tuesday")
+        XCTAssertEqual(model.drafts[id], "unsent composer")
     }
 }

@@ -11,11 +11,11 @@ enum AgentRailPolicy {
 
         var title: LocalizedStringKey {
             switch self {
-            case .switcher: return "switcher"
-            case .newAgent: return "new agent"
-            case .context: return "context"
-            case .stop: return "stop"
-            case .fork: return "fork thread"
+            case .switcher: return "Switcher"
+            case .newAgent: return "New Agent"
+            case .context: return "Context"
+            case .stop: return "Stop"
+            case .fork: return "Fork Thread"
             }
         }
 
@@ -321,7 +321,7 @@ final class AgentRailPageHolder {
         guard self.routeID == routeID, let owner = owners[routeID], !owner.isOwned,
               let identity = owner.pageSession.session?.identity else { return }
         if selectedTabID != identity.tabID
-            || owner.pageSession.pageIdentity(for: store.tab(identity.tabID), store: store) != identity {
+            || ArtifactPageSession.pageIdentity(for: store.tab(identity.tabID), store: store) != identity {
             owner.endIfUnowned()
         }
     }

@@ -19,6 +19,14 @@ class TmuxWindowLabelTest {
             Case(null, "", "zsh", "codex", "codex"),
             Case(null, null, null, null, "@7"),
             Case("devbox", "sh", "sh", "claude", "claude", defaultTitle = true),
+            // A kitty graphics probe left as the pane title (peer r11b K9).
+            Case("Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "long-project-window", "bash", null, "long-project-window"),
+            Case("Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "node", "claude", "claude"),
+            Case("Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "node", null, "@7"),
+            // Titles that only look similar stay.
+            Case("Git status", "sh", "sh", null, "Git status"),
+            Case("G", "sh", "sh", null, "G"),
+            Case("Ga=q;not base64!", "sh", "sh", null, "Ga=q;not base64!"),
         )
         for (case in cases) {
             val window = SharedTmuxWindow(
@@ -35,6 +43,18 @@ class TmuxWindowLabelTest {
             val row = snapshot.switcherWindows { case.provider }.single()
             assertEquals(case.toString(), "1:${case.expected}", row.title)
             assertEquals(case.name.orEmpty(), row.renameSeed)
+        }
+    }
+
+    @Test fun graphicsPayloadRuleMatchesTheSwiftVectors() {
+        // The same vectors as TmuxControllerTests.test_windowInfoDisplayNameIgnoresAGraphicsProbeTitle.
+        for (title in listOf("Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "Ga=q,i=1", "Gi=31,s=1,v=1,a=q,t=d,f=24;",
+            " Gf=100,a=T;iVBORw0KGgo= ", " Ga=T,f=100,i=-1;iVBORw0KGgo= ")) {
+            assertEquals(title, true, isGraphicsControlPayload(title))
+        }
+        for (title in listOf("Go", "Git status", "G=1", "Gi=31 build", "GPU monitor", "Ga=b;not base64!",
+            "", "G", "G;AAAA", "Gi=", "Gi=31,", "Gid=31", "G1=31", "Gi=3.1", "Gi=31;AA AA", "gi=31")) {
+            assertEquals(title, false, isGraphicsControlPayload(title))
         }
     }
 }

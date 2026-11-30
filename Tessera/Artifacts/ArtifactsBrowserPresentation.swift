@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import TesseraArtifactsCore
 
 struct ArtifactsQuickOpenSuggestionKey: Equatable {
@@ -68,6 +69,33 @@ enum ArtifactsBrowserPresentation {
         placement == .navigate(tabID: tabID) || (splitsAtTheFold && placement == .newTab)
     }
 
+    /// Plain prose files use SF; source, structured data and logs retain mono.
+    static func documentUsesCode(title: String) -> Bool {
+        let name = (title as NSString).lastPathComponent.lowercased()
+        let ext = (name as NSString).pathExtension
+        let proseExtensions: Set<String> = ["txt", "text", "rst", "adoc", "org"]
+        let proseNames: Set<String> = ["license", "copying", "readme"]
+        return !proseExtensions.contains(ext) && !proseNames.contains(name)
+    }
+
+    /// File titles are path components, so they stay mono. A title the
+    /// document or page learned (an HTML `<title>`, a page's title) is UI
+    /// prose and reads in SF.
+    static func titleUsesCode(_ tab: ArtifactTab) -> Bool {
+        switch tab.target {
+        case let .web(raw, _):
+            return tab.title == (URL(string: raw)?.host ?? raw)
+        case let .page(_, port, _):
+            return tab.title == ":\(port)"
+        case let .file(path), let .change(path, _, _):
+            return tab.title == (path as NSString).lastPathComponent
+        }
+    }
+
+    static func titleFont(_ tab: ArtifactTab, size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        titleUsesCode(tab) ? Typography.code(size: size, weight: weight) : Typography.ui(size: size, weight: weight)
+    }
+
     static func kindSymbol(_ tab: ArtifactTab) -> String {
         switch tab.target.viewer {
         case .markdown: return "doc.text"
@@ -83,11 +111,11 @@ enum ArtifactsBrowserPresentation {
 
     static func filterTitle(_ filter: ArtifactsFilter) -> String {
         switch filter {
-        case .all: return String(localized: "all")
-        case .docs: return String(localized: "docs")
-        case .pages: return String(localized: "pages")
-        case .changes: return String(localized: "changes")
-        case .files: return String(localized: "files")
+        case .all: return String(localized: "All")
+        case .docs: return String(localized: "Docs")
+        case .pages: return String(localized: "Pages")
+        case .changes: return String(localized: "Changes")
+        case .files: return String(localized: "Files")
         }
     }
 
@@ -99,8 +127,8 @@ enum ArtifactsBrowserPresentation {
         switch presentation.state {
         case .none: return nil
         case .live:
-            return .init(symbol: "circle.fill", text: String(localized: "live"),
-                         accessibilityLabel: String(localized: "live; a session is connected to this host"))
+            return .init(symbol: "circle.fill", text: String(localized: "Live"),
+                         accessibilityLabel: String(localized: "Live; a session is connected to this host"))
         case .cached:
             let text: String
             if let fetchedAt = presentation.fetchedAt {
@@ -108,19 +136,49 @@ enum ArtifactsBrowserPresentation {
                 let formatter = RelativeDateTimeFormatter()
                 formatter.unitsStyle = .abbreviated
                 let relative = formatter.localizedString(for: min(date, now), relativeTo: now)
-                text = String(localized: "cached \(relative)")
-            } else { text = String(localized: "cached") }
+                text = String(localized: "Cached \(relative)")
+            } else { text = String(localized: "Cached") }
             return .init(symbol: "clock", text: text, accessibilityLabel: text)
         case .stale:
-            return .init(symbol: "clock.badge.exclamationmark", text: String(localized: "stale"),
-                         accessibilityLabel: String(localized: "stale; the host has a newer copy"))
+            return .init(symbol: "clock.badge.exclamationmark", text: String(localized: "Stale"),
+                         accessibilityLabel: String(localized: "Stale; the host has a newer copy"))
         case .offline:
-            return .init(symbol: "bolt.slash", text: String(localized: "offline"),
-                         accessibilityLabel: String(localized: "offline; no cached copy or live session"))
+            return .init(symbol: "bolt.slash", text: String(localized: "Offline"),
+                         accessibilityLabel: String(localized: "Offline; no cached copy or live session"))
         }
     }
 
+    static func webLabel(_ tab: ArtifactTab, webURL: URL? = nil) -> String? {
+        guard case let .web(_, through) = tab.target else { return nil }
+        if through { return String(localized: "Through \(tab.hostLabel)") }
+        return URL(string: webAddress(tab, current: webURL))?.scheme?.lowercased() == "http"
+            ? String(localized: "External · not secure") : String(localized: "External")
+    }
+
+    private static func webAddress(_ tab: ArtifactTab, current: URL?) -> String {
+        guard case let .web(raw, _) = tab.target else { return tab.target.path }
+        return [current?.absoluteString, tab.currentURL].compactMap { $0 }
+            .first(where: tab.target.acceptsWebNavigation) ?? raw
+    }
+
+    static func webOrigin(_ tab: ArtifactTab) -> String? {
+        guard case .web = tab.target,
+              let url = URL(string: webAddress(tab, current: nil)),
+              let scheme = url.scheme?.lowercased(), let host = url.host(percentEncoded: true) else { return nil }
+        let authority = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        let defaultPort = scheme == "https" ? 443 : 80
+        let port = url.port.flatMap { $0 == defaultPort ? nil : ":\($0)" } ?? ""
+        return "\(scheme)://\(authority)\(port)"
+    }
+
+    static func webShareURL(_ tab: ArtifactTab) -> URL? {
+        guard case .web = tab.target else { return nil }
+        let address = copyValue(tab)
+        return tab.target.acceptsWebNavigation(address) ? URL(string: address) : nil
+    }
+
     static func location(_ tab: ArtifactTab, webURL: URL? = nil) -> String {
+        if case .web = tab.target { return webAddress(tab, current: webURL) }
         if case let .page(_, port, path) = tab.target {
             if let webURL, let components = URLComponents(url: webURL, resolvingAgainstBaseURL: false) {
                 let path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
@@ -134,6 +192,7 @@ enum ArtifactsBrowserPresentation {
     }
 
     static func copyValue(_ tab: ArtifactTab, webURL: URL? = nil) -> String {
+        if case .web = tab.target { return webAddress(tab, current: webURL) }
         if case let .page(scheme, _, _) = tab.target {
             return "\(scheme)://localhost\(location(tab, webURL: webURL))"
         }
@@ -141,6 +200,7 @@ enum ArtifactsBrowserPresentation {
     }
 
     static func shareValue(_ tab: ArtifactTab, webURL: URL? = nil) -> String {
+        if case .web = tab.target { return copyValue(tab, webURL: webURL) }
         if case .page = tab.target { return "\(tab.hostLabel): \(copyValue(tab, webURL: webURL))" }
         return "\(tab.hostLabel):\(tab.target.path)"
     }
@@ -149,23 +209,23 @@ enum ArtifactsBrowserPresentation {
     /// for routing a forward, and never reads as a name.
     static func openedFrom(_ tab: ArtifactTab) -> String? {
         switch tab.origin {
-        case "files": return String(localized: "opened from Files")
-        case "terminalSelection": return String(localized: "opened from a selected path")
-        case "terminalLink", "forwarding": return String(localized: "opened from a localhost link")
-        case "agentEdit": return String(localized: "opened from an agent edit")
-        case "quickOpen": return String(localized: "opened from quick open")
-        case "documentLink": return String(localized: "opened from a link in a document")
+        case "files": return String(localized: "Opened from Files")
+        case "terminalSelection": return String(localized: "Opened from a selected path")
+        case "terminalLink", "forwarding": return String(localized: "Opened from terminal link")
+        case "agentEdit": return String(localized: "Opened from an agent edit")
+        case "quickOpen": return String(localized: "Opened from quick open")
+        case "documentLink": return String(localized: "Opened from a link in a document")
         default: return nil
         }
     }
 
     static func suggestionHeading(_ kind: ArtifactsSuggestionKind) -> String {
         switch kind {
-        case .hostPrefix: return String(localized: "host and path")
-        case .activeForward: return String(localized: "active tunnels")
-        case .openTab: return String(localized: "open tabs")
-        case .listeningPort: return String(localized: "listening ports")
-        case .recent: return String(localized: "recent")
+        case .hostPrefix: return String(localized: "Host and Path")
+        case .activeForward: return String(localized: "Active Tunnels")
+        case .openTab: return String(localized: "Open Tabs")
+        case .listeningPort: return String(localized: "Listening Ports")
+        case .recent: return String(localized: "Recent")
         }
     }
 
@@ -226,6 +286,7 @@ enum ArtifactsBrowserPresentation {
     /// A tab's address as its field edits it: `localhost:8001/laptop.html`
     /// for a page, as the page shows it now, or `host:path` for a file.
     static func editableAddress(_ tab: ArtifactTab, webURL: URL? = nil) -> String {
+        if case .web = tab.target { return webAddress(tab, current: webURL) }
         if case let .page(scheme, _, _) = tab.target {
             let location = location(tab, webURL: webURL)
             return scheme == "https" ? "https://localhost\(location)" : "localhost\(location)"
@@ -281,6 +342,23 @@ enum ArtifactsBrowserPresentation {
         return "\(tab.id)|\(tab.hostID)|\(tab.target.path)"
     }
 
+    /// The narrowest a regular-width tab segment gets before the tab bar
+    /// scrolls: Close's 44 pt slot and a few characters of title.
+    static let minimumTabSegmentWidth: CGFloat = 140
+
+    /// Safari's tab bar: every tab an equal share of the track, down to
+    /// `minimum`, past which the track scrolls. Floored to whole pixels, so
+    /// tabs that share a track exactly never overflow it.
+    static func tabSegmentWidth(
+        trackWidth: CGFloat, count: Int,
+        minimum: CGFloat = ArtifactsBrowserPresentation.minimumTabSegmentWidth, scale: CGFloat = 1
+    ) -> CGFloat {
+        guard count > 0, trackWidth.isFinite, trackWidth > 0 else { return minimum }
+        let pixels = max(scale, 1)
+        let share = (trackWidth / CGFloat(count) * pixels).rounded(.down) / pixels
+        return max(minimum, share)
+    }
+
     /// ⌘1–⌘8 pick that tab; ⌘9 the last, as browsers do.
     static func tabID(forDigit digit: Int, tabs: [ArtifactTab]) -> String? {
         guard (1...9).contains(digit), !tabs.isEmpty else { return nil }
@@ -292,7 +370,8 @@ enum ArtifactsBrowserPresentation {
 /// The browser's chrome: which controls each layout shows. At any moment
 /// there is exactly one + and at most one tab overview control.
 enum ArtifactsChromeLayout: Equatable {
-    /// iPad and other regular widths: the toolbar row, then the tab strip.
+    /// iPad and other regular widths: the toolbar row, then the tab strip,
+    /// on one opaque band with the page below it.
     case regular
     /// A phone's overview, its first page.
     case compactOverview

@@ -49,12 +49,12 @@ struct HostCard: View {
                 .padding(.bottom, 8)
 
                 Text(host.name)
-                    .font(Typography.tesseraMono(size: 13, weight: .medium))
+                    .font(Typography.ui(size: 13, weight: .medium))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
 
                 Text(verbatim: endpointText)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.code(size: 11))
                     .foregroundStyle(T.fgDim)
                     .lineLimit(1)
                     .padding(.top, 4)
@@ -84,12 +84,12 @@ struct HostCard: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("host-card-\(host.id)")
         .contextMenu {
-            Button("connect", systemImage: "terminal", action: onOpen)
+            Button("Connect", systemImage: "terminal", action: onOpen)
             if let onEdit {
-                Button("edit…", systemImage: "pencil", action: onEdit)
+                Button("Edit…", systemImage: "pencil", action: onEdit)
             }
             if let onDelete {
-                Button("remove…", systemImage: "trash", role: .destructive, action: onDelete)
+                Button("Remove…", systemImage: "trash", role: .destructive, action: onDelete)
             }
         }
         .onHover { hover = $0 }

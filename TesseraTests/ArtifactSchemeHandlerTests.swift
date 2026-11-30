@@ -400,7 +400,7 @@ struct ArtifactSchemeHandlerTests {
             let response = await handler.response(for: URLRequest(url: handler.pageURL))
             #expect(response.statusCode == status)
             #expect(response.headers["Content-Type"] == "text/html; charset=utf-8")
-            #expect(String(decoding: response.data, as: UTF8.self).contains("artifact unavailable"))
+            #expect(String(decoding: response.data, as: UTF8.self).contains("Artifact unavailable"))
         }
     }
 
@@ -568,4 +568,46 @@ private final class ArtifactSchemeTaskStub: NSObject, WKURLSchemeTask {
     func didReceive(_ data: Data) { self.data.append(data); callbacks.append("data"); onData?() }
     func didFinish() { callbacks.append("finish") }
     func didFailWithError(_ error: Error) { callbacks.append("failure") }
+}
+
+extension ArtifactSchemeHandlerTests {
+    @Test @MainActor func browserDiscardCancelsOnlyItsReadsWhileDuoFinishes() async throws {
+        let reader = ArtifactTwoSurfaceReader()
+        let handler = try ArtifactSchemeHandler(tabID: "tab", pagePath: "/srv/index.html", reader: reader)
+        let browserModel = ArtifactWebViewModel(url: handler.pageURL,
+            schemeRegistration: .init(scheme: ArtifactSchemeHandler.scheme, handler: handler))
+        let browser = browserModel.makeWebView(openExternalURL: { _ in })
+        let duo = WKWebView()
+        let browserTask = ArtifactSchemeTaskStub(url: handler.pageURL.appendingPathComponent("browser"))
+        let duoTask = ArtifactSchemeTaskStub(url: handler.pageURL.appendingPathComponent("duo"))
+        let first = handler.start(browserTask, webView: browser)
+        let second = handler.start(duoTask, webView: duo)
+        await reader.waitForBoth()
+        browserModel.discard()
+        await reader.finish()
+        await first.value
+        await second.value
+        #expect(browserTask.callbacks.isEmpty)
+        #expect(duoTask.callbacks == ["response", "data", "finish"])
+        #expect(await reader.cancelled["/srv/index.html/browser"] == true)
+        #expect(await reader.cancelled["/srv/index.html/duo"] == false)
+    }
+}
+
+private actor ArtifactTwoSurfaceReader: ArtifactRemoteReader {
+    private var reads: [CheckedContinuation<Data, Never>] = []
+    private var waiter: CheckedContinuation<Void, Never>?
+    private(set) var cancelled: [String: Bool] = [:]
+    func read(absolutePath: String, allowedRoot: String?, maxBytes: Int) async throws -> Data {
+        let data = await withCheckedContinuation { continuation in
+            reads.append(continuation)
+            if reads.count == 2 { waiter?.resume(); waiter = nil }
+        }
+        cancelled[absolutePath] = Task.isCancelled
+        return data
+    }
+    func waitForBoth() async {
+        if reads.count < 2 { await withCheckedContinuation { waiter = $0 } }
+    }
+    func finish() { for read in reads { read.resume(returning: Data("surface".utf8)) }; reads.removeAll() }
 }

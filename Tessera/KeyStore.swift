@@ -1,3 +1,4 @@
+import TesseraCore
 import Foundation
 import Security
 import Crypto
@@ -770,6 +771,44 @@ enum KeyStore {
         }
     }
 
+    /// Called off the main actor only after a fresh forwarded-sign approval.
+    /// Check the derived public key again; metadata cannot substitute material.
+    static func agentSignature(for descriptor: SSHAgentKeyDescriptor, data: Data,
+                               authorization: BiometricAuthorization) throws -> Data? {
+        guard let id = UUID(uuidString: descriptor.identity.id), descriptor.identity.allowed,
+              data.count <= SSHAgentFrameReader.maximumBodyBytes else { return nil }
+        authorization.context.interactionNotAllowed = true
+        guard var material = try loadKeyData(forKeyID: id, authorization: authorization,
+                                             interactionNotAllowed: false, keychain: .live) else { return nil }
+        defer { material.resetBytes(in: 0..<material.count) }
+        func matches(_ line: String) -> Bool {
+            let parts = line.split(separator: " ")
+            return parts.count >= 2 && Data(base64Encoded: String(parts[1])) == descriptor.identity.publicKey
+        }
+        switch descriptor.algorithm {
+        case .ed25519:
+            guard material.count == 32 else { return nil }
+            let key = try Curve25519.Signing.PrivateKey(rawRepresentation: material)
+            guard matches(ed25519AuthorizedKeysLine(publicKey: key.publicKey, comment: "")) else { return nil }
+            return try key.signature(for: data)
+        case .ecdsaP256:
+            let raw: Data
+            if descriptor.secureEnclave {
+                let key = try SecureEnclave.P256.Signing.PrivateKey(dataRepresentation: material,
+                    authenticationContext: authorization.context)
+                guard matches(p256AuthorizedKeysLine(publicKey: key.publicKey, comment: "")) else { return nil }
+                raw = try key.signature(for: data).rawRepresentation
+            } else {
+                let key = try P256.Signing.PrivateKey(x963Representation: material)
+                guard matches(p256AuthorizedKeysLine(publicKey: key.publicKey, comment: "")) else { return nil }
+                raw = try key.signature(for: data).rawRepresentation
+            }
+            return SSHAgentResponse.p256SSHSignature(rawRepresentation: raw)
+        case .rsa:
+            return nil
+        }
+    }
+
     // MARK: - Checked lifecycle and compensation
 
     /// Removes the item and returns an in-memory token that can recreate it
@@ -831,10 +870,14 @@ enum KeyStore {
         // to discard it. The lifecycle journal makes failures retryable.
         _ = authorization
         let status = keychain.delete(baseQuery(forKeyID: id))
-        if status == errSecItemNotFound { return false }
+        if status == errSecItemNotFound {
+            SSHAgentAdmission.shared.cancel(keyID: id)
+            return false
+        }
         guard status == errSecSuccess else {
             throw KeychainOperationError(operation: .delete, status: status)
         }
+        SSHAgentAdmission.shared.cancel(keyID: id)
         return true
     }
 

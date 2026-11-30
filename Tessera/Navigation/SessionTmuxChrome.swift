@@ -63,13 +63,13 @@ enum SessionConnectionStatus: Equatable {
         switch self {
         case .ssh(let state):
             return [Self.isConnected(state)
-                ? String(localized: "ssh: connected")
-                : String(localized: "ssh: disconnected")]
+                ? String(localized: "SSH: connected")
+                : String(localized: "SSH: disconnected")]
         case .mosh(let sessionState, let transportState, let tcpControl):
             let moshConnected = Self.isConnected(sessionState) && transportState == .connected
             var lines = [moshConnected
-                ? String(localized: "mosh: connected")
-                : String(localized: "mosh: disconnected")]
+                ? String(localized: "Mosh: connected")
+                : String(localized: "Mosh: disconnected")]
             if let tcpControl {
                 lines.append(Self.controlLine(for: tcpControl, sessionState: sessionState))
             }
@@ -82,12 +82,12 @@ enum SessionConnectionStatus: Equatable {
         sessionState: SessionState
     ) -> String {
         guard isConnected(sessionState) else {
-            return String(localized: "tcp control: disconnected")
+            return String(localized: "TCP control: disconnected")
         }
         switch tcpControl {
-        case .connected:    return String(localized: "tcp control: connected")
-        case .retrying:     return String(localized: "tcp control: retrying")
-        case .disconnected: return String(localized: "tcp control: disconnected")
+        case .connected:    return String(localized: "TCP control: connected")
+        case .retrying:     return String(localized: "TCP control: retrying")
+        case .disconnected: return String(localized: "TCP control: disconnected")
         }
     }
 
@@ -158,44 +158,93 @@ extension TesseraTmuxShortcut {
     }
 }
 
-/// Always-visible top chrome bar that lives in the corner-inset area
-/// above the terminal content (§3.5 R3.5.2).
-///
-/// The bar has two layouts driven by the tmux controller's mode:
-///
-/// **Passthrough (no tmux)** — single-row status line:
-///
-///     ● user@127.0.0.1:22  connecting…                   back
-///
-/// **tmux control mode** — iTerm2-style tab strip:
-///
-///     ● tmux  [editor]  logs  zsh                          back
-///
-/// The active tab is highlighted; inactive tabs are dimmed. Tab
-/// labels default to the `@N` window id until tmux sends a
-/// `%window-renamed` notification with a real name. Commit B makes
-/// the tabs visual-only; commit C (§3.2) will make taps trigger
-/// `select-window -t :N` and bind ⌘1-9.
-///
-/// Text is inset horizontally by `horizontalInset` (the display
-/// corner radius) so characters clear the rounded corners. The
-/// background extends edge-to-edge because it's solid black and
-/// matches the safe-area fill behind the terminal — no visual seam
-/// at the corners.
+/// The bar's window for per-window shortcut focus arbitration. Holding it
+/// weakly avoids retaining the scene through its hosting view.
+@MainActor @Observable
+private final class SessionBarShortcutWindow {
+    weak var window: UIWindow?
+}
+
+private struct SessionBarShortcutWindowAnchor: UIViewRepresentable {
+    let window: SessionBarShortcutWindow
+
+    func makeUIView(context: Context) -> WindowView { WindowView(owner: window) }
+    func updateUIView(_ uiView: WindowView, context: Context) {}
+
+    final class WindowView: UIView {
+        private weak var owner: SessionBarShortcutWindow?
+
+        init(owner: SessionBarShortcutWindow) {
+            self.owner = owner
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            isAccessibilityElement = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.owner?.window = self.window
+            }
+        }
+    }
+}
+
 struct PendingTmuxWindowClose {
     let window: TmuxController.WindowInfo
     let controlConnectionGeneration: UInt64
 }
 
-/// The ⌘digit a tmux tab advertises. Dispatch (`.selectWindow(position:)`)
-/// sends ⌘1…⌘8 to their position and ⌘9 to the final window, browser-style.
-/// A window's own digit wins, so the third of three windows reads ⌘3 even
-/// though ⌘9 reaches it too; past the eighth, only the final window has one.
+/// The digit shortcut advertised on a tmux tab or window-list row.
+/// Dispatch uses 1…8 by position and 9 for the last window. Prefer a window's
+/// own digit when both reach it, so the third of three windows shows 3.
 enum TmuxWindowShortcutHint {
     static func digit(forPosition position: Int, windowCount: Int) -> Int? {
         guard position >= 1, position <= windowCount else { return nil }
         if position <= 8 { return position }
         return position == windowCount ? 9 : nil
+    }
+
+    static func chord(
+        forPosition position: Int,
+        windowCount: Int,
+        keyboardAttached: Bool,
+        binding: KeyBinding?
+    ) -> KeyBinding? {
+        guard keyboardAttached, let binding,
+              let digit = digit(forPosition: position, windowCount: windowCount) else { return nil }
+        return KeyBinding(binding.modifiers, .character(String(digit)))
+    }
+}
+
+private struct TmuxWindowShortcutLabel: View {
+    let position: Int
+    let windowCount: Int
+    let isActive: Bool
+    let isDegraded: Bool
+    let scale: CGFloat
+    let T: DesignTokens
+
+    @Environment(AppearancePreferences.self) private var appearance
+    @Environment(ShortcutStore.self) private var shortcutStore: ShortcutStore?
+
+    var body: some View {
+        if let chord = TmuxWindowShortcutHint.chord(
+            forPosition: position,
+            windowCount: windowCount,
+            keyboardAttached: HardwareKeyboardEvents.shared.isAttached,
+            binding: StoredShortcut.binding(.tmuxSelectWindow, in: shortcutStore)
+        ) {
+            Text(verbatim: chord.rendered(appearance.modifierNotation))
+                .font(Typography.ui(size: 10.5 * scale).monospacedDigit())
+                .foregroundStyle(isActive ? (isDegraded ? T.amber : T.accent) : T.fgFaint)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityHidden(true)
+        }
     }
 }
 
@@ -221,7 +270,7 @@ struct TmuxTabCloseButton: View {
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        Button(role: .destructive, action: action) {
             Image(systemName: "xmark")
                 .font(.system(size: max(7.5, 8.5 * scale), weight: .semibold))
                 .frame(
@@ -240,7 +289,7 @@ struct TmuxTabCloseButton: View {
         )
         .disabled(!isAvailable)
         .onHover { isHovered = $0 }
-        .accessibilityLabel("Close \(name) tmux window")
+        .accessibilityLabel("Close \(name) tmux Window")
         .accessibilityHint(accessibilityHint)
         .accessibilityIdentifier("\(idNamespace)-\(windowID)-close")
     }
@@ -373,6 +422,11 @@ struct SessionTopBar: View {
     var railSwitcher: SessionRailSwitcher? = nil
     @State private var statusBreakdownVisible = false
     @State private var continuityPopoverVisible = false
+    @State private var compactForwardingVisible = false
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(ShortcutStore.self) private var shortcutStore: ShortcutStore?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.paneThreadReduceMotionOverride) private var reduceMotionOverride
     @State private var attentionPopoverVisible = false
     @State private var integrationPopoverVisible = false
     /// `integrationWarningDue`, once it has held for the shared presentation
@@ -388,21 +442,17 @@ struct SessionTopBar: View {
     /// before it becomes `pendingWindowClose`.
     @State private var stagedWindowListClose: PendingTmuxWindowClose?
     @State private var stagedWindowListRename: TmuxController.WindowInfo?
-    /// Overflow window-list popover, anchored on the `chevron.down` button
-    /// that appears when the tab strip overflows. The list provides a direct
-    /// pick and vertical reorder alongside the strip's horizontal gestures.
+    /// Window-list popover anchored on the trailing Windows control.
+    /// It remains available whether or not the horizontal strip overflows.
     @State private var windowListVisible = false
     /// Tab-strip content frame in the scroll view's coordinate space.
-    /// Width feeds the overflow check; minX/maxX drive the edge-fade
-    /// hints while the strip is scrolled away from either end.
+    /// minX/maxX drive edge-fade hints while scrolled away from either end.
     @State private var tabStripContentFrame = CGRect.zero
     /// Visible width of the tab strip's scroll viewport.
     @State private var tabStripVisibleWidth: CGFloat = 0
-    /// Whether the strip currently overflows (chevron visible). Held as
-    /// state, not derived, because the check needs hysteresis — see
-    /// `updateTabStripOverflow()`.
-    @State private var tabStripOverflows = false
     @State private var tabDrag = TmuxWindowDragState()
+    @State private var hoveredTabID: WindowId?
+    @State private var shortcutWindow = SessionBarShortcutWindow()
     private var previewWindowOrder: [WindowId]? { tabDrag.previewOrder }
     private var draggingWindowID: WindowId? { tabDrag.isDragging ? tabDrag.id : nil }
     @State private var tabWindowFrames: [WindowId: CGRect] = [:]
@@ -424,6 +474,10 @@ struct SessionTopBar: View {
     /// inside the bar. Flows down from SessionView/MoshSessionView's
     /// environment automatically; SessionTopBar isn't constructed
     /// outside those views.
+    @Environment(ArtifactsStore.self) private var artifactsStore: ArtifactsStore?
+    @Environment(\.openArtifact) private var openArtifact
+    @State private var changesetDirectories = ChangesetDirectoryCache(limit: 256)
+
     @Environment(AppearancePreferences.self) private var appearance
     @Environment(AgentCenterV2Coordinator.self) private var agentCenterV2
     @Environment(ProgramStatusCenter.self) private var programStatusCenter
@@ -504,19 +558,19 @@ struct SessionTopBar: View {
         switch GridAuthorityDeviceIdentity.peerKind(peerName) {
         case .anotherOfOwnClass(let name):
             label = String(
-                localized: "on another \(name)",
+                localized: "On another \(name)",
                 comment: "Chip: the shared grid is held by a second device of the same kind, e.g. 'on another iPhone'"
             )
         case .named(let name):
             label = String(
-                localized: "on \(name)",
+                localized: "On \(name)",
                 comment: "Chip: the shared grid is held by another device, e.g. 'on iPhone'"
             )
         case .unknownDevice:
             // Neutral like the veil's "continued elsewhere": the stamp-less
             // fallback raises the chip before the holder's stamp names it.
             label = String(
-                localized: "elsewhere",
+                localized: "Elsewhere",
                 comment: "Chip: the shared grid is held by a device not identified yet, or one this platform cannot name"
             )
         }
@@ -526,16 +580,238 @@ struct SessionTopBar: View {
                 : "display")
                 .font(.system(size: 10 * scale, weight: .medium))
             Text(label)
-                .font(Typography.tesseraMonoFixed(size: 10.5 * scale, weight: .medium))
+                .font(Typography.uiFixed(size: 10.5 * scale, weight: .medium))
                 .lineLimit(1)
         }
         .foregroundStyle(T.fgMuted)
         .padding(.horizontal, 9 * scale)
         .frame(height: 22 * scale)
-        .overlay {
-            Capsule().stroke(T.borderStrong, lineWidth: 0.5)
-        }
+        .chromeSelection(appearance.chromeMaterial,
+                         tint: appearance.chromeMaterial.resolved == .liquidGlass ? T.sidebarBg : .clear,
+                         solidFill: T.chromeSolidBg, in: Capsule())
+        .chromeBorder(appearance.chromeMaterial, color: T.borderStrong, in: Capsule())
         .padding(.horizontal, 4 * scale)
+    }
+
+    private var hasTmuxWindows: Bool {
+        (tmux.mode == .tmuxControl || tmuxIsDegraded) && !tmux.windows.isEmpty
+    }
+
+    private var regularBar: some View {
+        HStack(spacing: 8 * scale) {
+            chromeIconButton(systemName: "sidebar.left", isToggled: sidebarVisible, action: onToggleSidebar)
+                .accessibilityLabel("Toggle Sidebar")
+                .accessibilityIdentifier("session-sidebar")
+                .background { barSurface }
+
+            HStack(spacing: 0) {
+                if hasTmuxWindows {
+                    tmuxSessionSwitcher
+                    Rectangle().fill(T.border).frame(width: 0.5, height: 16 * scale)
+                    tabStrip
+                } else {
+                    passthroughStatus
+                }
+            }
+            .background { barSurface }
+
+            if !hasTmuxWindows { Spacer(minLength: 0) }
+            if let peerName = tmux.gridAuthority.peerDisplayName {
+                continuedElsewhereChip(peerName: peerName)
+            }
+
+            // Find, Files and the agent chip always stay on the bar, as on
+            // Android; everything else lives in More.
+            HStack(spacing: 0) {
+                regularFindButton
+                regularFilesButton
+                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {
+                    agentAttentionButton
+                }
+                if integrationWarningVisible { agentIntegrationWarningButton }
+                if hasTmuxWindows { windowListButton }
+            }
+            .padding(.trailing, regularMoreWidth)
+            .fixedSize(horizontal: true, vertical: false)
+            .background { barSurface }
+        }
+        // Reserve the slot in the utility group, but anchor More to the bar edge.
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .overlay(alignment: .trailing) { regularMoreMenu }
+        .background { SessionBarShortcutWindowAnchor(window: shortcutWindow) }
+        .background { windowShortcutOverlay }
+        .stackBoundary()
+    }
+
+    /// Each group paints only its own 28pt visual strip. The outer 44pt
+    /// interaction band and all reserved terminal geometry remain unchanged.
+    private var barSurface: some View {
+        Color.clear
+            .frame(height: visualBarHeight)
+            .background {
+                pillShape
+                    .fill(T.isLight ? Color(rgbInt: 0xF2F2F7) : .black)
+                    .opacity(tmuxMenuBackstopOn ? 1 : 0)
+                    .animation(tmuxMenuBackstopOn ? .easeIn(duration: 0.08) : .easeOut(duration: 0.5),
+                               value: tmuxMenuBackstopOn)
+            }
+            .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg,
+                           solidFill: T.chromeSolidBg, in: pillShape)
+            .chromeBorder(appearance.chromeMaterial, color: T.border, in: pillShape)
+            .allowsHitTesting(false)
+    }
+
+    private var tmuxSessionSwitcher: some View {
+        let hostName = host.name.isEmpty ? host.address : host.name
+        let sessionName = tmux.snapshot.sessionName
+        return HStack(spacing: 0) {
+            // A distinct status target preserves tap-for-connectivity while
+            // tapping the session name opens the existing session switcher.
+            hostStatusButton {
+                Circle().fill(statusDotColor).frame(width: 7 * scale, height: 7 * scale)
+                    .frame(minWidth: 44)
+            }
+            Button(action: openCompactSwitcher) {
+                HStack(spacing: 6 * scale) {
+                    HStack(spacing: 4 * scale) {
+                        Text(verbatim: hostName).truncationMode(.middle)
+                        if let sessionName, sessionName != hostName {
+                            Text(verbatim: "·").accessibilityHidden(true)
+                            Text(verbatim: sessionName).truncationMode(.middle)
+                        }
+                    }
+                    .font(Typography.ui(size: 12 * scale, weight: .semibold))
+                    .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 9 * scale, weight: .semibold))
+                }
+                .foregroundStyle(tmuxIsDegraded ? T.amber : T.fg)
+                .chromeBarTextCap()
+                .padding(.trailing, 10 * scale)
+                .frame(minWidth: 44, maxWidth: 180 * scale, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Switch Session, Window, or Pane")
+            .accessibilityValue([hostName, sessionName == hostName ? nil : sessionName,
+                tmuxIsDegraded ? String(localized: "Sync offline") : nil].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityIdentifier("session-tmux-switcher")
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var regularMoreWidth: CGFloat { max(44, 36 * scale) }
+
+    private var regularMoreMenu: some View {
+        SessionMoreMenu(
+            inputs: SessionMoreMenu.Inputs(
+                tmuxIsDegraded: tmuxIsDegraded,
+                tunnels: forwarderManager.flatMap { manager in
+                    manager.forwarders.isEmpty ? nil : SessionMoreMenu.Tunnels(
+                        hasError: manager.hasError, serving: manager.servingCount > 0)
+                },
+                showsContinuity: continuityActions != nil
+            ),
+            scale: scale,
+            T: T,
+            onMenuPresence: tmuxMenuPresenceChanged,
+            actions: SessionMoreMenu.Actions(
+                showStatus: { statusBreakdownVisible = true },
+                openSwitcher: openCompactSwitcher,
+                showTunnels: { compactForwardingVisible = true },
+                showContinuity: { continuityPopoverVisible = true },
+                goHome: onBack
+            )
+        )
+        .frame(width: regularMoreWidth, height: interactionBarHeight)
+        .task(id: sessionIsActive && appPhase.isActive && forwarderManager?.forwarders.isEmpty == false) {
+            guard sessionIsActive, appPhase.isActive, let forwarderManager,
+                  !forwarderManager.forwarders.isEmpty else { return }
+            await forwarderManager.monitorServices()
+        }
+        .sheet(isPresented: $compactForwardingVisible) {
+            ForwardingStatusSheet(manager: forwarderManager, readOnly: false, hostID: host.id, sessionID: sessionID)
+                .laptopSheetDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        // Present from the persistent More anchor, after its menu dismisses.
+        .popover(isPresented: $continuityPopoverVisible, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            if let continuityActions { continuityPopover(actions: continuityActions) }
+        }
+        .stackBoundary()
+    }
+
+    private var regularFindButton: some View {
+        chromeIconButton(systemName: "magnifyingglass", isToggled: findController.isOpen) {
+            findController.isOpen ? findController.close() : findController.open()
+        }
+        .disabled(tmux.gridAuthority.isPeer)
+        .opacity(tmux.gridAuthority.isPeer ? 0.45 : 1)
+        .accessibilityLabel("Find in Terminal")
+        .accessibilityIdentifier("session-find")
+    }
+
+    private var regularFilesButton: some View {
+        ZStack(alignment: .topTrailing) {
+            chromeIconButton(systemName: "folder", isToggled: filesPanelOpen, action: onToggleFiles)
+            fileTransferAttentionGlyph(size: 9)
+                .offset(x: -6 * scale, y: 8 * scale)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(filesAccessibilityLabel)
+        .accessibilityIdentifier("session-files")
+    }
+
+
+    /// Mirror the terminal responder's digit block in the Command-hold
+    /// overlay. The user's modifier rebind/unbind applies here as well.
+    @ViewBuilder
+    private var windowShortcutOverlay: some View {
+        if sessionIsActive, hasTmuxWindows,
+           let binding = StoredShortcut.binding(.tmuxSelectWindow, in: shortcutStore) {
+            let browserChords = ArtifactsKeyboardFocus.shared.relay(in: shortcutWindow.window) == nil ? []
+                : ArtifactsBrowserKeyCommands.make(selector: #selector(TesseraTerminalContainer.browserShortcutFired(_:))) {
+                    StoredShortcut.binding($0, in: shortcutStore)
+                }
+            ZStack {
+                ForEach(1...9, id: \.self) { position in
+                    let chord = KeyBinding(binding.modifiers, .character("\(position)"))
+                    let browserOwnsChord = browserChords.contains {
+                        $0.input == "\(position)" && $0.modifierFlags == chord.modifierFlags
+                    }
+                    if !browserOwnsChord {
+                        Button(position == 9 ? String(localized: "Select Last Window") : String(localized: "Select Window \(position)")) {
+                            // Use the same responder route as hardware input:
+                            // availability, activity, and ⌘9-last stay shared.
+                            if let selector = TesseraTerminalContainer.shortcutSelector(for: .tmuxSelectWindow) {
+                                let command = UIKeyCommand(input: "\(position)", modifierFlags: chord.modifierFlags, action: selector)
+                                UIApplication.shared.sendAction(selector, to: nil, from: command, for: nil)
+                            }
+                        }
+                        .keyboardShortcut(KeyEquivalent(Character("\(position)")), modifiers: EventModifiers(binding.modifiers))
+                        .disabled(tmuxIsDegraded || tmux.gridAuthority.isPeer)
+                    }
+                }
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+
+    /// A GlassEffectContainer draws the glass it merges above any sibling
+    /// that is not glass itself. The iPad groups paint their glass as a
+    /// `.background`, so inside the container their labels and glyphs were
+    /// drawn under the glass and came out blurred. Only the compact bar,
+    /// whose surface sits outside the container, groups its glass.
+    private var barGlassContainerMaterial: ChromeMaterial {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["TESSERA_DEBUG_IPAD_BAR_GLASS_CONTAINER"] == "1" {
+            return appearance.chromeMaterial
+        }
+        #endif
+        return isPhone ? appearance.chromeMaterial : .solid
     }
 
     private var styledBar: some View {
@@ -543,101 +819,10 @@ struct SessionTopBar: View {
             if isPhone {
                 compactBarCore
             } else {
-                // Spacing 0 — every child owns half of each 8pt-scaled gap
-                // (chrome buttons via their full-pitch hit frames, pills via
-                // 4pt-scaled padding) so glyph centers stay put while the
-                // hit frames meet edge-to-edge.
-                HStack(spacing: 0) {
-            // Sidebar toggle — replaces the system NavigationSplitView
-            // toggle that would otherwise float above us and waste the
-            // entire top strip. A three-bar `line.3.horizontal` "menu"
-            // glyph (the widely-recognized show-sidebar affordance); the
-            // accent tint (via isToggled) reinforces the open state. The
-            // sidebar floats over the terminal, so toggling never resizes
-            // the grid — collapse it again from here or the in-panel ‹.
-            chromeIconButton(
-                systemName: "line.3.horizontal",
-                isToggled: sidebarVisible,
-                action: onToggleSidebar
-            )
-
-            // Leading region swaps between "connection status" (no
-            // tmux) and "tmux tab strip" (tmux active). The home
-            // button sits on the trailing edge of both layouts so the
-            // bar reads symmetrically.
-            if (tmux.mode == .tmuxControl || tmuxIsDegraded) && !tmux.windows.isEmpty {
-                tabStrip
-            } else {
-                passthroughStatus
-                Spacer(minLength: 8)
-            }
-
-            if let peerName = tmux.gridAuthority.peerDisplayName {
-                continuedElsewhereChip(peerName: peerName)
-            }
-
-            // Find-in-scrollback toggle. Slot between the (tmux-only)
-            // window controls and the trailing `house` so the home button
-            // stays anchored at the far edge regardless of which
-            // layout the bar is in.
-            chromeIconButton(
-                systemName: "magnifyingglass",
-                isToggled: findController.isOpen,
-                action: {
-                    if findController.isOpen {
-                        findController.close()
-                    } else {
-                        findController.open()
-                    }
-                }
-            )
-            .disabled(tmux.gridAuthority.isPeer)
-            .opacity(tmux.gridAuthority.isPeer ? 0.45 : 1)
-
-            // Remote Files panel toggle (⌘⇧E). Sits with the other
-            // trailing utilities so the home button stays anchored.
-            filesButton
-
-            // Port forwarding indicator. Hides when the session has no
-            // forwarders defined; otherwise shows `⇄ N` with the running
-            // listener count, its glyph green while something answers
-            // behind a tunnel, and opens a popover sheet on tap.
-            if let forwarderManager {
-                ForwardingStatusChip(
-                    manager: forwarderManager,
-                    scale: scale,
-                    T: T,
-                    monitorsServices: sessionIsActive && appPhase.isActive,
-                    hostID: host.id,
-                    sessionID: sessionID
-                )
-            }
-
-            if sessionIsActive,
-               appPhase.isActive,
-               programStatusCenter.counts(agentCenter: agentCenterV2).total > 0 {
-                agentAttentionButton
-            }
-
-            if integrationWarningVisible {
-                agentIntegrationWarningButton
-            }
-
-            if let continuityActions {
-                continuityButton(actions: continuityActions)
-            }
-
-            // Home — returns to the host landing. Mirrors the leading
-            // sidebar toggle's icon-button style for visual symmetry,
-            // replacing the v1 `back` text label which carried no
-            // affordance hint.
-            chromeIconButton(systemName: "house", action: onBack)
-                .accessibilityLabel("Hosts home")
-                .accessibilityIdentifier("session-home")
-
-                }
+                regularBar
             }
         }
+        .chromeGlassContainer(barGlassContainerMaterial)
         // Inner content inset (mockup uses 8px); the floating pill's own
         // side margin handles clearing the display corners, so this stays
         // small instead of the full corner-radius inset the edge-to-edge
@@ -651,46 +836,21 @@ struct SessionTopBar: View {
         // container — several bar buttons present sheets/popovers, and
         // presented content inherits the attachment view's environment, so a
         // container-level cap would wrongly limit full modal content too.
-        // Same floating material + tint + solid fill as the sidebar, so all
-        // chrome reads as one Liquid Glass layer and tracks `chromeMaterial`
-        // together. Clipped to a fully-rounded pill (all four corners) rather
-        // than an edge-to-edge rectangle — the bar floats over the canvas with
-        // a bg gutter around it, matching the sidebar-rework mockup.
+        // Compact keeps its existing single surface; iPad paints each group
+        // independently so the terminal background remains visible between them.
         .background {
-            pillShape
-                .fill(T.isLight ? Color(rgbInt: 0xF2F2F7) : .black)
-                .opacity(tmuxMenuBackstopOn ? 1 : 0)
-                .frame(height: visualBarHeight)
-                .animation(
-                    tmuxMenuBackstopOn ? .easeIn(duration: 0.08) : .easeOut(duration: 0.5),
-                    value: tmuxMenuBackstopOn
-                )
+            if isPhone { barSurface }
         }
-        .background {
-            Color.clear
-                .frame(height: visualBarHeight)
-                .floatingGlass(
-                    appearance.chromeMaterial,
-                    tint: T.sidebarBg,
-                    solidFill: T.isLight
-                        ? SwiftUI.Color(rgbInt: 0xF2F2F7)
-                        : SwiftUI.Color(rgbInt: 0x1C1C1E),
-                    in: pillShape
-                )
-        }
-        // Full hairline ring around the pill (was a bottom-only divider on the
-        // square bar). `strokeBorder` insets the stroke so it isn't clipped by
-        // the pill's own corner-clip.
-        .overlay(pillShape.strokeBorder(T.border, lineWidth: 0.5).frame(height: visualBarHeight))
         .overlay(alignment: .bottom) {
             if let windowOrderErrorMessage {
                 Text(verbatim: windowOrderErrorMessage)
-                    .font(Typography.tesseraMono(size: 11, weight: .medium))
+                    .font(Typography.ui(size: 11, weight: .medium))
                     .foregroundStyle(T.red)
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
-                    .background(T.presentationBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .floatingGlass(appearance.chromeMaterial, tint: T.red.opacity(0.08),
+                                   solidFill: T.chromeSolidBg,
+                                   in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 9, style: .continuous)
                             .stroke(T.red.opacity(0.45), lineWidth: 1)
@@ -745,6 +905,9 @@ struct SessionTopBar: View {
             commandPalette.refreshNotice(notice)
         }
         .onDisappear { railSwitcher?.open = {} }
+        // The Windows button leaves with the last window (a reconnect); its
+        // popover must not come back by itself when windows return.
+        .onChange(of: hasTmuxWindows) { _, has in if !has { windowListVisible = false } }
         .onChange(of: tmux.gridAuthority.isPeer) { _, yielded in
             guard yielded else { return }
             findController.close()
@@ -758,6 +921,12 @@ struct SessionTopBar: View {
         .onAppear {
             publishRailSwitcher()
             #if DEBUG
+            if ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "order-error" {
+                windowOrderErrorMessage = "Capture fixture: window order could not be saved."
+            }
+            if ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "continuity-actions" {
+                continuityPopoverVisible = true
+            }
             if ProcessInfo.processInfo.environment["TESSERA_IPHONE_SESSION_HARNESS_MODE"] == "integration-popover" {
                 integrationPopoverVisible = true
             }
@@ -810,7 +979,7 @@ struct SessionTopBar: View {
             Text(integrationConfirmationMessage)
         }
         .alert(
-            "Rename tmux window",
+            "Rename tmux Window",
             isPresented: Binding(
                 get: { pendingWindowRename != nil },
                 set: { if !$0 { pendingWindowRename = nil } }
@@ -825,7 +994,7 @@ struct SessionTopBar: View {
             Text("The name is shared with every client attached to this tmux session.")
         }
         .alert(
-            "Close tmux window?",
+            "Close tmux Window?",
             isPresented: Binding(
                 get: { pendingWindowClose != nil },
                 set: { if !$0 { pendingWindowClose = nil } }
@@ -864,12 +1033,6 @@ struct SessionTopBar: View {
                 }
             }
         }
-        // The popover auto-dismisses when its chevron anchor leaves the
-        // hierarchy (enough windows closed that the strip fits again);
-        // keep the state in sync so the chevron isn't born re-toggled.
-        .onChange(of: tabStripOverflows) { _, overflows in
-            if !overflows { windowListVisible = false }
-        }
         .onChange(of: sessionRegistry.tmuxCloseRequest?.token) { _, _ in
             handleCompactTmuxCloseRequest()
         }
@@ -885,6 +1048,7 @@ struct SessionTopBar: View {
             else { return }
             self.pendingWindowClose = nil
         }
+        .stackBoundary()
     }
 
     private func handleCompactTmuxCloseRequest() {
@@ -972,14 +1136,14 @@ struct SessionTopBar: View {
                     .monospacedDigit()
                     .foregroundStyle(T.fgDim)
                     .chromeBarTextCap()
-                    .accessibilityLabel("terminal grid \(terminalColumns) columns, \(terminalRows) rows")
+                    .accessibilityLabel("Terminal grid \(terminalColumns) columns, \(terminalRows) rows")
                     .accessibilityIdentifier("duo-session-grid")
             }
 
             if let duoWorkspace, duoWorkspace.offersFullScreen {
                 Button(action: duoWorkspace.toggleFullScreen) {
                     Label(
-                        duoWorkspace.isFullScreen ? "exit full screen" : "full screen",
+                        duoWorkspace.isFullScreen ? "Exit Full Screen" : "Full Screen",
                         systemImage: duoWorkspace.isFullScreen
                             ? "arrow.down.right.and.arrow.up.left"
                             : "arrow.up.left.and.arrow.down.right"
@@ -994,7 +1158,7 @@ struct SessionTopBar: View {
                 .accessibilityIdentifier("duo-session-full-screen")
             }
         }
-        .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+        .font(Typography.ui(size: 10.5, weight: .medium).monospacedDigit())
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity)
         .frame(height: SessionRailPolicy.paneHeaderHeight)
@@ -1005,17 +1169,12 @@ struct SessionTopBar: View {
         .accessibilityIdentifier("duo-session-pane-header")
     }
 
-    /// Over the session's picture the header frosts it, as the context's
-    /// header beside it does, so the picture runs under both bars.
-    @ViewBuilder
+    /// Edge-attached to the Duo pane, so keep the header's shared rectangular geometry.
     private var paneHeaderSurface: some View {
-        if duoPanesOverPicture {
-            T.sidebarBg
-                .background(.regularMaterial)
-                .environment(\.colorScheme, T.isLight ? .light : .dark)
-        } else {
-            T.bg.opacity(0.94)
-        }
+        Color.clear
+            .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg,
+                           solidFill: T.chromeSolidBg, in: Rectangle())
+            .environment(\.colorScheme, T.isLight ? .light : .dark)
     }
 
     private var paneHeaderTransport: String {
@@ -1032,87 +1191,151 @@ struct SessionTopBar: View {
     }
 
     private var compactBarContent: some View {
-        // Spacing 0 — each icon button's 40pt full-pitch hit frame carries
-        // 1pt of the old 2pt gap on each side, so glyph centers stay put
-        // while the hit frames meet edge-to-edge.
-        HStack(spacing: 0) {
-            compactIconButton(
-                systemName: "chevron.left",
-                label: "Back — session keeps running",
-                action: onBack
-            )
-
-            Button(action: openCompactSwitcher) {
-                HStack(spacing: 6) {
-                    // The phone bar has no room for a separate warning
-                    // control; the dot carries it and the switcher it opens
-                    // presents the notice and its action.
-                    AttentionStatusDot(
-                        color: statusDotColor,
-                        attention: compactIntegrationNotice != nil,
-                        attentionColor: T.amber
-                    )
-                    Text(host.name.isEmpty ? host.address : host.name)
-                        .font(Typography.tesseraMono(size: 12, weight: .medium))
-                        .foregroundStyle(T.fg)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(T.fgMuted)
+        GeometryReader { geometry in
+            let portrait = verticalSizeClass != .compact
+            let controls: [SessionBarFit.Control] = {
+                var items: [SessionBarFit.Control] = [
+                    .init("back", width: 44, pinned: true), .init("session", width: 160, pinned: true)
+                ]
+                if (tmux.mode == .tmuxControl || tmuxIsDegraded), !tmux.windows.isEmpty {
+                    items.append(.init("new", width: 44))
                 }
-                .chromeBarTextCap()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .frame(height: 44)
-                .contentShape(Rectangle())
+                items.append(.init("find", width: 44, pinned: true))
+                if portrait, sessionIsActive, paneChip.visible { items.append(.init("agent", width: 44, pinned: true)) }
+                items.append(.init("files", width: 44, pinned: true))
+                if !portrait, sessionIsActive, paneChip.visible { items.append(.init("agent", width: 44, pinned: true)) }
+                if forwarderManager?.forwarders.isEmpty == false { items.append(.init("tunnels", width: 44)) }
+                if continuityActions != nil { items.append(.init("continue", width: 44)) }
+                items.append(.init("disconnect", width: 44))
+                return items
+            }()
+            let available = portrait ? controls.filter(\.pinned).reduce(44, { $0 + $1.width }) : Double(geometry.size.width)
+            let fit = SessionBarFit.project(.init(availableWidth: available, controls: controls, moreWidth: 44))
+            let hasMore = !fit.overflow.isEmpty
+            HStack(spacing: 0) {
+                ForEach(fit.bar, id: \.self) { control in
+                    compactBarControl(control)
+                }
             }
-            .frame(minWidth: 44, maxWidth: .infinity)
-            .buttonStyle(.plain)
-            .accessibilityLabel(compactSwitcherAccessibilityLabel)
-            .accessibilityIdentifier("compact-session-switcher")
+            .padding(.trailing, hasMore ? 44 : 0)
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .trailing) {
+                if hasMore { compactMoreMenu(fit.overflow) }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("session-phone-bar")
+        }
+        .frame(height: 44)
+        .task(id: sessionIsActive && appPhase.isActive && forwarderManager?.forwarders.isEmpty == false) {
+            guard sessionIsActive, appPhase.isActive, let forwarderManager,
+                  !forwarderManager.forwarders.isEmpty else { return }
+            await forwarderManager.monitorServices()
+        }
+        .sheet(isPresented: $compactForwardingVisible) {
+            ForwardingStatusSheet(manager: forwarderManager, readOnly: true, hostID: host.id, sessionID: sessionID)
+                .laptopSheetDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .popover(isPresented: $continuityPopoverVisible, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            if let continuityActions { continuityPopover(actions: continuityActions) }
+        }
+        .stackBoundary()
+    }
 
-            if (tmux.mode == .tmuxControl || tmuxIsDegraded),
-               !tmux.windows.isEmpty {
-                compactIconButton(
-                    systemName: "plus",
-                    label: "New tmux window",
-                    action: { dispatchSessionCommand(.createTmuxWindow) }
+    private var compactSwitcher: some View {
+        Button(action: openCompactSwitcher) {
+            HStack(spacing: 6) {
+                // The phone bar has no room for a separate warning
+                // control; the dot carries it and the switcher it opens
+                // presents the notice and its action.
+                AttentionStatusDot(
+                    color: statusDotColor,
+                    attention: compactIntegrationNotice != nil,
+                    attentionColor: T.amber
                 )
+                Text(host.name.isEmpty ? host.address : host.name)
+                    .font(host.name.isEmpty ? Typography.code(size: 12, weight: .medium) : Typography.ui(size: 12, weight: .medium))
+                    .foregroundStyle(T.fg)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(T.fgMuted)
+            }
+            .chromeBarTextCap()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 44)
+            .contentShape(Rectangle())
+        }
+        .frame(minWidth: 44, maxWidth: .infinity)
+        .buttonStyle(.plain)
+        .accessibilityLabel(compactSwitcherAccessibilityLabel)
+        .accessibilityIdentifier("compact-session-switcher")
+
+    }
+
+    @ViewBuilder
+    private func compactBarControl(_ control: String) -> some View {
+        switch control {
+        case "back":
+            compactIconButton(systemName: "chevron.left", label: "Back — Session Keeps Running", action: onBack)
+                .accessibilityIdentifier("session-back")
+        case "session": compactSwitcher
+        case "new":
+            compactIconButton(systemName: "plus", label: "New tmux Window", action: { dispatchSessionCommand(.createTmuxWindow) })
                 .disabled(tmuxIsDegraded || tmux.gridAuthority.isPeer)
                 .opacity((tmuxIsDegraded || tmux.gridAuthority.isPeer) ? 0.45 : 1)
-                .accessibilityHint(
-                    tmuxIsDegraded ? "Unavailable while tmux sync is offline" : ""
-                )
+                .accessibilityHint(tmuxIsDegraded ? "Unavailable while tmux sync is offline" : "")
                 .accessibilityIdentifier("tmux-new-window")
-            }
-
-            compactIconButton(
-                systemName: "magnifyingglass",
-                label: "Find in terminal",
-                isToggled: findController.isOpen
-            ) {
+        case "find":
+            compactIconButton(systemName: "magnifyingglass", label: "Find in Terminal", isToggled: findController.isOpen) {
                 findController.isOpen ? findController.close() : findController.open()
             }
             .disabled(tmux.gridAuthority.isPeer)
             .opacity(tmux.gridAuthority.isPeer ? 0.45 : 1)
-            compactFilesButton
-            CompactForwardingStatusButton(
-                manager: forwarderManager,
-                T: T,
-                monitorsServices: sessionIsActive && appPhase.isActive,
-                hostID: host.id,
-                sessionID: sessionID
-            )
-            if let continuityActions {
-                compactContinuityButton(actions: continuityActions)
+            .accessibilityIdentifier("session-find")
+        case "agent": agentAttentionButton
+        case "files": compactFilesButton.accessibilityIdentifier("session-files")
+        case "tunnels":
+            compactIconButton(systemName: "arrow.left.arrow.right", label: "Active Tunnels",
+                tint: forwarderManager?.hasError == true ? T.amber : ((forwarderManager?.servingCount ?? 0) > 0 ? T.green : T.fgMuted)) {
+                compactForwardingVisible = true
             }
-            compactIconButton(
-                systemName: "xmark",
-                label: "Disconnect",
-                tint: T.red,
-                action: onDisconnect
-            )
-            .accessibilityIdentifier("session-disconnect")
+            .accessibilityValue(forwarderManager?.hasError == true ? String(localized: "Error")
+                : (forwarderManager?.servingCount ?? 0) > 0 ? String(localized: "Serving") : String(localized: "Nothing serving"))
+            .accessibilityIdentifier("session-forwarding-button")
+        case "continue":
+            compactIconButton(systemName: "rectangle.on.rectangle.angled", label: "Continue on Another Device") {
+                continuityPopoverVisible = true
+            }
+            .accessibilityIdentifier("session-continuity-menu")
+        case "disconnect":
+            compactIconButton(systemName: "xmark", label: "Disconnect", tint: T.red, action: onDisconnect)
+                .accessibilityIdentifier("session-disconnect")
+        default: EmptyView()
         }
+    }
+
+    private func compactMoreMenu(_ overflow: [String]) -> some View {
+        SessionCompactMoreMenu(
+            inputs: SessionCompactMoreMenu.Inputs(
+                overflow: overflow,
+                tmuxIsDegraded: tmuxIsDegraded,
+                isPeer: tmux.gridAuthority.isPeer,
+                servingCount: forwarderManager?.servingCount ?? 0,
+                sessionIsActive: sessionIsActive,
+                newWindowShortcut: StoredShortcut.binding(.tmuxNewWindow, in: shortcutStore)
+            ),
+            T: T,
+            onMenuPresence: tmuxMenuPresenceChanged,
+            actions: SessionCompactMoreMenu.Actions(
+                newWindow: { dispatchSessionCommand(.createTmuxWindow) },
+                toggleFind: { findController.isOpen ? findController.close() : findController.open() },
+                showTunnels: { compactForwardingVisible = true },
+                showContinuity: { continuityPopoverVisible = true },
+                disconnect: onDisconnect
+            )
+        )
+        .frame(width: 44, height: 44)
     }
 
     private func compactIconButton(
@@ -1133,29 +1356,6 @@ struct SessionTopBar: View {
         .accessibilityLabel(label)
     }
 
-    private func compactContinuityButton(
-        actions: SessionContinuityActions
-    ) -> some View {
-        Button {
-            continuityPopoverVisible.toggle()
-        } label: {
-            compactIconLabel(
-                systemName: "rectangle.on.rectangle.angled",
-                isToggled: continuityPopoverVisible
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Continue on another device")
-        .accessibilityIdentifier("session-continuity-menu")
-        .popover(
-            isPresented: $continuityPopoverVisible,
-            attachmentAnchor: .rect(.bounds),
-            arrowEdge: .top
-        ) {
-            continuityPopover(actions: actions)
-        }
-    }
-
     private func compactIconLabel(
         systemName: String,
         isToggled: Bool = false,
@@ -1165,29 +1365,12 @@ struct SessionTopBar: View {
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(tint ?? (isToggled ? T.accent : T.fgMuted))
             .frame(width: 38, height: 44)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isToggled ? T.accentSoft : SwiftUI.Color.clear)
-            )
-            // 38pt visual box inside the bar's full 40pt button pitch. The
-            // bar owns every pitch, so the system cannot assign a tap to an
-            // unrelated floating control.
-            .frame(width: 40, height: 44)
+            .chromeSelection(appearance.chromeMaterial, isOn: isToggled,
+                             tint: T.accentSoft, solidFill: T.chromeSolidBg,
+                             in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            // Overflow leaves room for full 44pt hit targets.
+            .frame(width: 44, height: 44)
             .contentShape(Rectangle())
-    }
-
-    private var filesButton: some View {
-        ZStack(alignment: .topTrailing) {
-            chromeIconButton(
-                systemName: "folder",
-                isToggled: filesPanelOpen,
-                action: onToggleFiles
-            )
-            fileTransferAttentionGlyph(size: 9)
-                .offset(x: -2 * scale, y: 1 * scale)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(filesAccessibilityLabel)
     }
 
     private var compactFilesButton: some View {
@@ -1296,7 +1479,7 @@ struct SessionTopBar: View {
 
     private var compactSwitcherAccessibilityLabel: String {
         guard let notice = compactIntegrationNotice else {
-            return String(localized: "Switch session, window, or pane")
+            return String(localized: "Switch Session, Window, or Pane")
         }
         return String(
             localized: "Switch session, window, or pane. \(notice.title)",
@@ -1326,10 +1509,10 @@ struct SessionTopBar: View {
     ) -> String {
         window.paneCount > 1
             ? String(
-                localized: "Close all \(window.paneCount) panes",
+                localized: "Close All \(window.paneCount) Panes",
                 comment: "Destructive confirm button when the tmux window holds several panes"
             )
-            : String(localized: "Close window", comment: "Destructive confirm button for a single-pane tmux window")
+            : String(localized: "Close Window", comment: "Destructive confirm button for a single-pane tmux window")
     }
 
     private func closeConfirmationMessage(
@@ -1414,16 +1597,15 @@ struct SessionTopBar: View {
                 .font(.system(size: 14 * scale, weight: .semibold))
                 .foregroundStyle(T.amber)
                 .frame(width: 28 * scale, height: 24 * scale)
-                .background(
-                    RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
-                        .fill(T.amber.opacity(0.12))
-                )
+                .chromeSelection(appearance.chromeMaterial, tint: T.amber.opacity(0.12),
+                                 solidFill: T.chromeSolidBg,
+                                 in: RoundedRectangle(cornerRadius: 7 * scale, style: .continuous))
                 .frame(width: 44, height: 44)
                 .padding(.horizontal, 4 * scale)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(currentIntegrationState?.title ?? "Agent integration")
+        .accessibilityLabel(currentIntegrationState?.title ?? "Agent Integration")
         .accessibilityHint("Shows the safe action for this terminal")
         .accessibilityIdentifier("agent-integration-warning")
         .popover(isPresented: $integrationPopoverVisible, arrowEdge: .top) {
@@ -1449,13 +1631,13 @@ struct SessionTopBar: View {
 
     private var integrationConfirmationTitle: LocalizedStringResource {
         switch pendingIntegrationAction {
-        case .installAndApply: "Install and enable integration?"
-        case .installOnly: "Install agent integration?"
-        case .apply: "Enable integration here?"
-        case .persistAndApply: "Enable integration automatically?"
-        case .check: "Check agent integration?"
-        case .retry: "Retry integration check?"
-        case nil: "Agent integration"
+        case .installAndApply: "Install and Enable Integration?"
+        case .installOnly: "Install Agent Integration?"
+        case .apply: "Enable Integration Here?"
+        case .persistAndApply: "Enable Integration Automatically?"
+        case .check: "Check Agent Integration?"
+        case .retry: "Retry Integration Check?"
+        case nil: "Agent Integration"
         }
     }
 
@@ -1478,55 +1660,129 @@ struct SessionTopBar: View {
 
     private var integrationConfirmationLabel: LocalizedStringResource {
         switch pendingIntegrationAction {
-        case .installAndApply: "Install and enable"
+        case .installAndApply: "Install and Enable"
         case .installOnly: "Install"
-        case .apply: "Enable here"
-        case .persistAndApply: "Enable automatically"
+        case .apply: "Enable Here"
+        case .persistAndApply: "Enable Automatically"
         case .check: "Check"
         case .retry: "Retry"
         case nil: "Continue"
         }
     }
 
-    private var agentAttentionButton: some View {
-        let counts = programStatusCenter.counts(agentCenter: agentCenterV2)
-        let tint = (counts.tone ?? .finished).color(T)
-        let agents = agentCenterV2.attentionBadgeCounts
-        let summary = ProgramStatusWords.countSummary(counts)
+    private var currentPaneThread: AgentCenterV2Coordinator.PaneThread? {
+        let paneID: Int?
+        if let focus = agentCenterV2.paneFocus(sessionID: sessionID) { paneID = focus.paneID }
+        else { paneID = tmux.mode == .tmuxControl ? tmux.activePaneId?.rawValue : nil }
+        return agentCenterV2.paneThread(sessionID: sessionID, paneID: paneID)
+    }
 
-        // The chip lists what needs the user so each can be reached in its
-        // own pane; Agent Center stays one row away in the list's footer.
-        return Button { attentionPopoverVisible = true } label: {
-            HStack(spacing: 5 * scale) {
-                // Sparkles while an agent is counted; otherwise the terminal
-                // symbol "open pane" uses.
-                Image(systemName: agents.waiting + agents.finished > 0 ? "sparkles" : "terminal")
-                    .font(.system(size: 10 * scale, weight: .semibold))
-                Text(verbatim: summary)
-                    .font(Typography.tesseraMono(size: 10 * scale, weight: .medium))
-                    .lineLimit(1)
+    private var paneChip: PaneThreadChip.Presentation {
+        let thread = currentPaneThread
+        let counts = programStatusCenter.counts(agentCenter: agentCenterV2)
+        let key: ProgramStatusTerminalKey = thread?.binding.paneID.flatMap(Int.init).map { .pane(PaneId($0)) } ?? .raw
+        let program = thread.flatMap { _ in programStatusCenter.terminal(sessionID: sessionID, key: key) }
+        let own = thread.flatMap { ChromeAttentionMerge.attention(
+            agentNeedsInput: $0.attention == .needsYou || $0.status == .waitingForInput,
+            agentUnreadCompletion: $0.attention == .unreadCompletion, program: program) }
+        return PaneThreadChip.project(.init(enabled: appearance.agentCenterEnabled,
+            status: thread?.status.coreName, attention: thread?.attention.rawValue ?? "none",
+            lifecycleEvents: thread?.lifecycleEvents ?? [],
+            programState: program?.entries.first(where: {
+                !$0.isHistorical && $0.idPath.isEmpty && $0.app == thread?.threadID.providerID.rawValue
+            })?.state.rawValue,
+            ownTone: own.map { $0.tone == .needsInput ? "waiting" : $0.tone == .failed ? "failed" : "finished" },
+            agentWaiting: programStatusCenter.counts(agentCenter: agentCenterV2, agentsOnly: true).needsInput,
+            waiting: counts.needsInput, failed: counts.failed, finished: counts.finished,
+            compact: isPhone, reduceMotion: reduceMotionOverride ?? (reduceMotion || PaneThreadMotion.forcedReduce),
+            active: sessionIsActive && appPhase.isActive))
+    }
+
+    private var agentAttentionButton: some View {
+        let barScale: CGFloat = isPhone ? 1 : scale
+        let chip = paneChip
+        let thread = currentPaneThread
+        let counts = ChromeAttentionCounts(needsInput: chip.waiting, failed: chip.failed, finished: chip.finished)
+        let showsCountGlyphs = appearance.agentCenterEnabled && (
+            thread != nil || agentCenterV2.attentionBadgeCounts.total > 0 ||
+            programStatusCenter.programItems(agentCenter: agentCenterV2).contains(where: \.hasAgent)
+        )
+        // Programs alone (Agent Center off, or no agent anywhere) name
+        // themselves, with the failure count and tone the v0.4.1 chip had.
+        let programChip = isPhone ? nil
+            : ProgramStatusWords.regularProgramChip(counts, hasAgentAttention: showsCountGlyphs)
+        let tint = showsCountGlyphs ? PaneThreadGlyph.toneColor(chip.glyphTone, T)
+            : (counts.tone ?? .finished).color(T)
+        let summary = programChip?.summary ?? (showsCountGlyphs ? PaneThreadGlyph.countSummary(chip.countGlyphs)
+            : ProgramStatusWords.countSummary(counts))
+        let ownLabel = chip.state.map { String(localized: "\(thread?.provider ?? ""), \(PaneThreadGlyph.words($0))") }
+        let label = ownLabel.map { own in
+            summary.isEmpty ? own : String(localized: "\(own); \(summary)")
+        } ?? summary
+        return Button {
+            if chip.route == "thread" {
+                _ = agentCenterV2.openPaneThread(sessionID: sessionID, paneID: thread?.binding.paneID.flatMap(Int.init))
+            } else { attentionPopoverVisible = true }
+        } label: {
+            HStack(spacing: 5 * barScale) {
+                if let programChip {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 11 * barScale, weight: .medium))
+                    Text(verbatim: programChip.title)
+                        .font(Typography.ui(size: 12 * barScale, weight: .medium))
+                        .fixedSize(horizontal: true, vertical: false)
+                    Text(verbatim: programChip.summary)
+                        .font(Typography.ui(size: 10 * barScale, weight: .medium).monospacedDigit())
+                        .lineLimit(1)
+                } else if showsCountGlyphs {
+                    // One sparkle plus status marks on every device; the bar
+                    // never spells out "Agents".
+                    PaneThreadChipGlyphs(chip: chip, provider: thread?.provider ?? "", T: T, scale: barScale)
+                } else {
+                    Image(systemName: "terminal")
+                        .font(.system(size: 10 * barScale, weight: .semibold))
+                    if counts.total > 0 {
+                        Text(verbatim: ProgramStatusWords.countSummary(counts))
+                            .font(Typography.ui(size: 10 * barScale, weight: .medium).monospacedDigit())
+                            .lineLimit(1)
+                    }
+                }
             }
             .chromeBarTextCap()
-            .foregroundStyle(tint)
-            .padding(.horizontal, 8 * scale)
-            .frame(height: 24 * scale)
-            .background(tint.opacity(0.12))
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(tint.opacity(0.36), lineWidth: 1))
-            // Bar spacing is 0 — own half of each 8pt-scaled gap inside
-            // the hit frame so the capsule keeps its position.
-            .padding(.horizontal, 4 * scale)
-            .frame(minHeight: 44)
+            .foregroundStyle(programChip?.tone.color(T) ?? (isPhone ? tint : T.fgMuted))
+            .padding(.horizontal, 8 * barScale)
+            .frame(height: 24 * barScale)
+            .chromeSelection(appearance.chromeMaterial, isOn: isPhone && counts.total > 0,
+                             tint: tint.opacity(0.12), solidFill: T.chromeSolidBg, in: Capsule())
+            .chromeBorder(appearance.chromeMaterial,
+                          color: isPhone && counts.total > 0 ? tint.opacity(0.36) : .clear,
+                          lineWidth: 1, in: Capsule())
+            .padding(.horizontal, 4 * barScale)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(summary)
-        .accessibilityHint("Shows what needs attention")
+        // Same shape as the Files button: `.ignore` on a Button drops its label
+        // and identifier from the accessibility tree; the glyphs inside are
+        // hidden, so the combined element speaks only this complete label.
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(Text(verbatim: programChip?.title ?? (isPhone ? label
+            : (label.isEmpty ? String(localized: "Agents") : String(localized: "Agents, \(label)")))))
+        .accessibilityValue(Text(verbatim: programChip?.summary ?? ""))
         .accessibilityIdentifier("agent-attention-summary")
+        .paneThreadHoverHelp(provider: thread?.provider ?? "", state: thread == nil ? nil : chip.state, counts: summary, focused: true)
         .popover(isPresented: $attentionPopoverVisible, arrowEdge: .top) {
             AgentAttentionPopover(
-                entries: agentCenterV2.attentionEntries(),
-                programItems: programStatusCenter.programItems(agentCenter: agentCenterV2),
+                entries: agentCenterV2.attentionEntries().filter { $0.threadID != thread?.threadID },
+                programItems: programStatusCenter.programItems(agentCenter: agentCenterV2).filter {
+                    thread == nil || $0.sessionID != sessionID || $0.terminal.paneNumber != thread?.binding.paneID.flatMap(Int.init)
+                },
+                thisPane: thread,
+                onOpenThisPane: {
+                    attentionPopoverVisible = false
+                    _ = agentCenterV2.openPaneThread(sessionID: sessionID, paneID: thread?.binding.paneID.flatMap(Int.init))
+                },
+                thisPaneState: chip.state,
                 T: T,
                 windowLabel: attentionWindowLabel,
                 agentStatus: attentionAgentStatus,
@@ -1611,26 +1867,6 @@ struct SessionTopBar: View {
         .buttonStyle(.plain)
     }
 
-    private func continuityButton(
-        actions: SessionContinuityActions
-    ) -> some View {
-        chromeIconButton(
-            systemName: "rectangle.on.rectangle.angled",
-            isToggled: continuityPopoverVisible
-        ) {
-            continuityPopoverVisible.toggle()
-        }
-        .accessibilityLabel("Continue on another device")
-        .accessibilityIdentifier("session-continuity-menu")
-        .popover(
-            isPresented: $continuityPopoverVisible,
-            attachmentAnchor: .rect(.bounds),
-            arrowEdge: .top
-        ) {
-            continuityPopover(actions: actions)
-        }
-    }
-
     private func continuityPopover(
         actions: SessionContinuityActions
     ) -> some View {
@@ -1680,14 +1916,11 @@ struct SessionTopBar: View {
             .font(.system(size: 14 * scale, weight: .medium))
             .foregroundStyle(isToggled ? T.accent : T.fgMuted)
             .frame(width: 28 * scale, height: 24 * scale)
-            .background(
-                RoundedRectangle(cornerRadius: 7 * scale, style: .continuous)
-                    .fill(isToggled ? T.accentSoft : SwiftUI.Color.clear)
-            )
-            // 28×24 visual box inside a full-pitch hit frame: the scaled bar
-            // cannot fit 44pt frames without moving glyphs, so adjacent
-            // controls share full-pitch hit frames that meet but never overlap.
-            .frame(width: 36 * scale)
+            .chromeSelection(appearance.chromeMaterial, isOn: isToggled,
+                             tint: T.accentSoft, solidFill: T.chromeSolidBg,
+                             in: RoundedRectangle(cornerRadius: 7 * scale, style: .continuous))
+            // Keep a 44pt target around the compact visual glyph.
+            .frame(width: max(44, 36 * scale))
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
     }
@@ -1705,14 +1938,14 @@ struct SessionTopBar: View {
                 // Text(verbatim:) — interpolating the Int directly localizes
                 // it (port 2222 renders as "2,222").
                 Text(verbatim: "\(host.user)@\(host.address):\(host.port)")
-                    .font(Typography.tesseraMono(size: 13 * scale, weight: .medium))
+                    .font(Typography.code(size: 13 * scale, weight: .medium))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                     .truncationMode(.middle)
 
                 if let detailText {
                     Text(detailText)
-                        .font(Typography.tesseraMono(size: 12 * scale))
+                        .font(Typography.ui(size: 12 * scale).monospacedDigit())
                         .foregroundStyle(detailColor)
                         .lineLimit(1)
                 }
@@ -1730,46 +1963,6 @@ struct SessionTopBar: View {
     @ViewBuilder
     private var tabStrip: some View {
         let windows = displayedTmuxWindows
-        // Compact host pill on the leading edge — status dot, host
-        // identity, then a small-caps "tmux" tag separated by a thin
-        // dot. The tag carries the same "you're in tmux mode" signal
-        // the old "name · tmux" string did, but visually distinct
-        // typography keeps the host name readable on its own.
-        hostStatusButton {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(statusDotColor)
-                    .frame(width: 7 * scale, height: 7 * scale)
-                Text(host.name.isEmpty ? host.address : host.name)
-                    .font(Typography.tesseraMono(size: 12 * scale, weight: .medium))
-                    .foregroundStyle(T.fg)
-                    .lineLimit(1)
-                Text(verbatim: "·")
-                    .font(Typography.tesseraMono(size: 11 * scale))
-                    .foregroundStyle(T.fgDim)
-                Text("tmux")
-                    .font(Typography.tesseraSans(size: 10 * scale, weight: .semibold))
-                    .tracking(0.5)
-                    .foregroundStyle(tmuxIsDegraded ? T.amber : T.fgMuted)
-                if tmuxIsDegraded {
-                    Text("sync offline")
-                        .font(Typography.tesseraMono(size: 11 * scale, weight: .semibold))
-                        .foregroundStyle(T.amber)
-                        .padding(.vertical, 2)
-                        .padding(.horizontal, 6)
-                        .background(
-                            Capsule()
-                                .fill(T.amber.opacity(0.10))
-                        )
-                }
-            }
-            .chromeBarTextCap()
-            // Bar spacing is 0 — own half of each 8pt-scaled gap inside
-            // the hit frame so the pill keeps its position.
-            .padding(.horizontal, 4 * scale)
-            .contentShape(Rectangle())
-        }
-
         // Horizontal scroll so a dozen tmux windows can coexist with a
         // narrow viewport; the typical case (1-4 windows) fits
         // comfortably without any scroll indicators appearing. The reader
@@ -1782,10 +1975,13 @@ struct SessionTopBar: View {
                     ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
                         tabButton(
                             number: index + 1,
+                            windowCount: windows.count,
                             window: window,
                             isActive: window.id == tmux.activeWindowId,
                             isDegraded: tmuxIsDegraded
                         )
+                        // Reveal the whole capsule, including its close control.
+                        .id(window.id)
                         .background {
                             GeometryReader { geo in
                                 Color.clear.preference(
@@ -1796,19 +1992,34 @@ struct SessionTopBar: View {
                         }
                     }
                 }
+                // Resolve scrolling glass here, before the ScrollView clips
+                // and fades it. The bar-wide container otherwise composites
+                // tab selections above the trailing utility buttons. Keep the
+                // native interactive selection and the existing row geometry.
+                .chromeGlassContainer(appearance.chromeMaterial)
                 .animation(.spring(response: 0.28, dampingFraction: 0.82), value: windows.map(\.id))
                 .onGeometryChange(for: CGRect.self) { geo in
                     geo.frame(in: .scrollView)
                 } action: { frame in
                     tabStripContentFrame = frame
-                    updateTabStripOverflow()
                 }
             }
             .onPreferenceChange(TmuxTabWindowFramesKey.self) { tabWindowFrames = $0 }
             // Alpha-fade the clipped edge(s) instead of a hard cut. The
             // mask is fully opaque when the strip fits (or is at an end),
             // so the common 1-4 window case renders pixel-identical.
+            .clipped()
             .mask(tabStripFadeMask)
+            .accessibilityIdentifier("tmux-tab-strip")
+            .onChange(of: tabStripVisibleWidth) { _, width in
+                guard width > 0 else { return }
+                // Reapply the minimal reveal after rotation or group resizing.
+                Task { @MainActor in
+                    await Task.yield()
+                    guard let windowID = tmux.activeWindowId else { return }
+                    tabStripProxy.scrollTo(windowID, anchor: nil)
+                }
+            }
             .onChange(of: tmux.activeWindowId) { _, windowID in
                 guard let windowID else { return }
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -1825,9 +2036,9 @@ struct SessionTopBar: View {
             .onAppear {
                 // Defer a turn — at onAppear the strip hasn't laid out yet,
                 // so an immediate scrollTo is a no-op.
-                guard let windowID = tmux.activeWindowId else { return }
                 Task { @MainActor in
                     await Task.yield()
+                    guard let windowID = tmux.activeWindowId else { return }
                     tabStripProxy.scrollTo(windowID, anchor: nil)
                 }
             }
@@ -1838,91 +2049,84 @@ struct SessionTopBar: View {
             geo.size.width
         } action: { width in
             tabStripVisibleWidth = width
-            updateTabStripOverflow()
         }
         .onGeometryChange(for: CGRect.self) { geo in
             geo.frame(in: .global)
         } action: { tabStripViewportFrame = $0 }
-        // Bar spacing is 0 — keep the strip's 8pt-scaled gaps to the host
-        // pill and the `+` button (which carry 4 inside their hit frames).
+        // Keep the scroll viewport inside the session capsule, before +.
         .padding(.horizontal, 4 * scale)
 
-        // Overflow chevron — only when the strip genuinely overflows, so
-        // the bar is unchanged until tabs no longer fit. Opens a window
-        // list touch users can pick from and reorder vertically.
-        if tabStripOverflows {
-            chromeIconButton(
-                systemName: "chevron.down",
-                isToggled: windowListVisible,
-                action: { windowListVisible.toggle() }
-            )
-            .disabled(tmux.gridAuthority.isPeer)
-            .opacity(tmux.gridAuthority.isPeer ? 0.45 : 1)
-            .accessibilityLabel("Show all windows")
-            .accessibilityIdentifier("tmux-tab-overflow")
-            .popover(
-                isPresented: $windowListVisible,
-                attachmentAnchor: .rect(.bounds),
-                arrowEdge: .top
-            ) {
-                TmuxWindowListPopover(
-                    tmux: tmux,
-                    sessionID: sessionID,
-                    isDegraded: tmuxIsDegraded,
-                    T: T,
-                    onSelect: { position in
-                        windowListVisible = false
-                        selectWindow(atPosition: position)
-                    },
-                    onClose: { window in
-                        requestWindowClose(window, fromWindowList: true)
-                    },
-                    onRename: { window in
-                        stagedWindowListRename = window
-                        windowListVisible = false
-                    },
-                    onSplit: { window, option in
-                        windowListVisible = false
-                        performSplit(option, window: window)
-                    },
-                    onMenuTouch: tmuxMenuTouchChanged,
-                    onMenuPresence: tmuxMenuPresenceChanged,
-                    dispatchSessionCommand: dispatchSessionCommand,
-                    onNewWindow: {
-                        windowListVisible = false
-                        dispatchSessionCommand(.createTmuxWindow)
-                    }
-                )
-                .presentationCompactAdaptation(.popover)
-                // Fires when the popover has fully left the screen — the
-                // reliable point to present a close confirmation staged by
-                // the list without racing the dismiss transition.
-                .onDisappear {
-                    presentStagedWindowListClose()
-                    presentStagedWindowListRename()
-                }
-            }
-        }
-
-        // New-window button. Lives inside the tabStrip branch on
-        // purpose so it only appears when tmux -CC is actively
-        // managing windows — there's no equivalent action in
-        // passthrough mode (a raw shell has no concept of "another
-        // window"). Same effect as ⌘T. Shares the rounded-square
-        // chrome-icon style with the toggle / find / home buttons so
-        // the bar reads as one consistent set (matching the mockup,
-        // where new-window is a plain `+` icon, not a ringed circle).
+        // New Window stays at the end of the session capsule (⌘T).
         chromeIconButton(
             systemName: "plus",
             action: { dispatchSessionCommand(.createTmuxWindow) }
         )
             .disabled(tmuxIsDegraded || tmux.gridAuthority.isPeer)
             .opacity((tmuxIsDegraded || tmux.gridAuthority.isPeer) ? 0.45 : 1)
-            .accessibilityLabel("New tmux window")
+            .accessibilityLabel("New tmux Window")
             .accessibilityHint(
                 tmuxIsDegraded ? "Unavailable while tmux sync is offline" : ""
             )
             .accessibilityIdentifier("tmux-new-window")
+    }
+
+    private var windowListButton: some View {
+        chromeIconButton(
+            systemName: "rectangle.stack",
+            isToggled: windowListVisible,
+            action: { windowListVisible.toggle() }
+        )
+        .disabled(tmux.gridAuthority.isPeer)
+        .opacity(tmux.gridAuthority.isPeer ? 0.45 : 1)
+        .accessibilityLabel("Show All Windows")
+        .accessibilityIdentifier("tmux-tab-overflow")
+        .popover(
+            isPresented: $windowListVisible,
+            attachmentAnchor: .rect(.bounds),
+            arrowEdge: .top
+        ) {
+            TmuxWindowListPopover(
+                tmux: tmux,
+                sessionID: sessionID,
+                isDegraded: tmuxIsDegraded,
+                T: T,
+                onSelect: { position in
+                    windowListVisible = false
+                    selectWindow(atPosition: position)
+                },
+                onClose: { window in
+                    requestWindowClose(window, fromWindowList: true)
+                },
+                onRename: { window in
+                    stagedWindowListRename = window
+                    windowListVisible = false
+                },
+                onSplit: { window, option in
+                    windowListVisible = false
+                    performSplit(option, window: window)
+                },
+                onOpenThread: { paneID in
+                    windowListVisible = false
+                    _ = agentCenterV2.openPaneThread(sessionID: sessionID, paneID: paneID)
+                },
+                onMenuTouch: tmuxMenuTouchChanged,
+                onMenuPresence: tmuxMenuPresenceChanged,
+                dispatchSessionCommand: dispatchSessionCommand,
+                onNewWindow: {
+                    windowListVisible = false
+                    dispatchSessionCommand(.createTmuxWindow)
+                },
+                changesetMenu: changesetMenuSection
+            )
+            .presentationCompactAdaptation(.popover)
+            // Fires when the popover has fully left the screen — the
+            // reliable point to present a close confirmation staged by
+            // the list without racing the dismiss transition.
+            .onDisappear {
+                presentStagedWindowListClose()
+                presentStagedWindowListRename()
+            }
+        }
     }
 
     /// A single tmux-window tab. Tapping its label switches through the same
@@ -1930,6 +2134,7 @@ struct SessionTopBar: View {
     /// id directly, so closing an inactive tab never selects it first.
     private func tabButton(
         number: Int,
+        windowCount: Int,
         window: TmuxController.WindowInfo,
         isActive: Bool,
         isDegraded: Bool
@@ -1949,8 +2154,11 @@ struct SessionTopBar: View {
             windowID: windowID,
             agentCenter: agentCenterV2
         )
-        let hasAgent = cue.hasAgent
+        let hasAgent = cue.hasAgent || (appearance.agentCenterEnabled &&
+            AgentIntegrationForegroundClassifier.classify(executables: window.panes.compactMap(\.currentCommand)).foreground == .agent)
         let agentNeedsInput = cue.tone == .needsInput
+        let needsInputSelection = agentNeedsInput && !isDegraded
+            && appearance.chromeMaterial.resolved == .liquidGlass
         let agentHasUnreadFinished = !isActive && (cue.tone == .finished || cue.tone == .failed)
         let resultTint = cue.tone == .failed ? T.red : T.green
         let closeIsAvailable = !isDegraded
@@ -1982,14 +2190,14 @@ struct SessionTopBar: View {
                                 radius: 3 * scale
                             )
                             .accessibilityLabel(
-                                agentNeedsInput ? "agent needs input"
+                                agentNeedsInput ? "Agent needs input"
                                     : (agentHasUnreadFinished
-                                        ? (cue.tone == .failed ? "agent failed" : "agent just finished")
-                                        : "agent active")
+                                        ? (cue.tone == .failed ? "Agent failed" : "Agent just finished")
+                                        : "Agent active")
                             )
                     }
                     Text(verbatim: name)
-                        .font(Typography.tesseraMono(size: 12 * scale, weight: isActive ? .medium : .regular))
+                        .font(Typography.ui(size: 12 * scale, weight: isActive ? .medium : .regular))
                         .foregroundStyle(
                             agentHasUnreadFinished && !isDegraded
                                 ? resultTint
@@ -1998,19 +2206,15 @@ struct SessionTopBar: View {
                                 : (isDegraded ? T.fgDim : T.fgMuted))
                         )
                         .lineLimit(1)
-                    if let shortcutNumber = TmuxWindowShortcutHint.digit(
-                        forPosition: number,
-                        windowCount: displayedTmuxWindows.count
-                    ) {
-                        Text(Chord([.command], .character(Character("\(shortcutNumber)")))
-                                .rendered(appearance.modifierNotation))
-                            .font(Typography.tesseraMono(size: 10.5 * scale))
-                            .foregroundStyle(
-                                isActive
-                                    ? (isDegraded ? T.amber : T.accent)
-                                    : T.fgFaint
-                            )
-                    }
+                        .fixedSize(horizontal: true, vertical: false)
+                    TmuxWindowShortcutLabel(
+                        position: number,
+                        windowCount: windowCount,
+                        isActive: isActive,
+                        isDegraded: isDegraded,
+                        scale: scale,
+                        T: T
+                    )
             }
             .chromeBarTextCap()
             .padding(.leading, 11 * scale)
@@ -2060,20 +2264,24 @@ struct SessionTopBar: View {
             ) {
                 requestWindowClose(window)
             }
+            .opacity(isActive || hoveredTabID == window.id || tmuxCloseHarnessShowsEveryClose ? 1 : 0)
+            .allowsHitTesting(isActive || hoveredTabID == window.id || tmuxCloseHarnessShowsEveryClose)
+            .accessibilityHidden(!isActive && hoveredTabID != window.id && !tmuxCloseHarnessShowsEveryClose)
+        }
+        .onHover { hovering in
+            if hovering { hoveredTabID = window.id }
+            else if hoveredTabID == window.id { hoveredTabID = nil }
         }
         .frame(height: 24 * scale)
         .opacity(tmux.gridAuthority.isPeer ? 0.45 : 1)
-        .background(
-            // Capsule-rounded tab (radius = half the height), matching the
-            // mockup's fully-rounded pills, rather than the prior 6pt nubs.
-            RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
-                .fill(
-                    tabBackground(
-                        isActive: isActive,
-                        isDegraded: isDegraded,
-                        unreadResultTint: agentHasUnreadFinished ? resultTint : nil
-                    )
-                )
+        .chromeSelection(
+            appearance.chromeMaterial,
+            isOn: isActive || needsInputSelection || (agentHasUnreadFinished && !isDegraded),
+            tint: needsInputSelection ? T.amber.opacity(0.14) : tabBackground(
+                isActive: isActive, isDegraded: isDegraded,
+                unreadResultTint: agentHasUnreadFinished ? resultTint : nil),
+            solidFill: T.chromeSolidBg,
+            in: RoundedRectangle(cornerRadius: 12 * scale, style: .continuous)
         )
         .overlay {
             if glowing {
@@ -2117,6 +2325,7 @@ struct SessionTopBar: View {
         )
         .zIndex(draggingWindowID == window.id ? 10 : 0)
         .animation(.spring(response: 0.32, dampingFraction: 0.78), value: hasPendingBell)
+        .stackBoundary()
     }
 
     private var displayedTmuxWindows: [TmuxController.WindowInfo] {
@@ -2157,11 +2366,35 @@ struct SessionTopBar: View {
         )
     }
 
+    private func changesetMenuSection(_ window: TmuxController.WindowInfo) -> TmuxWindowMenuSection? {
+        guard let pane = window.activePaneId, tmux.paneCurrentPaths[pane] != nil else { return nil }
+        return TmuxWindowMenuSection(actions: [], deferredActions: {
+            let hostID = host.id.uuidString
+            guard let artifactsStore, sessionIsActive, appPhase.isActive,
+                  let path = tmux.paneCurrentPaths[pane], path.hasPrefix("/"), !path.contains("\0"),
+                  artifactsStore.changesetRouteAvailable(hostID: hostID) else { return [] }
+            let route = ChangesetLookupRoute(host: hostID, revision: artifactsStore.changesetLookupRevision,
+                route: artifactsStore.changesetEntryRoute(hostID: hostID), foreground: true)
+            let reader = ChangesetReviewReader(execute: artifactsStore.changesetExecutor(hostID: hostID))
+            guard let repository = try? await changesetDirectories.repository(directory: path, route: route, reader: reader),
+                  path == tmux.paneCurrentPaths[pane], appPhase.isActive else { return [] }
+            // The review itself reads status after the user opens it.
+            return [TmuxWindowMenuAction(title: String(localized: "Changes in This Folder"), systemImage: "plus.forwardslash.minus") {
+                guard path == tmux.paneCurrentPaths[pane], appPhase.isActive,
+                      artifactsStore.changesetRouteAvailable(hostID: hostID) else { return }
+                windowListVisible = false
+                openArtifact?(.init(hostID: host.id, target: .changes(directory: repository.worktree, file: nil, agent: nil),
+                                    origin: .files, sessionID: sessionID))
+            }]
+        })
+    }
+
     private func tabMenuSections(
         window: TmuxController.WindowInfo,
         position: Int
     ) -> [TmuxWindowMenuSection] {
-        return [
+        return paneThreadMenuSections(window: window, sessionID: sessionID, coordinator: agentCenterV2)
+            + [changesetMenuSection(window)].compactMap { $0} + [
             tmuxSplitMenuSection(window: window, tmux: tmux, enabled: splitIsAvailable) { option in
                 performSplit(option, window: window)
             },
@@ -2343,26 +2576,6 @@ struct SessionTopBar: View {
         tabStripContentFrame.maxX > tabStripVisibleWidth + 2
     }
 
-    /// Re-derives `tabStripOverflows` from the latest measurements, with
-    /// hysteresis: the chevron's appearance costs the strip its own 36pt
-    /// pitch, so a plain `content > visible` check would flap right at the
-    /// boundary (chevron appears → strip shrinks → still overflows; user
-    /// closes one tab → fits → chevron hides → strip regrows → overflows
-    /// again). Once visible, the chevron hides only when the content would
-    /// fit with that pitch reclaimed.
-    private func updateTabStripOverflow() {
-        let epsilon: CGFloat = 2
-        let chevronPitch = 36 * scale
-        let content = tabStripContentFrame.width
-        if tabStripOverflows {
-            if content <= tabStripVisibleWidth + chevronPitch - epsilon {
-                tabStripOverflows = false
-            }
-        } else if content > tabStripVisibleWidth + epsilon {
-            tabStripOverflows = true
-        }
-    }
-
     /// Mask for the strip's scroll view: solid everywhere except a short
     /// alpha ramp at an edge that has clipped tabs behind it. Replaces the
     /// hard clip as the "there's more" hint without adding any chrome.
@@ -2471,7 +2684,7 @@ struct SessionTopBar: View {
     ) -> SwiftUI.Color {
         if let unreadResultTint, !isDegraded { return unreadResultTint.opacity(0.14) }
         guard isActive else { return SwiftUI.Color.clear }
-        return isDegraded ? T.amber.opacity(0.16) : T.accentSoft
+        return isDegraded ? T.amber.opacity(0.16) : T.fg.opacity(T.isLight ? 0.10 : 0.16)
     }
 
     private func hostStatusButton<Content: View>(
@@ -2502,7 +2715,7 @@ struct SessionTopBar: View {
             )
             .presentationCompactAdaptation(.popover)
         }
-        .accessibilityLabel("Connection status")
+        .accessibilityLabel("Connection Status")
     }
 
     private var statusDotColor: SwiftUI.Color {
@@ -2553,13 +2766,13 @@ struct SessionTopBar: View {
             return "tmux sync offline"
         }
         switch state {
-        case .idle:               return "idle"
-        case .connecting:         return "connecting…"
+        case .idle:               return "Idle"
+        case .connecting:         return "Connecting…"
         case .connected:          return nil
-        case .disconnected:       return "disconnected"
+        case .disconnected:       return "Disconnected"
         // The full reason + recovery actions live in the launch overlay's
         // error state now; the top bar just keeps a short red marker.
-        case .failed:             return "failed"
+        case .failed:             return "Failed"
         }
     }
 
@@ -2575,6 +2788,7 @@ struct SessionTopBar: View {
 }
 
 struct SessionAgentIntegrationWarningPopover: View {
+    @Environment(AppearancePreferences.self) private var appearance
     let state: AgentIntegrationWarningState
     let T: DesignTokens
     let onFix: () -> Void
@@ -2586,19 +2800,19 @@ struct SessionAgentIntegrationWarningPopover: View {
                 Image(systemName: "exclamationmark.triangle.fill")
                     .foregroundStyle(T.amber)
                 Text(state.title)
-                    .font(Typography.tesseraMono(size: 13, weight: .medium))
+                    .font(Typography.ui(size: 13, weight: .medium))
                     .foregroundStyle(T.fg)
                     .accessibilityAddTraits(.isHeader)
             }
             Text(state.message)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
                 .fixedSize(horizontal: false, vertical: true)
             if state.isRepairing {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("working…")
-                        .font(Typography.tesseraMono(size: 11))
+                    Text("Working…")
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.fgDim)
                 }
             } else {
@@ -2614,7 +2828,7 @@ struct SessionAgentIntegrationWarningPopover: View {
         }
         .padding(16)
         .frame(width: 340)
-        .background(T.panelBg)
+        .chromePresentationBackground(appearance.chromeMaterial, solidFill: T.chromeSolidBg)
     }
 
     private func actionButton(
@@ -2624,7 +2838,7 @@ struct SessionAgentIntegrationWarningPopover: View {
     ) -> some View {
         Button(action: action) {
             Text(title)
-                .font(Typography.tesseraMono(size: 11, weight: .medium))
+                .font(Typography.ui(size: 11, weight: .medium))
                 .foregroundStyle(primary ? T.accent : T.fgMuted)
                 .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 44)
@@ -2660,7 +2874,7 @@ struct SessionRailSheets: ViewModifier {
             )
             .sheet(isPresented: $forwardingPresented) {
                 ForwardingStatusSheet(manager: manager, readOnly: true, hostID: hostID, sessionID: sessionID)
-                    .presentationDetents([.medium, .large])
+                    .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $continuityPresented, onDismiss: performPendingContinuityAction) {
@@ -2670,7 +2884,8 @@ struct SessionRailSheets: ViewModifier {
                         onContinue: { stageContinuityAction(continuityActions.continueSession) },
                         onSetUpAndContinue: { stageContinuityAction(continuityActions.setUpAndContinue) }
                     )
-                    .presentationDetents([.height(144)])
+                    .modifier(NativeSheetChrome(title: Text("Continue on Another Device"), onClose: { continuityPresented = false }))
+                    .presentationDetents([.large])
                     .presentationDragIndicator(.visible)
                 }
             }
@@ -2700,6 +2915,7 @@ struct SessionRailSheets: ViewModifier {
 /// the bar's glass/backdrop while a system menu is active, making the entire
 /// terminal bar appear to vanish.
 struct ContinuityActionPopover: View {
+    @Environment(AppearancePreferences.self) private var appearance
     let T: DesignTokens
     let onContinue: () -> Void
     let onSetUpAndContinue: () -> Void
@@ -2707,21 +2923,21 @@ struct ContinuityActionPopover: View {
     var body: some View {
         VStack(spacing: 5) {
             actionRow(
-                "continue on another device",
+                "Continue on Another Device",
                 systemName: "rectangle.on.rectangle.angled",
                 identifier: "session-continuity-continue",
                 action: onContinue
             )
             actionRow(
-                "set up and continue",
+                "Set Up and Continue",
                 systemName: "iphone.and.arrow.forward",
                 identifier: "session-continuity-setup",
                 action: onSetUpAndContinue
             )
         }
         .padding(6)
-        .frame(width: 268)
-        .presentationBackground(T.bg.opacity(0.94))
+        .frame(idealWidth: 268, maxWidth: UIDevice.current.userInterfaceIdiom == .phone ? .infinity : 268)
+        .chromePresentationBackground(appearance.chromeMaterial, solidFill: T.chromeSolidBg)
         .presentationCornerRadius(13)
     }
 
@@ -2738,7 +2954,7 @@ struct ContinuityActionPopover: View {
                     .foregroundStyle(T.fgMuted)
                     .frame(width: 20)
                 Text(title)
-                    .font(Typography.tesseraMono(size: 12, weight: .medium))
+                    .font(Typography.ui(size: 12, weight: .medium))
                     .foregroundStyle(T.fg)
                 Spacer(minLength: 0)
             }
@@ -2777,7 +2993,7 @@ func tmuxMoveMenuSection(windowID: WindowId, tmux: TmuxController, horizontal: B
             dispatch(.moveTmuxWindow(windowID.description, move: .relative(intent)))
         }
     }
-    actions.append(TmuxWindowMenuAction(title: String(localized: "Tidy window numbers"), systemImage: "number", disabled: !tmux.canTidyWindows) {
+    actions.append(TmuxWindowMenuAction(title: String(localized: "Tidy Window Numbers"), systemImage: "number", disabled: !tmux.canTidyWindows) {
         dispatch(.renumberTmuxWindows)
     })
     return TmuxWindowMenuSection(actions: actions)
@@ -2798,6 +3014,7 @@ func tmuxMoveAccessibilityActions(windowID: WindowId, tmux: TmuxController, hori
 struct TmuxWindowMenuAction {
     let title: String
     let systemImage: String
+    var subtitle: String? = nil
     var destructive = false
     var disabled = false
     let handler: () -> Void
@@ -2814,15 +3031,18 @@ struct TmuxWindowMenuSection {
     var title: String?
     var isPalette: Bool
     var actions: [TmuxWindowMenuAction]
+    var deferredActions: (@MainActor () async -> [TmuxWindowMenuAction])?
 
     init(
         title: String? = nil,
         isPalette: Bool = false,
-        actions: [TmuxWindowMenuAction]
+        actions: [TmuxWindowMenuAction],
+        deferredActions: (@MainActor () async -> [TmuxWindowMenuAction])? = nil
     ) {
         self.title = title
         self.isPalette = isPalette
         self.actions = actions
+        self.deferredActions = deferredActions
     }
 }
 
@@ -2929,7 +3149,7 @@ func tmuxSplitMenuSection(
 ) -> TmuxWindowMenuSection {
     let available = enabled && tmuxSplitTargetPane(window.id, in: tmux) != nil
     return TmuxWindowMenuSection(
-        title: String(localized: "New pane"),
+        title: String(localized: "New Pane"),
         isPalette: true,
         actions: TmuxPaneSplitOption.all.map { option in
             TmuxWindowMenuAction(
@@ -3285,26 +3505,26 @@ struct TmuxWindowInteractionSurface: UIViewRepresentable {
             configurationForMenuAtLocation location: CGPoint
         ) -> UIContextMenuConfiguration? {
             guard !dragClaimed,
-                  surface.menuSections.contains(where: { !$0.actions.isEmpty })
+                  surface.menuSections.contains(where: { !$0.actions.isEmpty || $0.deferredActions != nil })
             else { return nil }
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
                 guard let self else { return nil }
                 let groups = surface.menuSections.map { section -> UIMenu in
                     var options: UIMenu.Options = [.displayInline]
                     if section.isPalette { options.insert(.displayAsPalette) }
+                    var children: [UIMenuElement] = section.actions.map(Self.menuAction)
+                    if let deferred = section.deferredActions {
+                        children.append(UIDeferredMenuElement.uncached { completion in
+                            Task { @MainActor in
+                                let actions = await deferred()
+                                completion(actions.map(Self.menuAction))
+                            }
+                        })
+                    }
                     let menu = UIMenu(
                         title: section.title ?? "",
                         options: options,
-                        children: section.actions.map { action in
-                            var attributes: UIMenuElement.Attributes = []
-                            if action.destructive { attributes.insert(.destructive) }
-                            if action.disabled { attributes.insert(.disabled) }
-                            return UIAction(
-                                title: action.title,
-                                image: UIImage(systemName: action.systemImage),
-                                attributes: attributes
-                            ) { _ in action.handler() }
-                        }
+                        children: children
                     )
                     // `.small` is what drops the titles and leaves the glyph
                     // alone; a palette at the default element size still
@@ -3314,6 +3534,14 @@ struct TmuxWindowInteractionSurface: UIViewRepresentable {
                 }
                 return UIMenu(children: groups)
             }
+        }
+
+        private static func menuAction(_ action: TmuxWindowMenuAction) -> UIAction {
+            var attributes: UIMenuElement.Attributes = []
+            if action.destructive { attributes.insert(.destructive) }
+            if action.disabled { attributes.insert(.disabled) }
+            return UIAction(title: action.title, subtitle: action.subtitle, image: UIImage(systemName: action.systemImage),
+                            attributes: attributes) { _ in action.handler() }
         }
 
         func contextMenuInteraction(
@@ -3353,7 +3581,7 @@ struct TmuxTabWindowFramesKey: PreferenceKey {
 /// button so touch users can switch (or close) windows directly when the
 /// strip has scrolled past the viewport — finger-scrolling the strip fights
 /// the iPadOS window-drag region along the top screen edge. Rows mirror the
-/// strip's tabs (position number, agent sparkles, name, ⌘N hint, close X)
+/// strip's tabs (position number, agent sparkles, name, shortcut hint, close X)
 /// with 40pt pitch for comfortable touch targets. Unscaled: popover content
 /// floats outside the bar, so the `topBarHeight` slider doesn't apply.
 struct TmuxWindowListPopover: View {
@@ -3404,10 +3632,12 @@ struct TmuxWindowListPopover: View {
     /// this popover and then select the window, and both of those belong to
     /// the bar that presented it.
     let onSplit: (TmuxController.WindowInfo, TmuxPaneSplitOption) -> Void
+    let onOpenThread: (Int?) -> Void
     let onMenuTouch: (Bool) -> Void
     let onMenuPresence: (Bool) -> Void
     let dispatchSessionCommand: (SessionCommand) -> Void
     let onNewWindow: () -> Void
+    var changesetMenu: ((TmuxController.WindowInfo) -> TmuxWindowMenuSection?)? = nil
 
     @Environment(AgentCenterV2Coordinator.self) private var agentCenterV2
     @Environment(ProgramStatusCenter.self) private var programStatusCenter
@@ -3439,7 +3669,7 @@ struct TmuxWindowListPopover: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(Array(windows.enumerated()), id: \.element.id) { index, window in
-                            row(number: index + 1, window: window)
+                            row(number: index + 1, windowCount: windows.count, window: window)
                                 .background {
                                     GeometryReader { geo in
                                         Color.clear.preference(
@@ -3450,6 +3680,7 @@ struct TmuxWindowListPopover: View {
                                 }
                         }
                     }
+                    .chromeGlassContainer(appearance.chromeMaterial)
                     .padding(.horizontal, 5)
                     .padding(.top, 5)
                 }
@@ -3497,7 +3728,7 @@ struct TmuxWindowListPopover: View {
                 HStack(spacing: 8) {
                     Image(systemName: "plus")
                         .font(.system(size: 12, weight: .medium))
-                    Text("New window")
+                    Text("New Window")
                         .font(.system(size: 12, weight: .medium))
                     Spacer(minLength: 0)
                 }
@@ -3509,7 +3740,7 @@ struct TmuxWindowListPopover: View {
             .buttonStyle(.plain)
             .disabled(isDegraded)
             .opacity(isDegraded ? 0.45 : 1)
-            .accessibilityLabel("New tmux window")
+            .accessibilityLabel("New tmux Window")
             .accessibilityHint(
                 isDegraded
                     ? LocalizedStringKey("Unavailable while tmux sync is offline")
@@ -3519,7 +3750,7 @@ struct TmuxWindowListPopover: View {
             .padding(.bottom, 5)
         }
         .frame(width: 288, height: min(idealHeight, Self.maxHeight))
-        .presentationBackground(T.bg.opacity(0.94))
+        .chromePresentationBackground(appearance.chromeMaterial, solidFill: T.chromeSolidBg)
         .presentationCornerRadius(13)
         .onChange(of: tmux.windows.map(\.id)) { _, ids in
             if previewOrder != nil, ids != rowDrag.baseline { cancelReorder() }
@@ -3529,7 +3760,7 @@ struct TmuxWindowListPopover: View {
         }
     }
 
-    private func row(number: Int, window: TmuxController.WindowInfo) -> some View {
+    private func row(number: Int, windowCount: Int, window: TmuxController.WindowInfo) -> some View {
         let name = agentCenterV2.windowLabel(window, sessionID: sessionID)
         let windowID = window.id.rawValue
         let isActive = window.id == tmux.activeWindowId
@@ -3541,8 +3772,11 @@ struct TmuxWindowListPopover: View {
             windowID: windowID,
             agentCenter: agentCenterV2
         )
-        let hasAgent = cue.hasAgent
+        let hasAgent = cue.hasAgent || (appearance.agentCenterEnabled &&
+            AgentIntegrationForegroundClassifier.classify(executables: window.panes.compactMap(\.currentCommand)).foreground == .agent)
         let agentNeedsInput = cue.tone == .needsInput
+        let needsInputSelection = agentNeedsInput && !isDegraded
+            && appearance.chromeMaterial.resolved == .liquidGlass
         let agentHasUnreadFinished = !isActive && (cue.tone == .finished || cue.tone == .failed)
         let resultTint = cue.tone == .failed ? T.red : T.green
         let status = programStatusCenter.windowStatus(sessionID: sessionID, windowID: windowID, agentCenter: agentCenterV2)
@@ -3553,7 +3787,7 @@ struct TmuxWindowListPopover: View {
         return HStack(spacing: 0) {
             HStack(spacing: 8) {
                     Text(verbatim: "\(number)")
-                        .font(Typography.tesseraMono(size: 10.5))
+                        .font(Typography.ui(size: 10.5).monospacedDigit())
                         .foregroundStyle(T.fgFaint)
                         .frame(width: 16, alignment: .trailing)
                     if hasAgent {
@@ -3567,7 +3801,7 @@ struct TmuxWindowListPopover: View {
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(name)
-                            .font(Typography.tesseraMono(size: 12.5, weight: isActive ? .medium : .regular))
+                            .font(Typography.ui(size: 12.5, weight: isActive ? .medium : .regular))
                             .foregroundStyle(
                                 agentHasUnreadFinished && !isDegraded
                                     ? resultTint
@@ -3581,7 +3815,7 @@ struct TmuxWindowListPopover: View {
                             // Attention tints; working, ready and checked
                             // results stay dim, like the rest of the row.
                             Text(verbatim: [status.app, status.text].compactMap { $0 }.joined(separator: " · "))
-                                .font(Typography.tesseraMono(size: 10))
+                                .font(Typography.ui(size: 10))
                                 .foregroundStyle(
                                     isDegraded || (isActive && status.tone != .needsInput)
                                         ? T.fgDim : (status.tone?.color(T) ?? T.fgDim)
@@ -3592,23 +3826,18 @@ struct TmuxWindowListPopover: View {
                     }
                     if let index = window.index, index != number {
                         Text("tmux \(index)")
-                            .font(Typography.tesseraMono(size: 9.5))
+                            .font(Typography.ui(size: 9.5).monospacedDigit())
                             .foregroundStyle(T.fgDim)
                     }
                     Spacer(minLength: 8)
-                    if let shortcutNumber = TmuxWindowShortcutHint.digit(
-                        forPosition: number,
-                        windowCount: displayedWindows.count
-                    ) {
-                        Text(Chord([.command], .character(Character("\(shortcutNumber)")))
-                                .rendered(appearance.modifierNotation))
-                            .font(Typography.tesseraMono(size: 10.5))
-                            .foregroundStyle(
-                                isActive
-                                    ? (isDegraded ? T.amber : T.accent)
-                                    : T.fgFaint
-                            )
-                    }
+                    TmuxWindowShortcutLabel(
+                        position: number,
+                        windowCount: windowCount,
+                        isActive: isActive,
+                        isDegraded: isDegraded,
+                        scale: 1,
+                        T: T
+                    )
             }
             .padding(.leading, 10)
             .frame(height: max(44, Self.rowHeight))
@@ -3678,15 +3907,14 @@ struct TmuxWindowListPopover: View {
             y: draggingID == window.id ? 3 : 0
         )
         .zIndex(draggingID == window.id ? 10 : 0)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(
-                    agentHasUnreadFinished && !isDegraded
-                        ? resultTint.opacity(0.14)
-                        : (isActive
-                        ? (isDegraded ? T.amber.opacity(0.16) : T.accentSoft)
-                        : SwiftUI.Color.clear)
-                )
+        .chromeSelection(
+            appearance.chromeMaterial,
+            isOn: isActive || needsInputSelection || (agentHasUnreadFinished && !isDegraded),
+            tint: needsInputSelection ? T.amber.opacity(0.14)
+                : (agentHasUnreadFinished && !isDegraded ? resultTint.opacity(0.14)
+                   : (isDegraded ? T.amber.opacity(0.16) : T.accentSoft)),
+            solidFill: T.chromeSolidBg,
+            in: RoundedRectangle(cornerRadius: 9, style: .continuous)
         )
     }
 
@@ -3705,7 +3933,8 @@ struct TmuxWindowListPopover: View {
             && tmux.mode == .tmuxControl
             && tmux.isWindowListHydrated
             && !tmux.gridAuthority.isPeer
-        return [
+        return paneThreadMenuSections(window: window, sessionID: sessionID, coordinator: agentCenterV2, open: onOpenThread)
+            + [changesetMenu?(window)].compactMap { $0 } + [
             tmuxSplitMenuSection(window: window, tmux: tmux, enabled: splitEnabled) { option in
                 onSplit(window, option)
             },
@@ -3958,7 +4187,7 @@ struct IPhoneKeyboardHarnessView: View {
         .statusBarHidden(true)
         .overlay(alignment: .topLeading) {
             Text(verbatim: "keyboard \(oracle.isVisible ? "visible" : "hidden")")
-                .font(Typography.tesseraMono(size: 11, weight: .medium))
+                .font(Typography.ui(size: 11, weight: .medium))
                 .foregroundStyle(Color.white.opacity(0.01))
                 .accessibilityIdentifier("iphone-keyboard-state")
                 .accessibilityValue(oracle.isVisible ? "visible" : "hidden")
@@ -3966,7 +4195,7 @@ struct IPhoneKeyboardHarnessView: View {
         .overlay(alignment: .leading) {
             let top = oracle.keyboardTop.map { String(format: "%.1f", $0) } ?? "none"
             Text(verbatim: "keyboard top \(top)")
-                .font(Typography.tesseraMono(size: 11, weight: .medium))
+                .font(Typography.ui(size: 11, weight: .medium).monospacedDigit())
                 .foregroundStyle(Color.white.opacity(0.01))
                 .allowsHitTesting(false)
                 .accessibilityIdentifier("iphone-keyboard-top")
@@ -4025,12 +4254,12 @@ struct IPhoneKeyboardHarnessView: View {
                     .accessibilityIdentifier("harness-paste")
                     Button("clear wire") { wireTrace.removeAll() }
                         .accessibilityIdentifier("harness-clear-wire")
-                    Text(wireTrace.joined(separator: " "))
+                    Text(wireTrace.joined(separator: " ")).font(Typography.code(size: 12))
                         .accessibilityIdentifier("harness-wire")
                         .lineLimit(1)
                     Spacer(minLength: 0)
                 }
-                .font(.system(size: 12, design: .monospaced))
+                .font(Typography.ui(size: 12))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 6)
@@ -4594,25 +4823,25 @@ struct IPhoneCompanionHarnessView: View {
                     sessionIsActive: false,
                     tmux: tmux,
                     sessionCommands: commandSession.sessionCommands(tmux: tmux),
-                    tmuxIsDegraded: false,
+                    tmuxIsDegraded: ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "bar-degraded",
                     connectionStatus: .mosh(
                         sessionState: .connected,
                         transportState: .connected,
                         tcpControl: .connected
                     ),
                     onToggleSidebar: {},
-                    sidebarVisible: false,
+                    sidebarVisible: ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "bar",
                     onBack: {},
                     onDisconnect: {},
                     findController: findController,
-                    filesPanelOpen: false,
+                    filesPanelOpen: ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "bar",
                     onToggleFiles: {},
                     bellController: bellController,
                     forwarderManager: nil,
                     T: chrome,
                     continuityActions: ProcessInfo.processInfo.environment[
                         "TESSERA_IPHONE_SESSION_HARNESS_MODE"
-                    ] == "continuity"
+                    ] == "continuity" || ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "continuity-actions"
                         ? SessionContinuityActions(
                             continueSession: {
                                 continuityActionResult = "continue"
@@ -4621,7 +4850,8 @@ struct IPhoneCompanionHarnessView: View {
                                 continuityActionResult = "set-up"
                             }
                         )
-                        : nil
+                        : nil,
+                    railMode: ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "pane-header"
                 )
                 .frame(
                     height: SessionTopBar.reservedHeight(
@@ -4630,6 +4860,9 @@ struct IPhoneCompanionHarnessView: View {
                     )
                 )
 
+                if findController.isOpen {
+                    FindBar(controller: findController, horizontalInset: 10, T: chrome)
+                }
                 fakeTerminal
 
                 SessionAccessoryBar(
@@ -4663,6 +4896,13 @@ struct IPhoneCompanionHarnessView: View {
                     .zIndex(20)
             }
         }
+        .overlay {
+            if let surface = ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] {
+                SessionChromeSweepCapture(T: chrome, surface: surface)
+                    .padding(.top, SessionTopBar.reservedHeight(
+                        pillHeight: appearance.topBarHeight, compact: true))
+            }
+        }
         .environment(appearance)
         .environment(agentCenterV2)
         .environment(programStatusCenter)
@@ -4687,7 +4927,7 @@ struct IPhoneCompanionHarnessView: View {
                         .accessibilityIdentifier("tmux-window-active-value")
                 }
             }
-            .font(Typography.tesseraMono(size: 1))
+            .font(Typography.code(size: 1))
             .foregroundStyle(Color.white.opacity(0.01))
         }
         .onAppear {
@@ -4724,7 +4964,7 @@ struct IPhoneCompanionHarnessView: View {
                 Spacer()
                 Text(verbatim: "zeus ~/projects/tessera $ _")
             }
-            .font(Typography.tesseraMono(size: 12))
+            .font(Typography.code(size: 12))
             .foregroundStyle(Color.white.opacity(0.84))
             .padding(.horizontal, 10)
             .padding(.vertical, 12)
@@ -4886,7 +5126,7 @@ struct TmuxWindowCloseHarnessView: View {
                 ))
 
                 Text(verbatim: "Single pane · split panes · zoomed split")
-                    .font(Typography.tesseraMono(size: 13, weight: .medium))
+                    .font(Typography.ui(size: 13, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.72))
                     .padding(.top, 28)
                     .accessibilityIdentifier("tmux-window-close-harness")
@@ -4932,12 +5172,19 @@ struct TmuxWindowListHarnessView: View {
         let orderingHarness = ProcessInfo.processInfo.environment[
             "TESSERA_TMUX_WINDOW_REORDER_HARNESS"
         ] == "1"
+        let clippingHarness = ProcessInfo.processInfo.environment[
+            "TESSERA_TMUX_TAB_STRIP_CLIP_HARNESS"
+        ] == "1"
         let appearance = AppearancePreferences()
         appearance.agentCenterEnabled = false
+        if clippingHarness {
+            appearance.topBarHeight = AppearancePreferences.defaultTopBarHeight
+        }
         _appearance = State(initialValue: appearance)
 
         let controller = TmuxController(controlPath: .sideChannel)
-        let windows: [TmuxHarnessServer.Window] = (1...15).map { id in
+        let windowCount = clippingHarness ? 5 : 15
+        let windows: [TmuxHarnessServer.Window] = (1...windowCount).map { id in
             if id == 14 {
                 return .init(
                     id: 14, name: "dashboard",
@@ -4948,13 +5195,17 @@ struct TmuxWindowListHarnessView: View {
                     ]
                 )
             }
-            return .init(id: id, name: "w\(id)", layout: "b25d,80x24,0,0,\(id * 10)", panes: [
-                .init(id: id * 10, width: 80, height: 24, title: "w\(id)"),
+            // The production label prefers a non-default pane title over
+            // the window name, so both must be long in the clipping fixture.
+            let name = clippingHarness ? "window-\(id)-long-running-command" : "w\(id)"
+            return .init(id: id, name: name, layout: "b25d,80x24,0,0,\(id * 10)", panes: [
+                .init(id: id * 10, width: 80, height: 24, title: name),
             ])
         }
-        // Active window @15: the popover auto-centers it, keeping the rows
-        // the tests tap (@13/@14/@16) on screen in the 420pt panel.
-        let server = TmuxHarnessServer(controller: controller, windows: windows, activeWindowID: 15)
+        // Normally @15: the popover auto-centers it, keeping the rows the
+        // tests tap (@13/@14/@16) on screen in the 420pt panel. The clipping
+        // fixture instead starts on its fully hydrated last window, @5.
+        let server = TmuxHarnessServer(controller: controller, windows: windows, activeWindowID: windowCount)
         var detailsPending = false
         server.answerOverride = { [weak server] command in
             if orderingHarness {
@@ -4992,7 +5243,7 @@ struct TmuxWindowListHarnessView: View {
                         + orderValue
                         + "\r\n"
                 ).utf8))
-            } else {
+            } else if !clippingHarness {
                 controller.ingest(Array(
                     "%window-add @16\r\n%window-renamed @16 fresh\r\n".utf8
                 ))
@@ -5045,10 +5296,25 @@ struct TmuxWindowListHarnessView: View {
                 ))
 
                 Text(verbatim: "Overflowing strip · window list popover")
-                    .font(Typography.tesseraMono(size: 13, weight: .medium))
+                    .font(Typography.ui(size: 13, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.72))
                     .padding(.top, 28)
                     .accessibilityIdentifier("tmux-window-list-harness")
+                if ProcessInfo.processInfo.environment["TESSERA_TMUX_TAB_STRIP_CLIP_HARNESS"] == "1" {
+                    // Host-free server selection notifications exercise the
+                    // production reveal path without opening a popover (which
+                    // would change the glass backdrop under the pixel oracle).
+                    HStack {
+                        Button {
+                            tmux.ingest(Array("%session-window-changed $0 @1\r\n".utf8))
+                        } label: { Text(verbatim: "First") }
+                        .accessibilityIdentifier("tmux-clip-select-first")
+                        Button {
+                            tmux.ingest(Array("%session-window-changed $0 @5\r\n".utf8))
+                        } label: { Text(verbatim: "Last") }
+                        .accessibilityIdentifier("tmux-clip-select-last")
+                    }
+                }
                 Text(verbatim: tmux.windows.map(\.id.description).joined(separator: ","))
                     .font(.system(size: 1))
                     .foregroundStyle(Color.white.opacity(0.01))
@@ -5099,3 +5365,394 @@ enum ProgramStatusHarnessReports {
     }
 }
 #endif
+
+
+@MainActor
+private func paneThreadMenuSections(window: TmuxController.WindowInfo, sessionID: UUID,
+                                    coordinator: AgentCenterV2Coordinator,
+                                    open: ((Int?) -> Void)? = nil) -> [TmuxWindowMenuSection] {
+    let threads = window.panes.compactMap { pane in
+        coordinator.paneThread(sessionID: sessionID, paneID: pane.id.rawValue)
+    }
+    guard !threads.isEmpty else { return [] }
+    return [TmuxWindowMenuSection(title: threads.count > 1 ? String(localized: "Open Thread") : nil,
+        actions: threads.map { thread in
+            let pane = window.panes.first { $0.id.rawValue == thread.binding.paneID.flatMap(Int.init) }
+            let name = pane.flatMap { !$0.titleIsDefault ? $0.title : nil }?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return TmuxWindowMenuAction(title: threads.count == 1 ? String(localized: "Open Thread") : (name?.isEmpty == false ? name! : thread.provider),
+                systemImage: "sparkles", subtitle: threads.count > 1 ? thread.title : nil) {
+                let paneID = thread.binding.paneID.flatMap(Int.init)
+                if let open { open(paneID) }
+                else { _ = coordinator.openPaneThread(sessionID: sessionID, paneID: paneID) }
+            }
+        })]
+}
+
+/// Like Safari, an inactive tab shows its ✕ only under the pointer; touch and
+/// VoiceOver close it from the tab's menu. The close harness exercises every
+/// tab's close rules (single, split, zoomed, un-hydrated) directly.
+#if DEBUG
+private let tmuxCloseHarnessShowsEveryClose = ProcessInfo.processInfo.environment["TESSERA_TMUX_WINDOW_CLOSE_HARNESS"] == "1"
+#else
+private let tmuxCloseHarnessShowsEveryClose = false
+#endif
+
+/// Keep the published menu's inputs separate from the callbacks it invokes.
+@MainActor
+final class SessionMoreMenuUpdate<Inputs: Equatable, Actions> {
+    private var inputs: Inputs
+    private(set) var actions: Actions
+
+    init(inputs: Inputs, actions: Actions) {
+        self.inputs = inputs
+        self.actions = actions
+    }
+
+    func update(inputs: Inputs, actions: Actions) -> Bool {
+        self.actions = actions
+        guard self.inputs != inputs else { return false }
+        self.inputs = inputs
+        return true
+    }
+}
+
+/// UIKit owns the button and its presented menu. A tab layout pass can update
+/// the SwiftUI bar without publishing a new menu to the interaction.
+private struct SessionMoreMenuButton<Inputs: Equatable, Actions>: UIViewRepresentable {
+    let inputs: Inputs
+    let actions: Actions
+    var accessibilityValue: String? = nil
+    let symbolSize: CGFloat
+    let foreground: SwiftUI.Color
+    let onMenuPresence: (Bool) -> Void
+    let makeMenu: (Inputs, SessionMoreMenuUpdate<Inputs, Actions>) -> UIMenu
+
+    func makeCoordinator() -> SessionMoreMenuUpdate<Inputs, Actions> {
+        SessionMoreMenuUpdate(inputs: inputs, actions: actions)
+    }
+
+    func makeUIView(context: Context) -> MenuButton {
+        let button = MenuButton(type: .system)
+        button.onMenuPresence = onMenuPresence
+        button.preparedMenu = makeMenu(inputs, context.coordinator)
+        button.showsMenuAsPrimaryAction = true
+        button.isContextMenuInteractionEnabled = true
+        button.isPointerInteractionEnabled = true
+        button.isAccessibilityElement = true
+        button.accessibilityLabel = String(localized: "More")
+        button.accessibilityIdentifier = "session-more"
+        return button
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: MenuButton, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 44, height: proposal.height ?? 44)
+    }
+
+    func updateUIView(_ button: MenuButton, context: Context) {
+        button.onMenuPresence = onMenuPresence
+        if button.symbolSize != symbolSize {
+            button.symbolSize = symbolSize
+            let configuration = UIImage.SymbolConfiguration(pointSize: symbolSize, weight: .medium)
+            button.setImage(UIImage(systemName: "ellipsis", withConfiguration: configuration), for: .normal)
+        }
+        if button.foreground != foreground {
+            button.foreground = foreground
+            button.tintColor = UIColor(foreground)
+        }
+        if button.accessibilityValue != accessibilityValue {
+            button.accessibilityValue = accessibilityValue
+        }
+        guard context.coordinator.update(inputs: inputs, actions: actions) else { return }
+        let menu = makeMenu(inputs, context.coordinator)
+        button.preparedMenu = menu
+        button.contextMenuInteraction?.updateVisibleMenu { _ in menu }
+    }
+
+    final class MenuButton: UIButton {
+        var preparedMenu: UIMenu?
+        var symbolSize: CGFloat?
+        var foreground: SwiftUI.Color?
+        var onMenuPresence: (Bool) -> Void = { _ in }
+        private var touchActive = false
+        private var visibleConfigurationID: String?
+        private var holdsBackstop = false
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            touchActive = true
+            updateBackstop()
+            super.touchesBegan(touches, with: event)
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesEnded(touches, with: event)
+            touchActive = false
+            updateBackstop()
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesCancelled(touches, with: event)
+            touchActive = false
+            updateBackstop()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window == nil else { return }
+            touchActive = false
+            visibleConfigurationID = nil
+            guard holdsBackstop else { return }
+            holdsBackstop = false
+            // Removal can happen during a SwiftUI update.
+            let release = onMenuPresence
+            Task { @MainActor in release(false) }
+        }
+
+        private func updateBackstop() {
+            let shouldHold = touchActive || visibleConfigurationID != nil
+            guard shouldHold != holdsBackstop else { return }
+            holdsBackstop = shouldHold
+            onMenuPresence(shouldHold)
+        }
+
+        override func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            let configuration = UIContextMenuConfiguration(identifier: UUID().uuidString as NSString,
+                                                           previewProvider: nil) { [weak self] _ in
+                self?.preparedMenu
+            }
+            configuration.preferredMenuElementOrder = .fixed
+            return configuration
+        }
+
+        override func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willDisplayMenuFor configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionAnimating?
+        ) {
+            super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+            guard window != nil else { return }
+            visibleConfigurationID = configuration.identifier as? String
+            touchActive = false
+            updateBackstop()
+        }
+
+        override func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willEndFor configuration: UIContextMenuConfiguration,
+            animator: UIContextMenuInteractionAnimating?
+        ) {
+            super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+            guard let identifier = configuration.identifier as? String else { return }
+            let finish = { [weak self] in
+                guard let self, self.visibleConfigurationID == identifier else { return }
+                self.visibleConfigurationID = nil
+                self.updateBackstop()
+            }
+            if let animator {
+                animator.addCompletion(finish)
+            } else {
+                finish()
+            }
+        }
+    }
+}
+
+@MainActor
+private func sessionMoreAction(
+    _ title: String,
+    image: String,
+    id: String,
+    subtitle: String? = nil,
+    value: String? = nil,
+    attributes: UIMenuElement.Attributes = [],
+    action: @escaping () -> Void
+) -> UIAction {
+    let item = UIAction(title: title, subtitle: subtitle, image: UIImage(systemName: image),
+                        identifier: UIAction.Identifier(id), attributes: attributes) { _ in action() }
+    item.accessibilityIdentifier = id
+    item.accessibilityValue = value
+    return item
+}
+
+struct SessionMoreMenu: View {
+    enum Tunnels: Equatable {
+        case idle, serving, error
+
+        init(hasError: Bool, serving: Bool) {
+            self = hasError ? .error : serving ? .serving : .idle
+        }
+    }
+    struct Actions {
+        let showStatus: () -> Void
+        let openSwitcher: () -> Void
+        let showTunnels: () -> Void
+        let showContinuity: () -> Void
+        let goHome: () -> Void
+    }
+
+    struct Inputs: Equatable {
+        let tmuxIsDegraded: Bool
+        let tunnels: Tunnels?
+        let showsContinuity: Bool
+    }
+
+    let inputs: Inputs
+    let scale: CGFloat
+    let T: DesignTokens
+    let onMenuPresence: (Bool) -> Void
+    let actions: Actions
+
+    var body: some View {
+        SessionMoreMenuButton(inputs: inputs, actions: actions, symbolSize: 14 * scale,
+                              foreground: T.fgMuted, onMenuPresence: onMenuPresence, makeMenu: Self.makeMenu)
+            .overlay(alignment: .topTrailing) {
+                if let tunnels = inputs.tunnels, tunnels != .idle {
+                    Circle().fill(tunnels == .error ? T.amber : T.green)
+                        .frame(width: 5, height: 5)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                        .offset(x: -4, y: 4)
+                }
+            }
+    }
+
+    static func makeMenu(_ inputs: Inputs, _ update: SessionMoreMenuUpdate<Inputs, Actions>) -> UIMenu {
+        var rows: [UIMenuElement] = []
+        if inputs.tmuxIsDegraded {
+            rows.append(sessionMoreAction(String(localized: "Sync offline"), image: "exclamationmark.triangle",
+                                          id: "session-more-offline", attributes: .disabled) {})
+        }
+        rows.append(sessionMoreAction(String(localized: "Connection Status"), image: "network",
+                                      id: "session-more-status") { update.actions.showStatus() })
+        rows.append(sessionMoreAction(String(localized: "Switch Session, Window, or Pane"),
+                                      image: "chevron.up.chevron.down", id: "session-more-switch") {
+            update.actions.openSwitcher()
+        })
+        if let tunnels = inputs.tunnels {
+            let value = switch tunnels {
+            case .idle: String(localized: "Nothing serving")
+            case .serving: String(localized: "Serving")
+            case .error: String(localized: "Error")
+            }
+            rows.append(sessionMoreAction(String(localized: "Active Tunnels"), image: "arrow.left.arrow.right",
+                                          id: "session-forwarding-button", value: value) { update.actions.showTunnels() })
+        }
+        if inputs.showsContinuity {
+            rows.append(sessionMoreAction(String(localized: "Continue on Another Device"),
+                                          image: "rectangle.on.rectangle.angled", id: "session-continuity-menu") {
+                update.actions.showContinuity()
+            })
+        }
+        let home = sessionMoreAction(String(localized: "Hosts Home"), image: "house",
+                                     id: "session-home") { update.actions.goHome() }
+        rows.append(UIMenu(title: "", options: .displayInline, children: [home]))
+        return UIMenu(children: rows)
+    }
+}
+
+struct SessionCompactMoreMenu: View {
+    struct Actions {
+        let newWindow: () -> Void
+        let toggleFind: () -> Void
+        let showTunnels: () -> Void
+        let showContinuity: () -> Void
+        let disconnect: () -> Void
+    }
+
+    struct Inputs: Equatable {
+        let overflow: [String]
+        let windowMutationDisabled: Bool
+        let findDisabled: Bool
+        let servingCount: Int
+        let newWindowShortcut: KeyBinding?
+
+        init(overflow: [String], tmuxIsDegraded: Bool, isPeer: Bool, servingCount: Int,
+             sessionIsActive: Bool, newWindowShortcut: KeyBinding?) {
+            self.overflow = overflow
+            windowMutationDisabled = overflow.contains("new") && (tmuxIsDegraded || isPeer)
+            findDisabled = overflow.contains("find") && isPeer
+            self.servingCount = overflow.contains("tunnels") ? servingCount : 0
+            self.newWindowShortcut = sessionIsActive && overflow.contains("new") && newWindowShortcut?.keyEquivalent != nil
+                ? newWindowShortcut : nil
+        }
+    }
+
+    let inputs: Inputs
+    let T: DesignTokens
+    let onMenuPresence: (Bool) -> Void
+    let actions: Actions
+
+    var body: some View {
+        let serving = inputs.servingCount > 0
+        SessionMoreMenuButton(
+            inputs: inputs,
+            actions: actions,
+            accessibilityValue: serving ? String(localized: "\(inputs.servingCount) serving") : nil,
+            symbolSize: 14,
+            foreground: T.fgMuted,
+            onMenuPresence: onMenuPresence,
+            makeMenu: Self.makeMenu
+        )
+        .background {
+            // The bar keeps the remappable key binding while UIKit owns the tap.
+            if let shortcut = inputs.newWindowShortcut?.keyEquivalent {
+                Button("New Window", action: actions.newWindow)
+                    .keyboardShortcut(KeyEquivalent(shortcut.character), modifiers: EventModifiers(shortcut.modifiers))
+                    .disabled(inputs.windowMutationDisabled)
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if serving {
+                Circle().fill(T.green).frame(width: 5, height: 5).offset(x: -7, y: 7)
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("session-more-serving-pip")
+            }
+        }
+    }
+
+    static func makeMenu(_ inputs: Inputs, _ update: SessionMoreMenuUpdate<Inputs, Actions>) -> UIMenu {
+        var rows: [UIMenuElement] = []
+        for item in inputs.overflow {
+            switch item {
+            case "new":
+                // Keep the row's tap local even when a text field owns the responder chain.
+                rows.append(sessionMoreAction(String(localized: "New Window"), image: "plus", id: "session-more-new",
+                                              subtitle: inputs.newWindowShortcut?.rendered(.glyph),
+                                              attributes: inputs.windowMutationDisabled ? .disabled : []) {
+                    update.actions.newWindow()
+                })
+            case "find":
+                rows.append(sessionMoreAction(String(localized: "Find in Terminal"), image: "magnifyingglass",
+                                              id: "session-more-find", attributes: inputs.findDisabled ? .disabled : []) {
+                    update.actions.toggleFind()
+                })
+            case "tunnels":
+                let subtitle = inputs.servingCount > 0 ? String(localized: "\(inputs.servingCount) serving") : nil
+                rows.append(sessionMoreAction(String(localized: "Tunnels"), image: "arrow.left.arrow.right",
+                                              id: "session-more-tunnels", subtitle: subtitle, value: subtitle) {
+                    update.actions.showTunnels()
+                })
+            case "continue":
+                rows.append(sessionMoreAction(String(localized: "Continue on Another Device"),
+                                              image: "rectangle.on.rectangle.angled", id: "session-more-continue") {
+                    update.actions.showContinuity()
+                })
+            case "disconnect":
+                let disconnect = sessionMoreAction(String(localized: "Disconnect"), image: "xmark",
+                                                   id: "session-more-disconnect", attributes: .destructive) {
+                    update.actions.disconnect()
+                }
+                rows.append(UIMenu(title: "", options: .displayInline, children: [disconnect]))
+            default:
+                break
+            }
+        }
+        return UIMenu(children: rows)
+    }
+}

@@ -89,7 +89,7 @@ internal class SshAgentSessionEndpoint(
     private val transport: AgentEndpointTransport,
     hostDisplayLabel: String = hostID,
     route: SshRouteOwner,
-    private val tmuxSession: String? = null,
+    tmuxSession: String? = null,
     private val rawWriter: (suspend (ByteArray) -> Unit)? = null,
     private val tmuxControl: TmuxAgentControlPort? = null,
     private val routeMarker: String? = null,
@@ -166,6 +166,7 @@ internal class SshAgentSessionEndpoint(
      * reader's keystrokes.
      */
     private val execChannels = Semaphore(MAX_CONCURRENT_EXEC_CHANNELS)
+    private val relayPermits = AgentRelayPermits(MAX_CONCURRENT_EXEC_CHANNELS - 1)
 
     fun noteTmuxPaneSet(paneIds: Set<Int>) {
         if (closed.get() || !isTmuxTransport) return
@@ -253,15 +254,26 @@ internal class SshAgentSessionEndpoint(
         }
     }
 
-    fun updateActiveTmuxTarget(windowID: Int?, paneID: Int?): Boolean {
+    fun updateActiveTmuxTarget(windowID: Int?, paneID: Int?, sessionID: Int? = null): Boolean {
         if (!isTmuxTransport) return false
         val next = mutableBinding.value.copy(
+            tmuxSession = if (transport == AgentEndpointTransport.SSH_TMUX) sessionID?.let { "\$$it" } else mutableBinding.value.tmuxSession,
             windowID = windowID?.let { "@$it" },
             paneID = paneID?.let { "%$it" },
         )
         if (next == mutableBinding.value) return false
-        mutableBinding.value = next
-        next.paneID?.let { pane -> synchronized(tails) { tmuxAddresses[pane] = next } }
+        synchronized(tails) {
+            if (next.tmuxSession != mutableBinding.value.tmuxSession) {
+                tmuxAddresses.clear()
+                lastAgentStateJSON.clear()
+                pendingLifecycleFrames.clear()
+                scanners.clear()
+                tails.clear()
+                lastTmuxPaneIDs = null
+            }
+            next.paneID?.let { tmuxAddresses[it] = next }
+            mutableBinding.value = next
+        }
         return true
     }
 
@@ -355,9 +367,8 @@ internal class SshAgentSessionEndpoint(
         val execLease: AutoCloseable = if (native) {
             // A process-long observational channel must not hold the exclusive
             // pane binding gate and starve proofs/actions in sibling panes.
-            execChannels.acquire()
-            if (!current()) { execChannels.release(); return AgentEndpointResult.StaleBinding }
-            AutoCloseable { execChannels.release() }
+            relayPermits.acquire(execChannels, request.existingCarrierOnly)
+                ?: return AgentEndpointResult.Unavailable("relayCapacity")
         } else execBindingGate.acquire(binding, execChannels) { matches(binding) }
             ?: return AgentEndpointResult.StaleBinding
         if (!current()) { execLease.close(); return AgentEndpointResult.StaleBinding }
@@ -370,7 +381,7 @@ internal class SshAgentSessionEndpoint(
                     maxStdinBytes = request.stdin.size.coerceAtLeast(1),
                     maxStdoutBytes = request.maxStdoutBytes,
                     maxStderrBytes = request.maxStderrBytes,
-                ),
+                ), existingCarrierOnly = request.existingCarrierOnly,
             )
             stream = opened
             if (request.stdin.isNotEmpty()) opened.writeStdin(request.stdin)
@@ -824,6 +835,35 @@ internal class SshAgentSessionEndpoint(
         else AgentEndpointResult.Failed(placementRefusal() ?: "tmux_focus_failed")
     }
 
+    private fun placementCommand(binding: AgentEndpointBinding, placement: AgentTmuxPlacement, helper: String? = null): String? {
+        if (transport == AgentEndpointTransport.SSH_TMUX && binding.tmuxSession?.let { validTmuxID(it, '$') } != true) return null
+        return when (placement) {
+            is AgentTmuxPlacement.NewWindow -> {
+                SharedTmuxCommands.newWindowAtEnd(
+                    name = placement.name?.takeIf { it.isNotBlank() }?.take(128),
+                    printFormat = PLACEMENT_FORMAT,
+                    target = binding.tmuxSession.takeIf { transport == AgentEndpointTransport.SSH_TMUX },
+                    detached = helper != null, command = helper,
+                )
+            }
+            is AgentTmuxPlacement.Split -> {
+                if (!validTmuxID(placement.targetPaneID, '%')) return null
+                val target = if (transport == AgentEndpointTransport.SSH_TMUX) {
+                    val address = synchronized(tails) { tmuxAddresses[placement.targetPaneID] }
+                        ?: return null
+                    if (address.tmuxSession != binding.tmuxSession) return null
+                    val session = binding.tmuxSession ?: return null
+                    val window = address.windowID?.takeIf { validTmuxID(it, '@') }
+                        ?: return null
+                    "$session:$window.${placement.targetPaneID}"
+                } else placement.targetPaneID
+                val detached = if (helper != null) "-d " else ""
+                "split-window $detached${if (placement.vertical) "-v" else "-h"} -P -F '$PLACEMENT_FORMAT' -t ${if (transport == AgentEndpointTransport.SSH_TMUX) tmuxQuote(target) else target}" +
+                    (helper?.let { " ${tmuxQuote(it)}" } ?: "")
+            }
+        }
+    }
+
     override suspend fun placeTmux(
         binding: AgentEndpointBinding,
         placement: AgentTmuxPlacement,
@@ -833,19 +873,8 @@ internal class SshAgentSessionEndpoint(
         // The sender refuses it regardless; this names the reason (D13).
         placementRefusal()?.let { return AgentEndpointResult.Failed(it) }
         val control = tmuxControl ?: return AgentEndpointResult.Unavailable(AgentEndpointUnavailableReason.TmuxControl.reason)
-        val command = when (placement) {
-            is AgentTmuxPlacement.NewWindow -> {
-                SharedTmuxCommands.newWindowAtEnd(
-                    name = placement.name?.takeIf { it.isNotBlank() }?.take(128),
-                    printFormat = PLACEMENT_FORMAT,
-                )
-            }
-            is AgentTmuxPlacement.Split -> {
-                if (!validTmuxID(placement.targetPaneID, '%')) return AgentEndpointResult.StaleBinding
-                "split-window ${if (placement.vertical) "-v" else "-h"} -P -F '$PLACEMENT_FORMAT' -t ${placement.targetPaneID}"
-            }
-        }
-        val response = control.send(command)
+        val command = placementCommand(binding, placement) ?: return AgentEndpointResult.StaleBinding
+        val response = control.send(command, binding.takeIf { transport == AgentEndpointTransport.SSH_TMUX })
         if (!response.success) return AgentEndpointResult.Failed("tmux_placement_failed")
         val receipt = response.lines.asSequence().mapNotNull(::parsePlacement).firstOrNull()
             ?: return AgentEndpointResult.Failed("tmux_placement_unacknowledged")
@@ -866,29 +895,18 @@ internal class SshAgentSessionEndpoint(
         placementRefusal()?.let { return AgentEndpointResult.Failed(it) }
         val control = tmuxControl ?: return AgentEndpointResult.Unavailable(AgentEndpointUnavailableReason.TmuxControl.reason)
         val buffer = "tessera-agent-launch-${requestID.lowercase()}"
+        val helper = "{ tmux show-buffer -b $buffer; tmux delete-buffer -b $buffer; } | \"\$HOME/.config/tessera/tessera-agent-launch\" --request-base64-stdin"
+        val command = placementCommand(binding, placement, helper) ?: return AgentEndpointResult.StaleBinding
+        val expected = binding.takeIf { transport == AgentEndpointTransport.SSH_TMUX }
         val encoded = Base64.encodeToString(request, Base64.NO_WRAP)
-        if (!control.send("set-buffer -b $buffer '$encoded'").success) {
+        if (!control.send("set-buffer -b $buffer '$encoded'", expected).success) {
             return AgentEndpointResult.Failed("tmux_buffer_failed")
         }
-        val helper = "{ tmux show-buffer -b $buffer; tmux delete-buffer -b $buffer; } | \"\$HOME/.config/tessera/tessera-agent-launch\" --request-base64-stdin"
-        val command = when (placement) {
-            is AgentTmuxPlacement.NewWindow -> {
-                SharedTmuxCommands.newWindowAtEnd(
-                    detached = true,
-                    name = placement.name?.takeIf { it.isNotBlank() }?.take(128),
-                    printFormat = PLACEMENT_FORMAT,
-                    command = helper,
-                )
-            }
-            is AgentTmuxPlacement.Split -> {
-                if (!validTmuxID(placement.targetPaneID, '%')) {
-                    control.send("delete-buffer -b $buffer")
-                    return AgentEndpointResult.StaleBinding
-                }
-                "split-window -d ${if (placement.vertical) "-v" else "-h"} -P -F '$PLACEMENT_FORMAT' -t ${placement.targetPaneID} ${tmuxQuote(helper)}"
-            }
+        if (!matches(binding)) {
+            control.send("delete-buffer -b $buffer")
+            return AgentEndpointResult.StaleBinding
         }
-        val placed = control.send(command)
+        val placed = control.send(command, expected)
         val placementReceipt = placed.lines.asSequence().mapNotNull(::parsePlacement).firstOrNull()
         if (!placed.success || placementReceipt == null) {
             control.send("delete-buffer -b $buffer")
@@ -951,14 +969,18 @@ internal class SshAgentSessionEndpoint(
         )
     }
 
-    private suspend fun openExec(request: SshExecRequest): SshExecStream {
-        val candidate = auxiliaryRoute?.acquire() ?: originalRoute
+    private suspend fun openExec(request: SshExecRequest, existingCarrierOnly: Boolean = false): SshExecStream {
+        val candidate = when {
+            !existingCarrierOnly -> auxiliaryRoute?.acquire() ?: originalRoute
+            auxiliaryRoute != null -> checkNotNull(auxiliaryRoute.existing())
+            else -> originalRoute.also { check(it.isConnected) }
+        }
         try {
             return candidate.execute(request)
         } catch (failure: Throwable) {
             if (failure !is CancellationException && sshExecFailureNeedsNewRoute(failure)) {
                 auxiliaryRoute?.invalidate(candidate)
-                retireFailedControlRoute?.invoke(candidate)
+                if (!existingCarrierOnly) retireFailedControlRoute?.invoke(candidate)
             }
             throw failure
         }
@@ -1267,6 +1289,25 @@ internal class SshAgentRemoteExecStream(
             if (cancelled) stream.cancel() else stream.close()
         } finally {
             onClose()
+        }
+    }
+}
+
+/** Lifetime permits leave a channel available for proofs and terminal actions. */
+internal class AgentRelayPermits(limit: Int) {
+    private val relays = Semaphore(limit)
+
+    suspend fun acquire(channels: Semaphore, speculative: Boolean): AutoCloseable? {
+        if (speculative) {
+            if (!relays.tryAcquire()) return null
+        } else relays.acquire()
+        var acquired = false
+        try {
+            acquired = if (speculative) channels.tryAcquire() else { channels.acquire(); true }
+            if (!acquired) return null
+            return AutoCloseable { channels.release(); relays.release() }
+        } finally {
+            if (!acquired) relays.release()
         }
     }
 }

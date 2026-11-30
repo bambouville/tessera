@@ -33,6 +33,7 @@ public enum ArtifactsCachePolicy {
     public static func cacheKey(_ tab: ArtifactTab) -> String {
         let path: String
         switch tab.target.normalized {
+        case let .web(url, through): path = "web|\(through)|\(ArtifactsPaths.withoutFragment(url))"
         case let .file(p), let .change(p, _, _): path = p
         case let .page(scheme, port, p): path = "\(scheme)://localhost:\(port)\(ArtifactsPaths.withoutFragment(p))"
         }
@@ -80,7 +81,8 @@ public enum ArtifactsCachePolicy {
         _ tab: ArtifactTab, liveConnection: Bool, nowMillis: Int64
     ) -> ArtifactsCachePresentation {
         switch tab.target {
-        case .page:
+        case .web(_, false): return .init(state: .none, canRefresh: true)
+        case .web(_, true), .page:
             return .init(state: liveConnection ? .live : .offline, canRefresh: liveConnection)
         case .change:
             return .init(state: .cached, fetchedAt: tab.openedAt, canRefresh: false)

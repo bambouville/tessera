@@ -1,5 +1,7 @@
 package com.bambouville.tessera.feature.session
 
+import com.bambouville.tessera.core.bridge.SharedSSHAgent
+
 import com.bambouville.tessera.agent.platform.AgentEndpointTransport
 import com.bambouville.tessera.agent.platform.AgentEndpointBinding
 import com.bambouville.tessera.agent.platform.AgentSessionKey
@@ -377,6 +379,7 @@ internal data class TmuxControlCommand(
      * FIFO and has one platform reply purpose.
      */
     val wireCommands: List<String> = listOf(command),
+    val expectedAgentBinding: AgentEndpointBinding? = null,
 ) {
     init {
         require(wireCommands.isNotEmpty()) { "tmux control transaction must contain a command" }
@@ -790,11 +793,11 @@ internal class TmuxAgentControlPort(
         return attachment.get()?.refusal?.invoke()
     }
 
-    suspend fun send(command: String): AgentTmuxControlAck {
+    suspend fun send(command: String, expectedBinding: AgentEndpointBinding? = null): AgentTmuxControlAck {
         directResponder?.let { return it(command) }
         val target = attachment.get()?.sender ?: return AgentTmuxControlAck(false, emptyList())
         val deferred = CompletableDeferred<AgentTmuxControlAck>()
-        if (!target(TmuxControlCommand(command, TmuxResponsePurpose.AgentCommand(deferred)))) {
+        if (!target(TmuxControlCommand(command, TmuxResponsePurpose.AgentCommand(deferred), expectedAgentBinding = expectedBinding))) {
             return AgentTmuxControlAck(false, emptyList())
         }
         return await(deferred)
@@ -883,6 +886,28 @@ data class HostKeyChallenge(
     val policyGeneration: Long,
 )
 
+internal data class SessionReconnectInputs(
+    val foreground: Boolean = true,
+    val presented: Boolean = false,
+    val agentCenterInUse: Boolean = false,
+    val locked: Boolean = false,
+    val networkAvailable: Boolean = false,
+    val networkGeneration: Long = 0,
+    val foregroundGeneration: Long = 0,
+) {
+    val mayReconnect: Boolean get() = foreground && !locked && (presented || agentCenterInUse)
+    val mayShowPrompt: Boolean get() = foreground && !locked && presented
+
+    fun networkChangedSince(previous: SessionReconnectInputs): Boolean =
+        networkAvailable && networkGeneration != previous.networkGeneration
+
+    fun wakeReasonSince(previous: SessionReconnectInputs): String? = when {
+        networkChangedSince(previous) -> "network-available"
+        foreground && foregroundGeneration != previous.foregroundGeneration -> "app-foreground"
+        else -> null
+    }
+}
+
 internal class SshSessionController(
     private val host: SavedHost,
     private val hosts: HostRepository,
@@ -905,6 +930,13 @@ internal class SshSessionController(
     private val sessionId: String = UUID.randomUUID().toString(),
     sessionRestorePolicy: Flow<SessionRestorePolicy> = flowOf(SessionRestorePolicy.ASK),
 ) {
+    @Volatile private var agentForwarder: SSHAgentSessionForwarding? = null
+    internal val forwardedAgent: SSHAgentSessionForwarding
+        get() = synchronized(this) {
+            agentForwarder ?: SSHAgentSessionForwarding(host, hosts, identities, credentialStore,
+                presented = { presentationActive && !closed }, foreground = { appForeground && !closed })
+                .also { agentForwarder = it }
+        }
     private val mutableState = MutableStateFlow<SshSessionUiState>(SshSessionUiState.Disconnected)
     val state: StateFlow<SshSessionUiState> = mutableState.asStateFlow()
 
@@ -1007,7 +1039,7 @@ internal class SshSessionController(
     private var refusedTmuxInputCount = 0L
     var onTmuxBell: ((SharedTmuxBell) -> Unit)? = null
 
-    private var currentIntent: SharedConnectionIntent? = null
+    @Volatile private var currentIntent: SharedConnectionIntent? = null
     private var terminalSurface: TerminalSurface? = null
     private var connection: SshTerminalConnection? = null
     private var tmuxConnection: SshTmuxConnection? = null
@@ -1240,8 +1272,11 @@ internal class SshSessionController(
     private var tmuxWindowMutationError: String? = null
     private var activeVisibleClientRefreshGeneration: Long? = null
     private var acknowledgedVisibleClientRefreshGeneration: Long? = null
-    private var connectionJob: Job? = null
+    @Volatile private var connectionJob: Job? = null
+    private var connectSubmissionJob: Job? = null
     private var reconnectJob: Job? = null
+    private var reconnectHealthyJob: Job? = null
+    internal var onReconnectHealthy: (() -> Unit)? = null
     private var resizeDispatchJob: Job? = null
     private val resizeCoalescer = TerminalResizeCoalescer()
     private var errorReaderJob: Job? = null
@@ -1264,7 +1299,7 @@ internal class SshSessionController(
     private var pendingHostKey: PendingHostKey? = null
     private var pendingOwnerAuthorization: PendingOwnerAuthorization? = null
     @Volatile private var closed = false
-    private var explicitDisconnect = false
+    @Volatile private var explicitDisconnect = false
     // Closing the session from the terminal chrome ends it outright: the row
     // leaves the sessions tab. That is a stronger statement than the transport
     // merely going down, and it must not be confused with close()'s own
@@ -1286,6 +1321,19 @@ internal class SshSessionController(
     val tmuxDegradeNotice: StateFlow<DisplayText?> = mutableTmuxDegradeNotice
     @Volatile private var presentationActive = false
     @Volatile private var appForeground = true
+    // Reconnect ownership and input updates are confined to the session's main scope.
+    private val reconnectInputs = MutableStateFlow(SessionReconnectInputs())
+    private var attemptReconnectInputs = reconnectInputs.value
+    private var agentCenterReconnect = false
+    private var reconnectNeedsUser = false
+    private var reconnectStoppedByUser = false
+    private var agentReconnectDecision: CompletableDeferred<Boolean>? = null
+    private var reconnectDiagnosticOverride: ((String, Map<String, String>) -> Unit)? = null
+    private var loadConnectionRoute: suspend () -> List<SshRouteHop> = ::buildRoute
+    private var preflightedReconnectRoute: List<SshRouteHop>? = null
+    private var lastFailureWasNetwork = false
+    private var retryMaxAttempts: () -> Int = SharedSessionPolicy::retryMaxAttempts
+    private var retryDelayMillis: (Int) -> Long = SharedSessionPolicy::retryDelayMilliseconds
     private var reconnectAttempt = 0
     private var restoreSelectionApplied = initialTmuxSelection == null
     private var lastStoredSelection: String? = null
@@ -1540,6 +1588,32 @@ internal class SshSessionController(
     // transport. Never attaches forwarding, so a mosh session never opens a side channel here.
     internal val hasLiveArtifactFilesOwner: Boolean
         get() = !closed && (mutableState.value == SshSessionUiState.Connected || mutableState.value == SshSessionUiState.Connecting)
+
+    // Mosh and Mosh+tmux hold an authenticated SSH side route (Agent Center reads, tmux
+    // control); change-set and document review reads use it too, so they need no Files panel.
+    internal val hasChangesetExec: Boolean
+        get() = !closed && mutableState.value == SshSessionUiState.Connected && routeOwner?.isConnected == true
+
+    internal suspend fun changesetExec(shell: String, maximumBytes: Int): com.bambouville.tessera.files.ChangesetExecResult? {
+        if (!hasChangesetExec) return null
+        val route = routeOwner ?: return null
+        val result = com.bambouville.tessera.files.ChangesetShell.run(shell, maximumBytes) { command, limit, input ->
+            val raw = route.executeRawCommand(command, limit, input)
+            com.bambouville.tessera.files.ChangesetExecResult(raw.stdout, raw.stderr, raw.exitStatus, raw.capped)
+        } ?: return null
+        return com.bambouville.tessera.files.ChangesetExecResult(result.stdout, result.stderr, result.exitStatus, result.capped)
+            .takeIf { hasChangesetExec && routeOwner === route }
+    }
+
+    internal val documentReviewRouteKey: String? get() = routeOwner?.takeIf { hasChangesetExec }?.let { System.identityHashCode(it).toString() }
+
+    internal suspend fun documentReviewExec(shell: String, maximumBytes: Int, stdin: ByteArray?): com.bambouville.tessera.files.ChangesetExecResult? {
+        if (!hasChangesetExec) return null
+        val route = routeOwner ?: return null
+        val result = route.executeRawCommand(shell, maximumBytes, stdin)
+        return com.bambouville.tessera.files.ChangesetExecResult(result.stdout, result.stderr, result.exitStatus, result.capped)
+            .takeIf { hasChangesetExec && routeOwner === route }
+    }
 
     internal val canOpenArtifactFilesChannel: Boolean
         get() = !closed && mutableState.value == SshSessionUiState.Connected && transportConnected && routeOwner != null
@@ -1870,6 +1944,7 @@ internal class SshSessionController(
         // never a show: the show rule's edges arrive through [shown]/[hidden],
         // which the screen derives from the composed Displayed value.
         presentationActive = active
+        if (!active) agentForwarder?.cancel()
         synchronized(tmuxTransportLock) { submitAuthorityPaintability() }
         updatePresentationState()
         if (!active && moshLivenessOwnerPromptPending) {
@@ -1879,13 +1954,17 @@ internal class SshSessionController(
             moshLivenessDeferredForPresentation = true
             pendingOwnerAuthorization?.let { pending ->
                 if (pending.responseSubmitted.compareAndSet(false, true)) {
+                    pending.withdrawnForPresentation = true
                     val result = shared.submitChallengeResponse(
                         challengeResponseId(pending),
                         pending.challenge.attemptId,
                         pending.challenge.policyGeneration,
                         SharedChallengeDecision.CANCEL,
                     )
-                    if (result != CoreCallResult.Accepted) pending.responseSubmitted.set(false)
+                    if (result != CoreCallResult.Accepted) {
+                        pending.withdrawnForPresentation = false
+                        pending.responseSubmitted.set(false)
+                    }
                 }
             }
         }
@@ -1894,6 +1973,23 @@ internal class SshSessionController(
             moshServerLivenessWatcher?.stop("presented")
             updateMoshServerLiveness?.invoke()
         }
+        reconnectInputs.value = reconnectInputs.value.copy(presented = active)
+        withdrawHiddenReconnectChallenge()
+    }
+
+    fun setAgentCenterReconnectDemand(inUse: Boolean) {
+        reconnectInputs.value = reconnectInputs.value.copy(agentCenterInUse = inUse)
+    }
+
+    fun setReconnectLocked(locked: Boolean) {
+        reconnectInputs.value = reconnectInputs.value.copy(locked = locked)
+        withdrawHiddenReconnectChallenge()
+    }
+
+    fun setReconnectNetwork(generation: Long, available: Boolean) {
+        reconnectInputs.value = reconnectInputs.value.copy(
+            networkAvailable = available, networkGeneration = generation,
+        )
     }
 
     private fun updatePresentationState(notifyTmuxForeground: Boolean = true) {
@@ -1925,6 +2021,7 @@ internal class SshSessionController(
         if (closed || appForeground == foreground) return
         recordRenderDropSummary(if (foreground) "app-foreground" else "app-background")
         appForeground = foreground
+        if (!foreground) agentForwarder?.cancel()
         synchronized(tmuxTransportLock) {
             reduceTmuxAuthority { session, now ->
                 if (foreground) session.foregrounded(now) else session.backgrounded(now)
@@ -1936,6 +2033,12 @@ internal class SshSessionController(
         updatePresentationState(notifyTmuxForeground = false)
         submitTmuxRenderFact(if (foreground) SharedTmuxRenderFact.AppForeground else SharedTmuxRenderFact.AppBackground)
         if (foreground) reconcileTmuxClientSize()
+        val prior = reconnectInputs.value
+        reconnectInputs.value = prior.copy(
+            foreground = foreground,
+            foregroundGeneration = prior.foregroundGeneration + if (foreground) 1 else 0,
+        )
+        withdrawHiddenReconnectChallenge()
     }
 
     /** Receives the core tracker's settled show; [stepAtMillis] starts its authority intent window. */
@@ -2451,8 +2554,10 @@ internal class SshSessionController(
         is SharedTmuxGridAuthoritySnapshot.Peer -> "peer($deviceId/$displayName#$generation)"
     }
 
-    fun connect() {
-        if (closed || currentIntent != null) return
+    fun connect() = connect(automatic = false)
+
+    private fun connect(automatic: Boolean) {
+        if (closed || currentIntent != null || (automatic && reconnectStoppedByUser)) return
         // This attempt replaces a parked ladder attempt (the host was opened
         // while one waited to be shown). Left armed, that attempt wakes on the
         // same show, clears this intent and connects again: the core refuses
@@ -2466,12 +2571,38 @@ internal class SshSessionController(
             policyGeneration = System.currentTimeMillis().coerceAtLeast(1),
         )
         currentIntent = intent
+        attemptReconnectInputs = reconnectInputs.value
+        agentCenterReconnect = automatic &&
+            (reconnectNeedsUser || (!attemptReconnectInputs.presented && attemptReconnectInputs.agentCenterInUse))
+        reconnectNeedsUser = false
+        if (!automatic && reconnectStoppedByUser) {
+            reconnectStoppedByUser = false
+            reconnectAttempt = 0
+        }
+        preflightedReconnectRoute = null
         explicitDisconnect = false
         explicitClose = false
-        scope.launch {
+        val previousConnection = connectionJob
+        connectSubmissionJob = scope.launch {
+            previousConnection?.join()
+            if (closed || currentIntent != intent) return@launch
+            if (shouldDeferReconnectChallenge()) {
+                val route = preflightReconnectRoute()
+                if (closed || explicitDisconnect || currentIntent != intent) return@launch
+                if (route?.second == true && shouldDeferReconnectChallenge()) {
+                    noteReconnectNeedsUser()
+                    currentIntent = null
+                    waitForPresentedReconnect()
+                    return@launch
+                }
+                preflightedReconnectRoute = route?.first
+            }
             // A new attempt supersedes any crash record for this host and prevents duplicate
             // reconnect affordances when a process-restored session receives a fresh runtime ID.
             restore.deleteForHost(host.id)
+            if (automatic) awaitReconnectUnlock()
+            if (closed || explicitDisconnect || currentIntent != intent) return@launch
+            attemptReconnectInputs = reconnectInputs.value
             shared.connect(intent)
         }
     }
@@ -2576,6 +2707,8 @@ internal class SshSessionController(
     fun closeSession() {
         explicitDisconnect = true
         explicitClose = true
+        connectSubmissionJob?.cancel()
+        reconnectHealthyJob?.cancel()
         reconnectJob?.cancel()
         reconnectJob = null
         resizeDispatchJob?.cancel()
@@ -2734,6 +2867,8 @@ internal class SshSessionController(
             mapOf("state" to mutableState.value::class.java.simpleName, "transport" to diagnosticTransport),
         )
         explicitDisconnect = true
+        connectSubmissionJob?.cancel()
+        reconnectHealthyJob?.cancel()
         reconnectJob?.cancel()
         reconnectJob = null
         if (currentIntent != null) runCatching { shared.disconnect() }
@@ -2763,8 +2898,8 @@ internal class SshSessionController(
         when (event) {
             is SharedSessionEvent.StateChanged -> when (event.state) {
                 SharedSessionState.IDLE, SharedSessionState.DISCONNECTED -> {
+                    noteReconnectDisconnected()
                     if (explicitClose || (remoteSessionTerminated && !explicitDisconnect)) {
-                        transportConnected = false
                         diagnostics.record(
                             "session_state",
                             mapOf("state" to "terminated", "transport" to diagnosticTransport),
@@ -2774,11 +2909,10 @@ internal class SshSessionController(
                         currentIntent = null
                         return
                     }
-                    val shouldRecover = !explicitDisconnect &&
+                    val shouldRecover = !explicitDisconnect && !reconnectStoppedByUser &&
                         (hasConnectedTransport || recoveringUnexpectedDisconnect)
-                    transportConnected = false
                     diagnostics.record("session_state", mapOf("state" to "disconnected", "transport" to diagnosticTransport))
-                    if (explicitDisconnect) restore.delete(sessionId)
+                    if (explicitDisconnect || reconnectStoppedByUser) restore.delete(sessionId)
                     else if (currentIntent != null) {
                         restore.save(
                             SessionRestoreRecord(
@@ -2794,7 +2928,12 @@ internal class SshSessionController(
                     }
                     publishSessionState(SshSessionUiState.Disconnected)
                     currentIntent = null
-                    if (shouldRecover) scheduleReconnect("transport_disconnected")
+                    if (reconnectNeedsUser) {
+                        waitForPresentedReconnect()
+                    } else if (shouldRecover) {
+                        lastFailureWasNetwork = true
+                        scheduleReconnect("transport_disconnected")
+                    }
                 }
                 SharedSessionState.CONNECTING -> if (
                     mutableState.value !is SshSessionUiState.AwaitingCredential &&
@@ -2802,13 +2941,13 @@ internal class SshSessionController(
                     mutableState.value !is SshSessionUiState.AwaitingOwnerAuthorization
                 ) publishSessionState(SshSessionUiState.Connecting)
                 SharedSessionState.CONNECTED -> {
-                    transportConnected = true
+                    noteReconnectConnected()
                     // Rules can finish loading after the transport's initial
                     // attachment check, before this connected event reaches UI.
                     scope.launch { attachForwardingToConnectedTransport() }
                     hasConnectedTransport = true
+                    lastFailureWasNetwork = false
                     recoveringUnexpectedDisconnect = false
-                    reconnectAttempt = 0
                     reconnectJob?.cancel()
                     reconnectJob = null
                     diagnostics.record("session_state", mapOf("state" to "connected", "transport" to diagnosticTransport))
@@ -2983,6 +3122,14 @@ internal class SshSessionController(
                 }
             }
             is SharedSessionEvent.Failure -> {
+                noteReconnectDisconnected()
+                if (reconnectNeedsUser || reconnectStoppedByUser) {
+                    currentIntent = null
+                    publishSessionState(SshSessionUiState.Disconnected)
+                    if (reconnectStoppedByUser) restore.delete(sessionId)
+                    if (reconnectNeedsUser) waitForPresentedReconnect()
+                    return
+                }
                 // Swift authority:
                 // `Packages/TesseraCore/Sources/TesseraSessionCore/SessionEndClassification.swift`
                 // (`SessionRetryPolicy`) — the transient-marker table and the
@@ -2994,7 +3141,8 @@ internal class SshSessionController(
                     code = event.code,
                     arguments = event.arguments,
                 )
-                transportConnected = false
+                lastFailureWasNetwork = !explicitDisconnect &&
+                    SharedSessionPolicy.isNetworkFailure(event.code, event.arguments)
                 // The detail is what says WHY — "mosh-server is not available
                 // on the remote host", a UDP timeout, a native error. Dropping
                 // it left every transport failure indistinguishable in the log.
@@ -3018,6 +3166,10 @@ internal class SshSessionController(
                     scheduleReconnect(event.code)
                 } else {
                     publishSessionState(SshSessionUiState.Failed(failureMessage(event.code, event.arguments)))
+                    if (lastFailureWasNetwork) {
+                        currentIntent = null
+                        scheduleReconnect(event.code, networkOnly = true)
+                    }
                 }
                 restore.save(
                     SessionRestoreRecord(
@@ -3089,8 +3241,21 @@ internal class SshSessionController(
         }
         when (command) {
             is SharedBackendCommand.Connect -> startConnection(command.intent)
-            is SharedBackendCommand.CancelConnect -> withContext(Dispatchers.IO) { teardownTransport() }
-            SharedBackendCommand.Disconnect -> withContext(Dispatchers.IO) { teardownTransport() }
+            is SharedBackendCommand.CancelConnect -> {
+                val agentGeneration = agentForwarder?.generationForAttempt(command.attemptId)
+                withContext(Dispatchers.IO) {
+                    if (currentIntent?.requestId == command.attemptId) teardownTransport(agentGeneration)
+                    else agentForwarder?.retire(agentGeneration)
+                }
+            }
+            SharedBackendCommand.Disconnect -> {
+                val attemptID = currentIntent?.requestId
+                val agentGeneration = agentForwarder?.currentGeneration()
+                withContext(Dispatchers.IO) {
+                    if (currentIntent?.requestId == attemptID) teardownTransport(agentGeneration)
+                    else agentForwarder?.retire(agentGeneration)
+                }
+            }
             is SharedBackendCommand.SendInput -> if (host.tmuxMode == TmuxModes.OFF) {
                 if (usesMoshPrimaryTransport()) {
                     moshTransport?.let { sendMoshInput(it, command.bytes.copyOf()) }
@@ -3266,10 +3431,14 @@ internal class SshSessionController(
             is SharedBackendCommand.CloseTmuxPane -> sendTmuxControl("kill-pane -t ${command.id}", TmuxResponsePurpose.Ignore)
             is SharedBackendCommand.SplitTmuxPane -> {
                 val paneId = command.id.removePrefix("%").toIntOrNull()
-                if (mutableTmuxSnapshot.value?.windows?.any { window -> window.panes.any { it.id == paneId } } == true &&
-                    mutableTmuxSnapshot.value?.isWindowListHydrated == true) {
+                val snapshot = mutableTmuxSnapshot.value
+                val window = snapshot?.windows?.firstOrNull { window -> window.panes.any { it.id == paneId } }
+                val sessionId = snapshot?.sessionId?.takeIf { host.transportKind == com.bambouville.tessera.data.TransportKinds.SSH }
+                if (snapshot != null && window != null && snapshot.isWindowListHydrated) {
                     sendTmuxControl(SharedTmuxCommands.splitPane(command.id,
-                        command.axis == com.bambouville.tessera.core.bridge.SharedTmuxSplitAxis.HORIZONTAL, command.before), TmuxResponsePurpose.Ignore)
+                        command.axis == com.bambouville.tessera.core.bridge.SharedTmuxSplitAxis.HORIZONTAL, command.before,
+                        sessionId = sessionId,
+                        windowId = window.id.takeIf { sessionId != null }), TmuxResponsePurpose.Ignore)
                 }
             }
             is SharedBackendCommand.CycleTmuxPane -> cycleTmuxPane(command.forward)
@@ -3308,9 +3477,9 @@ internal class SshSessionController(
         pendingTmuxDegrade = null
         tmuxControlEngaged = false
         synchronized(tmuxLaunchOutput) { tmuxLaunchOutput.setLength(0) }
-        connectionJob = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                val hops = buildRoute()
+                val hops = preflightedReconnectRoute.also { preflightedReconnectRoute = null } ?: loadConnectionRoute()
                 diagnostics.record(
                     "connect_start",
                     mapOf("hops" to hops.size.toString(), "tmux" to (host.tmuxMode != TmuxModes.OFF).toString(), "transport" to diagnosticTransport),
@@ -3365,12 +3534,12 @@ internal class SshSessionController(
                 }
                 activatePlainSshPainter()
                 runPlainSshTransport(intent, hops)
-            } catch (_: CancellationException) {
-                if (currentIntent?.requestId == intent.requestId) {
-                    runCatching { shared.cancelConnect(intent.requestId) }
-                }
             } catch (failure: Throwable) {
                 if (currentIntent?.requestId == intent.requestId) {
+                    if (failure is CancellationException || reconnectNeedsUser || reconnectStoppedByUser) {
+                        runCatching { shared.cancelConnect(intent.requestId) }
+                        return@launch
+                    }
                     diagnostics.record(
                         "session_transport_exception",
                         mapOf("detail" to redactedFailure(failure), "transport" to diagnosticTransport),
@@ -3384,12 +3553,17 @@ internal class SshSessionController(
                     }
                 }
             } finally {
+                val agentGeneration = agentForwarder?.generationForAttempt(intent.requestId)
                 withContext(NonCancellable) {
                     finishMoshServerCleanup(
                         intent = intent,
                         terminate = explicitDisconnect,
                     )
                 }
+                agentForwarder?.retire(agentGeneration)
+                // The failure event can retire the intent before this finally
+                // runs. The old job still owns its resources until it finishes.
+                if (closed || connectionJob !== currentCoroutineContext()[Job]) return@launch
                 clearPendingChallenges()
                 detachForwarding()
                 clearMoshAttemptTransport(preserveYieldedAuthority = !explicitDisconnect)
@@ -3412,6 +3586,8 @@ internal class SshSessionController(
                 routeOwner = null
             }
         }
+        connectionJob = job
+        job.start()
     }
 
     private suspend fun runPlainSshTransport(intent: SharedConnectionIntent, hops: List<SshRouteHop>, includeStartupSnippet: Boolean = true) {
@@ -3425,15 +3601,16 @@ internal class SshSessionController(
                 initialColumns = geometry?.columns?.takeIf { it >= 4 } ?: 80,
                 initialRows = geometry?.rows?.takeIf { it >= 4 } ?: 24,
             ),
-            passwordProvider = SshPasswordProvider { hop -> requestPassword(intent, hop) },
-            hostKeyPolicy = SshHostKeyPolicy { observation -> verifyHostKey(intent, observation) },
-            keyAuthorizationProvider = SshKeyAuthorizationProvider { hop -> authorizeKey(intent, hop) },
+            passwordProvider = SshPasswordProvider { hop -> requestPassword(intent, hop, primaryAttempt = true) },
+            hostKeyPolicy = SshHostKeyPolicy { observation -> verifyHostKey(intent, observation, primaryAttempt = true) },
+            keyAuthorizationProvider = SshKeyAuthorizationProvider { hop -> authorizeKey(intent, hop, primaryAttempt = true) },
         )
         routeOwner = route
         val established = route.openTerminal(
             columns = geometry?.columns?.takeIf { it >= 4 } ?: 80,
             rows = geometry?.rows?.takeIf { it >= 4 } ?: 24,
             routeMarker = UUID.randomUUID().toString(),
+            agentForwarding = forwardedAgent.open(hops, intent.requestId),
         )
         connection = established
         // Sent before interactive input, shared with the mosh/tmux prologue.
@@ -3467,6 +3644,8 @@ internal class SshSessionController(
                             mapOf("detail" to redactedFailure(failure)),
                         )
                     }
+                    // Unblock this attempt's reader before recovery joins it.
+                    route.close()
                 }
             }
         }
@@ -3771,9 +3950,9 @@ internal class SshSessionController(
         val (tmux, authenticatedRoute) = if (emitTransportLifecycle) {
             val route = backend.openRoute(
                 request = SshRouteRequest(hops),
-                passwordProvider = SshPasswordProvider { hop -> requestPassword(intent, hop) },
-                hostKeyPolicy = SshHostKeyPolicy { observation -> verifyHostKey(intent, observation) },
-                keyAuthorizationProvider = SshKeyAuthorizationProvider { hop -> authorizeKey(intent, hop) },
+                passwordProvider = SshPasswordProvider { hop -> requestPassword(intent, hop, primaryAttempt = true) },
+                hostKeyPolicy = SshHostKeyPolicy { observation -> verifyHostKey(intent, observation, primaryAttempt = true) },
+                keyAuthorizationProvider = SshKeyAuthorizationProvider { hop -> authorizeKey(intent, hop, primaryAttempt = true) },
             )
             routeOwner = route
             // The -CC control client is this device's sizing participant on
@@ -3782,7 +3961,7 @@ internal class SshSessionController(
             // projection below, never by attaching as a permanent
             // `ignore-size` observer: an observer can never fit the phone and
             // can never take control back from a peer.
-            route.openTmux(sessionTarget = target, commandTransform = {
+            route.openTmux(sessionTarget = target, agentForwarding = forwardedAgent.open(hops, intent.requestId), commandTransform = {
                 com.bambouville.tessera.data.HostLaunchSettings.beforeCommand(host, it)
             }) to route
         } else {
@@ -3865,14 +4044,16 @@ internal class SshSessionController(
                             mapOf("detail" to redactedFailure(failure), "transport" to diagnosticTransport),
                         )
                         tmux.close()
-                    } else currentIntent?.let {
+                    } else if (failure !is CancellationException && currentIntent?.requestId == intent.requestId) {
                         emitSharedIfOpen {
                             emitFailure(
-                                it.requestId,
+                                intent.requestId,
                                 "tmux_command_failed",
                                 mapOf("detail" to redactedFailure(failure)),
                             )
                         }
+                        authenticatedRoute.close()
+                        return@launch
                     }
                 }
             }
@@ -3924,6 +4105,9 @@ internal class SshSessionController(
                 // a mutation it refuses reach the FIFO anyway.
                 sender = { command ->
                     synchronized(tmuxTransportLock) {
+                        val expected = command.expectedAgentBinding
+                        if (expected != null && (agentEndpoint?.isCurrentRoute(expected) != true ||
+                            mutableTmuxSnapshot.value?.containsAgentPlacementSource(expected) != true)) return@synchronized false
                         val refusal = tmuxAuthorityMutationRefusal()
                         if (refusal != null && !SharedTmuxCommands.agentCommandIsAuthorityNeutral(command.command)) {
                             recordAgentTmuxRefusal(command.command.substringBefore(' '), refusal)
@@ -3960,7 +4144,7 @@ internal class SshSessionController(
             } else {
                 AgentEndpointTransport.MOSH_TMUX
             },
-            tmuxSession = target,
+            tmuxSession = target.takeUnless { emitTransportLifecycle },
             tmuxControl = agentTmuxControl,
         )
         // tmux announces window renames but never pane title changes, and a
@@ -4063,9 +4247,9 @@ internal class SshSessionController(
     ): MoshRunResult {
         val forwardingTransportGeneration = synchronized(forwardingLock) { forwardingGeneration }
         val route = SshRouteRequest(hops)
-        val passwordProvider = SshPasswordProvider { hop -> requestPassword(intent, hop) }
-        val hostKeyPolicy = SshHostKeyPolicy { observation -> verifyHostKey(intent, observation) }
-        val keyAuthorization = SshKeyAuthorizationProvider { hop -> authorizeKey(intent, hop) }
+        val passwordProvider = SshPasswordProvider { hop -> requestPassword(intent, hop, primaryAttempt = true) }
+        val hostKeyPolicy = SshHostKeyPolicy { observation -> verifyHostKey(intent, observation, primaryAttempt = true) }
+        val keyAuthorization = SshKeyAuthorizationProvider { hop -> authorizeKey(intent, hop, primaryAttempt = true) }
         val target = if (host.tmuxMode == TmuxModes.OFF) null else tmuxSessionTargetOverride
             ?: if (host.tmuxMode == TmuxModes.PINNED) requireNotNull(host.tmuxTarget)
             else SharedAutomaticTmuxTarget.sessionName(host.username, host.hostname, host.port)
@@ -4335,6 +4519,9 @@ internal class SshSessionController(
                     rows = moshAuthoritativeSize!!.rows,
                 ),
             )
+            if (target == null && currentIntent?.requestId == intent.requestId && moshTransport === transport) {
+                agentEndpoint?.let { publishAgentEndpointIfReady(it, plainMoshAttached = true) }
+            }
             if (!cleanupRouteTransferred.get()) authenticatedCleanupRoute.close()
             bindForwardingTransport(intent, hops, forwardingTransportGeneration)
         } catch (failure: CancellationException) {
@@ -4588,6 +4775,9 @@ internal class SshSessionController(
     ) {
         var retry = 0
         while (currentIntent?.requestId == intent.requestId && moshTransport === transport) {
+            reconnectInputs.first { !it.locked }
+            if (currentIntent?.requestId != intent.requestId || moshTransport !== transport) return
+            val observedInputs = reconnectInputs.value
             var attemptRoute: SshRouteOwner? = null
             try {
                 // The visible Mosh transport is independent of this SSH
@@ -4650,7 +4840,10 @@ internal class SshSessionController(
                 attemptRoute?.close()
             }
             retry += 1
-            delay(MoshSessionRecoveryPolicy.sideChannelRetryDelayMillis(retry))
+            val wake = withTimeoutOrNull(MoshSessionRecoveryPolicy.sideChannelRetryDelayMillis(retry)) {
+                reconnectInputs.first { it.mayReconnect && it.wakeReasonSince(observedInputs) != null }
+            }
+            wake?.wakeReasonSince(observedInputs)?.let(::recordReconnectWake)
         }
     }
 
@@ -4882,7 +5075,17 @@ internal class SshSessionController(
     /// text. The diagnostics store sanitizes whatever is recorded from it.
     private fun noteTmuxLaunchOutput(text: String) {
         synchronized(tmuxLaunchOutput) {
-            if (tmuxLaunchOutput.length < MAX_TMUX_LAUNCH_OUTPUT_CHARS) tmuxLaunchOutput.append(text)
+            if (tmuxLaunchOutput.length < MAX_TMUX_LAUNCH_OUTPUT_CHARS) {
+                val previous = tmuxLaunchOutput.toString()
+                tmuxLaunchOutput.append(text)
+                val current = tmuxLaunchOutput.toString()
+                if (current.contains("__TESSERA_AGENT_SOCKET_") &&
+                    SharedSSHAgent.socketDiagnostic(previous) == null) {
+                    SharedSSHAgent.socketDiagnostic(current)?.let { outcome ->
+                        diagnostics.record("agent_socket", mapOf("result" to outcome))
+                    }
+                }
+            }
         }
     }
 
@@ -8223,6 +8426,9 @@ internal class SshSessionController(
             scope.launch(Dispatchers.Main.immediate) {
                 tmuxRenderEffectMutex.withLock { drainTmuxRenderBatches() }
             }
+            val activeKnown = usesMoshPrimaryTransport() || event.snapshot.isActiveWindowAuthoritative
+            val changed = agentEndpoint?.updateActiveTmuxTarget(event.snapshot.activeWindowId.takeIf { activeKnown },
+                event.snapshot.activePaneId.takeIf { activeKnown }, event.snapshot.sessionId) == true
             // tmux publishes `@tessera_agent_state` for every pane of the
             // attached session, so this is the only lifecycle source for an
             // agent working in a window this client is not painting — which is
@@ -8250,9 +8456,7 @@ internal class SshSessionController(
             if (event.snapshot.isWindowListHydrated) {
                 agentEndpoint?.noteTmuxPaneSet(event.snapshot.windows.flatMap { it.panes }.map { it.id }.toSet())
             }
-            val selectedPane = event.snapshot.activePaneId
             agentEndpoint?.let { endpoint ->
-                val changed = endpoint.updateActiveTmuxTarget(event.snapshot.activeWindowId, selectedPane)
                 if (agentRegistration == null) {
                     // A tmux endpoint has no usable route binding until the
                     // initial control snapshot identifies a concrete pane.
@@ -10672,6 +10876,9 @@ internal class SshSessionController(
             username = saved.username,
             authentication = when {
                 identity == null -> SshAuthentication.Password
+                identity.credentialKind == "debug_fixture_import" && identity.credentialReference == saved.id &&
+                    com.bambouville.tessera.networking.DebugFixtureAuthentication.hasCredential(saved.id) ->
+                    SshAuthentication.DebugFixtureCredential(identity.credentialReference)
                 identity.credentialKind == CredentialKinds.ANDROID_KEYSTORE_P256 ->
                     SshAuthentication.AndroidKeystoreP256(identity.credentialReference)
                 else -> error("Unsupported credential kind")
@@ -10679,39 +10886,104 @@ internal class SshSessionController(
         )
     }
 
-    private suspend fun requestPassword(intent: SharedConnectionIntent, hop: SshRouteHop): CharArray {
-        attemptPasswords[hop.id]?.let { return it.copyOf() }
-        val challenge = CredentialChallenge(
-            hopId = hop.id,
-            username = hop.username,
-            host = hop.endpoint.host,
-            challengeId = UUID.randomUUID(),
-            attemptId = intent.requestId,
-            policyGeneration = intent.policyGeneration,
-        )
-        val pending = PendingCredential(challenge)
-        pendingCredential = pending
-        emitCredentialChallenge(challenge, challenge.challengeId)
-        val accepted = pending.decision.await()
-        pendingCredential = null
-        if (!accepted) {
-            pending.secret?.fill('\u0000')
-            throw CancellationException("credential challenge cancelled")
+    private suspend fun preflightReconnectRoute(): Pair<List<SshRouteHop>, Boolean>? = try {
+        val hops = loadConnectionRoute()
+        val needsInput = hops.any { hop ->
+            when (val auth = hop.authentication) {
+                SshAuthentication.Password -> !attemptPasswords.containsKey(hop.id)
+                is SshAuthentication.AndroidKeystoreP256 -> withContext(Dispatchers.IO) {
+                    credentialStore.load(auth.alias).capabilities.ownerAuthenticationRequired
+                }
+                is SshAuthentication.DebugFixtureCredential -> false
+            }
         }
-        return checkNotNull(pending.secret) { "approved credential response had no password" }.also {
-            attemptPasswords[hop.id]?.fill('\u0000')
-            attemptPasswords[hop.id] = it.copyOf()
+        hops to needsInput
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Let the normal attempt report a route or credential-store error.
+        null
+    }
+
+    private fun shouldDeferReconnectChallenge(): Boolean =
+        agentCenterReconnect && !reconnectInputs.value.mayShowPrompt
+
+    private fun deferHiddenReconnectChallenge(primaryAttempt: Boolean) {
+        if (primaryAttempt && shouldDeferReconnectChallenge()) {
+            noteReconnectNeedsUser()
+            throw CancellationException("Reconnect needs a presented terminal")
         }
     }
+
+    private fun withdrawHiddenReconnectChallenge() {
+        val decision = agentReconnectDecision ?: return
+        if (decision.isActive && shouldDeferReconnectChallenge()) {
+            noteReconnectNeedsUser()
+            decision.cancel()
+        }
+    }
+
+    private suspend fun awaitReconnectAwareDecision(
+        primaryAttempt: Boolean,
+        decision: CompletableDeferred<Boolean>,
+        emit: () -> Unit,
+    ): Boolean {
+        if (primaryAttempt && agentCenterReconnect) agentReconnectDecision = decision
+        try {
+            emit()
+            return decision.await()
+        } finally {
+            if (agentReconnectDecision === decision) agentReconnectDecision = null
+        }
+    }
+
+    private suspend fun requestPassword(
+        intent: SharedConnectionIntent,
+        hop: SshRouteHop,
+        primaryAttempt: Boolean = false,
+    ): CharArray =
+        withContext(Dispatchers.Main.immediate) {
+            awaitChallengeAdmission(intent)
+            attemptPasswords[hop.id]?.let { return@withContext it.copyOf() }
+            deferHiddenReconnectChallenge(primaryAttempt)
+            val challenge = CredentialChallenge(
+                hopId = hop.id,
+                username = hop.username,
+                host = hop.endpoint.host,
+                challengeId = UUID.randomUUID(),
+                attemptId = intent.requestId,
+                policyGeneration = intent.policyGeneration,
+            )
+            val pending = PendingCredential(challenge)
+            pendingCredential = pending
+            try {
+                val accepted = awaitReconnectAwareDecision(primaryAttempt, pending.decision) {
+                    emitCredentialChallenge(challenge, challenge.challengeId)
+                }
+                if (!accepted) throw CancellationException("credential challenge cancelled")
+                checkNotNull(pending.secret) { "approved credential response had no password" }.also {
+                    attemptPasswords[hop.id]?.fill('\u0000')
+                    attemptPasswords[hop.id] = it.copyOf()
+                }
+            } catch (failure: Throwable) {
+                pending.secret?.fill('\u0000')
+                throw failure
+            } finally {
+                if (pendingCredential === pending) pendingCredential = null
+            }
+        }
 
     private suspend fun authorizeKey(
         intent: SharedConnectionIntent,
         hop: SshRouteHop,
+        primaryAttempt: Boolean = false,
         onOwnerAuthorization: () -> Unit = {},
     ) {
         val auth = hop.authentication as? SshAuthentication.AndroidKeystoreP256 ?: return
         if (!credentialStore.load(auth.alias).capabilities.ownerAuthenticationRequired) return
         withContext(Dispatchers.Main.immediate) {
+            awaitChallengeAdmission(intent)
+            deferHiddenReconnectChallenge(primaryAttempt)
             onOwnerAuthorization()
             val challenge = OwnerAuthorizationChallenge(
                 challengeId = UUID.randomUUID(),
@@ -10722,8 +10994,9 @@ internal class SshSessionController(
             val pending = PendingOwnerAuthorization(challenge)
             pendingOwnerAuthorization = pending
             val accepted = try {
-                emitOwnerAuthorizationChallenge(challenge, challenge.challengeId)
-                pending.decision.await()
+                awaitReconnectAwareDecision(primaryAttempt, pending.decision) {
+                    emitOwnerAuthorizationChallenge(challenge, challenge.challengeId)
+                }
             } finally {
                 if (pendingOwnerAuthorization === pending) pendingOwnerAuthorization = null
             }
@@ -10734,9 +11007,10 @@ internal class SshSessionController(
     private suspend fun verifyHostKey(
         intent: SharedConnectionIntent,
         observation: SshHostKeyObservation,
+        primaryAttempt: Boolean = false,
     ): Boolean = SessionHostKeyPolicy(knownHosts, hostKeyApprovals) { untrusted ->
         try {
-            approveHostKey(intent, untrusted)
+            approveHostKey(intent, untrusted, primaryAttempt)
         } finally {
             restoreConnectedUiAfterSideChannelChallenge()
         }
@@ -10782,6 +11056,7 @@ internal class SshSessionController(
     private suspend fun approveHostKey(
         intent: SharedConnectionIntent,
         observation: SshHostKeyObservation,
+        primaryAttempt: Boolean,
     ): Boolean {
         if (currentIntent?.requestId != intent.requestId) throw CancellationException("SSH attempt retired")
         val evaluation = knownHosts.evaluate(
@@ -10791,29 +11066,41 @@ internal class SshSessionController(
             observation.canonicalKeyBlob,
         )
         if (evaluation == HostTrustEvaluation.Trusted) return true
-        val challenge = HostKeyChallenge(
-            host = observation.host,
-            port = observation.port,
-            algorithm = observation.algorithm,
-            fingerprint = fingerprint(observation.canonicalKeyBlob),
-            changed = evaluation is HostTrustEvaluation.Changed,
-            reverted = evaluation is HostTrustEvaluation.Reverted,
-            previousFingerprint = when (evaluation) {
-                is HostTrustEvaluation.Changed -> fingerprint(evaluation.previousCanonicalKeyBlob)
-                is HostTrustEvaluation.Reverted -> fingerprint(evaluation.currentCanonicalKeyBlob)
-                else -> null
-            },
-            challengeId = UUID.randomUUID(),
-            attemptId = intent.requestId,
-            policyGeneration = intent.policyGeneration,
-        )
-        val pending = PendingHostKey(challenge)
-        pendingHostKey = pending
-        return try {
-            emitHostKeyChallenge(challenge, challenge.challengeId)
-            pending.decision.await()
-        } finally {
-            if (pendingHostKey === pending) pendingHostKey = null
+        return withContext(Dispatchers.Main.immediate) {
+            awaitChallengeAdmission(intent)
+            deferHiddenReconnectChallenge(primaryAttempt)
+            val challenge = HostKeyChallenge(
+                host = observation.host,
+                port = observation.port,
+                algorithm = observation.algorithm,
+                fingerprint = fingerprint(observation.canonicalKeyBlob),
+                changed = evaluation is HostTrustEvaluation.Changed,
+                reverted = evaluation is HostTrustEvaluation.Reverted,
+                previousFingerprint = when (evaluation) {
+                    is HostTrustEvaluation.Changed -> fingerprint(evaluation.previousCanonicalKeyBlob)
+                    is HostTrustEvaluation.Reverted -> fingerprint(evaluation.currentCanonicalKeyBlob)
+                    else -> null
+                },
+                challengeId = UUID.randomUUID(),
+                attemptId = intent.requestId,
+                policyGeneration = intent.policyGeneration,
+            )
+            val pending = PendingHostKey(challenge)
+            pendingHostKey = pending
+            try {
+                awaitReconnectAwareDecision(primaryAttempt, pending.decision) {
+                    emitHostKeyChallenge(challenge, challenge.challengeId)
+                }
+            } finally {
+                if (pendingHostKey === pending) pendingHostKey = null
+            }
+        }
+    }
+
+    private suspend fun awaitChallengeAdmission(intent: SharedConnectionIntent) {
+        awaitReconnectUnlock()
+        if (closed || explicitDisconnect || currentIntent?.requestId != intent.requestId) {
+            throw CancellationException("SSH attempt retired")
         }
     }
 
@@ -10872,17 +11159,30 @@ internal class SshSessionController(
     }
 
     private fun applyChallengeDecision(command: SharedBackendCommand.SubmitChallengeResponse) {
+        val approved = command.decision == SharedChallengeDecision.APPROVE
+        if (currentIntent?.requestId != command.attemptId) return
         pendingCredential?.takeIf { it.registration.matches(command.challengeId) }?.let { pending ->
-            pending.decision.complete(command.decision == SharedChallengeDecision.APPROVE)
+            if (!approved) stopReconnectForUser()
+            pending.decision.complete(approved)
             return
         }
         pendingHostKey?.takeIf { it.registration.matches(command.challengeId) }?.let { pending ->
-            pending.decision.complete(command.decision == SharedChallengeDecision.APPROVE)
+            if (!approved) stopReconnectForUser()
+            pending.decision.complete(approved)
             return
         }
         pendingOwnerAuthorization?.takeIf { it.registration.matches(command.challengeId) }?.let { pending ->
-            pending.decision.complete(command.decision == SharedChallengeDecision.APPROVE)
+            if (!approved && !pending.withdrawnForPresentation) stopReconnectForUser()
+            pending.decision.complete(approved)
         }
+    }
+
+    private fun stopReconnectForUser() {
+        reconnectStoppedByUser = true
+        reconnectNeedsUser = false
+        recoveringUnexpectedDisconnect = false
+        reconnectJob?.cancel()
+        reconnectJob = null
     }
 
     private suspend fun restoreConnectedUiAfterSideChannelChallenge() {
@@ -10919,7 +11219,8 @@ internal class SshSessionController(
         }
     }
 
-    private fun teardownTransport() {
+    private fun teardownTransport(agentGeneration: SSHAgentSessionForwarding.Generation? = agentForwarder?.currentGeneration()) {
+        agentForwarder?.retire(agentGeneration)
         invalidateAgentEndpoint()
         clearPendingChallenges()
         detachForwardingBlocking()
@@ -11193,15 +11494,13 @@ internal class SshSessionController(
         endpoint.setRawSnapshotSource {
             withContext(Dispatchers.Main.immediate) { terminalSurface?.snapshotText() }
         }
-        if (endpoint.binding.value.isPublishableAgentBinding()) {
-            agentRegistration = agentSessions.register(endpoint)
-        }
+        publishAgentEndpointIfReady(endpoint)
     }
 
-    private fun publishAgentEndpointIfReady(endpoint: SshAgentSessionEndpoint) {
+    private fun publishAgentEndpointIfReady(endpoint: SshAgentSessionEndpoint, plainMoshAttached: Boolean = false) {
         if (agentEndpoint !== endpoint || agentRegistration != null) return
         val binding = endpoint.binding.value
-        if (!binding.isPublishableAgentBinding()) return
+        if (!binding.isPublishableAgentBinding(plainMoshAttached)) return
         agentRegistration = agentSessions.register(endpoint)
     }
 
@@ -11250,6 +11549,7 @@ internal class SshSessionController(
             publishSessionState(SshSessionUiState.Connected)
             return
         }
+        noteReconnectDisconnected()
         val attemptId = currentIntent?.requestId
         teardownTransport()
         currentIntent = null
@@ -11296,9 +11596,11 @@ internal class SshSessionController(
         }
     }
 
-    private fun scheduleReconnect(reason: String) {
-        if (closed || explicitDisconnect || reconnectJob?.isActive == true) return
-        if (reconnectAttempt >= SharedSessionPolicy.retryMaxAttempts()) {
+    private fun scheduleReconnect(reason: String, networkOnly: Boolean = false) {
+        if (closed || explicitDisconnect || reconnectStoppedByUser || reconnectNeedsUser ||
+            remoteSessionTerminated || reconnectJob?.isActive == true) return
+        val exhausted = !networkOnly && reconnectAttempt >= retryMaxAttempts()
+        if (exhausted) {
             recoveringUnexpectedDisconnect = false
             publishSessionState(SshSessionUiState.Failed(
                 DisplayText.Resource(R.string.session_connection_interrupted),
@@ -11307,45 +11609,124 @@ internal class SshSessionController(
                 "session_reconnect_exhausted",
                 mapOf("reason" to reason, "transport" to diagnosticTransport),
             )
-            return
+            if (!lastFailureWasNetwork) return
         }
-        recoveringUnexpectedDisconnect = true
-        reconnectAttempt += 1
-        publishSessionState(SshSessionUiState.Connecting)
+        val waitsForNetwork = networkOnly || exhausted
+        if (!waitsForNetwork) {
+            recoveringUnexpectedDisconnect = true
+            reconnectAttempt += 1
+            publishSessionState(SshSessionUiState.Connecting)
+        }
         val attempt = reconnectAttempt
-        diagnostics.record(
+        val observedInputs = attemptReconnectInputs
+        if (!waitsForNetwork) diagnostics.record(
             "session_reconnect_scheduled",
             mapOf("attempt" to attempt.toString(), "reason" to reason, "transport" to diagnosticTransport),
         )
-        reconnectJob = scope.launch {
+        reconnectJob = scope.launch(start = CoroutineStart.LAZY) {
             connectionJob?.join()
-            // The ladder and the attempt cap are the shared core's.
-            delay(SharedSessionPolicy.retryDelayMilliseconds(attempt))
-            if (closed || explicitDisconnect) return@launch
-            if (!appForeground || !presentationActive) {
-                // Parked, not connecting. The wait below has no bound — a tab
-                // the user is not looking at stays here for as long as they
-                // leave it there — and claiming `Connecting` through it tells
-                // the session list about an attempt that has not started, and
-                // hands the foreground restore window a verdict of `pending`
-                // that can never change on a session it exists to rescue.
-                publishSessionState(SshSessionUiState.Disconnected)
-                diagnostics.record(
-                    "session_reconnect_parked",
-                    mapOf("attempt" to attempt.toString(), "transport" to diagnosticTransport),
-                )
-                while (!closed && !explicitDisconnect && (!appForeground || !presentationActive)) delay(100)
-                if (closed || explicitDisconnect) return@launch
-                publishSessionState(SshSessionUiState.Connecting)
+            val wakeReason = if (waitsForNetwork) {
+                while (true) {
+                    val inputs = reconnectInputs.value
+                    if (inputs.mayReconnect && inputs.networkChangedSince(observedInputs)) break
+                    reconnectInputs.first { it != inputs }
+                }
+                "network-available"
+            } else {
+                // Consume a rung even when woken early. A network change
+                // during the failed connect is also eligible to cut this wait.
+                withTimeoutOrNull(retryDelayMillis(attempt)) {
+                    reconnectInputs.first { it.mayReconnect && it.wakeReasonSince(observedInputs) != null }
+                }
+                if (!reconnectInputs.value.mayReconnect) {
+                    // An unused tab can stay parked indefinitely. Reporting
+                    // Connecting here would give foreground restore a pending
+                    // verdict for a connection that has yet to start.
+                    publishSessionState(SshSessionUiState.Disconnected)
+                    diagnostics.record(
+                        "session_reconnect_parked",
+                        mapOf("attempt" to attempt.toString(), "transport" to diagnosticTransport),
+                    )
+                    while (!reconnectInputs.value.mayReconnect) reconnectInputs.first { it.mayReconnect }
+                    val ready = reconnectInputs.value
+                    diagnostics.record(
+                        "session_reconnect_resumed",
+                        mapOf("reason" to if (ready.presented) "terminal-presented" else "agent-center-in-use",
+                            "transport" to diagnosticTransport),
+                    )
+                    ready.wakeReasonSince(observedInputs)
+                } else {
+                    reconnectInputs.value.wakeReasonSince(observedInputs)
+                }
             }
+            if (closed || explicitDisconnect || reconnectStoppedByUser || remoteSessionTerminated ||
+                currentIntent != null) return@launch
+            wakeReason?.let(::recordReconnectWake)
             diagnostics.record(
                 "session_reconnect_start",
                 mapOf("attempt" to attempt.toString(), "transport" to diagnosticTransport),
             )
-            currentIntent = null
             reconnectJob = null
-            connect()
+            publishSessionState(SshSessionUiState.Connecting)
+            connect(automatic = true)
         }
+        reconnectJob?.start()
+    }
+
+    private fun noteReconnectNeedsUser() {
+        if (reconnectNeedsUser) return
+        reconnectNeedsUser = true
+        val record = reconnectDiagnosticOverride ?: diagnostics::record
+        record(
+            "session_reconnect_parked",
+            mapOf("reason" to "needs-user", "transport" to diagnosticTransport),
+        )
+    }
+
+    private fun waitForPresentedReconnect() {
+        if (closed || explicitDisconnect || reconnectStoppedByUser || reconnectJob?.isActive == true) return
+        publishSessionState(SshSessionUiState.Disconnected)
+        reconnectJob = scope.launch(start = CoroutineStart.LAZY) {
+            connectionJob?.join()
+            while (!reconnectInputs.value.mayShowPrompt) reconnectInputs.first { it.mayShowPrompt }
+            if (closed || explicitDisconnect || reconnectStoppedByUser || currentIntent != null) return@launch
+            reconnectJob = null
+            diagnostics.record(
+                "session_reconnect_resumed",
+                mapOf("reason" to "terminal-presented", "transport" to diagnosticTransport),
+            )
+            publishSessionState(SshSessionUiState.Connecting)
+            connect(automatic = true)
+        }
+        reconnectJob?.start()
+    }
+
+    private fun noteReconnectConnected() {
+        if (transportConnected) return
+        transportConnected = true
+        val intent = currentIntent
+        reconnectHealthyJob?.cancel()
+        reconnectHealthyJob = scope.launch {
+            delay(RECONNECT_HEALTHY_MILLIS)
+            if (closed || explicitDisconnect || !transportConnected || currentIntent != intent) return@launch
+            reconnectHealthyJob = null
+            reconnectAttempt = 0
+            onReconnectHealthy?.invoke()
+        }
+    }
+
+    private fun noteReconnectDisconnected() {
+        if (transportConnected) attemptReconnectInputs = reconnectInputs.value
+        transportConnected = false
+        reconnectHealthyJob?.cancel()
+        reconnectHealthyJob = null
+    }
+
+    private fun recordReconnectWake(reason: String) {
+        diagnostics.record(
+            "session_reconnect_network_wake",
+            mapOf("reason" to reason, "transport" to diagnosticTransport),
+        )
     }
 
     /**
@@ -11353,10 +11734,8 @@ internal class SshSessionController(
      *
      * Distinct from the ladder in two ways that matter. It does not wait to be
      * presented: the wake owes the user every session that died, not just the
-     * one on screen. And it cancels any parked ladder attempt first, because
-     * that attempt ends with `currentIntent = null` followed by `connect()` —
-     * it forces the guard that would otherwise make a second connect a no-op.
-     * Leaving it armed next to this one is how a single host ends up with two
+     * one on screen. And it cancels the parked or sleeping ladder before
+     * reserving a new intent. Leaving both armed is how a host ends up with two
      * transports: a ghost shell, or a second tmux -CC control client fighting
      * the first for the window.
      *
@@ -11365,26 +11744,28 @@ internal class SshSessionController(
      * under the lock overlay where nobody can answer it.
      */
     fun reconnectForRestore() {
-        if (closed || explicitDisconnect) return
-        reconnectJob?.cancel()
-        reconnectJob = null
-        // The wake is a fresh start for the ladder's budget: whatever exhausted
-        // it belonged to the network the app was on before it went away.
-        reconnectAttempt = 0
-        recoveringUnexpectedDisconnect = false
-        if (currentIntent != null) {
+        if (closed || explicitDisconnect || reconnectStoppedByUser || reconnectNeedsUser ||
+            remoteSessionTerminated || reconnectInputs.value.locked) return
+        if (currentIntent != null || transportConnected) {
             diagnostics.record(
                 "session_restore_reconnect_skipped",
                 mapOf("reason" to "connect-in-flight", "transport" to diagnosticTransport),
             )
             return
         }
+        reconnectJob?.cancel()
+        reconnectJob = null
+        recoveringUnexpectedDisconnect = false
         diagnostics.record(
             "session_restore_reconnect",
             mapOf("state" to mutableState.value::class.java.simpleName, "transport" to diagnosticTransport),
         )
         publishSessionState(SshSessionUiState.Connecting)
-        connect()
+        connect(automatic = true)
+    }
+
+    suspend fun awaitReconnectUnlock() {
+        while (reconnectInputs.value.locked) reconnectInputs.first { !it.locked }
     }
 
     /**
@@ -11438,6 +11819,7 @@ internal class SshSessionController(
         val registration = SharedChallengeRegistration(challenge.challengeId)
         val decision = CompletableDeferred<Boolean>()
         val responseSubmitted = AtomicBoolean(false)
+        var withdrawnForPresentation = false
     }
 
     private sealed interface TransportCommand {
@@ -11458,6 +11840,8 @@ internal class SshSessionController(
         val NO_PROGRAM_STATUS: StateFlow<SharedProgramStatusSnapshot> =
             MutableStateFlow(SharedProgramStatusSnapshot.EMPTY).asStateFlow()
         const val TMUX_WINDOW_MUTATION_TIMEOUT_MILLIS = 5_000L
+        /** A reconnect counts as healthy after 10 s connected. */
+        const val RECONNECT_HEALTHY_MILLIS = 10_000L
         /** Why a late claim held a client size back (§6.10 rule 2); its settlement replays it. */
         const val LATE_CLAIM_WITHHOLDING = "late claim"
         /**
@@ -11492,8 +11876,14 @@ internal class SshSessionController(
     }
 }
 
-internal fun AgentEndpointBinding.isPublishableAgentBinding(): Boolean = when (transport) {
-    AgentEndpointTransport.SSH, AgentEndpointTransport.MOSH -> true
+internal fun SharedTmuxSnapshot.containsAgentPlacementSource(binding: AgentEndpointBinding): Boolean {
+    if (!isWindowListHydrated || sessionId == null || binding.tmuxSession != "\$$sessionId") return false
+    return windows.any { window -> binding.windowID == "@${window.id}" && window.panes.any { binding.paneID == "%${it.id}" } }
+}
+
+internal fun AgentEndpointBinding.isPublishableAgentBinding(plainMoshAttached: Boolean = false): Boolean = when (transport) {
+    AgentEndpointTransport.SSH -> true
+    AgentEndpointTransport.MOSH -> plainMoshAttached
     AgentEndpointTransport.SSH_TMUX, AgentEndpointTransport.MOSH_TMUX ->
-        windowID != null && paneID != null
+        tmuxSession != null && windowID != null && paneID != null
 }

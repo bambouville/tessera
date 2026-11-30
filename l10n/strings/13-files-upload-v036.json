@@ -1,4 +1,20 @@
 {
+  "Try Again": {
+    "de": "Erneut versuchen",
+    "es": "Intentar de nuevo",
+    "fr": "Réessayer",
+    "ja": "もう一度試す",
+    "zh-Hans": "重试",
+    "zh-Hant": "重試"
+  },
+  "Background": {
+    "de": "Hintergrund",
+    "es": "Segundo plano",
+    "fr": "Arrière-plan",
+    "ja": "バックグラウンド",
+    "zh-Hans": "后台",
+    "zh-Hant": "背景"
+  },
   "%@, %@": {
     "de": "%@, %@",
     "es": "%@, %@",
@@ -31,14 +47,6 @@
     "zh-Hans": "已上传百分之 %lld",
     "zh-Hant": "已上傳百分之 %lld"
   },
-  "Background": {
-    "de": "Hintergrund",
-    "es": "Segundo plano",
-    "fr": "Arrière-plan",
-    "ja": "バックグラウンド",
-    "zh-Hans": "后台",
-    "zh-Hant": "背景"
-  },
   "Cancel Upload": {
     "de": "Upload abbrechen",
     "es": "Cancelar la subida",
@@ -47,7 +55,7 @@
     "zh-Hans": "取消上传",
     "zh-Hant": "取消上傳"
   },
-  "Cancel this upload?": {
+  "Cancel This Upload?": {
     "de": "Diesen Upload abbrechen?",
     "es": "¿Cancelar esta subida?",
     "fr": "Annuler ce téléversement ?",
@@ -71,7 +79,7 @@
     "zh-Hans": "在后台继续",
     "zh-Hant": "在背景繼續"
   },
-  "Continue upload in background?": {
+  "Continue Upload in Background?": {
     "de": "Upload im Hintergrund fortsetzen?",
     "es": "¿Continuar la subida en segundo plano?",
     "fr": "Continuer le téléversement en arrière-plan ?",
@@ -223,14 +231,6 @@
     "zh-Hans": "由于此会话正由另一台设备控制，已上传的路径已复制到剪贴板。",
     "zh-Hant": "由於此工作階段正由另一台裝置控制，已上傳的路徑已複製到剪貼簿。"
   },
-  "Try Again": {
-    "de": "Erneut versuchen",
-    "es": "Intentar de nuevo",
-    "fr": "Réessayer",
-    "ja": "もう一度試す",
-    "zh-Hans": "重试",
-    "zh-Hant": "重試"
-  },
   "Upload %@": {
     "de": "%@ hochladen",
     "es": "Subir %@",
@@ -255,26 +255,18 @@
     "zh-Hans": "正在上传 %@",
     "zh-Hant": "正在上傳 %@"
   },
-  "cancelling…": {
-    "de": "wird abgebrochen…",
-    "es": "cancelando…",
-    "fr": "annulation…",
+  "Cancelling…": {
+    "de": "Wird abgebrochen…",
+    "es": "Cancelando…",
+    "fr": "Annulation…",
     "ja": "キャンセル中…",
     "zh-Hans": "正在取消…",
     "zh-Hant": "正在取消…"
   },
-  "file": {
-    "de": "Datei",
-    "es": "archivo",
-    "fr": "fichier",
-    "ja": "ファイル",
-    "zh-Hans": "文件",
-    "zh-Hant": "檔案"
-  },
-  "upload complete": {
+  "Upload complete": {
     "de": "Upload abgeschlossen",
-    "es": "subida finalizada",
-    "fr": "téléversement terminé",
+    "es": "Subida finalizada",
+    "fr": "Téléversement terminé",
     "ja": "アップロードが完了しました",
     "zh-Hans": "上传完成",
     "zh-Hant": "上傳完成"

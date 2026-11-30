@@ -6,7 +6,7 @@ internal object AgentIngestionDiagnostics {
     private val codes = setOf(
         "sourceMissing", "sourceChanged", "sourceNotAuthorized", "sourceUnavailable", "sourceIdentityConflict",
         "contextIdentityConflict", "contextProcessUnavailable", "contextScopeUnavailable", "contextCapacity",
-        "invalidRequest", "invalidCursor", "cursorExpired", "unsupported", "busy", "cancelled",
+        "invalidRequest", "invalidCursor", "cursorExpired", "unsupported", "searchUnsupported", "busy", "cancelled",
         "capacityExceeded", "catalogBudgetExceeded", "windowMissing", "windowCapacity", "windowWireCapacity",
         "windowSubscriptionRequired", "invalidWindowAck", "codexUnavailable", "codexSummaryMalformed",
         "controlBusy", "windowBusy", "windowStale", "invalidWindowVersion", "windowTransactionReused", "segmentExpired",

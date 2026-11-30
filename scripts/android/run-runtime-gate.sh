@@ -50,8 +50,18 @@ cleanup() {
       "$adb" -s "$serial" logcat -d > "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/logcat-dbg.txt" 2>&1 || true
       "$adb" -s "$serial" pull /sdcard/Pictures/tessera-idle-redraw \
         "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/" >/dev/null 2>&1 || true
+      "$adb" -s "$serial" pull /sdcard/Pictures/tessera-symbols \
+        "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/" >/dev/null 2>&1 || true
       "$adb" -s "$serial" pull \
         /sdcard/Pictures/tessera-window-ordering \
+        "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/" >/dev/null 2>&1 || true
+      "$adb" -s "$serial" pull /sdcard/Pictures/tessera-pane-thread \
+        "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/" >/dev/null 2>&1 || true
+      "$adb" -s "$serial" pull /sdcard/Pictures/tessera-changeset \
+        "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/" >/dev/null 2>&1 || true
+      "$adb" -s "$serial" pull /sdcard/Pictures/tessera-document-review \
+        "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/" >/dev/null 2>&1 || true
+      "$adb" -s "$serial" pull /sdcard/Pictures/tessera-agent-title \
         "$TESSERA_ANDROID_RUNTIME_CAPTURE_DIR/" >/dev/null 2>&1 || true
       if [[ "${runtime_focus:-}" == forwarding && -z "${runtime_test_filter:-}" ]]; then
         if ! "$adb" -s "$serial" pull /sdcard/Pictures/tessera-forwarding \
@@ -176,16 +186,43 @@ case "$runtime_focus" in
   pairing)
     test_tasks=(:feature-pairing:connectedDebugAndroidTest)
     ;;
+  data)
+    # Room on a real SQLite: every exported schema migrated to the current
+    # one, and the repositories over the migrated database.
+    test_tasks=(:data:connectedDebugAndroidTest)
+    ;;
   terminal)
     test_tasks=(:terminal:connectedDebugAndroidTest)
     ;;
   agent-center)
     test_tasks=(:feature-agent-center:connectedDebugAndroidTest)
     ;;
+  artifacts)
+    # Artifacts browser, viewers and change-set review: host-free harnesses,
+    # plus change-set and document-review capture probes.
+    test_tasks=(:feature-artifacts:connectedDebugAndroidTest)
+    ;;
+  reading-place)
+    # A reading place kept across sections, tabs and saved state: the
+    # browser's retained pages, the transcript's place, and the real shell
+    # switching between them.
+    test_tasks=(
+      :feature-artifacts:connectedDebugAndroidTest
+      :feature-agent-center:connectedDebugAndroidTest
+      :app:connectedDebugAndroidTest
+    )
+    if [[ -z "$runtime_test_filter" ]]; then
+      test_filters=(
+        "com.bambouville.tessera.feature.artifacts.ArtifactReaderSavedStateTest,com.bambouville.tessera.feature.artifacts.ArtifactViewerReadingPlaceTest,com.bambouville.tessera.feature.artifacts.viewers.ArtifactWebViewTest"
+        "com.bambouville.tessera.feature.agentcenter.AgentCenterComposeTest,com.bambouville.tessera.feature.agentcenter.AgentReaderSavedStateTest"
+        "com.bambouville.tessera.ReadingPlaceShellInstrumentedTest"
+      )
+    fi
+    ;;
   session)
     test_tasks=(:feature-session:connectedDebugAndroidTest)
     if [[ -z "$runtime_test_filter" ]]; then
-      runtime_test_filter="com.bambouville.tessera.feature.session.AgentSessionIntegrationChromeInstrumentedTest,com.bambouville.tessera.feature.session.TmuxWindowOrderingUiInstrumentedTest"
+      runtime_test_filter="com.bambouville.tessera.feature.session.AgentSessionIntegrationChromeInstrumentedTest,com.bambouville.tessera.feature.session.TmuxWindowOrderingUiInstrumentedTest,com.bambouville.tessera.feature.session.PhoneSessionBarInstrumentedTest"
     fi
     ;;
   forwarding)
@@ -208,6 +245,7 @@ esac
   cd "$repo_root/android"
   # Instrumentation packages share one emulator and must not race each other's
   # activities, permissions, Keystore, or package lifecycle.
+  failed_tasks=()
   for index in "${!test_tasks[@]}"; do
     test_task="${test_tasks[$index]}"
     # A per-task default, for a focus that runs more than one module. An
@@ -219,21 +257,29 @@ esac
       # The session module also owns VPS-backed endpoint tests. The host-free
       # runtime gate exercises only native session chrome; run-native-ssh-gate
       # supplies credentials and runs the endpoint/install cases separately.
-      task_filter="com.bambouville.tessera.feature.session.AgentSessionIntegrationChromeInstrumentedTest,com.bambouville.tessera.feature.session.TmuxWindowOrderingUiInstrumentedTest"
+      task_filter="com.bambouville.tessera.feature.session.AgentSessionIntegrationChromeInstrumentedTest,com.bambouville.tessera.feature.session.TmuxWindowOrderingUiInstrumentedTest,com.bambouville.tessera.feature.session.PhoneSessionBarInstrumentedTest"
     fi
+    task_status=0
     if [[ -n "$task_filter" ]]; then
       ANDROID_SERIAL="$serial" \
         JAVA_HOME="$java_home" \
         SWIFT_ANDROID_SWIFT="$swift_bin" \
         ./gradlew --no-daemon "$test_task" \
-          "-Pandroid.testInstrumentationRunnerArguments.class=$task_filter"
+          "-Pandroid.testInstrumentationRunnerArguments.class=$task_filter" || task_status=$?
     else
       ANDROID_SERIAL="$serial" \
         JAVA_HOME="$java_home" \
         SWIFT_ANDROID_SWIFT="$swift_bin" \
-        ./gradlew --no-daemon "$test_task"
+        ./gradlew --no-daemon "$test_task" || task_status=$?
+    fi
+    if (( task_status != 0 )); then
+      failed_tasks+=("$test_task (exit $task_status)")
     fi
   done
+  if (( ${#failed_tasks[@]} != 0 )); then
+    printf 'Android runtime task failed: %s\n' "${failed_tasks[@]}" >&2
+    exit 1
+  fi
   if [[ "$runtime_focus" != all ]]; then
     exit 0
   fi

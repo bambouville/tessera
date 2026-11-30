@@ -1,5 +1,6 @@
 package com.bambouville.tessera.feature.agentcenter
 
+import com.bambouville.tessera.agent.platform.AgentSessionKey
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
@@ -14,6 +15,34 @@ import org.junit.Assert.assertNull
  * recompose on every other agent's list tick.
  */
 class AgentCenterStateReductionTest {
+    @Test fun healthyReattachWithoutAFreshAgentClearsRetainedDemand() {
+        val old = AgentSessionKey("session", 1)
+        val replacement = old.copy(carrierGeneration = 2)
+        val open = setOf(old.liveSessionID)
+        val initial = AgentReconnectDemand().update(setOf(old), setOf(old), open)
+        // The directory can coalesce unregister/register. A cached row from
+        // the old generation is still visible when the new carrier appears.
+        val recovering = initial.update(setOf(old), setOf(replacement), open)
+        assertEquals(emptySet<AgentSessionKey>(), recovering.listedBindings)
+        assertEquals(open, recovering.retainedSessionIds)
+
+        val healthy = recovering.update(setOf(old), setOf(replacement), open, old.liveSessionID)
+        assertEquals(emptySet<String>(), healthy.sessionIds)
+        assertEquals(emptySet<String>(), healthy.update(setOf(old), emptySet(), open).sessionIds)
+    }
+
+    @Test fun aFreshBindingReplacesOutageDemandAndSurvivesTheHealthEvent() {
+        val old = AgentSessionKey("session", 1)
+        val replacement = old.copy(carrierGeneration = 2)
+        val open = setOf(old.liveSessionID)
+        val initial = AgentReconnectDemand().update(setOf(old), setOf(old), open)
+        val recovering = initial.update(emptySet(), emptySet(), open)
+        val fresh = recovering.update(setOf(replacement), setOf(replacement), open, old.liveSessionID)
+        assertEquals(emptySet<String>(), fresh.retainedSessionIds)
+        assertEquals(open, fresh.sessionIds)
+        assertEquals(emptySet<String>(), fresh.update(emptySet(), setOf(replacement), open).sessionIds)
+    }
+
     private fun row(key: String, title: String = "Title $key", status: String = "idle", preview: String? = null, activity: Long? = null) =
         AgentThreadRow(key = key, title = title, provider = "Claude", model = null, preview = preview, status = status,
             attention = "none", location = "", queuedCount = null, isFork = false, actionAvailable = true,

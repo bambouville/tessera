@@ -1476,7 +1476,7 @@ env -u TMUX -u TMUX_PANE HOME="$ZSH_HOME" CODEX_HOME="$ZSH_HOME/.codex" TESSERA_
   TESSERA_FAKE_NODE="$NODE_BIN/node" TESSERA_FAKE_NATIVE_CODEX="$OBSERVED_BIN/codex" \
   TESSERA_FAKE_APP_SERVER="$FAKE_BIN/codex" TESSERA_FAKE_CODEX_TRUST_STATUS=trusted \
   TESSERA_FAKE_NODE_PID_FILE="$NODE_PID_FILE" TESSERA_FAKE_CODEX_PID_FILE="$NATIVE_PID_FILE" \
-  TESSERA_FAKE_ROLLOUT="$NODE_ROLLOUT" TESSERA_FAKE_LIFETIME=10 \
+  TESSERA_FAKE_ROLLOUT="$NODE_ROLLOUT" TESSERA_FAKE_LIFETIME=40 \
   "$SHIM" resume --last </dev/null &
 NODE_SHIM=$!
 NODE_NATIVE_PID=""
@@ -1494,7 +1494,9 @@ kill_children() {
 }
 trap 'kill_children "$NODE_SHIM" "$NODE_NATIVE_PID" "$NODE_LAUNCHER_PID"' EXIT
 NODE_STATE=""
-for _ in $(seq 1 40); do
+# Up to 30 s: launching the shim, the fake app server and the native child took
+# longer than 8 s beside a simulator build (the fake lives 40 s; it is killed below).
+for _ in $(seq 1 150); do
   sleep 0.2
   [[ -s "$NATIVE_PID_FILE" && -s "$NODE_PID_FILE" ]] || continue
   NODE_NATIVE_PID="$(cat "$NATIVE_PID_FILE")"

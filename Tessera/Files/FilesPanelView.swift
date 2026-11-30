@@ -2,11 +2,12 @@
 //
 // The Remote Files panel — a 340pt trailing inspector that floats as a
 // rounded card OVERLAY over the terminal surface (the terminal keeps
-// full width and never resizes; the card's material follows the chrome
-// setting, so the terminal blurs through on glass/frosted). Chrome
-// follows FindBar's conventions: theme-derived DesignTokens passed in by
-// the session view, monospace typography, hairline borders, monochrome
-// glyphs, accentSoft toggled fills.
+// full width and never resizes; the card is a dense frosted surface, so
+// only a faint blur of the terminal shows through, or solid when the
+// chrome setting asks). Chrome follows FindBar's conventions:
+// theme-derived DesignTokens passed in by the session view, hairline
+// borders, monochrome glyphs in 44 pt targets, system-fill capsules for
+// the path and filter fields.
 // Design reference: docs/mockups/remote-files/index.html.
 
 import SwiftUI
@@ -41,7 +42,7 @@ struct TerminalFileDropTarget: ViewModifier {
                 if targeted {
                     dropPill(
                         icon: "arrow.up.doc", iconColor: T.accent,
-                        text: "Upload & paste path", stroke: T.accent
+                        text: "Upload & Paste Path", stroke: T.accent
                     )
                 } else if let failureMessage {
                     dropPill(
@@ -80,7 +81,7 @@ struct TerminalFileDropTarget: ViewModifier {
                 .font(.system(size: 12, weight: .light))
                 .foregroundStyle(iconColor)
             message
-                .font(Typography.tesseraMono(size: 11.5))
+                .font(Typography.ui(size: 11.5))
                 .foregroundStyle(T.fg)
                 .lineLimit(2)
         }
@@ -134,16 +135,43 @@ private struct FloatingCardSurface: ViewModifier {
     /// the live-terminal see-through and glass refraction at idle; over
     /// a picture the blur is dominated by the picture anyway. Solid
     /// material is already portal-proof (opaque), and solid-color themes
-    /// keep the timed measured-black backstop (invisible there).
+    /// keep the timed solid-colour backstop under the dense body wash
+    /// (invisible there).
     private var usesSelfContainedSurface: Bool {
         terminalBackground != nil && material.resolved != .solid
     }
 
+    /// With Liquid Glass chosen, the card is the sidebar's surface: clear
+    /// glass in the same rounded inset (radius, inset, no hairline), so the
+    /// two panels beside a terminal read as one material. Over a picture
+    /// backdrop the self-contained surface still wins (see above).
+    private var floatsAsGlass: Bool {
+        material.resolved == .liquidGlass && !usesSelfContainedSurface
+    }
+
     private var cardShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
+        RoundedRectangle(cornerRadius: floatsAsGlass ? SessionSidebar.glassCornerRadius : 14, style: .continuous)
     }
     private var solidFill: Color {
         T.isLight ? Color(rgbInt: 0xF2F2F7) : Color(rgbInt: 0x1C1C1E)
+    }
+
+    /// Frosted chrome: the panel body is a dense surface, a frosted blur under
+    /// this wash of the solid panel colour, so only a faint blur of the
+    /// terminal shows through. (Liquid Glass chrome uses the sidebar's clear
+    /// glass instead, `floatsAsGlass`; the user asked for the two to match,
+    /// 2026-11-24.) The wash is a plain colour layer — unlike the
+    /// material it still renders inside the context-menu portal, so the card
+    /// stays nearly the same tone whether or not UIKit suppresses the blur.
+    private var bodyWash: Color {
+        solidFill.opacity(0.86)
+    }
+
+    /// Liquid Glass stays glass (untinted, as the sidebar's); frosted is
+    /// the frosted body under the wash; solid stays solid.
+    private var bodyMaterial: ChromeMaterial {
+        if floatsAsGlass { return .liquidGlass }
+        return material.resolved == .solid ? .solid : .frosted
     }
     private var shadowColor: Color {
         Color.black.opacity(T.isLight ? 0.18 : 0.40)
@@ -159,14 +187,17 @@ private struct FloatingCardSurface: ViewModifier {
     }
 
     private func card(_ content: Content) -> some View {
-        surfaced(content)
+        // Glass draws its own rim and depth; the frosted and solid cards keep
+        // the hairline and shadow.
+        let inset = floatsAsGlass ? SessionSidebar.glassInset : 10
+        return surfaced(content)
             .clipShape(cardShape)
-            .overlay { cardShape.stroke(T.border, lineWidth: 0.5) }
+            .overlay { if !floatsAsGlass { cardShape.stroke(T.border, lineWidth: 0.5) } }
             .overlay { dropHighlight }
-            .shadow(color: shadowColor, radius: 18, x: 0, y: 8)
+            .shadow(color: floatsAsGlass ? .clear : shadowColor, radius: 18, x: 0, y: 8)
             // Inset from the terminal edges so it reads as a floating card.
-            .padding(.vertical, 10)
-            .padding(.trailing, 10)
+            .padding(.vertical, inset)
+            .padding(.trailing, inset)
     }
 
     // Staged into a helper so the type-checker stays within budget —
@@ -177,14 +208,18 @@ private struct FloatingCardSurface: ViewModifier {
         if usesSelfContainedSurface {
             // Picture backdrop: the composite is the surface (see
             // `usesSelfContainedSurface`) — no material, nothing for the
-            // menu portal to suppress, no backstop timing at all.
-            content.background { backstopFill }
-        } else {
-            // Solid-color themes: real material, mirroring the sidebar/top
-            // bar (`floatingGlass` handles OS gating + Reduce Transparency),
-            // with the timed measured-black backstop for menu interactions.
+            // menu portal to suppress, no backstop timing at all. The same
+            // dense wash as the material path keeps rows off busy pictures.
             content
-                .floatingGlass(material, tint: T.sidebarBg, solidFill: solidFill, in: cardShape)
+                .background(bodyWash, in: cardShape)
+                .background { backstopFill }
+        } else {
+            // Solid-color themes: frosted body under the dense wash
+            // (`floatingGlass` handles OS gating + Reduce Transparency;
+            // `.frosted` puts the wash, a plain colour, over the material),
+            // with the timed backstop for menu interactions.
+            content
+                .floatingGlass(bodyMaterial, tint: floatsAsGlass ? .clear : bodyWash, solidFill: solidFill, in: cardShape)
                 .background {
                     backstopFill
                         .opacity(opaqueBackstop ? 1 : 0)
@@ -215,14 +250,14 @@ private struct FloatingCardSurface: ViewModifier {
         }
     }
 
-    /// What the backstop shows while the glass is suppressed. Not the
-    /// `solidFill` panel color: rendered glass over a dark terminal reads
-    /// nearly BLACK (measured Y≈18 vs solidFill's Y≈40 in the 2026-07-09
-    /// recordings — even the sidebar tint composited on black measured
-    /// Y≈49), and any brighter stand-in makes arming and release read as
-    /// a tone jump on the card. Plain black is the closest static match,
-    /// so the swap is invisible on dark terminals; light themes keep the
-    /// solid fill (glass over light content reads bright).
+    /// What the backstop shows while the glass is suppressed. The 2026-07-09
+    /// recordings measured clear glass over a dark terminal at Y≈18, so the
+    /// stand-in used to be plain black. The body is now the dense wash of
+    /// `solidFill` over frost (see `bodyWash`), which reads ≈ `solidFill`
+    /// whatever the terminal shows and keeps rendering while the blur is
+    /// suppressed — so `solidFill` behind the wash is now the closest
+    /// static match in both appearances, and the remaining step is only the
+    /// wash's faint see-through.
     ///
     /// With a background picture the glass shows the (blurred) picture, so
     /// the stand-in becomes a blurred aligned crop of the same backdrop +
@@ -252,10 +287,12 @@ private struct FloatingCardSurface: ViewModifier {
                 .overlay(SwiftUI.Color.black.opacity(T.isLight ? 0 : 0.25))
             }
             .clipShape(cardShape)
-        } else if T.isLight {
-            cardShape.fill(solidFill)
+        } else if floatsAsGlass {
+            // Clear glass over a dark terminal reads ≈ black (the sidebar's
+            // backstop, 2026-07-09 measurements); light themes keep the floor.
+            cardShape.fill(T.isLight ? solidFill : .black)
         } else {
-            cardShape.fill(.black)
+            cardShape.fill(solidFill)
         }
     }
 }
@@ -308,6 +345,7 @@ struct FilesPanelView: View {
     /// Docked in Duo's context pane, which already titles and frames it: the
     /// panel drops its own header and floating card.
     var docked = false
+    var sheetPresentation = false
     #if DEBUG
     /// Harness hook for capturing compact quick-open without simulator input.
     var initiallyShowingQuickOpen = false
@@ -365,9 +403,9 @@ struct FilesPanelView: View {
     // that window, driven by two signals:
     //  • panel touch-down (zero-distance drag gesture) — arms instantly;
     //    SwiftUI's Button `isPressed` fires hundreds of ms late inside a
-    //    ScrollView and cannot be used. The stand-in is visually ≈ the
-    //    glass over dark content, so arming on every touch (taps and
-    //    scrolls included) is imperceptible;
+    //    ScrollView and cannot be used. Under the dense body wash the
+    //    stand-in is visually ≈ the idle card, so arming on every touch
+    //    (taps and scrolls included) is imperceptible;
     //  • the menu's lifted preview lifecycle (the only part of a SwiftUI
     //    context menu hosted as a real view; menu ITEMS are bridged to
     //    UIKit `UIMenu` and never get `onAppear`) — holds the backstop
@@ -392,6 +430,9 @@ struct FilesPanelView: View {
     var body: some View {
         let _ = FilesUIDiagnostics.shared.panelBodyPass()
         return panelChrome
+            .modifier(FilesPanelSheetChrome(enabled: sheetPresentation, onClose: controller.close))
+            .stackBoundary()
+            .screenShortcutContext(.standard(.files), active: pathFieldFocused || quickOpenFocused)
             .onAppear {
                 controller.transfers?.acknowledgeBackgroundAttention()
                 #if DEBUG
@@ -435,6 +476,8 @@ struct FilesPanelView: View {
         VStack(spacing: 0) {
             if docked {
                 Color.clear.frame(height: 6)
+            } else if sheetPresentation {
+                bridgeChip.padding(.horizontal, 12).padding(.vertical, 6)
             } else {
                 header
             }
@@ -496,14 +539,14 @@ struct FilesPanelView: View {
 
     private var panelChrome: some View {
         panelStack
-            .alert("Install shell integration?", isPresented: $showingInstallConfirm) {
+            .alert("Install Shell Integration?", isPresented: $showingInstallConfirm) {
             Button("Install") { controller.onInstallShellIntegration?() }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(RemoteShellIntegrationInstaller.snippetPreview)
         }
         .alert("New Folder", isPresented: $showingNewFolder) {
-            TextField("name", text: $newFolderName)
+            TextField("Name", text: $newFolderName)
                 .literalTextInput()
             Button("Create") {
                 controller.createFolder(named: newFolderName)
@@ -512,7 +555,7 @@ struct FilesPanelView: View {
             Button("Cancel", role: .cancel) { newFolderName = "" }
         }
         .alert("Rename", isPresented: renameAlertBinding) {
-            TextField("name", text: $renameText)
+            TextField("Name", text: $renameText)
                 .literalTextInput()
             Button("Rename") {
                 if let target = renameTarget {
@@ -563,8 +606,8 @@ struct FilesPanelView: View {
             Image(systemName: "folder")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(T.fgMuted)
-            Text("files")
-                .font(Typography.tesseraMono(size: 13, weight: .medium))
+            Text("Files")
+                .font(Typography.ui(size: 13, weight: .medium))
                 .foregroundStyle(T.fg)
             Spacer(minLength: 4)
             // Gap 0: the close button's hit frame supplies the old 8 pt
@@ -588,7 +631,7 @@ struct FilesPanelView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("close files panel")
+                .accessibilityLabel("Close Files Panel")
             }
         }
         .padding(.leading, 12)
@@ -601,12 +644,12 @@ struct FilesPanelView: View {
             HStack(spacing: 5) {
                 StatusDot(color: bridgeDotColor(bridge.state), size: 5)
                 Text(bridge.key.description)
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.code(size: 10))
                     .foregroundStyle(T.fgMuted)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(verbatim: "· sftp")
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgDim)
             }
             .padding(.horizontal, 8)
@@ -628,8 +671,20 @@ struct FilesPanelView: View {
 
     // MARK: - Path bar
 
+    /// Field fill for the path bar and filter row: the system's
+    /// `tertiarySystemFill`, resolved for the panel's own appearance (the
+    /// panel follows the terminal theme, which can differ from the system's
+    /// light/dark mode). A translucent fill over the frosted body reads as a
+    /// frosted capsule, like a system search field. It is a plain colour,
+    /// not a backdrop material, so the context-menu portal cannot hide it.
+    private var fieldFill: Color {
+        Color(uiColor: UIColor.tertiarySystemFill.resolvedColor(
+            with: UITraitCollection(userInterfaceStyle: T.isLight ? .light : .dark)
+        ))
+    }
+
     private var pathBar: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             followButton
             if isEditingPath {
                 pathField
@@ -638,15 +693,15 @@ struct FilesPanelView: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 2)
+        .padding(.trailing, 12)
         .frame(height: 30)
-        .background(T.inputBg)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isEditingPath ? T.accent : T.border,
-                        lineWidth: isEditingPath ? 1 : 0.5)
-        )
+        .background(fieldFill, in: Capsule())
+        .overlay {
+            if isEditingPath {
+                Capsule().strokeBorder(T.accent, lineWidth: 1)
+            }
+        }
         // §2: tapping the bar's empty area flips to the text field.
         // Crumb buttons and the follow toggle win their own taps.
         .contentShape(Rectangle())
@@ -667,36 +722,25 @@ struct FilesPanelView: View {
             if #available(iOS 18.0, *) {
                 SelectAllOnAppearTextField(text: $pathText)
             } else {
-                TextField("path", text: $pathText)
+                TextField("Path", text: $pathText)
             }
         }
-        .font(Typography.tesseraMono(size: 10.5))
+        .font(Typography.ui(size: 10.5).monospacedDigit())
         .foregroundStyle(T.fg)
         .literalTextInput()
         .focused($pathFieldFocused)
         .submitLabel(.go)
-        .onKeyPress(.escape) {
-            if !pathCompletion.candidates.isEmpty {
-                pathCompletion.clear()
-            } else {
-                endPathEdit()
+        .onKeyPress(keys: ScreenShortcutContext.standard(.files).routingKeys, phases: .down) { press in
+            switch ScreenShortcutContext.standard(.files).route(press.key, modifiers: press.modifiers) {
+            case .cancelPath:
+                if !pathCompletion.candidates.isEmpty { pathCompletion.clear() }
+                else { endPathEdit() }
+            case .completePath: acceptHighlighted(of: pathCompletion, into: $pathText)
+            case .previousItem: pathCompletion.move(-1)
+            case .nextItem: pathCompletion.move(1)
+            case .openPath: commitPathEdit()
+            default: return .ignored
             }
-            return .handled
-        }
-        .onKeyPress(.tab) {
-            acceptHighlighted(of: pathCompletion, into: $pathText)
-            return .handled
-        }
-        .onKeyPress(.upArrow) {
-            pathCompletion.move(-1)
-            return .handled
-        }
-        .onKeyPress(.downArrow) {
-            pathCompletion.move(1)
-            return .handled
-        }
-        .onKeyPress(keys: [.return], phases: .down) { _ in
-            commitPathEdit()
             return .handled
         }
         // Software-keyboard "go": hardware Return is short-circuited by
@@ -759,6 +803,9 @@ struct FilesPanelView: View {
         text.wrappedValue = accepted
     }
 
+    /// The follow toggle is a bare monochrome glyph at the bar's leading
+    /// end, like a search field's magnifying glass: full ink while the
+    /// panel follows the terminal, dimmed while browsing freely. No tile.
     @ViewBuilder
     private var followButton: some View {
         let state = controller.followState
@@ -766,41 +813,30 @@ struct FilesPanelView: View {
             controller.toggleFollow()
         } label: {
             Image(systemName: state == .unavailable ? "exclamationmark.triangle" : "link")
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 12, weight: state == .following ? .semibold : .regular))
                 .foregroundStyle(followColor(state))
-                .frame(width: 22, height: 20)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(followBackground(state))
-                )
+                .frame(width: 30, height: 30)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(state == .unavailable)
         .accessibilityLabel(followAccessibilityLabel(state))
+        .accessibilityAddTraits(state == .following ? .isSelected : [])
     }
 
     private func followColor(_ state: FilesPanelController.FollowState) -> Color {
         switch state {
-        case .following: return T.accent
+        case .following: return T.fg
         case .manual: return T.fgDim
         case .unavailable: return T.amber
         }
     }
 
-    private func followBackground(_ state: FilesPanelController.FollowState) -> Color {
-        switch state {
-        case .following: return T.accentSoft
-        case .manual: return T.inputBgSoft
-        case .unavailable: return T.amber.opacity(0.14)
-        }
-    }
-
     private func followAccessibilityLabel(_ state: FilesPanelController.FollowState) -> LocalizedStringResource {
         switch state {
-        case .following: return "following terminal directory — tap to browse freely"
-        case .manual: return "not following — tap to sync to terminal directory"
-        case .unavailable: return "no directory signal from this session"
+        case .following: return "Following terminal directory — tap to browse freely"
+        case .manual: return "Not following — tap to sync to terminal directory"
+        case .unavailable: return "No directory signal from this session"
         }
     }
 
@@ -818,7 +854,7 @@ struct FilesPanelView: View {
                     }
                 } label: {
                     Text(verbatim: "…")
-                        .font(Typography.tesseraMono(size: 10.5))
+                        .font(Typography.code(size: 10.5))
                         .foregroundStyle(T.fgMuted)
                         .padding(.horizontal, 2)
                         .contentShape(Rectangle())
@@ -840,7 +876,7 @@ struct FilesPanelView: View {
 
     private var crumbSeparator: some View {
         Text(verbatim: "/")
-            .font(Typography.tesseraMono(size: 10.5))
+            .font(Typography.code(size: 10.5))
             .foregroundStyle(T.fgFaint)
     }
 
@@ -849,7 +885,7 @@ struct FilesPanelView: View {
             controller.navigate(to: crumb.path)
         } label: {
             Text(crumb.name)
-                .font(Typography.tesseraMono(size: 10.5, weight: emphasized ? .medium : .regular))
+                .font(Typography.code(size: 10.5, weight: emphasized ? .medium : .regular))
                 .foregroundStyle(emphasized ? T.fg : T.fgMuted)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -883,44 +919,70 @@ struct FilesPanelView: View {
 
     // MARK: - Toolbar
 
+    /// Six 44 pt targets: the frequent actions stay as glyphs, and the two
+    /// view settings (hidden files, sort order) live in the ⋯ View Options
+    /// menu, as in the Files app. Seven 44 pt targets plus the loading
+    /// spinner would fill the 340 pt card edge to edge and lose the gap
+    /// between the folder actions and the find tools.
     private var toolbar: some View {
-        // Gap 0 + 9 pt edges: the 30 pt hit frames supply the old 2 pt
-        // gaps and 6 pt bottom padding, keeping glyph centers put.
         HStack(spacing: 0) {
-            toolButton("arrow.up.doc", label: "upload here",
+            toolButton("arrow.up.doc", label: "Upload Here",
                        disabled: controller.onUploadRequested == nil) {
                 controller.onUploadRequested?()
             }
-            toolButton("folder.badge.plus", label: "new folder",
+            toolButton("folder.badge.plus", label: "New Folder",
                        disabled: controller.currentDirectory == nil) {
                 showingNewFolder = true
             }
-            toolButton(controller.showHidden ? "eye" : "eye.slash",
-                       label: "toggle hidden files",
-                       active: controller.showHidden) {
-                controller.showHidden.toggle()
-            }
-            toolButton("arrow.up.arrow.down", label: "sort by modified",
-                       active: controller.sortByModified) {
-                controller.sortByModified.toggle()
-            }
-            toolButton("arrow.clockwise", label: "refresh",
+            toolButton("arrow.clockwise", label: "Refresh",
                        disabled: controller.currentDirectory == nil) {
                 controller.refresh()
             }
-            Spacer()
+            Spacer(minLength: 0)
             if controller.isLoadingRoot {
                 ProgressView()
                     .controlSize(.mini)
                     .tint(T.fgDim)
             }
-            toolButton("magnifyingglass", label: "filter this directory",
+            toolButton("magnifyingglass", label: "Filter This Directory",
                        accented: controller.searchActive) {
                 toggleSearch()
             }
             quickOpenButton
+            viewOptionsMenu
         }
-        .padding(.horizontal, 9)
+        // 5 pt + half a 44 pt target puts the first glyph's centre under
+        // the path bar's link glyph.
+        .padding(.horizontal, 5)
+    }
+
+    /// Hidden files and sort order: settings of the listing rather than
+    /// actions, so they sit in a menu with their state shown as checkmarks.
+    private var viewOptionsMenu: some View {
+        Menu {
+            Toggle("Show Hidden Files", isOn: $controller.showHidden)
+            Section("Sort By") {
+                Picker("Sort By", selection: $controller.sortByModified) {
+                    Text("Name").tag(false)
+                    Text("Date Modified").tag(true)
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            }
+        } label: {
+            toolGlyph("ellipsis.circle", tint: T.fgMuted)
+        }
+        .accessibilityLabel("View Options")
+        .accessibilityIdentifier("files.toolbar.viewOptions")
+    }
+
+    /// One toolbar glyph inside its full 44 × 44 pt hit target.
+    private func toolGlyph(_ systemName: String, tint: Color) -> some View {
+        Image(systemName: systemName)
+            .font(.system(size: 15, weight: .regular))
+            .foregroundStyle(tint)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
     }
 
     private func toggleSearch() {
@@ -946,7 +1008,7 @@ struct FilesPanelView: View {
     }
 
     private var quickOpenToggle: some View {
-        toolButton("doc.viewfinder", label: "open by path",
+        toolButton("doc.viewfinder", label: "Open by Path",
                    accented: showingQuickOpen,
                    disabled: controller.bridge == nil) {
             if isPhone {
@@ -957,38 +1019,24 @@ struct FilesPanelView: View {
         }
     }
 
+    /// A bare glyph in a full 44 pt target — no tiles. An engaged tool (the
+    /// filter row or quick open is up) takes the tint, as Mail's filter
+    /// button does, so a shortened list never reads as the whole directory.
     private func toolButton(
         _ systemName: String,
         label: LocalizedStringKey,
-        active: Bool = false,
         accented: Bool = false,
         disabled: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Image(systemName: systemName)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(disabled ? T.fgFaint
-                                 : accented ? T.accent
-                                 : active ? T.fg : T.fgMuted)
-                .frame(width: 28, height: 24)      // unchanged visual
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(accented ? T.accentSoft
-                              : active ? T.inputBgSoft : Color.clear)
-                )
-                // Full-pitch hit frame: the bar's 30 pt pitch cannot absorb
-                // 44 pt without moving glyphs, so each frame fills the pitch
-                // (gap 0) and the bar's height instead — iPadOS 26 expands
-                // sub-44 pt targets itself and mis-assigns taps between
-                // adjacent small controls. Top-aligned: the extra 6 pt
-                // replaces the bar's old bottom padding, not the row above.
-                .frame(width: 30, height: 30, alignment: .top)
-                .contentShape(Rectangle())
+            toolGlyph(systemName, tint: disabled ? T.fgFaint
+                                        : accented ? T.accent : T.fgMuted)
         }
         .buttonStyle(.plain)
         .disabled(disabled)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(accented ? .isSelected : [])
     }
 
     // MARK: - Search row (§1)
@@ -1001,19 +1049,20 @@ struct FilesPanelView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 10))
                 .foregroundStyle(T.fgDim)
-            TextField("filter this directory", text: $controller.searchText)
-                .font(Typography.tesseraMono(size: 10.5))
+            TextField("Filter this directory", text: $controller.searchText)
+                .font(Typography.ui(size: 10.5))
                 .foregroundStyle(T.fg)
                 .literalTextInput()
                 .focused($searchFieldFocused)
+                .screenShortcutContext(ScreenShortcutContext(screen: .files, shortcuts: [.dismiss]), active: searchFieldFocused)
                 .submitLabel(.done)
-                .onKeyPress(.escape) {
+                .onKeyPress(ScreenShortcut.equivalent(ScreenShortcut.dismiss.bindings[0].key)) {
                     controller.searchActive = false
                     return .handled
                 }
             if !controller.searchText.isEmpty {
                 Text(verbatim: matchCountLabel)
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.ui(size: 9).monospacedDigit())
                     .foregroundStyle(T.fgDim)
             }
             Button {
@@ -1025,17 +1074,17 @@ struct FilesPanelView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("close filter")
+            .accessibilityLabel("Close Filter")
         }
-        .padding(.horizontal, 8)
-        .frame(minHeight: 28)
-        .background(T.inputBg)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(searchFieldFocused ? T.accent : T.border,
-                        lineWidth: searchFieldFocused ? 1 : 0.5)
-        )
+        .padding(.horizontal, 12)
+        .frame(minHeight: 30)
+        // Same field look as the path bar above it.
+        .background(fieldFill, in: Capsule())
+        .overlay {
+            if searchFieldFocused {
+                Capsule().strokeBorder(T.accent, lineWidth: 1)
+            }
+        }
         .onAppear { searchFieldFocused = true }
     }
 
@@ -1055,6 +1104,10 @@ struct FilesPanelView: View {
         }
         if let info = controller.infoMessage {
             infoBanner(info)
+        }
+        if let hostID = controller.bridge?.key.hostID, let directory = controller.currentDirectory,
+           controller.bridge?.state == .connected {
+            ChangesetFolderEntryView(hostID: hostID, directory: directory)
         }
         if controller.bridge == nil {
             statusPlaceholder("No host attached", detail: nil)
@@ -1125,15 +1178,15 @@ struct FilesPanelView: View {
             switch bridge.state {
             case .connecting:
                 ProgressView().tint(T.fgDim)
-                Text("Connecting to \(bridge.key.description)…")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Connecting to \(Text(bridge.key.description).font(Typography.code(size: 11)))…")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
             case .failed(let message):
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 16))
                     .foregroundStyle(T.amber)
                 Text(message)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .multilineTextAlignment(.center)
                 retryButton
@@ -1141,8 +1194,8 @@ struct FilesPanelView: View {
                 Image(systemName: "bolt.slash")
                     .font(.system(size: 16))
                     .foregroundStyle(T.fgDim)
-                Text("Connection lost")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Connection Lost")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                 retryButton
             case .idle:
@@ -1153,7 +1206,7 @@ struct FilesPanelView: View {
                     .font(.system(size: 16))
                     .foregroundStyle(T.fgDim)
                 Text("Disconnected")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                 retryButton
             case .connected:
@@ -1186,7 +1239,7 @@ struct FilesPanelView: View {
                 .foregroundStyle(T.fgDim)
             if let detail {
                 Text(verbatim: detail)
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgFaint)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -1404,7 +1457,7 @@ struct FilesPanelView: View {
                     // A keycap badge, not prose — the key is engraved "tab"
                     // on every keyboard layout Tessera runs against.
                     Text(verbatim: "tab")
-                        .font(Typography.tesseraMono(size: 8.5))
+                        .font(Typography.ui(size: 8.5))
                         .foregroundStyle(T.fgDim)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 1)
@@ -1435,13 +1488,14 @@ struct FilesPanelView: View {
            let attrRange = Range(range, in: attr) {
             attr[attrRange].foregroundColor = T.accent
         }
-        return Text(attr).font(Typography.tesseraMono(size: 10.5))
+        return Text(attr).font(Typography.code(size: 10.5))
     }
 
     // MARK: - Quick open popover (§4)
 
     private var quickOpenPopover: some View {
         quickOpenContent
+            .screenShortcutContext(.standard(.files), active: quickOpenFocused)
             .padding(12)
             .frame(width: 300)
             .presentationBackground(T.isLight ? Color(rgbInt: 0xF2F2F7) : Color(rgbInt: 0x1C1C1E))
@@ -1468,8 +1522,8 @@ struct FilesPanelView: View {
                 Image(systemName: "doc.viewfinder")
                     .font(.system(size: 11))
                     .foregroundStyle(T.fgMuted)
-                Text("open by path")
-                    .font(Typography.tesseraMono(size: 11.5, weight: .medium))
+                Text("Open by Path")
+                    .font(Typography.ui(size: 11.5, weight: .medium))
                     .foregroundStyle(T.fg)
             }
             quickOpenField
@@ -1477,8 +1531,8 @@ struct FilesPanelView: View {
                 pathSuggestions(quickOpenCompletion) { acceptQuickOpenSuggestion($0) }
             }
             HStack(spacing: 10) {
-                Text("⏎ file → Artifacts")
-                Text("dir → browse there")
+                Text("⏎ File → Artifacts")
+                Text("Dir → browse there")
             }
             .font(Typography.tesseraSans(size: 10))
             .foregroundStyle(T.fgDim)
@@ -1501,33 +1555,22 @@ struct FilesPanelView: View {
             // language, so it goes through `TextField`'s StringProtocol
             // overload rather than being extracted as a key.
             TextField(quickOpenPlaceholder, text: $quickOpenText)
-                .font(Typography.tesseraMono(size: 10.5))
+                .font(Typography.code(size: 10.5))
                 .foregroundStyle(T.fg)
                 .literalTextInput()
                 .focused($quickOpenFocused)
                 .submitLabel(.go)
-                .onKeyPress(.escape) {
-                    if !quickOpenCompletion.candidates.isEmpty {
-                        quickOpenCompletion.clear()
-                    } else {
-                        showingQuickOpen = false
+                .onKeyPress(keys: ScreenShortcutContext.standard(.files).routingKeys, phases: .down) { press in
+                    switch ScreenShortcutContext.standard(.files).route(press.key, modifiers: press.modifiers) {
+                    case .cancelPath:
+                        if !quickOpenCompletion.candidates.isEmpty { quickOpenCompletion.clear() }
+                        else { showingQuickOpen = false }
+                    case .completePath: acceptHighlighted(of: quickOpenCompletion, into: $quickOpenText)
+                    case .previousItem: quickOpenCompletion.move(-1)
+                    case .nextItem: quickOpenCompletion.move(1)
+                    case .openPath: commitQuickOpen()
+                    default: return .ignored
                     }
-                    return .handled
-                }
-                .onKeyPress(.tab) {
-                    acceptHighlighted(of: quickOpenCompletion, into: $quickOpenText)
-                    return .handled
-                }
-                .onKeyPress(.upArrow) {
-                    quickOpenCompletion.move(-1)
-                    return .handled
-                }
-                .onKeyPress(.downArrow) {
-                    quickOpenCompletion.move(1)
-                    return .handled
-                }
-                .onKeyPress(keys: [.return], phases: .down) { _ in
-                    commitQuickOpen()
                     return .handled
                 }
                 .onSubmit { commitQuickOpen() }
@@ -1548,8 +1591,8 @@ struct FilesPanelView: View {
 
     private var quickOpenRecents: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("RECENT")
-                .font(Typography.tesseraMono(size: 8.5))
+            Text("Recent")
+                .font(Typography.ui(size: 8.5))
                 .foregroundStyle(T.fgFaint)
                 .padding(.top, 2)
             ForEach(controller.recentQuickOpenPaths, id: \.self) { path in
@@ -1562,7 +1605,7 @@ struct FilesPanelView: View {
                             .font(.system(size: 9))
                             .foregroundStyle(T.fgDim)
                         Text(homeAbbreviated(path))
-                            .font(Typography.tesseraMono(size: 10))
+                            .font(Typography.code(size: 10))
                             .foregroundStyle(T.fgMuted)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -1620,12 +1663,12 @@ struct FilesPanelView: View {
                     .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(transferTint(item.phase))
                 Text(item.displayName)
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.code(size: 10))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 transferDetail(item)
-                    .font(Typography.tesseraMono(size: 9.5))
+                    .font(Typography.ui(size: 9.5).monospacedDigit())
                     .foregroundStyle(T.fgDim)
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -1672,15 +1715,15 @@ struct FilesPanelView: View {
     /// be looked up as a key.
     private func transferDetail(_ item: TransferItem) -> Text {
         switch item.phase {
-        case .queued: return Text("queued")
+        case .queued: return Text("Queued")
         case .running:
             return item.direction == .upload
                 ? Text(verbatim: "→ \(item.remotePath)")
-                : Text("downloading")
-        case .cancelling: return Text("cancelling…")
-        case .completed: return Text("done")
+                : Text("Downloading")
+        case .cancelling: return Text("Cancelling…")
+        case .completed: return Text("Done")
         case .failed(let message): return Text(verbatim: message)
-        case .cancelled: return Text("cancelled")
+        case .cancelled: return Text("Cancelled")
         }
     }
 }
@@ -1985,7 +2028,7 @@ private struct FileRowView: View, Equatable {
                 .foregroundStyle(entry.isHidden ? T.fgDim : T.fgMuted)
                 .frame(width: 14)
             nameText
-                .font(Typography.tesseraMono(
+                .font(Typography.code(
                     size: 11, weight: entry.kind == .directory ? .medium : .regular))
                 .foregroundStyle(entry.isHidden ? T.fgDim : T.fg)
                 .lineLimit(1)
@@ -1995,12 +2038,12 @@ private struct FileRowView: View, Equatable {
                 ProgressView()
                     .controlSize(.mini)
                     .tint(T.fgDim)
-                    .accessibilityLabel("Preparing to share")
+                    .accessibilityLabel("Preparing to Share")
             } else if filterActive, row.depth > 0 {
                 // Flattened match from an expanded subfolder: show where
                 // it lives instead of size (mockup §1).
                 Text(parentTag)
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.code(size: 9))
                     .foregroundStyle(T.fgFaint)
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -2010,7 +2053,7 @@ private struct FileRowView: View, Equatable {
                     .tint(T.fgDim)
             } else {
                 Text(meta)
-                    .font(Typography.tesseraMono(size: 9.5))
+                    .font(Typography.ui(size: 9.5).monospacedDigit())
                     .foregroundStyle(T.fgDim)
             }
         }
@@ -2246,7 +2289,7 @@ private struct SelectAllOnAppearTextField: View {
     @State private var selection: TextSelection?
 
     var body: some View {
-        TextField("path", text: $text, selection: $selection)
+        TextField("Path", text: $text, selection: $selection)
             .onAppear {
                 guard !text.isEmpty else { return }
                 selection = TextSelection(range: text.startIndex..<text.endIndex)
@@ -2268,4 +2311,21 @@ private struct SelectAllOnAppearTextField: View {
     )
     .background(Color.black)
     .environment(AppearancePreferences())
+}
+
+private struct FilesPanelSheetChrome: ViewModifier {
+    var enabled: Bool
+    var onClose: () -> Void
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled {
+            NavigationStack {
+                content.navigationTitle("Files").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            SheetCloseButton(action: onClose).accessibilityLabel("Close Files Panel")
+                        }
+                    }.stackBoundary()
+            }
+        } else { content }
+    }
 }

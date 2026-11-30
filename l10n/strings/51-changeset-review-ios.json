@@ -1,0 +1,530 @@
+{
+  "All Changes": {
+    "fr": "Tous les changements",
+    "de": "Alle Änderungen",
+    "es": "Todos los cambios",
+    "ja": "すべての変更",
+    "zh-Hans": "所有更改",
+    "zh-Hant": "所有變更"
+  },
+  "Add Comment": {
+    "fr": "Ajouter un commentaire",
+    "de": "Kommentar hinzufügen",
+    "es": "Añadir comentario",
+    "ja": "コメントを追加",
+    "zh-Hans": "添加评论",
+    "zh-Hant": "加入評論"
+  },
+  "Binary or large file": {
+    "fr": "Fichier binaire ou volumineux",
+    "de": "Binärdatei oder große Datei",
+    "es": "Archivo binario o grande",
+    "ja": "バイナリまたは大きなファイル",
+    "zh-Hans": "二进制文件或大文件",
+    "zh-Hant": "二進位檔案或大型檔案"
+  },
+  "Comment for the agent": {
+    "fr": "Commentaire pour l’agent",
+    "de": "Kommentar für den Agenten",
+    "es": "Comentario para el agente",
+    "ja": "エージェントへのコメント",
+    "zh-Hans": "给代理的评论",
+    "zh-Hant": "給代理的評論"
+  },
+  "Comment on File": {
+    "fr": "Commenter le fichier",
+    "de": "Datei kommentieren",
+    "es": "Comentar archivo",
+    "ja": "ファイルにコメント",
+    "zh-Hans": "评论文件",
+    "zh-Hant": "評論檔案"
+  },
+  "Could not read changes": {
+    "fr": "Lecture des changements impossible",
+    "de": "Änderungen konnten nicht gelesen werden",
+    "es": "No se pudieron leer los cambios",
+    "ja": "変更を読み取れませんでした",
+    "zh-Hans": "无法读取更改",
+    "zh-Hant": "無法讀取變更"
+  },
+  "Files changed while reading; trying again": {
+    "fr": "Les fichiers ont changé pendant la lecture ; nouvel essai",
+    "de": "Dateien wurden beim Lesen geändert; erneuter Versuch",
+    "es": "Los archivos cambiaron durante la lectura; reintentando",
+    "ja": "読み取り中にファイルが変更されました。再試行します",
+    "zh-Hans": "读取时文件已更改；正在重试",
+    "zh-Hant": "讀取時檔案已變更；正在重試"
+  },
+  "Full File": {
+    "fr": "Fichier entier",
+    "de": "Ganze Datei",
+    "es": "Archivo completo",
+    "ja": "ファイル全体",
+    "zh-Hans": "完整文件",
+    "zh-Hant": "完整檔案"
+  },
+  "Generated or large file": {
+    "fr": "Fichier généré ou volumineux",
+    "de": "Generierte oder große Datei",
+    "es": "Archivo generado o grande",
+    "ja": "生成ファイルまたは大きなファイル",
+    "zh-Hans": "生成的文件或大文件",
+    "zh-Hant": "產生的檔案或大型檔案"
+  },
+  "If the agent is working, this sends when its turn ends": {
+    "fr": "Si l’agent travaille, l’envoi attend la fin de son tour",
+    "de": "Wenn der Agent arbeitet, wird dies nach seinem Durchgang gesendet",
+    "es": "Si el agente está trabajando, se enviará al terminar su turno",
+    "ja": "エージェントが作業中の場合、ターン終了時に送信されます",
+    "zh-Hans": "代理正在工作时，将在其回合结束后发送",
+    "zh-Hant": "代理正在工作時，將在其回合結束後傳送"
+  },
+  "Lines Changed Since": {
+    "fr": "Lignes modifiées depuis",
+    "de": "Zeilen inzwischen geändert",
+    "es": "Líneas cambiadas desde entonces",
+    "ja": "行が変更されました",
+    "zh-Hans": "行已更改",
+    "zh-Hant": "行已變更"
+  },
+  "Next File": {
+    "fr": "Fichier suivant",
+    "de": "Nächste Datei",
+    "es": "Archivo siguiente",
+    "ja": "次のファイル",
+    "zh-Hans": "下一个文件",
+    "zh-Hant": "下一個檔案"
+  },
+  "Previous File": {
+    "fr": "Fichier précédent",
+    "de": "Vorherige Datei",
+    "es": "Archivo anterior",
+    "ja": "前のファイル",
+    "zh-Hans": "上一个文件",
+    "zh-Hant": "上一個檔案"
+  },
+  "No agent to send to": {
+    "fr": "Aucun agent destinataire",
+    "de": "Kein Agent als Empfänger",
+    "es": "No hay agente al que enviar",
+    "ja": "送信先のエージェントがありません",
+    "zh-Hans": "没有可发送的代理",
+    "zh-Hant": "沒有可傳送的代理"
+  },
+  "Open File": {
+    "fr": "Ouvrir le fichier",
+    "de": "Datei öffnen",
+    "es": "Abrir archivo",
+    "ja": "ファイルを開く",
+    "zh-Hans": "打开文件",
+    "zh-Hant": "開啟檔案"
+  },
+  "Outdated comments keep their original quotes": {
+    "fr": "Les commentaires périmés gardent leur citation d’origine",
+    "de": "Veraltete Kommentare behalten ihre Originalzitate",
+    "es": "Los comentarios desactualizados conservan sus citas originales",
+    "ja": "古いコメントには元の引用を保持します",
+    "zh-Hans": "过时的评论保留原始引用",
+    "zh-Hant": "過時的評論保留原始引用"
+  },
+  "Overall note (optional)": {
+    "fr": "Note générale (facultatif)",
+    "de": "Allgemeine Notiz (optional)",
+    "es": "Nota general (opcional)",
+    "ja": "全体へのメモ（任意）",
+    "zh-Hans": "总体备注（可选）",
+    "zh-Hant": "整體備註（選填）"
+  },
+  "Reading changes": {
+    "fr": "Lecture des changements",
+    "de": "Änderungen werden gelesen",
+    "es": "Leyendo cambios",
+    "ja": "変更を読み取り中",
+    "zh-Hans": "正在读取更改",
+    "zh-Hant": "正在讀取變更"
+  },
+  "Reading changes timed out": {
+    "fr": "Délai de lecture des changements dépassé",
+    "de": "Zeitüberschreitung beim Lesen der Änderungen",
+    "es": "Se agotó el tiempo de lectura de cambios",
+    "ja": "変更の読み取りがタイムアウトしました",
+    "zh-Hans": "读取更改超时",
+    "zh-Hant": "讀取變更逾時"
+  },
+  "Review copied": {
+    "fr": "Relecture copiée",
+    "de": "Review kopiert",
+    "es": "Revisión copiada",
+    "ja": "レビューをコピーしました",
+    "zh-Hans": "已复制审阅",
+    "zh-Hant": "已複製審閱"
+  },
+  "Review handed to the agent send queue": {
+    "fr": "Relecture transmise à la file d’envoi de l’agent",
+    "de": "Review an die Sendewarteschlange des Agenten übergeben",
+    "es": "Revisión enviada a la cola del agente",
+    "ja": "レビューをエージェントの送信キューに渡しました",
+    "zh-Hans": "审阅已交给代理发送队列",
+    "zh-Hant": "審閱已交給代理傳送佇列"
+  },
+  "Show Diff": {
+    "fr": "Afficher le diff",
+    "de": "Diff anzeigen",
+    "es": "Mostrar diff",
+    "ja": "差分を表示",
+    "zh-Hans": "显示差异",
+    "zh-Hant": "顯示差異"
+  },
+  "Loading the full file…": {
+    "fr": "Chargement du fichier entier…",
+    "de": "Ganze Datei wird geladen…",
+    "es": "Cargando el archivo completo…",
+    "ja": "ファイル全体を読み込み中…",
+    "zh-Hans": "正在载入完整文件…",
+    "zh-Hant": "正在載入完整檔案…"
+  },
+  "Showing changes only; the full file is unavailable": {
+    "fr": "Changements seuls ; le fichier entier est indisponible",
+    "de": "Nur Änderungen; ganze Datei nicht verfügbar",
+    "es": "Solo cambios; el archivo completo no está disponible",
+    "ja": "変更のみ表示中。ファイル全体は利用できません",
+    "zh-Hans": "仅显示更改；完整文件不可用",
+    "zh-Hant": "僅顯示變更；完整檔案無法使用"
+  },
+  "Side by Side": {
+    "fr": "Côte à côte",
+    "de": "Nebeneinander",
+    "es": "Lado a lado",
+    "ja": "左右に並べる",
+    "zh-Hans": "并排显示",
+    "zh-Hant": "並排顯示"
+  },
+  "Submodule": {
+    "fr": "Sous-module",
+    "de": "Submodul",
+    "es": "Submódulo",
+    "ja": "サブモジュール",
+    "zh-Hans": "子模块",
+    "zh-Hant": "子模組"
+  },
+  "Tap another line to extend the range": {
+    "fr": "Touchez une autre ligne pour étendre la sélection",
+    "de": "Zum Erweitern eine andere Zeile antippen",
+    "es": "Toca otra línea para ampliar el rango",
+    "ja": "別の行をタップして範囲を広げます",
+    "zh-Hans": "轻点另一行以扩展范围",
+    "zh-Hant": "點一下另一行以擴大範圍"
+  },
+  "The agent receives a one-line pointer to this file": {
+    "fr": "L’agent reçoit une ligne indiquant ce fichier",
+    "de": "Der Agent erhält einen einzeiligen Verweis auf diese Datei",
+    "es": "El agente recibe una línea que apunta a este archivo",
+    "ja": "エージェントにはこのファイルへの参照を1行で送信します",
+    "zh-Hans": "代理会收到指向此文件的一行信息",
+    "zh-Hant": "代理會收到指向此檔案的一行資訊"
+  },
+  "The comparison branch is unavailable": {
+    "fr": "La branche de comparaison est indisponible",
+    "de": "Vergleichsbranch nicht verfügbar",
+    "es": "La rama de comparación no está disponible",
+    "ja": "比較先のブランチが利用できません",
+    "zh-Hans": "比较分支不可用",
+    "zh-Hant": "比較分支無法使用"
+  },
+  "The staged and unstaged edits cancel out": {
+    "fr": "Les changements indexés et non indexés s’annulent",
+    "de": "Vorgemerkte und nicht vorgemerkte Änderungen heben sich auf",
+    "es": "Los cambios preparados y sin preparar se anulan",
+    "ja": "ステージ済みと未ステージの編集が相殺されています",
+    "zh-Hans": "已暂存和未暂存的编辑相互抵消",
+    "zh-Hant": "已暫存和未暫存的編輯互相抵銷"
+  },
+  "This read is incomplete; retry to see the rest": {
+    "fr": "Lecture incomplète ; réessayez pour voir la suite",
+    "de": "Lesung unvollständig; für den Rest erneut versuchen",
+    "es": "Lectura incompleta; reintenta para ver el resto",
+    "ja": "読み取りが不完全です。残りを表示するには再試行してください",
+    "zh-Hans": "读取不完整；重试以查看其余内容",
+    "zh-Hant": "讀取不完整；重試以查看其餘內容"
+  },
+  "This review is too large to send": {
+    "fr": "Cette relecture est trop volumineuse pour l’envoi",
+    "de": "Dieses Review ist zum Senden zu groß",
+    "es": "Esta revisión es demasiado grande para enviar",
+    "ja": "このレビューは大きすぎて送信できません",
+    "zh-Hans": "此审阅过大，无法发送",
+    "zh-Hant": "此審閱過大，無法傳送"
+  },
+  "This working tree was removed": {
+    "fr": "Cet arbre de travail a été supprimé",
+    "de": "Dieser Arbeitsbaum wurde entfernt",
+    "es": "Este árbol de trabajo se eliminó",
+    "ja": "この作業ツリーは削除されました",
+    "zh-Hans": "此工作树已移除",
+    "zh-Hant": "此工作樹已移除"
+  },
+  "Uncommitted Changes": {
+    "fr": "Changements non commités",
+    "de": "Nicht committete Änderungen",
+    "es": "Cambios sin commit",
+    "ja": "未コミットの変更",
+    "zh-Hans": "未提交的更改",
+    "zh-Hant": "未提交的變更"
+  },
+  "Working tree is clean": {
+    "fr": "L’arbre de travail est propre",
+    "de": "Arbeitsbaum ist sauber",
+    "es": "El árbol de trabajo está limpio",
+    "ja": "作業ツリーに変更はありません",
+    "zh-Hans": "工作树无更改",
+    "zh-Hant": "工作樹無變更"
+  },
+  "Working Trees": {
+    "fr": "Arbres de travail",
+    "de": "Arbeitsbäume",
+    "es": "Árboles de trabajo",
+    "ja": "作業ツリー",
+    "zh-Hans": "工作树",
+    "zh-Hant": "工作樹"
+  },
+  "Wrap Lines": {
+    "fr": "Renvoi à la ligne",
+    "de": "Zeilen umbrechen",
+    "es": "Ajustar líneas",
+    "ja": "行を折り返す",
+    "zh-Hans": "自动换行",
+    "zh-Hant": "自動換行"
+  },
+  "Send Review": {
+    "fr": "Envoyer la relecture",
+    "de": "Review senden",
+    "es": "Enviar revisión",
+    "ja": "レビューを送信",
+    "zh-Hans": "发送审阅",
+    "zh-Hant": "傳送審閱"
+  },
+  "Copy Review": {
+    "fr": "Copier la relecture",
+    "de": "Review kopieren",
+    "es": "Copiar revisión",
+    "ja": "レビューをコピー",
+    "zh-Hans": "复制审阅",
+    "zh-Hant": "複製審閱"
+  },
+  "Previous Change": {
+    "fr": "Changement précédent",
+    "de": "Vorherige Änderung",
+    "es": "Cambio anterior",
+    "ja": "前の変更",
+    "zh-Hans": "上一个更改",
+    "zh-Hant": "上一個變更"
+  },
+  "Next Change": {
+    "fr": "Changement suivant",
+    "de": "Nächste Änderung",
+    "es": "Cambio siguiente",
+    "ja": "次の変更",
+    "zh-Hans": "下一个更改",
+    "zh-Hant": "下一個變更"
+  },
+  "Unified": {
+    "fr": "Unifié",
+    "de": "Vereinheitlicht",
+    "es": "Unificado",
+    "ja": "統合表示",
+    "zh-Hans": "统一显示",
+    "zh-Hant": "統一顯示"
+  },
+  "Changes Only": {
+    "fr": "Changements seuls",
+    "de": "Nur Änderungen",
+    "es": "Solo cambios",
+    "ja": "変更のみ",
+    "zh-Hans": "仅更改",
+    "zh-Hant": "僅變更"
+  },
+  "In This Working Tree": {
+    "fr": "Dans cet arbre de travail",
+    "de": "In diesem Arbeitsbaum",
+    "es": "En este árbol de trabajo",
+    "ja": "この作業ツリー内",
+    "zh-Hans": "在此工作树中",
+    "zh-Hant": "在此工作樹中"
+  },
+  "Elsewhere in This Repository": {
+    "fr": "Ailleurs dans ce dépôt",
+    "de": "Anderswo in diesem Repository",
+    "es": "En otra parte de este repositorio",
+    "ja": "このリポジトリの別の場所",
+    "zh-Hans": "在此仓库的其他位置",
+    "zh-Hant": "在此儲存庫的其他位置"
+  },
+  "Other Agents on This Host": {
+    "fr": "Autres agents sur ce host",
+    "de": "Andere Agenten auf diesem Host",
+    "es": "Otros agentes en este host",
+    "ja": "このホストの他のエージェント",
+    "zh-Hans": "此主机上的其他代理",
+    "zh-Hant": "此主機上的其他代理"
+  },
+  "Refresh Changes": {
+    "fr": "Actualiser les changements",
+    "de": "Änderungen aktualisieren",
+    "es": "Actualizar cambios",
+    "ja": "変更を更新",
+    "zh-Hans": "刷新更改",
+    "zh-Hant": "重新整理變更"
+  },
+  "Back to Files": {
+    "fr": "Retour aux fichiers",
+    "de": "Zurück zu Dateien",
+    "es": "Volver a archivos",
+    "ja": "ファイル一覧に戻る",
+    "zh-Hans": "返回文件列表",
+    "zh-Hant": "返回檔案列表"
+  },
+  "Mark Viewed": {
+    "fr": "Marquer comme vu",
+    "de": "Als angesehen markieren",
+    "es": "Marcar como visto",
+    "ja": "確認済みにする",
+    "zh-Hans": "标记为已查看",
+    "zh-Hant": "標記為已檢視"
+  },
+  "Changes in This Folder": {
+    "fr": "Changements dans ce dossier",
+    "de": "Änderungen in diesem Ordner",
+    "es": "Cambios en esta carpeta",
+    "ja": "このフォルダの変更",
+    "zh-Hans": "此文件夹中的更改",
+    "zh-Hant": "此資料夾中的變更"
+  },
+  "Renamed from %@": {
+    "fr": "Renommé depuis %@",
+    "de": "Umbenannt von %@",
+    "es": "Renombrado de %@",
+    "ja": "%@から名前変更",
+    "zh-Hans": "重命名自 %@",
+    "zh-Hant": "重新命名自 %@"
+  },
+  "Detached at %@": {
+    "fr": "Détaché à %@",
+    "de": "Losgelöst bei %@",
+    "es": "Separado en %@",
+    "ja": "%@でデタッチ",
+    "zh-Hans": "分离于 %@",
+    "zh-Hant": "分離於 %@"
+  },
+  "This agent is no longer available": {
+    "fr": "Cet agent n’est plus disponible",
+    "de": "Dieser Agent ist nicht mehr verfügbar",
+    "es": "Este agente ya no está disponible",
+    "ja": "このエージェントは利用できなくなりました",
+    "zh-Hans": "此代理已不可用",
+    "zh-Hant": "此代理已無法使用"
+  },
+  "The agent did not confirm this review; check its queue before retrying": {
+    "fr": "L’agent n’a pas confirmé cette relecture ; vérifiez sa file avant de réessayer",
+    "de": "Der Agent hat dieses Review nicht bestätigt; vor erneutem Versuch seine Warteschlange prüfen",
+    "es": "El agente no confirmó esta revisión; comprueba su cola antes de reintentar",
+    "ja": "エージェントがレビューを確認しませんでした。再試行前にキューを確認してください",
+    "zh-Hans": "代理未确认此审阅；重试前请检查其队列",
+    "zh-Hant": "代理未確認此審閱；重試前請檢查其佇列"
+  },
+  "Compare %@ with %@": {
+    "fr": "Comparer %@ avec %@",
+    "de": "%@ mit %@ vergleichen",
+    "es": "Comparar %@ con %@",
+    "ja": "%@と%@を比較",
+    "zh-Hans": "将 %@ 与 %@ 比较",
+    "zh-Hant": "將 %@ 與 %@ 比較"
+  },
+  "Show Files": {
+    "fr": "Afficher les fichiers",
+    "de": "Dateien anzeigen",
+    "es": "Mostrar archivos",
+    "ja": "ファイルを表示",
+    "zh-Hans": "显示文件",
+    "zh-Hant": "顯示檔案"
+  },
+  "Main Checkout": {
+    "fr": "Checkout principal",
+    "de": "Haupt-Checkout",
+    "es": "Checkout principal",
+    "ja": "メインのチェックアウト",
+    "zh-Hans": "主检出目录",
+    "zh-Hant": "主要簽出目錄"
+  },
+  "The reading position changed; your quote was kept": {
+    "fr": "La position de lecture a changé ; votre citation a été conservée",
+    "de": "Die Leseposition hat sich geändert; Ihr Zitat wurde behalten",
+    "es": "La posición de lectura cambió; se conservó tu cita",
+    "ja": "読み取り位置が変わりました。引用は保持されています",
+    "zh-Hans": "阅读位置已更改；已保留您的引用",
+    "zh-Hant": "閱讀位置已變更；已保留您的引用"
+  },
+  "Add a comment or note first": {
+    "fr": "Ajoutez d’abord un commentaire ou une note",
+    "de": "Füge zuerst einen Kommentar oder eine Notiz hinzu",
+    "es": "Añade primero un comentario o una nota",
+    "ja": "先にコメントまたはメモを追加してください",
+    "zh-Hans": "请先添加评论或备注",
+    "zh-Hant": "請先加入評論或備註"
+  },
+  "This review contains an invalid comment": {
+    "fr": "Cette relecture contient un commentaire invalide",
+    "de": "Dieses Review enthält einen ungültigen Kommentar",
+    "es": "Esta revisión contiene un comentario no válido",
+    "ja": "このレビューには無効なコメントが含まれています",
+    "zh-Hans": "此审阅包含无效评论",
+    "zh-Hant": "此審閱包含無效評論"
+  },
+  "This review version is not supported": {
+    "fr": "Cette version de relecture n’est pas prise en charge",
+    "de": "Diese Review-Version wird nicht unterstützt",
+    "es": "Esta versión de revisión no es compatible",
+    "ja": "このレビューのバージョンには対応していません",
+    "zh-Hans": "不支持此审阅版本",
+    "zh-Hant": "不支援此審閱版本"
+  },
+  "%@ has no changes that aren't on %@": {
+    "fr": "Aucun changement sur %1$@ qui ne soit pas déjà sur %2$@",
+    "de": "%1$@ hat keine Änderungen, die nicht schon auf %2$@ sind",
+    "es": "%1$@ no tiene cambios que no estén ya en %2$@",
+    "ja": "%1$@には%2$@にない変更はありません",
+    "zh-Hans": "%1$@ 没有 %2$@ 中尚未包含的更改",
+    "zh-Hant": "%1$@ 沒有 %2$@ 中尚未包含的變更"
+  },
+  "Send…": {
+    "fr": "Envoyer…",
+    "de": "Senden…",
+    "es": "Enviar…",
+    "ja": "送信…",
+    "zh-Hans": "发送…",
+    "zh-Hant": "傳送…"
+  },
+  "Layout": {
+    "fr": "Disposition",
+    "de": "Layout",
+    "es": "Disposición",
+    "ja": "レイアウト",
+    "zh-Hans": "布局",
+    "zh-Hant": "佈局"
+  },
+  "Contents": {
+    "fr": "Contenu",
+    "de": "Inhalt",
+    "es": "Contenido",
+    "ja": "内容",
+    "zh-Hans": "内容",
+    "zh-Hant": "內容"
+  },
+  "Show Comment": {
+    "fr": "Afficher le commentaire",
+    "de": "Kommentar anzeigen",
+    "es": "Mostrar comentario",
+    "ja": "コメントを表示",
+    "zh-Hans": "显示评论",
+    "zh-Hant": "顯示評論"
+  }
+}

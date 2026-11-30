@@ -17,7 +17,7 @@ struct BootstrapFlowView: View {
         ZStack {
             T.presentationBg.ignoresSafeArea()
 
-            SetupFlowShell(title: "TESSERA · NEARBY SETUP", presentation: presentation,
+            SetupFlowShell(title: "Tessera · Nearby Setup", presentation: presentation,
                            identifier: "bootstrap", canCancel: canCancel, cancel: coordinator.cancel) {
                 content
             }
@@ -120,17 +120,17 @@ struct BootstrapFlowView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 22) {
             SetupFlowHeading(
-                "Bring your setup with you",
+                "Bring Your Setup with You",
                 detail: "Copy hosts, jump routes, port forwards, and portable appearance settings from a nearby iPhone or iPad. The sending device separately chooses whether sensitive host text and trusted host keys move. Passwords and private keys never move."
             )
 
             BootstrapConsentCard {
                 VStack(alignment: .leading, spacing: 14) {
-                    BootstrapConsentLabel("INHERIT FROM NEARBY")
+                    BootstrapConsentLabel("Inherit from Nearby")
                     Text("You’ll compare a six-digit code on both devices before the origin can approve the transfer.")
                         .tesseraSansScaled(size: 14)
                         .foregroundStyle(T.fgMuted)
-                    Btn("find nearby devices", style: .primary, full: true) {
+                    Btn("Find Nearby Devices", style: .primary, full: true) {
                         coordinator.startRecipientDiscovery(
                             displayName: UIDevice.current.name
                         )
@@ -139,7 +139,7 @@ struct BootstrapFlowView: View {
                 }
             }
 
-            Btn("set up as new", full: true) {
+            Btn("Set Up as New", full: true) {
                 coordinator.setUpAsNew()
             }
             .accessibilityIdentifier("bootstrap.new")
@@ -149,7 +149,7 @@ struct BootstrapFlowView: View {
     private var browser: some View {
         VStack(alignment: .leading, spacing: 18) {
             SetupFlowHeading(
-                "Choose your other device",
+                "Choose Your Other Device",
                 detail: "On that device, open Settings → Continuity and tap “send setup to nearby device.”"
             )
 
@@ -175,10 +175,10 @@ struct BootstrapFlowView: View {
                             )
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(peer.displayName)
-                                    .font(Typography.tesseraMono(size: 13, weight: .medium))
+                                    .font(Typography.ui(size: 13, weight: .medium))
                                     .foregroundStyle(T.fg)
                                 Text(verbatim: subtitle)
-                                    .font(Typography.tesseraMono(size: 11))
+                                    .font(Typography.ui(size: 11))
                                     .foregroundStyle(T.fgDim)
                             }
                             Spacer()
@@ -204,11 +204,11 @@ struct BootstrapFlowView: View {
     private func peerSubtitle(for compatibility: NearbyPeerCompatibility) -> LocalizedStringResource {
         switch compatibility {
         case .unknown, .compatible:
-            return "tap to connect · name is not trusted"
+            return "Tap to connect · name is not trusted"
         case .localRequiresUpdate:
-            return "may need newer Tessera on this device · tap to try"
+            return "May need newer Tessera on this device · tap to try"
         case .peerRequiresUpdate:
-            return "may need newer Tessera on that device · tap to try"
+            return "May need newer Tessera on that device · tap to try"
         }
     }
 
@@ -232,7 +232,7 @@ struct BootstrapFlowView: View {
             case .sent(let hostCount):
                 // Receipt heading on the sending device.
                 SetupFlowHeading(
-                    "Setup sent",
+                    "Setup Sent",
                     resolvedDetail: String(
                         localized: "\(hostCount) hosts sent securely. Credentials remain local to each device.",
                         comment: "Bootstrap receipt detail. Pluralized on the host count."
@@ -243,7 +243,7 @@ struct BootstrapFlowView: View {
                 // independently pluralized counts share one sentence — the
                 // catalog carries a substitution for each.
                 SetupFlowHeading(
-                    "Setup inherited",
+                    "Setup Inherited",
                     resolvedDetail: String(
                         localized: "Imported \(imported.insertedHosts) hosts, \(imported.insertedJumpLinks) jump routes, and \(imported.insertedKnownHosts) trusted host keys.",
                         comment: "Bootstrap import summary. Each count pluralizes independently."
@@ -263,7 +263,7 @@ struct BootstrapFlowView: View {
 
             if !receipt.grantReceipt.results.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    BootstrapConsentLabel("HOST ACCESS RECEIPT")
+                    BootstrapConsentLabel("Host Access Receipt")
                     Text("This is the acknowledged result for every host. Failed, skipped, and credential-ineligible hosts are never reported as authorized.")
                         .tesseraSansScaled(size: 14)
                         .foregroundStyle(T.fgMuted)
@@ -279,7 +279,7 @@ struct BootstrapFlowView: View {
                 }
             }
 
-            Btn("done", style: .primary, full: true) {
+            Btn("Done", style: .primary, full: true) {
                 coordinator.finish()
                 if case .received = receipt.direction {
                     onReceivedSetupFinished()
@@ -292,7 +292,7 @@ struct BootstrapFlowView: View {
     private func failure(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             SetupFlowHeading(
-                "Nearby setup stopped",
+                "Nearby Setup Stopped",
                 resolvedDetail: message
             )
             BootstrapConsentCard {
@@ -304,11 +304,11 @@ struct BootstrapFlowView: View {
                         .foregroundStyle(T.fgMuted)
                 }
             }
-            Btn("start again", style: .primary, full: true) {
+            Btn("Start Again", style: .primary, full: true) {
                 coordinator.retry()
             }
             .accessibilityIdentifier("bootstrap.retry")
-            Btn("close", full: true) { coordinator.cancel() }
+            Btn("Close", full: true) { coordinator.cancel() }
         }
     }
 
@@ -324,7 +324,7 @@ struct BootstrapFlowView: View {
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundStyle(T.red)
                     Text("Pairing rejected")
-                        .font(Typography.tesseraMono(size: 20, weight: .medium))
+                        .font(Typography.ui(size: 20, weight: .medium))
                         .foregroundStyle(T.fg)
                 }
                 Text(verbatim: message)

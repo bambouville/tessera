@@ -3,11 +3,20 @@ package com.bambouville.tessera.feature.agentcenter
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.activity.compose.BackHandler
 import android.content.res.Configuration
 import com.bambouville.tessera.core.bridge.SharedAgentReadStatus
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.shape.CircleShape
+import com.bambouville.tessera.core.bridge.SharedProgramStatusEntry
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.semantics.stateDescription
+import com.bambouville.tessera.design.ChangesetLocation
+import com.bambouville.tessera.design.LocalChangesetAccess
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +31,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -44,6 +55,20 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
@@ -59,22 +84,22 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
@@ -107,9 +132,15 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import com.bambouville.tessera.design.LocalArtifactOpener
+import com.bambouville.tessera.design.keepingKnownCount
 import com.bambouville.tessera.design.LocalTesseraTokens
 import com.bambouville.tessera.design.TesseraButton
 import com.bambouville.tessera.design.TesseraButtonStyle
@@ -121,7 +152,6 @@ import com.bambouville.tessera.design.TesseraKicker
 import com.bambouville.tessera.design.TesseraPageHeader
 import com.bambouville.tessera.design.TesseraSearchField
 import com.bambouville.tessera.design.TesseraSegmented
-import com.bambouville.tessera.design.TesseraStatusDot
 import com.bambouville.tessera.design.TesseraSubPageHeader
 import com.bambouville.tessera.design.TesseraTextField
 import com.bambouville.tessera.design.TesseraType
@@ -131,6 +161,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -139,6 +170,8 @@ import kotlinx.coroutines.flow.collectLatest
 private const val AGENT_ROW_HORIZONTAL_PADDING_DP = 32f
 /** Average advance of `rowTitle` in the bundled face, near enough for a clip budget. */
 private const val AGENT_ROW_TITLE_GLYPH_DP = 7.4f
+
+private val agentExpandedTitleStyle = TesseraType.rowTitle.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold)
 
 /** Clear only the exact draft accepted in Core's asynchronous ActionPlan. */
 internal fun draftAfterActionPlan(draft: String, acceptedText: String): String = if (draft == acceptedText) "" else draft
@@ -166,6 +199,11 @@ fun AgentCenterScreen(
      * offers Reveal nowhere and opens only absolute paths and loopback links.
      */
     onSelectionPathAction: ((AgentThreadDetail, AgentSelectionPathAction, String) -> Unit)? = null,
+    programStatusForThread: @Composable (AgentThreadDetail) -> SharedProgramStatusEntry? = { null },
+    /** The app keeps this screen composed underneath its lock overlay. */
+    backNavigationEnabled: Boolean = true,
+    onCompactThreadVisibleChanged: (Boolean) -> Unit = {},
+    appLocked: Boolean = false,
 ) {
     val state by presenter.state.collectAsState()
     val currentBoundSessionConnected by rememberUpdatedState(isBoundSessionConnected)
@@ -186,9 +224,9 @@ fun AgentCenterScreen(
     val setDraft: (String) -> Unit = { presenter.setDraft(draftKey, it) }
     val openAttachmentPicker = rememberAgentAttachmentPicker(presenter::completeAttachmentSelection)
     val openPhotoPicker = rememberAgentPhotoPicker(presenter::completeAttachmentSelection)
-    var pendingSpeech by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingSpeech by remember(appLocked) { mutableStateOf<(() -> Unit)?>(null) }
     val microphonePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) pendingSpeech?.invoke()
+        if (granted && !appLocked) pendingSpeech?.invoke()
         pendingSpeech = null
     }
     val startSpeech = {
@@ -201,26 +239,23 @@ fun AgentCenterScreen(
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
         })
     }
-    var launchKind by remember { mutableStateOf<AgentLaunchKind?>(null) }
-    var compactDetail by remember { mutableStateOf(false) }
-    // Hand folds of waiting rows, per question. Held here, above both layouts,
-    // so a phone's drill-in and a window crossing the split width keep them.
-    var answerFolds by remember { mutableStateOf(AgentRowAnswerFolds()) }
-    val waitingQuestions = remember(state.threads, state.projectedDetails) {
-        agentWaitingQuestions(state.threads, state.projectedDetails)
+    var launchKind by remember(appLocked) { mutableStateOf<AgentLaunchKind?>(null) }
+    LaunchedEffect(appLocked) { if (appLocked && state.notice != null) presenter.clearNotice() }
+    val readers = presenter.readerPresentation
+    var compactDetail by readers::compactDetail
+    // Typed answers survive the thread closing and reopening.
+    val promptDrafts = readers.promptDrafts
+    LaunchedEffect(state.threads, state.projectedDetails) {
+        readers.retain(state.threads.map { it.key }.toSet() + state.projectedDetails.keys)
     }
-    LaunchedEffect(waitingQuestions) { answerFolds = answerFolds.retainingCurrent(waitingQuestions) }
-    // Typed answers, shared by a row's card and the detail's, so a row that
-    // folds or a card that moves to the detail keeps what was typed.
-    val promptDrafts = remember { AgentPromptDrafts() }
-    val toggleAnswers: (AgentRowPromptKey, Boolean) -> Unit = { key, open -> answerFolds = answerFolds.choosing(key, open) }
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { presenter.activate() }
 
-    BoxWithConstraints(modifier.fillMaxSize().onKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+    CompositionLocalProvider(LocalAgentCenterLocked provides appLocked) {
+    BoxWithConstraints(modifier.fillMaxSize().onPreviewKeyEvent { appLocked }.onKeyEvent { event ->
+        if (appLocked || event.type != KeyEventType.KeyDown) return@onKeyEvent false
         val command = event.isCtrlPressed || event.isMetaPressed
-        val selected = state.detail ?: state.projectedDetails[state.selectedThreadKey]
+        val selected = presenter.displayedShortcutDetail()
         when {
             command && event.key == Key.N -> {
                 // The sheet remains capability-gated; this shortcut never
@@ -242,7 +277,8 @@ fun AgentCenterScreen(
             event.key.promptOptionIndexOrNull() != null -> {
                 val detail = selected ?: return@onKeyEvent false
                 val prompt = detail.prompt ?: return@onKeyEvent false
-                val option = prompt.options.getOrNull(event.key.promptOptionIndexOrNull()!!) ?: return@onKeyEvent false
+                // The card shows a permission as Deny … Allow: digit 1 is its first button.
+                val option = AgentActivitySummary.shortcutOption(prompt, event.key.promptOptionIndexOrNull()!!) ?: return@onKeyEvent false
                 if (detail.row.key in state.actionThreads) Unit
                 else if (detail.canAnswerPrompt() && !option.acceptsText)
                     presenter.requestPromptAnswer(detail, prompt, AgentPromptAnswerChoice.Option(option.id))
@@ -261,9 +297,18 @@ fun AgentCenterScreen(
         // reports less effective width and naturally falls into the compact route.
         val expanded = maxWidth >= 760.dp
         val visibleThreadKey = state.selectedThreadKey.takeIf { expanded || compactDetail }
-        DisposableEffect(visibleThreadKey) {
+        val hasDetail = state.detail != null || state.projectedDetails[state.selectedThreadKey] != null ||
+            state.threads.any { it.key == state.selectedThreadKey }
+        androidx.compose.runtime.SideEffect { onCompactThreadVisibleChanged(!expanded && compactDetail && hasDetail) }
+        DisposableEffect(Unit) { onDispose { onCompactThreadVisibleChanged(false) } }
+        DisposableEffect(presenter) {
+            presenter.openSurface(visibleThreadKey)
+            onDispose { presenter.closeSurface() }
+        }
+        DisposableEffect(presenter, visibleThreadKey) {
             presenter.setOpenDetail(visibleThreadKey)
-            onDispose { presenter.setOpenDetail(null) }
+            // Surface disposal retires display demand for the whole mount.
+            onDispose { }
         }
         LaunchedEffect(visibleThreadKey) {
             val threadKey = visibleThreadKey ?: return@LaunchedEffect
@@ -274,6 +319,12 @@ fun AgentCenterScreen(
         }
         val selected = state.detail ?: state.projectedDetails[state.selectedThreadKey] ?: state.threads.firstOrNull { it.key == state.selectedThreadKey }?.let {
             AgentThreadDetail(it, emptyList(), emptyList(), emptyList(), null, false)
+        }
+        // The root tab callback is composed before this screen. Register this
+        // narrower route after it so the dispatcher pops the thread first.
+        // A split detail is part of the root, not a pushed navigation layer.
+        BackHandler(enabled = backNavigationEnabled && !expanded && compactDetail && selected != null) {
+            compactDetail = false
         }
         if (expanded) {
             Row(Modifier.fillMaxSize()) {
@@ -291,15 +342,15 @@ fun AgentCenterScreen(
                     searchFocus = searchFocus,
                     onTitleWidthChange = presenter::setTitleCharacterBudget,
                     onCardVisibility = presenter::setCardVisible,
-                    // The detail beside shows the selected thread (`visibleThreadKey`).
-                    detailBeside = true,
-                    answerFolds = answerFolds,
-                    onToggleAnswers = toggleAnswers,
-                    promptDrafts = promptDrafts,
+                    listState = readers.threadList,
+                    searchListState = readers.searchList,
                     modifier = Modifier.widthIn(min = 300.dp, max = 360.dp).fillMaxHeight(),
+                    expandedStrip = true,
                 )
                 TesseraHairline(Modifier.width(1.dp).fillMaxHeight())
                 AgentDetailPane(
+                    programStatusForThread = programStatusForThread,
+                    readers = readers,
                     detail = selected,
                     promptDrafts = promptDrafts,
                     draft = draft,
@@ -314,8 +365,13 @@ fun AgentCenterScreen(
                     onLoadNewer = { selected?.let { presenter.loadNewer(it.row.key) } },
                     onReturnToLatest = { selected?.let { presenter.returnToLatest(it.row.key) } },
                     onViewportAnchor = { recordID -> selected?.let { presenter.viewportAnchor(it.row.key, recordID) } },
+                    onViewportCoverage = { first, last -> selected?.let { presenter.viewportCoverage(it.row.key, first, last) } },
                     searchLanding = state.searchLanding,
                     onSearchLanded = presenter::finishSearchLanding,
+                    promptIndex = selected?.let { state.promptIndexes[it.row.key] },
+                    promptScanning = selected?.row?.key?.let { it == state.promptScanningThread } == true,
+                    onScanPrompts = { selected?.let { presenter.scanUserPrompts(it.row.key) } },
+                    onOpenPrompt = presenter::openPrompt,
                     opensAtLatest = state.latestOpening != null && state.latestOpening == selected?.row?.key,
                     onOpenedAtLatest = { selected?.let { presenter.finishLatestOpening(it.row.key) } },
                     onLoadMore = { selected?.let { presenter.loadMore(it.row.key) } },
@@ -336,10 +392,13 @@ fun AgentCenterScreen(
                     readStatus = state.ingestionReadStatuses[draftKey],
                     selectionActions = selectionActions,
                     modifier = Modifier.weight(1f),
+                    expandedStrip = true,
                 )
             }
         } else if (compactDetail && selected != null) {
             AgentDetailPane(
+                programStatusForThread = programStatusForThread,
+                readers = readers,
                 detail = selected,
                 promptDrafts = promptDrafts,
                 draft = draft,
@@ -354,8 +413,13 @@ fun AgentCenterScreen(
                 onLoadNewer = { presenter.loadNewer(selected.row.key) },
                 onReturnToLatest = { presenter.returnToLatest(selected.row.key) },
                 onViewportAnchor = { presenter.viewportAnchor(selected.row.key, it) },
+                onViewportCoverage = { first, last -> presenter.viewportCoverage(selected.row.key, first, last) },
                 searchLanding = state.searchLanding,
                 onSearchLanded = presenter::finishSearchLanding,
+                promptIndex = state.promptIndexes[selected.row.key],
+                promptScanning = state.promptScanningThread == selected.row.key,
+                onScanPrompts = { presenter.scanUserPrompts(selected.row.key) },
+                onOpenPrompt = presenter::openPrompt,
                 opensAtLatest = state.latestOpening == selected.row.key,
                 onOpenedAtLatest = { presenter.finishLatestOpening(selected.row.key) },
                 onLoadMore = { presenter.loadMore(selected.row.key) },
@@ -393,19 +457,18 @@ fun AgentCenterScreen(
                 searchFocus = searchFocus,
                 onTitleWidthChange = presenter::setTitleCharacterBudget,
                 onCardVisibility = presenter::setCardVisible,
-                answerFolds = answerFolds,
-                onToggleAnswers = toggleAnswers,
-                promptDrafts = promptDrafts,
+                listState = readers.threadList,
+                searchListState = readers.searchList,
                 modifier = Modifier.fillMaxSize(),
             )
         }
     }
-    state.notice?.let { notice ->
+    state.notice?.takeUnless { appLocked }?.let { notice ->
         AgentNoticeDialog(notice, presenter::clearNotice,
             onSendAnyway = if (state.sendAnywayNotice == notice) ({ presenter.sendAnyway(); Unit }) else null,
             captureProtectionEnabled = captureProtectionEnabled)
     }
-    launchKind?.let { kind ->
+    launchKind?.takeUnless { appLocked }?.let { kind ->
         AgentSpawnSheet(
             kind = kind,
             captureProtectionEnabled = captureProtectionEnabled,
@@ -414,7 +477,10 @@ fun AgentCenterScreen(
             onLaunchRequested = onLaunchRequested,
         )
     }
+    }
 }
+
+internal val LocalAgentCenterLocked = androidx.compose.runtime.compositionLocalOf { false }
 
 /** The one-shot retry is offered only for a settled refusal before any input. */
 @Composable
@@ -437,6 +503,7 @@ internal fun AgentNoticeDialog(
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AgentListPane(
     state: AgentCenterUiState,
@@ -459,15 +526,9 @@ internal fun AgentListPane(
      */
     onTitleWidthChange: (Int) -> Unit = {},
     onCardVisibility: (String, Boolean) -> Unit = { _, _ -> },
-    /**
-     * Whether the detail pane is open beside this list, showing
-     * `state.selectedThreadKey`. That row folds its answers by default.
-     */
-    detailBeside: Boolean = false,
-    answerFolds: AgentRowAnswerFolds = AgentRowAnswerFolds(),
-    /** A row's chevron: the question and whether to leave its answers open. */
-    onToggleAnswers: (AgentRowPromptKey, Boolean) -> Unit = { _, _ -> },
-    promptDrafts: AgentPromptDrafts = remember { AgentPromptDrafts() },
+    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    searchListState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    expandedStrip: Boolean = false,
 ) {
     val tokens = LocalTesseraTokens.current
     // A list row's capability is not enough to launch: this sheet needs the
@@ -485,23 +546,32 @@ internal fun AgentListPane(
             if (available > 0f) onTitleWidthChange((available / AGENT_ROW_TITLE_GLYPH_DP).toInt())
         },
     ) {
-        TesseraPageHeader(stringResource(R.string.agent_center_title), trailing = {
-            TesseraIconButton(TesseraIcons.Plus, stringResource(R.string.agent_center_spawn_agent), onSpawn, enabled = spawnAvailable)
-        })
+        val title = stringResource(R.string.agent_center_title)
+        val actions: @Composable RowScope.() -> Unit = {
+            AgentGroupingButton(state.grouping, onGroupingChange)
+            TesseraIconButton(TesseraIcons.Compose, stringResource(R.string.agent_center_spawn_agent), onSpawn, enabled = spawnAvailable,
+                modifier = Modifier.testTag("agent-spawn"))
+            AgentListMoreButton()
+        }
+        if (expandedStrip) {
+            // Match the detail app bar's height and insets so both slots share a centerline.
+            TopAppBar(
+                title = { Text(title, style = agentExpandedTitleStyle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                modifier = Modifier.testTag("agent-list-top-bar"),
+                actions = actions,
+                windowInsets = WindowInsets(0, 0, 0, 0),
+            )
+        } else {
+            TesseraPageHeader(title, trailing = actions)
+        }
         TesseraSearchField(
             value = state.searchQuery,
             onValueChange = onSearch,
             placeholder = stringResource(R.string.agent_center_search_placeholder),
             clearContentDescription = stringResource(R.string.agent_center_search_clear),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
             inputModifier = Modifier.focusRequester(searchFocus),
             inputTestTag = "agent-search",
-        )
-        TesseraSegmented(
-            options = AGENT_GROUPINGS.map { stringResource(it.second) },
-            selectedIndex = AGENT_GROUPINGS.indexOfFirst { it.first == state.grouping }.coerceAtLeast(0),
-            onSelect = { index -> onGroupingChange(AGENT_GROUPINGS[index].first) },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("agent-grouping"),
         )
         // On a compact device this remains visible after navigating back from
         // the detail route: answering does not require a second drill-in.
@@ -524,14 +594,18 @@ internal fun AgentListPane(
             }
             state.searchQuery.isNotBlank() && state.searchResults.isEmpty() && !state.searching -> TesseraEmptyState(stringResource(R.string.agent_center_no_matches_title),
                 stringResource(R.string.agent_center_no_matches_body), modifier = Modifier.fillMaxSize(), icon = TesseraIcons.Sessions)
-            state.searchQuery.isNotBlank() -> LazyColumn(Modifier.fillMaxSize()) {
+            state.searchQuery.isNotBlank() -> LazyColumn(Modifier.fillMaxSize().testTag("agent-search-results"), state = searchListState) {
                 items(state.searchResults, key = { "${it.threadKey}:${it.recordID}" }) { result ->
                     Column(
                         Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpenSearchResult(result) }
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                     ) {
-                        Text(state.threads.firstOrNull { it.key == result.threadKey }?.title
-                            ?: stringResource(R.string.agent_center_search_result_untitled), style = TesseraType.rowTitle, color = tokens.fg)
+                        val thread = state.threads.firstOrNull { it.key == result.threadKey }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            thread?.let { AgentStatusDot(it) }
+                            Text(thread?.title ?: stringResource(R.string.agent_center_search_result_untitled),
+                                style = TesseraType.rowTitle, color = tokens.fg)
+                        }
                         Text(result.excerpt, Modifier.padding(top = 4.dp), style = TesseraType.bodySmall, color = tokens.fgMuted, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     }
                     TesseraHairline()
@@ -547,13 +621,14 @@ internal fun AgentListPane(
             }
             state.threads.isEmpty() && state.candidates.isEmpty() -> TesseraEmptyState(stringResource(R.string.agent_center_empty_title),
                 stringResource(R.string.agent_center_empty_body), modifier = Modifier.fillMaxSize(), icon = TesseraIcons.Sessions)
-            else -> LazyColumn(Modifier.fillMaxSize().onKeyEvent { event ->
+            else -> LazyColumn(Modifier.fillMaxSize().testTag("agent-thread-list").onKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && (event.key == Key.DirectionDown || event.key == Key.DirectionUp)) {
+                    if (state.threads.isEmpty()) return@onKeyEvent false
                     val current = state.threads.indexOfFirst { it.key == state.selectedThreadKey }.coerceAtLeast(0)
                     val target = (current + if (event.key == Key.DirectionDown) 1 else -1).coerceIn(0, state.threads.lastIndex)
                     onSelect(state.threads[target].key); true
                 } else false
-            }) {
+            }, state = listState) {
                 if (state.candidates.isNotEmpty()) {
                     item { Text(stringResource(R.string.agent_center_live_terminals), Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 5.dp), style = TesseraType.rowMicro, color = tokens.fgDim) }
                     items(state.candidates, key = { it.key }) { candidate ->
@@ -571,36 +646,42 @@ internal fun AgentListPane(
                     if (previousGroup != group) {
                         Text(
                             group,
-                            Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, bottom = 5.dp),
-                            style = TesseraType.rowMicro,
-                            color = if (state.grouping == "attention" && row.attention == "needsYou") tokens.amber else tokens.fgDim,
+                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 6.dp)
+                                .semantics { heading() },
+                            style = TesseraType.section,
+                            color = if (state.grouping == "attention" && row.attention == "needsYou") tokens.amber else tokens.fgMuted,
                         )
                     }
-                    // Projection data is snapshot-derived and ephemeral. This
-                    // keeps a phone's urgent action at zero drill-down depth
-                    // without guessing a prompt from the row summary.
-                    val waiting = state.projectedDetails[row.key]?.takeIf { it.row.attention == "needsYou" }
+                    // Projection data is snapshot-derived and ephemeral. A
+                    // waiting row says what it asks in its status line and
+                    // answers from its long-press menu, so every row keeps one
+                    // height; the thread and the notification answer too.
+                    val projected = state.projectedDetails[row.key]
+                    val waiting = projected?.takeIf { it.row.attention == "needsYou" }
                     val prompt = waiting?.prompt
-                    val promptKey = prompt?.let { AgentRowPromptKey(row.key, it.actionToken) }
-                    val fold = promptKey?.let { answerFolds.fold(it, state.selectedThreadKey, detailBeside) }
                     AgentThreadRow(
                         row,
                         selected = row.key == state.selectedThreadKey,
                         onClick = { onSelect(row.key) },
-                        answerFold = fold,
-                        onToggleAnswers = { promptKey?.let { onToggleAnswers(it, fold?.folded == true) } },
+                        prompt = prompt,
+                        menu = projected?.let { detail -> { dismiss ->
+                            if (prompt != null) AgentRowAnswerMenuItems(
+                                prompt = prompt,
+                                threadKey = row.key,
+                                actionAvailable = detail.canAnswerPrompt(),
+                                pending = row.key in state.actionThreads,
+                                onAnswer = { answer -> dismiss(); onPromptAnswer(detail, prompt, answer) },
+                                onOpenThread = { dismiss(); onSelect(row.key) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (prompt != null && !detail.canAnswerPrompt()) R.string.agent_center_open_terminal_to_answer
+                                    else R.string.agent_center_open_terminal)) },
+                                leadingIcon = { Icon(TesseraIcons.Terminal, contentDescription = null) },
+                                onClick = { dismiss(); onOpenTerminal(detail) },
+                                modifier = Modifier.testTag("agent-row-terminal-${row.key}"),
+                            )
+                        } },
                     )
-                    if (waiting != null && prompt != null && fold == AgentRowAnswerFold.Open) {
-                        AgentUrgentPrompt(
-                            prompt = prompt,
-                            threadKey = row.key,
-                            drafts = promptDrafts,
-                            actionAvailable = waiting.canAnswerPrompt(),
-                            pending = row.key in state.actionThreads,
-                            onAnswer = { answer -> onPromptAnswer(waiting, prompt, answer) },
-                            onOpenTerminal = { onOpenTerminal(waiting) },
-                        )
-                    }
                     TesseraHairline()
                 }
             }
@@ -618,14 +699,15 @@ private fun AgentCandidateRow(
     val tokens = LocalTesseraTokens.current
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TesseraStatusDot(if (candidate.status == "waitingForInput") tokens.amber else tokens.fgFaint, size = 7.dp)
+            AgentThreadStatusDot(agentDotColor(candidate.status, "none"), candidate.status)
             Text(candidate.title, Modifier.padding(start = 10.dp).weight(1f), style = TesseraType.rowTitle, color = tokens.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
             TesseraButton(stringResource(R.string.agent_center_open_terminal), { onOpenTerminal(candidate) }, compact = true)
         }
         Text(listOf(candidate.provider, candidate.host, candidate.location).filter(String::isNotBlank).joinToString(" · "), Modifier.padding(start = 17.dp, top = 4.dp), style = TesseraType.rowMeta, color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(stringResource(R.string.agent_center_candidate_identity_unavailable), Modifier.padding(start = 17.dp, top = 3.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
         candidate.prompt?.let { prompt ->
-            Text(prompt.title, Modifier.padding(start = 17.dp, top = 8.dp), style = TesseraType.bodySmall, color = tokens.fg)
+            Text(agentPromptHeadline(prompt, agentNoticeProviderName(candidate.providerID, candidate.provider)),
+                Modifier.padding(start = 17.dp, top = 8.dp), style = TesseraType.bodySmall, color = tokens.fg)
             if (candidate.canAnswerPrompt()) {
                 prompt.options.forEach { option ->
                     TesseraButton(
@@ -649,68 +731,197 @@ internal fun AgentTerminalCandidate.canAnswerPrompt(): Boolean =
     prompt != null && (binding?.number("capabilities")?.toIntOrNull()?.and(8) == 8) &&
         (binding.number("agentPID")?.toIntOrNull() ?: -1) > 1
 
-/** [answerFold] is non-null for a waiting row with answers to fold; see [AgentRowAnswerFolds]. */
+/**
+ * A standard Material thread row: title and time, the agent's identity, and
+ * one status line, so every row has one height. A waiting row's status line
+ * says what it asks; [menu] (a long press) holds its answers and terminal.
+ */
 @Composable
-private fun AgentThreadRow(
+internal fun AgentThreadRow(
     row: AgentThreadRow,
     selected: Boolean,
     onClick: () -> Unit,
-    answerFold: AgentRowAnswerFold? = null,
-    onToggleAnswers: () -> Unit = {},
+    /** The question a waiting row asks; it becomes the row's status line. */
+    prompt: AgentPrompt? = null,
+    /** Long-press menu items; null keeps the row a plain button. */
+    menu: (@Composable (dismiss: () -> Unit) -> Unit)? = null,
+    dotReducedMotion: Boolean = rememberAgentDotReducedMotion(),
 ) {
     val tokens = LocalTesseraTokens.current
     val words = rememberAgentRowWords()
-    val description = row.accessibilityDescription(words)
-    Row(
-        Modifier.fillMaxWidth().semantics {
-            contentDescription = description
-        }.clickable(role = Role.Button, onClick = onClick)
-            .background(if (selected) tokens.accentSoft else tokens.bg).padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        AgentStatusDot(row)
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(row.title, Modifier.weight(1f), style = TesseraType.rowTitle, color = tokens.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (row.attention == "needsYou") Text(stringResource(R.string.agent_center_needs_you), style = TesseraType.rowMicro, color = tokens.amber)
-                row.lastActivityMillis?.let { lastActivity ->
-                    Text(
-                        agentRelativeTime(lastActivity, words = words),
-                        Modifier.padding(start = 6.dp).testTag("agent-thread-last-activity"),
-                        style = TesseraType.rowMicro,
-                        color = tokens.fgDim,
-                    )
+    val status = agentRowStatusLine(row, prompt)
+    // The status words are already in the description; a question or preview is not.
+    val description = listOfNotNull(row.accessibilityDescription(words),
+        status.takeIf { (prompt != null || !row.preview.isNullOrBlank()) && it.isNotBlank() }).joinToString(", ")
+    val locked = LocalAgentCenterLocked.current
+    var menuOpen by remember(row.key, locked) { mutableStateOf(false) }
+    val actionsLabel = stringResource(R.string.agent_center_row_actions)
+    Box {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 72.dp).testTag("agent-thread-${row.key}").semantics {
+                contentDescription = description
+            }.combinedClickable(
+                role = Role.Button,
+                onClick = onClick,
+                onLongClickLabel = if (menu != null) actionsLabel else null,
+                onLongClick = if (!locked && menu != null) ({ menuOpen = true }) else null,
+            ).background(if (selected) tokens.inputBgSoft else tokens.bg)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AgentStatusDot(row, reducedMotion = dotReducedMotion)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(row.title, Modifier.weight(1f), style = TesseraType.rowTitle, color = tokens.fg,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    row.lastActivityMillis?.let { lastActivity ->
+                        Text(
+                            agentRelativeTime(lastActivity, words = words),
+                            Modifier.padding(start = 8.dp).testTag("agent-thread-last-activity"),
+                            style = TesseraType.rowMicro,
+                            color = tokens.fgMuted,
+                            maxLines = 1,
+                        )
+                    }
                 }
-            }
-            Text(row.listMetadata(words), style = TesseraType.rowMeta, color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            row.queuedCount?.takeIf { it != "0" }?.let { Text(stringResource(R.string.agent_center_queued, it), Modifier.padding(top = 2.dp), style = TesseraType.rowMicro, color = tokens.fgDim) }
-            row.preview?.let { Text(it, Modifier.padding(top = 3.dp), style = TesseraType.bodySmall, color = tokens.fgMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-            if (answerFold == AgentRowAnswerFold.AnswerBeside) {
-                // The detail sits beside the list, so this points at the
-                // thread rather than at a direction.
-                Text(
-                    stringResource(R.string.agent_row_answer_beside),
-                    Modifier.padding(top = 4.dp).border(1.dp, tokens.borderStrong, RoundedCornerShape(7.dp))
-                        .padding(horizontal = 6.dp, vertical = 1.dp).testTag("agent-row-answer-beside-${row.key}"),
-                    style = TesseraType.rowMicro,
-                    color = tokens.fgDim,
-                    maxLines = 1,
-                )
-            }
-            row.summaryMeter(row.tokenMeterText(), words)?.let { Text(it, Modifier.padding(top = 3.dp), style = TesseraType.rowMicro, color = tokens.fgDim, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            if (row.host.isNotBlank()) {
-                Text(row.host, Modifier.padding(top = 3.dp), style = TesseraType.rowMicro, color = tokens.fgDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.listMetadata(words), style = TesseraType.rowMeta, color = tokens.fgMuted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(status, Modifier.testTag("agent-thread-status-${row.key}"), style = TesseraType.rowMeta,
+                    color = if (row.attention == "needsYou") tokens.amber else tokens.fgMuted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        answerFold?.let { fold ->
-            // Its own 48dp click target: folding never selects the row.
-            TesseraIconButton(
-                if (fold.folded) TesseraIcons.ChevronDown else TesseraIcons.ChevronUp,
-                stringResource(if (fold.folded) R.string.agent_row_answers_show else R.string.agent_row_answers_fold),
-                onToggleAnswers,
-                modifier = Modifier.align(Alignment.CenterVertically).testTag("agent-row-answers-${row.key}"),
-            )
+        if (!locked && menu != null) DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
+            modifier = Modifier.testTag("agent-row-menu-${row.key}")) {
+            menu { menuOpen = false }
+        }
+    }
+}
+
+/**
+ * The row's one status line, as iOS words it: what a waiting thread asks,
+ * else its newest preview or status, with any queued messages.
+ */
+@Composable
+internal fun agentRowStatusLine(row: AgentThreadRow, prompt: AgentPrompt?): String {
+    if (prompt != null) {
+        if (AgentActivitySummary.isPermission(prompt)) {
+            return AgentActivitySummary.permissionCommand(prompt)
+                ?.let { stringResource(R.string.agent_center_row_waiting_permission_command, it) }
+                ?: stringResource(R.string.agent_center_row_waiting_permission)
+        }
+        return prompt.question ?: prompt.title
+    }
+    // The status words are written to follow a provider name; a line starts with a capital.
+    val locale = LocalConfiguration.current.locales[0]
+    val statusWord = resolveAgentThreadTitleStatus(null, false, row.status, row.attention)?.text()
+        ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(locale) else it.toString() }
+    val queued = row.queuedCount?.takeIf { it != "0" }?.let { stringResource(R.string.agent_center_queued, it) }
+    val preview = row.preview?.takeIf(String::isNotBlank)?.let {
+        if (AgentReviewPointer.kind(it) != null) stringResource(R.string.agent_center_review_comments)
+        else it.lineSequence().firstOrNull()
+    }
+    return listOfNotNull(preview ?: statusWord, queued).joinToString(" · ")
+}
+
+/**
+ * A waiting row's answers in its long-press menu: the first few one-tap
+ * answers (Deny, Always allow, Allow for a permission), Answer for a
+ * question that opens its own form, and More for the rest, which opens the
+ * thread. The same capability guards as the thread's card apply.
+ */
+@Composable
+private fun AgentRowAnswerMenuItems(
+    prompt: AgentPrompt,
+    threadKey: String,
+    actionAvailable: Boolean,
+    pending: Boolean,
+    onAnswer: (AgentPromptAnswerChoice) -> Unit,
+    onOpenThread: () -> Unit,
+) {
+    if (!actionAvailable) return
+    val untyped = AgentActivitySummary.orderedOptions(prompt).filterNot { it.acceptsText }
+    untyped.take(AGENT_ROW_ONE_TAP_ANSWERS).forEach { option ->
+        DropdownMenuItem(
+            text = { Text(agentAnswerLabel(prompt, option)) },
+            onClick = { onAnswer(AgentPromptAnswerChoice.Option(option.id)) },
+            enabled = !pending,
+            modifier = Modifier.testTag("agent-row-answer-$threadKey-${option.id}"),
+        )
+    }
+    prompt.controls.firstOrNull { it.kind == "open" }?.let { control ->
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.agent_center_prompt_answer)) },
+            onClick = { onAnswer(AgentPromptAnswerChoice.Control(control.kind)) },
+            enabled = !pending,
+            modifier = Modifier.testTag("agent-row-answer-control-$threadKey"),
+        )
+    }
+    if (untyped.size > AGENT_ROW_ONE_TAP_ANSWERS || prompt.options.any { it.acceptsText }) {
+        DropdownMenuItem(
+            text = { Text(stringResource(R.string.agent_center_more)) },
+            onClick = onOpenThread,
+            modifier = Modifier.testTag("agent-row-answer-more-$threadKey"),
+        )
+    }
+    HorizontalDivider()
+}
+
+/** As iOS's answer deck: answers beyond these open the thread. */
+private const val AGENT_ROW_ONE_TAP_ANSWERS = 3
+
+/**
+ * A prompt card's heading. A permission asks in the platform's words, naming
+ * the agent and what it would do ("Allow Claude to run this command?"), as on
+ * iOS; one that names no action keeps the agent's own question, or asks to
+ * continue. Other prompts keep their title.
+ */
+@Composable
+private fun agentPromptHeadline(prompt: AgentPrompt, agentName: String?): String {
+    if (!AgentActivitySummary.isPermission(prompt)) return prompt.title
+    val agent = agentName ?: stringResource(R.string.agent_center_permission_agent)
+    return when (AgentActivitySummary.permissionAction(prompt)) {
+        AgentActivitySummary.PermissionAction.Command -> stringResource(R.string.agent_center_permission_title_command, agent)
+        AgentActivitySummary.PermissionAction.Edit -> stringResource(R.string.agent_center_permission_title_edit, agent)
+        AgentActivitySummary.PermissionAction.Create -> stringResource(R.string.agent_center_permission_title_create, agent)
+        AgentActivitySummary.PermissionAction.Fetch -> stringResource(R.string.agent_center_permission_title_fetch, agent)
+        AgentActivitySummary.PermissionAction.Read -> stringResource(R.string.agent_center_permission_title_read, agent)
+        AgentActivitySummary.PermissionAction.Tool -> stringResource(R.string.agent_center_permission_title_tool, agent)
+        null -> AgentActivitySummary.permissionQuestion(prompt)
+            ?: stringResource(R.string.agent_center_permission_title_continue, agent)
+    }
+}
+
+/** A permission's answers in the platform's words; other prompts keep the agent's labels. */
+@Composable
+private fun agentAnswerLabel(prompt: AgentPrompt, option: AgentPromptOption): String {
+    if (!AgentActivitySummary.isPermission(prompt)) return option.label
+    return when (AgentActivitySummary.permissionRole(option)) {
+        AgentActivitySummary.PermissionRole.Allow -> stringResource(R.string.agent_center_permission_allow)
+        AgentActivitySummary.PermissionRole.AlwaysAllow -> stringResource(R.string.agent_center_permission_always_allow)
+        AgentActivitySummary.PermissionRole.Deny -> stringResource(R.string.agent_center_permission_deny)
+        AgentActivitySummary.PermissionRole.Other -> option.label
+    }
+}
+
+/** The list's grouping, as a menu in the app bar rather than a segmented strip. */
+@Composable
+private fun AgentGroupingButton(grouping: String, onGroupingChange: (String) -> Unit) {
+    val locked = LocalAgentCenterLocked.current
+    var open by remember(locked) { mutableStateOf(false) }
+    Box {
+        TesseraIconButton(TesseraIcons.Filter, stringResource(R.string.agent_center_group_threads), { if (!locked) open = true },
+            modifier = Modifier.testTag("agent-grouping"))
+        if (!locked) DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            AGENT_GROUPINGS.forEach { (value, label) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(label)) },
+                    onClick = { open = false; onGroupingChange(value) },
+                    trailingIcon = { if (value == grouping) Icon(TesseraIcons.Check, contentDescription = null) },
+                    modifier = Modifier.testTag("agent-grouping-$value").semantics { selected = value == grouping },
+                )
+            }
         }
     }
 }
@@ -817,6 +1028,7 @@ internal fun AgentDetailPane(
     /** The newer page that retains a bridged window's rows; see `retainBridgedRows`. */
     onRetainBridgedRows: () -> Unit = {},
     onViewportAnchor: (String?) -> Unit = {},
+    onViewportCoverage: (String, String) -> Unit = { _, _ -> },
     /** A search result to open at; [onSearchLanded] once its row is reached. */
     searchLanding: AgentSearchLanding? = null,
     onSearchLanded: (AgentSearchLanding) -> Unit = {},
@@ -828,6 +1040,15 @@ internal fun AgentDetailPane(
     selectionActions: AgentTranscriptSelectionActions? = null,
     /** Typed prompt answers; AgentCenterScreen shares one with the list. */
     promptDrafts: AgentPromptDrafts = remember { AgentPromptDrafts() },
+    readers: AgentReaderPresentation? = null,
+    programStatusForThread: @Composable (AgentThreadDetail) -> SharedProgramStatusEntry? = { null },
+    /** The Agent Host's prompt scan of this thread, for the prompt bar; null lists loaded history. */
+    promptIndex: AgentUserPromptIndex? = null,
+    promptScanning: Boolean = false,
+    onScanPrompts: () -> Unit = {},
+    /** Opens the transcript at a prompt, as a search match opens. */
+    onOpenPrompt: (AgentSearchResultRow, String) -> Unit = { _, _ -> },
+    expandedStrip: Boolean = false,
 ) {
     val tokens = LocalTesseraTokens.current
     if (detail == null) {
@@ -847,17 +1068,59 @@ internal fun AgentDetailPane(
             }
         }
     }
-    Column(modifier.background(tokens.bg).imePadding()) {
-        if (onBack != null) TesseraSubPageHeader(detail.row.title, onBack, stringResource(R.string.agent_center_back_to_agents), trailing = { DetailActions(detail, onInterrupt, onOpenTerminal, onFork) })
-        else TesseraPageHeader(detail.row.title, trailing = { DetailActions(detail, onInterrupt, onOpenTerminal, onFork) })
-        Text(listOfNotNull(detail.row.provider, detail.row.model, detail.row.location.takeIf { it.isNotBlank() }).joinToString(" · "), Modifier.padding(horizontal = 18.dp), style = TesseraType.rowMeta, color = tokens.fgMuted)
-        AgentDetailMetadata(detail)
+    val reader = remember(readers, detail.row.key) {
+        readers?.thread(detail.row.key, detail.window?.atLiveHead != false || opensAtLatest)
+            ?: AgentThreadReader(detail.window?.atLiveHead != false || opensAtLatest)
+    }
+    // The prompt bar: where the reader is, and the step a tap leaves held.
+    val promptReading = remember(detail.row.key) { AgentPromptBarReading() }
+    var promptTop by remember(detail.row.key) { mutableStateOf<String?>(null) }
+    val hasNewerPrompts = detail.window?.hasNewer == true
+    val promptList = remember(detail.prompts, promptIndex, detail.hasMore, hasNewerPrompts) {
+        agentPromptList(detail.prompts, promptIndex, detail.hasMore, hasNewerPrompts)
+    }
+    val loadedPromptBlocks = remember(detail.live) {
+        lazy {
+            detail.live.filter { it.role == "user" && (it.kind == "text" || it.kind == "queuedMessage") }
+                .groupBy { it.recordID }
+        }
+    }
+    val incompleteLoaded = remember(detail.prompts) { lazy {
+        detail.prompts.filter { it.textIsIncomplete }.mapTo(HashSet()) { it.recordID }
+    } }
+    val promptsOpened = detail.window != null || detail.hasTranscriptMessages
+    LaunchedEffect(detail.row.key, promptsOpened) { if (promptsOpened) onScanPrompts() }
+    Column(modifier.testTag("agent-thread-detail").background(tokens.bg).imePadding()) {
+        AgentDetailTitleHeader(detail, onBack, onInterrupt, onOpenTerminal, onFork, programStatusForThread, expandedStrip)
+        if (promptList.entries.size >= 2) {
+            val recordOrder = remember(detail.live) { detail.live.mapNotNull { it.recordID }.distinct() }
+            // Each loaded record's preceding prompt, computed once per list
+            // or window change rather than on every scroll frame. A
+            // file-backed record ID ends in its own transcript order.
+            val readingPositions = remember(promptList, recordOrder) {
+                val first = recordOrder.firstOrNull()
+                agentPromptReadingPositions(promptList, recordOrder,
+                    first?.let { agentPromptTranscriptOrder(it, it.substringAfterLast(':').toULongOrNull()) })
+            }
+            val shown = agentPromptBarShown(promptList, promptReading.held,
+                reader.followingLatest && detail.window?.atLiveHead != false, promptTop, readingPositions)
+            AgentPromptBar(detail.row.key, promptList, shown,
+                scanning = promptScanning,
+                fullText = { entry -> agentPromptFullText(entry, loadedPromptBlocks.value[entry.recordID].orEmpty(),
+                    loadedIncomplete = entry.recordID in incompleteLoaded.value) },
+                onOpen = { result, after ->
+                    promptReading.held = promptList.entries[shown].recordID
+                    onOpenPrompt(result, after)
+                },
+                onListOpened = onScanPrompts)
+        }
         // Weighted children measure after the composer: a tall prompt card
         // takes its space from the transcript, never from the composer.
         Column(Modifier.weight(1f).fillMaxWidth()) {
         detail.prompt?.let { prompt ->
             AgentUrgentPrompt(
                 prompt = prompt,
+                agentName = agentNoticeProviderName(detail.row.providerID, detail.row.provider),
                 threadKey = detail.row.key,
                 drafts = promptDrafts,
                 actionAvailable = detail.canAnswerPrompt(),
@@ -867,15 +1130,17 @@ internal fun AgentDetailPane(
             )
         }
         val blocks = detail.live
-        val blockListState = rememberLazyListState()
+        val blockListState = reader.list
         // A record may carry several blocks, so its record ID alone is not a
         // LazyColumn key. The per-record ordinal stays stable when older data
         // is prepended, which is the important scroll-preservation case.
         val transcriptItems = remember(blocks, detail.toolRuns) { agentTranscriptItems(blocks, detail.toolRuns) }
-        var expandedToolEntries by androidx.compose.runtime.saveable.rememberSaveable(detail.row.key) { mutableStateOf(emptyList<String>()) }
+        val messageCopyTexts = remember(blocks) { agentMessageCopyTexts(blocks) }
+        rememberAgentToolEntries(reader)
+        var expandedToolEntries by reader::expandedToolEntries
         // Expanded entries are independent lazy rows. Their record/block keys
         // survive an older-page merge; the run header keeps its row key too.
-        val rowKeys = remember(detail.row.key) { AgentTranscriptRowKeys() }
+        val rowKeys = reader.rowKeys
         val anchoredItems = remember(detail.row.key, transcriptItems) { rowKeys.apply(transcriptItems) }
         val displayItems = remember(anchoredItems, expandedToolEntries) {
             agentTranscriptDisplayItems(anchoredItems, expandedToolEntries)
@@ -889,9 +1154,46 @@ internal fun AgentDetailPane(
         val newestBlockKey = blocks.lastOrNull()?.recordID?.let { "agent-tail:$it" }
         val newestListIndex = displayItems.size
         val outgoingTail = outgoingMessages.lastOrNull()?.id
-        var observedOutgoingTail by remember(detail.row.key) { mutableStateOf<String?>(null) }
+        // The outgoing layout captures its fraction during disposal, after this composition.
+        var restoredPlace by remember(reader) { mutableStateOf(false) }
+        val currentDisplayItems by key(reader) { rememberUpdatedState(displayItems) }
+        val landing = searchLanding?.takeIf { it.threadKey == detail.row.key }
+        val currentLanding by key(reader) { rememberUpdatedState(landing) }
+        fun captureReadingPlace(): Boolean {
+            val index = blockListState.firstVisibleItemIndex
+            val row = blockListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
+            reader.capture(row.key, blockListState.firstVisibleItemScrollOffset, row.size)
+            return currentDisplayItems.getOrNull(index)?.key == row.key
+        }
+        var restoreInterrupted by remember(reader) { mutableStateOf(false) }
+        LaunchedEffect(reader, reader.followingLatest, restoreInterrupted) {
+            try {
+                if (!restoredPlace && !reader.followingLatest && !restoreInterrupted && currentLanding == null) {
+                    restoreAgentReader(reader,
+                        findIndex = { key -> snapshotFlow { currentDisplayItems.indexOfFirst { it.key == key } }.filter { it >= 0 }.first() },
+                        scroll = { index, offset -> blockListState.scrollToItem(index, offset) },
+                        measuredSize = { key -> snapshotFlow { blockListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.size }
+                            .filter { it != null }.first()!! },
+                        interrupted = { restoreInterrupted || currentLanding != null },
+                    )
+                }
+            } finally { restoredPlace = true }
+        }
+        LaunchedEffect(reader) {
+            snapshotFlow {
+                if (blockListState.isScrollInProgress || !restoredPlace || currentLanding != null || reader.followingLatest) null
+                else {
+                    val index = blockListState.firstVisibleItemIndex
+                    blockListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.let {
+                        Triple(it.key, blockListState.firstVisibleItemScrollOffset, it.size)
+                    }
+                }
+            }.filterNotNull().collect { (key, offset, size) -> reader.capture(key, offset, size) }
+        }
+
+        var observedOutgoingTail by reader::observedOutgoingTail
         // Follow is a reader choice, not the visibility of yesterday's tail.
-        var followingLatest by remember(detail.row.key) { mutableStateOf(detail.window?.atLiveHead != false || opensAtLatest) }
+        var followingLatest by reader::followingLatest
         var positioned by remember(detail.row.key) { mutableStateOf(false) }
         var nearHistoryEdge by remember(detail.row.key) { mutableStateOf(false) }
         var requestedCursor by remember(detail.row.key) { mutableStateOf<String?>(null) }
@@ -910,14 +1212,30 @@ internal fun AgentDetailPane(
         }
         // Pages asked for to fill a short transcript since it last filled.
         var fillPages by remember(detail.row.key) { mutableIntStateOf(0) }
-        val currentDisplayItems by rememberUpdatedState(displayItems)
-        val currentViewportAnchor by rememberUpdatedState(onViewportAnchor)
+        val currentViewportAnchor by key(reader) { rememberUpdatedState(onViewportAnchor) }
+        val currentViewportCoverage by rememberUpdatedState(onViewportCoverage)
+        // The record at the top of the screen, for the prompt bar.
+        LaunchedEffect(detail.row.key, blockListState) {
+            snapshotFlow {
+                val items = currentDisplayItems
+                val first = blockListState.firstVisibleItemIndex
+                (first until minOf(items.size, first + 16)).firstNotNullOfOrNull { index ->
+                    when (val item = items[index]) {
+                        is AgentTranscriptItem.Block -> item.block.recordID
+                        is AgentTranscriptItem.ToolRun -> (item.entries.firstOrNull { it.key == item.key } ?: item.entries.firstOrNull())?.block?.recordID
+                    }
+                }
+            }.collect { promptTop = it }
+        }
         val chatScrollConnection = remember(detail.row.key, blockListState) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     // Programmatic correction, layout, and key anchoring do not
                     // count as a user's request for history or loss of follow.
                     if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                        restoreInterrupted = true
+                        // Scrolling by hand re-aims the prompt bar at the reader's place.
+                        promptReading.release()
                         val direction = if (available.y > 0f) "before" else "after"
                         if (direction == "before") followingLatest = false
                         if (direction != historyDemand || automaticPages >= 4) {
@@ -949,13 +1267,35 @@ internal fun AgentDetailPane(
             }
             return null
         }
+        DisposableEffect(reader) {
+            onDispose {
+                if (currentLanding == null && captureReadingPlace() && restoredPlace && !reader.followingLatest) {
+                    visibleViewportAnchor()?.let(currentViewportAnchor)
+                }
+                rowKeys.releaseRunPayloads()
+            }
+        }
+        LaunchedEffect(detail.row.key, blockListState) {
+            snapshotFlow {
+                val items = currentDisplayItems
+                val visible = blockListState.layoutInfo.visibleItemsInfo.mapNotNull { items.getOrNull(it.index) }
+                fun edge(item: AgentTranscriptItem?, last: Boolean): String? = when (item) {
+                    is AgentTranscriptItem.Block -> item.block.recordID
+                    is AgentTranscriptItem.ToolRun -> (if (last) item.entries.lastOrNull() else item.entries.firstOrNull())?.block?.recordID
+                    null -> null
+                }
+                edge(visible.firstOrNull(), false) to edge(visible.lastOrNull(), true)
+            }.collect { (first, last) -> if (first != null && last != null) currentViewportCoverage(first, last) }
+        }
         LaunchedEffect(detail.row.key, blockListState) {
             // A reading position is sent once its first visible row settles,
             // not for every row a fling passes. The index stays in the key:
             // rows changing above the reader (a re-bootstrap, which clears
             // Core's anchor) resend it. Releasing follow is immediate, and
             // paging below sends the current anchor before it asks.
-            snapshotFlow { visibleViewportAnchor()?.let { blockListState.firstVisibleItemIndex to it } }
+            snapshotFlow {
+                if (restoredPlace && currentLanding == null) visibleViewportAnchor()?.let { blockListState.firstVisibleItemIndex to it } else null
+            }.filter { restoredPlace && currentLanding == null }
                 .collectLatest { reading ->
                     if (reading != null) kotlinx.coroutines.delay(VIEWPORT_ANCHOR_SETTLE_MILLIS)
                     currentViewportAnchor(reading?.second)
@@ -966,20 +1306,29 @@ internal fun AgentDetailPane(
         // viewport, marked for a moment, and the reader keeps it while the
         // head rolls.
         var searchHighlightKey by remember(detail.row.key) { mutableStateOf<String?>(null) }
-        val landing = searchLanding?.takeIf { it.threadKey == detail.row.key }
         LaunchedEffect(landing, displayItems, loadingTranscript) {
             if (landing == null || loadingTranscript) return@LaunchedEffect
-            val index = displayItems.indexOfFirst { item ->
-                when (item) {
-                    is AgentTranscriptItem.Block -> item.block.recordID == landing.recordID
-                    is AgentTranscriptItem.ToolRun -> item.entries.any { it.block.recordID == landing.recordID }
-                }
-            }
+            val savedKey = reader.visibleKey.takeUnless { landing.marked }
+            val index = agentLandingIndex(displayItems, landing.recordID, savedKey)
             if (index < 0) return@LaunchedEffect
             followingLatest = false
             historyDemand = ""; automaticPages = 0
-            blockListState.requestScrollToItem(index)
+            if (savedKey != null && displayItems[index].key == savedKey) {
+                val visible = blockListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == savedKey }
+                if (visible != null) {
+                    val offset = agentRestoredRowOffset(reader.visibleFraction, visible.size)
+                    if (blockListState.firstVisibleItemIndex != index || blockListState.firstVisibleItemScrollOffset != offset) {
+                        blockListState.requestScrollToItem(index, offset)
+                    }
+                } else {
+                    restoreAgentReader(reader, findIndex = { index },
+                        scroll = { row, offset -> blockListState.scrollToItem(row, offset) },
+                        measuredSize = { key -> snapshotFlow { blockListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }?.size }
+                            .filterNotNull().first() })
+                }
+            } else blockListState.requestScrollToItem(index)
             if (landing.marked) searchHighlightKey = displayItems[index].key
+            landing.promptAfterLanding?.let { promptReading.held = it }
             currentViewportAnchor(landing.recordID)
             onSearchLanded(landing)
         }
@@ -1121,11 +1470,13 @@ internal fun AgentDetailPane(
                 }
             }
         }
+        val observedOnThisMount = remember(reader) { booleanArrayOf(false) }
         LaunchedEffect(detail.row.key, outgoingTail) {
-            if (outgoingTail != null && outgoingTail != observedOutgoingTail) {
+            if (observedOnThisMount[0] && outgoingTail != null && outgoingTail != observedOutgoingTail) {
                 followingLatest = true; historyDemand = ""; automaticPages = 0
             }
             observedOutgoingTail = outgoingTail
+            observedOnThisMount[0] = true
         }
         LaunchedEffect(detail.row.key, newestBlockKey, newestListIndex, blocks.lastOrNull()?.recordID, detail.window?.atLiveHead, detail.window?.hasNewer) {
             if (detail.window?.let { !it.atLiveHead || it.hasNewer } == true) return@LaunchedEffect
@@ -1167,22 +1518,24 @@ internal fun AgentDetailPane(
         }
         // A match still being read can be given up for the newest page.
         val landingPending = landing != null && loadingTranscript
-        if (landingPending || !followingLatest || detail.window?.atLiveHead == false || capacityLimited) {
-            if (capacityLimited) Text(stringResource(R.string.agent_center_live_updates_paused),
-                Modifier.padding(horizontal = 16.dp), style = TesseraType.rowMeta, color = tokens.fgMuted)
-            androidx.compose.material3.TextButton(onClick = {
-                followingLatest = true
-                historyDemand = ""; automaticPages = 0; historyDemandGeneration++
-                if (landingPending || detail.window?.atLiveHead == false || capacityLimited) onReturnToLatest()
-            }, enabled = landingPending || !loadingTranscript,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("agent-return-latest")) {
-                Text(stringResource(R.string.agent_center_return_to_latest), style = TesseraType.rowMeta, color = tokens.fg)
-            }
+        if (capacityLimited) Text(stringResource(R.string.agent_center_live_updates_paused),
+            Modifier.padding(horizontal = 16.dp), style = TesseraType.rowMeta, color = tokens.fgMuted)
+        // Return to latest floats over the transcript's corner as a small ↓
+        // button, so showing it never moves the rows the reader is on.
+        val showReturnToLatest = landingPending || !followingLatest || detail.window?.atLiveHead == false || capacityLimited
+        val returnToLatestEnabled = landingPending || !loadingTranscript
+        val returnToLatest: () -> Unit = {
+            followingLatest = true
+            promptReading.release()
+            historyDemand = ""; automaticPages = 0; historyDemandGeneration++
+            onReturnToLatest()
         }
         if (blocks.isEmpty() && outgoingMessages.isEmpty() && detail.livePreview == null && !detail.hasMore) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (readStatus == null) Text(stringResource(if (loadingTranscript) R.string.agent_center_loading_conversation
                 else R.string.agent_center_projection_unavailable),
                 style = TesseraType.body, color = tokens.fgMuted)
+            if (showReturnToLatest) AgentReturnToLatestButton(returnToLatest, returnToLatestEnabled,
+                Modifier.align(Alignment.BottomEnd).padding(16.dp))
         } else Box(Modifier.weight(1f).fillMaxWidth()) {
         // Only the transcript's selections gain the terminal's menu items.
         CompositionLocalProvider(LocalAgentTranscriptSelection provides selectionScope) {
@@ -1207,7 +1560,10 @@ internal fun AgentDetailPane(
                 Box(if (item.key == searchHighlightKey) Modifier.background(tokens.panelBg, RoundedCornerShape(8.dp))
                     .border(1.dp, tokens.border, RoundedCornerShape(8.dp)).testTag("agent-search-landing") else Modifier) {
                 when (item) {
-                    is AgentTranscriptItem.Block -> AgentBlockCard(item.block, detail.row.hostID, detail.liveSessionID())
+                    is AgentTranscriptItem.Block -> AgentBlockCard(
+                        item.block, detail.row.hostID, detail.liveSessionID(), reader, item.key,
+                        detail.provenDirectories.singleOrNull(), copyText = messageCopyTexts[item.key],
+                    )
                     is AgentTranscriptItem.ToolRun -> AgentToolRunCard(item,
                         expanded = item.entries.any { it.key in expandedToolEntries },
                         onExpandedChange = { expanded ->
@@ -1232,14 +1588,10 @@ internal fun AgentDetailPane(
                     Column(Modifier.fillMaxWidth(0.8f).background(tokens.panelBg, RoundedCornerShape(11.dp))
                         .border(1.dp, tokens.border, RoundedCornerShape(11.dp)).padding(10.dp)
                         .testTag("agent-outgoing-${message.status}")) {
-                        AgentTranscriptSelectionContainer { Text(message.text, style = TesseraType.bodySmall, color = tokens.fgDim) }
-                        Text(stringResource(when (message.status) {
-                            "sending" -> R.string.agent_center_outgoing_sending
-                            "queueing" -> R.string.agent_center_outgoing_queueing
-                            "awaitingReceipt" -> R.string.agent_center_outgoing_awaiting_receipt
-                            "sentUnconfirmed" -> R.string.agent_center_outgoing_sent_unconfirmed
-                            else -> R.string.agent_center_outgoing_unconfirmed
-                        }), Modifier.padding(top = 4.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
+                        val command = agentShellCommand(detail.row.providerID, message.text)
+                        if (command != null) AgentShellCommandContent(command)
+                        else AgentTranscriptSelectionContainer { Text(message.text, style = TesseraType.bodySmall, color = tokens.fgDim) }
+                        Text(stringResource(agentOutgoingStatusResource(message.status, detail.row.providerID, message.text)), Modifier.padding(top = 4.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
                     }
                 }
             }
@@ -1252,6 +1604,8 @@ internal fun AgentDetailPane(
         // A keyed loading header would remain the first visible item at the
         // very top and pin the reader to the new page. Only messages anchor.
         if (!pagesForward) AgentHistoryLoadingGlyph(loadingTranscript && detail.hasMore && nearHistoryEdge)
+        if (showReturnToLatest) AgentReturnToLatestButton(returnToLatest, returnToLatestEnabled,
+            Modifier.align(Alignment.BottomEnd).padding(16.dp))
         }
         }
         Composer(
@@ -1267,6 +1621,8 @@ internal fun AgentDetailPane(
             onQueue = onQueue.takeIf { detail.row.providerID == "codex" && detail.row.status == "working" },
             sending = sending,
             uploading = uploading,
+            interruptible = { detail.canInterruptFromComposer(programStatusForThread(detail)) },
+            provider = detail.row.providerID,
         )
     }
 }
@@ -1276,6 +1632,23 @@ private const val VIEWPORT_ANCHOR_SETTLE_MILLIS = 150L
 private const val SEARCH_HIGHLIGHT_MILLIS = 2_400L
 /** Older pages a short transcript may ask for before it fills. */
 private const val AGENT_FILL_PAGE_LIMIT = 8
+
+/** A small floating ↓: back to the newest reply, following it from there. */
+@Composable
+private fun AgentReturnToLatestButton(onClick: () -> Unit, enabled: Boolean, modifier: Modifier) {
+    val description = stringResource(R.string.agent_center_return_to_latest)
+    SmallFloatingActionButton(
+        onClick = { if (enabled) onClick() },
+        modifier = modifier.testTag("agent-return-latest").semantics {
+            contentDescription = description
+            if (!enabled) disabled()
+        },
+        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Icon(TesseraIcons.ArrowDown, contentDescription = null, Modifier.size(20.dp))
+    }
+}
 
 @Composable
 private fun AgentHistoryLoadingGlyph(loading: Boolean) {
@@ -1292,6 +1665,76 @@ private fun AgentHistoryLoadingGlyph(loading: Boolean) {
     Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
         if (showGlyph) CircularProgressIndicator(Modifier.size(18.dp).testTag("agent-history-loading")
             .semantics { contentDescription = loadingMessages }, color = tokens.fgMuted, strokeWidth = 2.dp)
+    }
+}
+
+/**
+ * A Material top app bar: Back on a phone, the title with its status, and
+ * Terminal, Changes and More. Chrome children observe program reports; the
+ * transcript retains its reading/layout state.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AgentDetailTitleHeader(
+    detail: AgentThreadDetail, onBack: (() -> Unit)?, onInterrupt: () -> Unit,
+    onOpenTerminal: () -> Unit, onFork: () -> Unit,
+    programStatusForThread: @Composable (AgentThreadDetail) -> SharedProgramStatusEntry? = { null },
+    expandedStrip: Boolean = false,
+) {
+    val status = resolveAgentThreadTitleStatus(programStatusForThread(detail), true, detail.row.status, detail.row.attention)
+    val statusText = status?.text()
+    val locations = rememberAgentChangesetLocations(detail)
+    TopAppBar(
+        title = {
+            AgentTitleStatusLabel(detail.row.title, status, Modifier.fillMaxWidth().clearAndSetSemantics {
+                contentDescription = listOfNotNull(detail.row.title, statusText).joinToString(", ")
+                testTag = "agent-title-status"
+            }, expandedStrip = expandedStrip)
+        },
+        modifier = Modifier.fillMaxWidth().testTag("agent-thread-top-bar"),
+        navigationIcon = {
+            if (onBack != null) TesseraIconButton(TesseraIcons.ChevronLeft,
+                stringResource(R.string.agent_center_back_to_agents), onBack, prominent = true)
+        },
+        actions = { DetailActions(detail, onOpenTerminal, onFork, locations, statusText.orEmpty()) },
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = LocalTesseraTokens.current.bg),
+    )
+}
+
+/** Reserve at least half of the title area before measuring a verbose status. */
+@Composable
+internal fun AgentTitleStatusLabel(
+    title: String,
+    status: AgentThreadTitleStatus?,
+    modifier: Modifier = Modifier,
+    expandedStrip: Boolean = false,
+) {
+    val tokens = LocalTesseraTokens.current
+    BoxWithConstraints(modifier) {
+        val statusWidth = (maxWidth - 6.dp).coerceAtLeast(0.dp) * 0.5f
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, Modifier.weight(1f, fill = false).testTag("agent-thread-title-text"),
+                style = if (expandedStrip) agentExpandedTitleStyle else TesseraType.rowTitle,
+                color = tokens.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (status != null) AgentTitleStatusBadge(status, Modifier.widthIn(max = statusWidth))
+        }
+    }
+}
+
+@Composable
+private fun AgentTitleStatusBadge(status: AgentThreadTitleStatus, modifier: Modifier = Modifier) {
+    val tokens = LocalTesseraTokens.current
+    val color = when (status.tone) {
+        AgentThreadTitleStatus.Tone.Green -> tokens.green
+        AgentThreadTitleStatus.Tone.Amber -> tokens.amber
+        AgentThreadTitleStatus.Tone.Red -> tokens.red
+        // The thread rows' faint idle dot; the word stays muted text.
+        AgentThreadTitleStatus.Tone.Muted -> tokens.fgFaint
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        AgentThreadStatusDot(color, status.dotStatus, Modifier.testTag("agent-title-status-dot"))
+        Text(status.text(), style = TesseraType.rowMicro, color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -1315,29 +1758,149 @@ private fun AgentDetailMetadata(detail: AgentThreadDetail) {
         detail.row.queuedCount?.takeIf { it != "0" }?.let { stringResource(R.string.agent_center_queued, it) },
         if (detail.row.isFork) stringResource(R.string.agent_center_fork) else null,
     ).joinToString(" · ")
-    if (terminal.isNotBlank()) Text(terminal, Modifier.padding(horizontal = 18.dp, vertical = 2.dp), style = TesseraType.rowMicro, color = tokens.fgDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    if (summary.isNotBlank()) Text(summary, Modifier.padding(horizontal = 18.dp, vertical = 2.dp), style = TesseraType.rowMicro, color = tokens.fgDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (terminal.isNotBlank()) Text(terminal, Modifier.padding(horizontal = 18.dp, vertical = 2.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
+    if (summary.isNotBlank()) Text(summary, Modifier.padding(horizontal = 18.dp, vertical = 2.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
 }
 
+/**
+ * A run of tool calls as one quiet row, as iOS draws it and as 0.4.1 did: a
+ * single call reads as itself ("Read FilesPanelView.swift"); two or more read
+ * as their count and the latest call ("3 tool calls · Bash"). Expanded, the
+ * transcript lists one quiet row per call, each opening to its arguments or
+ * output. (Drawing the newest three calls as rows put a stack of identical
+ * Bash rows where one line had been; device report 2026-11-24.)
+ */
 @Composable
 private fun AgentToolRunCard(run: AgentTranscriptItem.ToolRun, expanded: Boolean, onExpandedChange: (Boolean) -> Unit) {
     val tokens = LocalTesseraTokens.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-        .border(1.dp, tokens.border, RoundedCornerShape(8.dp)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(run.summaryTitle, Modifier.weight(1f), style = TesseraType.rowMeta, color = tokens.fg)
-            TesseraButton(stringResource(if (expanded) R.string.agent_center_collapse else R.string.agent_center_details),
-                { onExpandedChange(!expanded) }, compact = true, modifier = Modifier.testTag("agent-tool-run-${run.key}"))
+    val single = remember(run.entries) { agentToolRunSingleActivity(run) }
+    val latest = run.entries.lastOrNull { it.block.kind.lowercase(Locale.ROOT) in AGENT_TOOL_CALL_KINDS }
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = stringResource(if (expanded) R.string.agent_center_collapse
+                else R.string.agent_center_details)) { onExpandedChange(!expanded) }
+            .testTag("agent-tool-run-${run.key}")
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (single != null) {
+            AgentActivityLine(single, Modifier.weight(1f))
+        } else {
+            // At the largest font scales the latest call goes under the count;
+            // beside it, the count would leave it almost no width (as on iOS).
+            val stacked = LocalDensity.current.fontScale >= AGENT_TOOL_RUN_STACKED_FONT_SCALE
+            Row(Modifier.weight(1f).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(TesseraIcons.Tool, contentDescription = null, Modifier.size(18.dp), tint = tokens.fgMuted)
+                Spacer(Modifier.width(12.dp))
+                if (stacked) {
+                    Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                        Text(run.summaryTitle, style = TesseraType.rowMeta, color = tokens.fg)
+                        latest?.let { entry ->
+                            Text(agentActivityLabel(entry.block), style = TesseraType.rowMeta, color = tokens.fgMuted,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                } else {
+                    Text(run.summaryTitle, style = TesseraType.rowMeta, color = tokens.fg, maxLines = 1)
+                    latest?.let { entry ->
+                        Text(" \u00B7 " + agentActivityLabel(entry.block), Modifier.weight(1f, fill = false),
+                            style = TesseraType.rowMeta, color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
         }
-        run.latestSummary?.let {
-            Text(it, style = TesseraType.rowMicro, color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(if (expanded) TesseraIcons.ChevronDown else TesseraIcons.ChevronRight, contentDescription = null,
+            Modifier.size(18.dp), tint = tokens.fgMuted)
+    }
+}
+
+/**
+ * The one call (or, for a run of results alone, the one result) a run stands
+ * for, if it stands for one. A shortened run keeps its summary, which says so.
+ */
+private fun agentToolRunSingleActivity(run: AgentTranscriptItem.ToolRun): AgentBlock? {
+    val kinds = run.entries.map { it.block.kind.lowercase(Locale.ROOT) }
+    if (kinds.any { it == "systemevent" || it == "system_event" }) return null
+    val calls = run.entries.filter { it.block.kind.lowercase(Locale.ROOT) in AGENT_TOOL_CALL_KINDS }
+    if (calls.size == 1) return calls.single().block
+    val results = run.entries.filter { it.block.kind.lowercase(Locale.ROOT) in AGENT_TOOL_RESULT_KINDS }
+    return if (calls.isEmpty() && results.size == 1) results.single().block else null
+}
+
+/** One quiet activity line: a small glyph and what happened, in the secondary colour. */
+@Composable
+private fun AgentActivityLine(block: AgentBlock, modifier: Modifier = Modifier) {
+    val tokens = LocalTesseraTokens.current
+    Row(modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Icon(agentActivityIcon(block), contentDescription = null, Modifier.size(18.dp), tint = tokens.fgMuted)
+        Text(agentActivityLabel(block), Modifier.weight(1f, fill = false), style = TesseraType.rowMeta, color = tokens.fgMuted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (block.kind.lowercase(Locale.ROOT) in AGENT_EDIT_KINDS) {
+            AgentActivitySummary.lineCounts(block.diff)?.let { (added, removed) ->
+                Text("+$added", style = TesseraType.rowMeta, color = tokens.green, maxLines = 1)
+                Text("\u2212$removed", style = TesseraType.rowMeta, color = tokens.red, maxLines = 1)
+            }
         }
     }
 }
 
+/** Android's largest font-scale steps (1.5 and up), comparable to iOS accessibility sizes. */
+internal const val AGENT_TOOL_RUN_STACKED_FONT_SCALE = 1.5f
+private val AGENT_TOOL_CALL_KINDS = setOf("toolcall", "tool_call")
+private val AGENT_TOOL_RESULT_KINDS = setOf("toolresult", "tool_result")
+private val AGENT_EDIT_KINDS = setOf("edit", "change", "diff")
+
+private fun agentActivityIcon(block: AgentBlock): androidx.compose.ui.graphics.vector.ImageVector =
+    when (block.kind.lowercase(Locale.ROOT)) {
+        "thinking" -> TesseraIcons.Thought
+        in AGENT_TOOL_CALL_KINDS -> when (AgentActivitySummary.kind(block.title)) {
+            AgentActivitySummary.Kind.Read -> TesseraIcons.File
+            AgentActivitySummary.Kind.Edit -> TesseraIcons.Pencil
+            AgentActivitySummary.Kind.Shell -> TesseraIcons.Terminal
+            AgentActivitySummary.Kind.Other -> TesseraIcons.Tool
+        }
+        "toolresult", "tool_result" -> TesseraIcons.Terminal
+        in AGENT_EDIT_KINDS -> TesseraIcons.Pencil
+        "subagent", "subagentgroup" -> TesseraIcons.Agents
+        "compactsummary" -> TesseraIcons.Info
+        else -> TesseraIcons.Tool
+    }
+
+/** "Read FilesPanelView.swift", "Edited main.kt", "Thought": what a collapsed row says it did. */
+@Composable
+private fun agentActivityLabel(block: AgentBlock): String = when (block.kind.lowercase(Locale.ROOT)) {
+    "thinking" -> stringResource(R.string.agent_center_activity_thought)
+    in AGENT_TOOL_CALL_KINDS -> {
+        val tool = AgentActivitySummary.tool(block.title, block.body)
+        when (tool.kind) {
+            AgentActivitySummary.Kind.Read -> tool.file?.let { stringResource(R.string.agent_center_activity_read, it) }
+                ?: stringResource(R.string.agent_center_activity_read_file)
+            AgentActivitySummary.Kind.Edit -> tool.file?.let { stringResource(R.string.agent_center_activity_edited, it) }
+                ?: stringResource(R.string.agent_center_activity_edited_file)
+            // Arbitrary arguments (shell commands included) stay behind disclosure.
+            else -> block.title.takeIf { it.isNotBlank() && it != "tool" } ?: stringResource(R.string.agent_center_block_tool_call)
+        }
+    }
+    "toolresult", "tool_result" -> stringResource(if ("truncated" in block.title) R.string.agent_center_activity_result_truncated
+        else R.string.agent_center_activity_result)
+    in AGENT_EDIT_KINDS -> (block.path ?: block.title.takeIf { it.isNotBlank() && it != "edit" })
+        ?.trimEnd('/')?.substringAfterLast('/')?.takeIf(String::isNotBlank)
+        ?.let { stringResource(R.string.agent_center_activity_edited, it) }
+        ?: stringResource(R.string.agent_center_activity_edited_file)
+    "workflow", "workflowtasks" -> stringResource(R.string.agent_center_block_workflow)
+    "subagent" -> block.title.takeIf { it.isNotBlank() && it != "subagent" } ?: stringResource(R.string.agent_center_block_subagents)
+    "subagentgroup" -> stringResource(R.string.agent_center_block_subagents)
+    "compactsummary" -> stringResource(R.string.agent_center_block_context_compacted)
+    else -> block.title
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AgentUrgentPrompt(
     prompt: AgentPrompt,
+    /** Names the agent in a permission's question; null asks for "Agent". */
+    agentName: String?,
     threadKey: String,
     drafts: AgentPromptDrafts,
     actionAvailable: Boolean,
@@ -1347,7 +1910,8 @@ private fun AgentUrgentPrompt(
 ) {
     val tokens = LocalTesseraTokens.current
     val enabled = actionAvailable && !pending
-    var detailExpanded by remember(prompt.actionToken) { mutableStateOf(false) }
+    val disclosure = drafts.disclosure(threadKey, prompt.actionToken)
+    var detailExpanded by disclosure
     val typed = drafts[threadKey, prompt.actionToken]
     val textRow = typed?.optionID
     val answerText = typed?.text.orEmpty()
@@ -1357,7 +1921,7 @@ private fun AgentUrgentPrompt(
     }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
-            .border(1.dp, tokens.borderStrong, RoundedCornerShape(8.dp))
+            .background(tokens.inputBgSoft, RoundedCornerShape(16.dp))
             .layout { measurable, constraints ->
                 // Leave the transcript a strip for its newest lines; when the
                 // IME leaves less than that, split the space. No fixed ceiling
@@ -1371,7 +1935,7 @@ private fun AgentUrgentPrompt(
                 val placeable = measurable.measure(constraints.copy(maxHeight = maxOf(constraints.minHeight, cap)))
                 layout(placeable.width, placeable.height) { placeable.place(0, 0) }
             }
-            .verticalScroll(rememberScrollState()).padding(12.dp),
+            .verticalScroll(rememberScrollState()).padding(16.dp),
     ) {
         TesseraKicker(stringResource(R.string.agent_center_needs_your_answer))
         if (prompt.kind == "deferred") {
@@ -1381,16 +1945,23 @@ private fun AgentUrgentPrompt(
                 style = TesseraType.section, color = tokens.fg)
             Text(stringResource(R.string.agent_center_codex_keeps_working), style = TesseraType.rowMicro, color = tokens.fgMuted)
         } else {
-            Text(prompt.title, Modifier.padding(top = 4.dp), style = TesseraType.section, color = tokens.fg)
+            Text(agentPromptHeadline(prompt, agentName), Modifier.padding(top = 4.dp), style = TesseraType.section, color = tokens.fg)
             prompt.progress?.let { Text(it, Modifier.padding(top = 4.dp), style = TesseraType.rowMicro, color = tokens.fgDim) }
-            prompt.question?.let { Text(it, Modifier.padding(top = 6.dp), style = TesseraType.body.copy(fontWeight = FontWeight.Medium), color = tokens.fg) }
+            // A permission's heading already asks the question.
+            prompt.question?.takeUnless { AgentActivitySummary.isPermission(prompt) }?.let {
+                Text(it, Modifier.padding(top = 6.dp), style = TesseraType.body.copy(fontWeight = FontWeight.Medium), color = tokens.fg)
+            }
         }
         prompt.detail?.let { detail ->
-            Column(Modifier.fillMaxWidth().padding(top = 8.dp).background(tokens.inputBgSoft, RoundedCornerShape(6.dp))
-                .border(1.dp, tokens.border, RoundedCornerShape(6.dp)).padding(8.dp)) {
-                Text(detail, style = TesseraType.bodySmall, color = tokens.fgMuted,
-                    maxLines = if (detailExpanded) Int.MAX_VALUE else 8, overflow = TextOverflow.Ellipsis)
-                if (detail.lines().size > 8 || detail.length > 400) {
+            var detailOverflows by remember(detail) { mutableStateOf(false) }
+            Column(Modifier.fillMaxWidth().padding(top = 8.dp).background(tokens.inputBg, RoundedCornerShape(12.dp))
+                .padding(12.dp)) {
+                // A permission's detail is the command and its directory: machine text.
+                Text(detail, style = if (AgentActivitySummary.isPermission(prompt)) TesseraType.code else TesseraType.bodySmall,
+                    color = tokens.fgMuted,
+                    maxLines = if (detailExpanded) Int.MAX_VALUE else 8, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!detailExpanded) detailOverflows = it.hasVisualOverflow })
+                if (detailExpanded || detailOverflows) {
                     TesseraButton(stringResource(if (detailExpanded) R.string.agent_center_less else R.string.agent_center_more),
                         { detailExpanded = !detailExpanded },
                         compact = true, modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp))
@@ -1402,11 +1973,40 @@ private fun AgentUrgentPrompt(
         prompt.entry?.text?.takeIf(String::isNotEmpty)?.let {
             Text(stringResource(R.string.agent_center_in_terminal, it), Modifier.padding(top = 6.dp), style = TesseraType.rowMicro, color = tokens.fgMuted)
         }
-        if (prompt.options.isNotEmpty()) {
+        val ordered = AgentActivitySummary.orderedOptions(prompt)
+        // A permission reads Deny / Always allow / Allow along one row, as a
+        // platform confirmation does, with Allow the one filled button.
+        val permissionRow = AgentActivitySummary.isPermission(prompt) && ordered.isNotEmpty() &&
+            ordered.none { it.acceptsText || it.detail != null }
+        if (permissionRow) {
+            val prominent = AgentActivitySummary.prominentOptionID(prompt)
+            FlowRow(Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ordered.forEach { option ->
+                    val label = agentAnswerLabel(prompt, option)
+                    val answer = { onAnswer(AgentPromptAnswerChoice.Option(option.id)) }
+                    val buttonModifier = Modifier.heightIn(min = 48.dp).testTag("agent-answer-${option.id}")
+                    when {
+                        option.id == prominent -> Button(answer, buttonModifier, enabled = enabled) { Text(label) }
+                        AgentActivitySummary.permissionRole(option) == AgentActivitySummary.PermissionRole.Deny ->
+                            TextButton(answer, buttonModifier, enabled = enabled) { Text(label) }
+                        else -> FilledTonalButton(answer, buttonModifier, enabled = enabled) { Text(label) }
+                    }
+                }
+            }
+        } else if (prompt.options.isNotEmpty()) {
+            val prominent = AgentActivitySummary.prominentOptionID(prompt).takeIf { AgentActivitySummary.isPermission(prompt) }
             Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                prompt.options.forEach { option ->
+                ordered.forEach { option ->
                     Column {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        if (prompt.kind == "permission" && !option.acceptsText) {
+                            TesseraButton(agentAnswerLabel(prompt, option), { onAnswer(AgentPromptAnswerChoice.Option(option.id)) },
+                                modifier = Modifier.fillMaxWidth().testTag("agent-answer-${option.id}"),
+                                style = if (option.id == prominent) TesseraButtonStyle.Primary else TesseraButtonStyle.Default,
+                                enabled = enabled)
+                            option.detail?.let { Text(it, style = TesseraType.bodySmall, color = tokens.fgMuted) }
+                        } else Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                             .border(1.dp, if (option.isDefault) tokens.borderStrong else tokens.border, RoundedCornerShape(6.dp))
                             .clickable(enabled = enabled) {
                                 if (option.acceptsText) {
@@ -1491,112 +2091,391 @@ private fun AgentPromptTextField(value: String, onValueChange: (String) -> Unit,
     }
 }
 
-@Composable private fun DetailActions(detail: AgentThreadDetail, onInterrupt: () -> Unit, onOpenTerminal: () -> Unit, onFork: () -> Unit) {
-    TesseraIconButton(TesseraIcons.Sessions, stringResource(R.string.agent_center_open_terminal), onOpenTerminal)
-    TesseraIconButton(TesseraIcons.Plus, stringResource(R.string.agent_center_fork_agent), onFork,
-        enabled = detail.row.forkAvailable && detail.launchTargetOrNull() != null)
-    TesseraIconButton(TesseraIcons.Close, stringResource(R.string.agent_center_interrupt_agent), onInterrupt, danger = true,
-        enabled = detail.row.actionAvailable && detail.binding != null)
+/** Android retains its disabled composer on historical threads, so interrupt is
+ * always in the input frame. The header's overflow owns info and fork only. */
+@Composable private fun DetailActions(detail: AgentThreadDetail,
+    onOpenTerminal: () -> Unit, onFork: () -> Unit, locations: List<ChangesetLocation>, statusText: String) {
+    val access = LocalChangesetAccess.current
+    val tokens = LocalTesseraTokens.current
+    val locked = LocalAgentCenterLocked.current
+    var changesMenu by remember(detail.row.key, locked) { mutableStateOf(false) }
+    var moreMenu by remember(detail.row.key, locked) { mutableStateOf(false) }
+    var info by remember(detail.row.key, locked) { mutableStateOf(false) }
+    fun open(location: ChangesetLocation) {
+        if (locked) return
+        changesMenu = false; info = false
+        access?.open(detail.row.hostID, location.directoryToken, agentId = detail.row.key)
+    }
+    TesseraIconButton(TesseraIcons.Sessions, stringResource(R.string.agent_center_open_terminal), onOpenTerminal,
+        modifier = Modifier.testTag("agent-open-terminal"))
+    if (locations.isNotEmpty()) Box {
+        TesseraIconButton(TesseraIcons.Changes, stringResource(R.string.agent_center_changes), {
+            if (!locked) {
+                if (locations.size == 1) open(locations.single()) else changesMenu = true
+            }
+        }, modifier = Modifier.testTag("agent-changes").semantics {
+            // A count that could not be read (-1) is not a number of changes.
+            stateDescription = locations.filter { it.count >= 0 }.sumOf { it.count }.toString()
+        })
+        if (!locked) DropdownMenu(expanded = changesMenu, onDismissRequest = { changesMenu = false }) {
+            locations.forEach { location ->
+                DropdownMenuItem(text = { Text(location.threadBarTitle()) }, onClick = { open(location) })
+            }
+        }
+    }
+    Box {
+        TesseraIconButton(TesseraIcons.MoreVertical, stringResource(R.string.agent_center_more), { if (!locked) moreMenu = true },
+            modifier = Modifier.testTag("agent-more"))
+        if (!locked) DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }, modifier = Modifier.testTag("agent-more-menu")) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.agent_center_info)) },
+                leadingIcon = { Icon(TesseraIcons.Info, contentDescription = null, tint = tokens.fgMuted) },
+                onClick = { moreMenu = false; info = true }, modifier = Modifier.testTag("agent-info"))
+            if (detail.row.forkAvailable) DropdownMenuItem(text = { Text(stringResource(R.string.agent_center_fork_thread)) },
+                leadingIcon = { Icon(TesseraIcons.Plus, contentDescription = null, tint = tokens.fgMuted) },
+                onClick = { moreMenu = false; onFork() }, enabled = detail.launchTargetOrNull() != null,
+                modifier = Modifier.testTag("agent-fork"))
+        }
+        // A dropdown anchored to More works on phones, tablets and landscape;
+        // scrollable and selectable, with no transcript space reserved for it.
+        if (!locked) DropdownMenu(expanded = info, onDismissRequest = { info = false },
+            modifier = Modifier.widthIn(max = 360.dp).heightIn(max = 440.dp).testTag("agent-thread-info")) {
+            SelectionContainer {
+                Column(Modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(R.string.agent_center_info), Modifier.padding(horizontal = 18.dp), style = TesseraType.rowMeta, color = tokens.fg)
+                    Text(statusText, Modifier.padding(horizontal = 18.dp), style = TesseraType.rowMeta, color = tokens.fgMuted)
+                    Text(listOfNotNull(detail.row.provider, detail.row.model, detail.row.location.takeIf { it.isNotBlank() }).joinToString(" · "),
+                        Modifier.padding(horizontal = 18.dp), style = TesseraType.rowMeta, color = tokens.fgMuted)
+                    if (detail.row.providerSessionID.isNotBlank()) Text(detail.row.providerSessionID,
+                        Modifier.padding(horizontal = 18.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
+                    AgentDetailMetadata(detail)
+                }
+            }
+            locations.forEach { location ->
+                DropdownMenuItem(text = {
+                    Column {
+                        Text(location.threadBarTitle())
+                        SelectionContainer { Text(location.root, style = TesseraType.rowMicro, color = tokens.fgDim) }
+                    }
+                }, onClick = { open(location) })
+            }
+        }
+    }
 }
 
-@Composable private fun AgentBlockCard(block: AgentBlock, hostId: String, sessionHint: String?) {
+/** The repository shows even when its count could not be read (-1); only the count is left out. */
+internal fun ChangesetLocation.threadBarTitle() =
+    listOfNotNull(root.substringAfterLast('/'), branch, count.takeIf { it >= 0 }?.let { "± $it" }).joinToString(" · ")
+
+internal fun AgentThreadDetail.canInterruptFromComposer(program: SharedProgramStatusEntry? = null,
+    enabled: Boolean = true): Boolean {
+    if (row.status != "working" || !row.actionAvailable || binding?.number("capabilities")?.toIntOrNull()?.and(4) != 4) return false
+    if (!enabled || program == null || program.isHistorical) return true
+    return resolveAgentThreadTitleStatus(program, enabled, row.status, row.attention)?.word == AgentThreadTitleStatus.Word.Working
+}
+
+@Composable private fun AgentBlockCard(
+    block: AgentBlock,
+    hostId: String,
+    sessionHint: String?,
+    reader: AgentThreadReader? = null,
+    disclosureKey: String = "${block.recordID}:${block.kind}",
+    directory: String? = null,
+    copyText: String? = null,
+) {
     val tokens = LocalTesseraTokens.current
     val artifactOpener = LocalArtifactOpener.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val change = remember(block, hostId, sessionHint) { block.artifactChange(hostId, sessionHint) }
-    var expanded by remember(block.recordID, block.body) { mutableStateOf(false) }
+    val linkContext = androidx.compose.ui.platform.LocalContext.current
+    val transcriptSelection = LocalAgentTranscriptSelection.current
+    val openAgentLink: (String) -> Unit = { address ->
+        if (transcriptSelection?.openLinkPath(address) == true) Unit
+        else if (address.substringBefore(':').lowercase() in setOf("mailto", "tel")) agentOpenSystemLink(linkContext, address)
+        else when (val route = com.bambouville.tessera.files.SelectedArtifactLinks.route(address, hostId, sessionHint, artifactOpener != null)) {
+            is com.bambouville.tessera.files.SelectedArtifactLinkRoute.Page -> artifactOpener?.open(route.request)
+            is com.bambouville.tessera.files.SelectedArtifactLinkRoute.Web -> artifactOpener?.open(route.request)
+            else -> Unit
+        }
+    }
+    val change = remember(block, hostId, sessionHint, directory) { block.artifactChange(hostId, sessionHint, directory) }
+    var localExpanded by remember(block.recordID, block.body) { mutableStateOf(false) }
+    val expanded = reader?.expandedBlocks?.get(disclosureKey) ?: localExpanded
     // Prose is the conversation itself.  It deliberately has no event card or
     // wire-derived heading: assistant turns read as a transcript and user turns
     // read as a compact right-aligned message bubble.
-    if (block.kind == "text") {
-        val isUser = block.role == "user"
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
-        ) {
-            AgentTranscriptSelectionContainer {
-                TesseraMarkdownText(
-                    source = block.body,
-                    modifier = Modifier.then(
-                        if (isUser) Modifier.fillMaxWidth(0.8f)
-                            .background(tokens.accentSoft, RoundedCornerShape(11.dp))
-                            .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
-                            .padding(11.dp)
-                        else Modifier.fillMaxWidth(),
-                    ),
-                )
-            }
-            block.displayTimeMillis?.let { displayTime ->
-                Text(agentDisplayTime(displayTime), Modifier.padding(top = 4.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
+    if (block.kind == "shellCommand") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalAlignment = Alignment.End) {
+            Column(Modifier.fillMaxWidth(0.8f).background(tokens.panelBg, RoundedCornerShape(11.dp))
+                .border(1.dp, tokens.border, RoundedCornerShape(11.dp)).padding(11.dp)) {
+                AgentShellCommandContent(block.command.orEmpty(), block.output, block.exitCode, block.outputTruncated,
+                    expanded = expanded, onToggle = {
+                        if (reader == null) localExpanded = !expanded
+                        else if (expanded) reader.expandedBlocks.remove(disclosureKey) else reader.expandedBlocks[disclosureKey] = true
+                    })
             }
         }
         return
     }
-    val semanticTitle = when (block.kind.lowercase()) {
-        "thinking" -> stringResource(R.string.agent_center_block_thinking)
-        "toolcall", "tool_call" -> block.title.takeIf { it.isNotBlank() && it != "tool" }
-            ?.let { stringResource(R.string.agent_center_block_tool_call_named, it) } ?: stringResource(R.string.agent_center_block_tool_call)
-        "toolresult", "tool_result" -> stringResource(R.string.agent_center_block_tool_result)
-        "workflow", "workflowtasks" -> stringResource(R.string.agent_center_block_workflow)
-        "subagent", "subagentgroup" -> stringResource(R.string.agent_center_block_subagents)
-        "edit", "change", "diff" -> block.title.takeIf { it.isNotBlank() && it != "edit" }
-            ?.let { stringResource(R.string.agent_center_block_change_named, it) } ?: stringResource(R.string.agent_center_block_change)
-        "completion" -> stringResource(R.string.agent_center_block_completed)
-        "compactsummary" -> stringResource(R.string.agent_center_block_context_compacted)
-        // The other headings AgentPresentation fixes; an action prompt's or an attachment's is its own.
-        else -> when (block.kind) {
-            "permission" -> stringResource(R.string.agent_center_block_permission)
-            "question" -> stringResource(R.string.agent_center_block_question)
-            "queuedMessage" -> stringResource(R.string.agent_center_block_queued_message)
-            "systemEvent" -> stringResource(R.string.agent_center_block_system)
-            "attachment" -> block.title.takeUnless { it == AGENT_ATTACHMENT_PLACEHOLDER_TITLE }
-                ?: stringResource(R.string.agent_center_block_attachment)
-            else -> if (block.kind in AGENT_BLOCK_KINDS && block.kind != "unknown") block.title
-                else stringResource(R.string.agent_center_block_unsupported)
+    if (block.kind == "text") {
+        val isUser = block.role == "user"
+        val reviewKind = remember(isUser, copyText, block.body) {
+            if (isUser && copyText == block.body) AgentReviewPointer.kind(block.body) else null
         }
+        val bubble = Modifier.background(tokens.accentSoft, RoundedCornerShape(11.dp))
+            .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
+            .padding(11.dp)
+        val gutter = 16.dp
+        Column(
+            Modifier.fillMaxWidth().padding(top = 4.dp, bottom = if (copyText == null) agentMessageCopyBottomGap else 0.dp),
+            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+        ) {
+            Box(Modifier.padding(horizontal = gutter)) {
+                if (reviewKind != null) {
+                    AgentReviewPointerBubble(reviewKind, bubble)
+                } else {
+                    AgentTranscriptSelectionContainer {
+                        TesseraMarkdownText(
+                            source = block.body,
+                            onLink = openAgentLink,
+                            modifier = if (isUser) Modifier.fillMaxWidth(0.8f).then(bubble) else Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+            val displayTime = block.displayTimeMillis
+            if (copyText != null) {
+                androidx.compose.ui.layout.Layout(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    content = {
+                        displayTime?.let { Text(agentDisplayTime(it), style = TesseraType.rowMicro, color = tokens.fgDim) }
+                        AgentMessageCopyButton(copyText, block.recordID ?: disclosureKey)
+                    },
+                ) { measurables, constraints ->
+                    val width = constraints.maxWidth
+                    val inset = gutter.roundToPx()
+                    val glyphSlot = agentMessageCopyGlyphSlot.roundToPx()
+                    val gap = if (displayTime != null) 4.dp.roundToPx() else 0
+                    val time = if (displayTime != null) measurables.first().measure(
+                        Constraints(maxWidth = (width - 2 * inset - glyphSlot - gap).coerceAtLeast(0),
+                            maxHeight = constraints.maxHeight),
+                    ) else null
+                    val timeWidth = time?.width ?: 0
+                    val glyphRowHeight = maxOf(glyphSlot, time?.height ?: 0)
+                    // The footer owns the former bottom padding and gutters so
+                    // the entire target fits within its measured layout.
+                    val footerHeight = glyphRowHeight + agentMessageCopyBottomGap.roundToPx()
+                    val targetWidth = agentMessageCopyTargetWidth.roundToPx().coerceAtMost(width)
+                    val target = measurables.last().measure(Constraints.fixed(targetWidth, footerHeight))
+                    layout(width, footerHeight) {
+                        val timeStart = if (isUser) width - inset - timeWidth else inset
+                        time?.placeRelative(timeStart, Alignment.CenterVertically.align(time.height, glyphRowHeight))
+                        val glyphStart = if (isUser) timeStart - gap - glyphSlot else timeStart + timeWidth + gap
+                        val targetStart = glyphStart + (glyphSlot - target.width) / 2
+                        target.placeRelative(targetStart.coerceIn(0, width - target.width), 0)
+                    }
+                }
+            } else if (displayTime != null) {
+                Text(agentDisplayTime(displayTime), Modifier.padding(horizontal = gutter).padding(top = 4.dp),
+                    style = TesseraType.rowMicro, color = tokens.fgDim)
+            }
+        }
+        return
+    }
+    if (block.kind == "answeredQuestions" && block.answers.isNotEmpty()) {
+        AgentAnsweredQuestionsCard(block)
+        return
+    }
+    val toggle: () -> Unit = {
+        if (reader == null) localExpanded = !expanded
+        else if (expanded) reader.expandedBlocks.remove(disclosureKey) else reader.expandedBlocks[disclosureKey] = true
+    }
+    val collapsible = block.kind.lowercase() in setOf("thinking", "toolcall", "tool_call", "toolresult", "tool_result", "workflow", "workflowtasks", "subagent", "subagentgroup", "edit", "change", "diff", "compactsummary")
+    if (collapsible) {
+        // Activity reads as a quiet row ("Read FilesPanelView.swift",
+        // "Edited main.kt +1 −1", "Thought"); its arguments, output or
+        // reasoning open beneath it on a tap.
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable(role = Role.Button, onClickLabel = stringResource(if (expanded) R.string.agent_center_collapse
+                        else R.string.agent_center_details), onClick = toggle)
+                    .testTag("agent-block-expand-${block.recordID}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AgentActivityLine(block, Modifier.weight(1f))
+                Icon(if (expanded) TesseraIcons.ChevronDown else TesseraIcons.ChevronRight, contentDescription = null,
+                    Modifier.size(18.dp), tint = tokens.fgMuted)
+            }
+            if (expanded) {
+                Column(Modifier.fillMaxWidth().padding(start = 30.dp, bottom = 8.dp)
+                    .background(tokens.inputBg, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                    AgentTranscriptSelectionContainer {
+                        if (block.kind == "subagentGroup" || block.kind == "compactSummary") {
+                            TesseraMarkdownText(block.body, onLink = openAgentLink)
+                        } else {
+                            // Arguments, output and diffs are machine text.
+                            Text(block.body, style = if (block.kind == "thinking") TesseraType.bodySmall else TesseraType.code,
+                                color = if (block.kind == "thinking") tokens.fgMuted else tokens.fg)
+                        }
+                    }
+                }
+            }
+            if (artifactOpener != null && change != null) {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        keyboardController?.hide()
+                        focusManager.clearFocus(force = true)
+                        artifactOpener.open(change)
+                    },
+                    modifier = Modifier.padding(start = 18.dp).heightIn(min = 48.dp).testTag("agent-edit-open-${block.recordID}"),
+                ) { Text(stringResource(R.string.agent_center_open_as_tab)) }
+            }
+        }
+        return
+    }
+    val semanticTitle = when (block.kind) {
+        "completion" -> stringResource(R.string.agent_center_block_completed)
+        "permission" -> stringResource(R.string.agent_center_block_permission)
+        "question" -> stringResource(R.string.agent_center_block_question)
+        "queuedMessage" -> stringResource(R.string.agent_center_block_queued_message)
+        "systemEvent" -> stringResource(R.string.agent_center_block_system)
+        // An action prompt's or an attachment's heading is its own.
+        "attachment" -> block.title.takeUnless { it == AGENT_ATTACHMENT_PLACEHOLDER_TITLE }
+            ?: stringResource(R.string.agent_center_block_attachment)
+        else -> if (block.kind in AGENT_BLOCK_KINDS && block.kind != "unknown") block.title
+            else stringResource(R.string.agent_center_block_unsupported)
     }
     val body = if (block.kind == "completion" && block.body == AGENT_COMPLETION_PLACEHOLDER_BODY) {
         stringResource(R.string.agent_center_finished)
     } else block.body
-    val collapsible = block.kind.lowercase() in setOf("thinking", "toolcall", "tool_call", "toolresult", "tool_result", "workflow", "workflowtasks", "subagent", "subagentgroup", "edit", "change", "diff", "compactsummary")
-    // A compaction summary is long provider boilerplate: collapsed, it is a
-    // single marker row with no preview line.
-    val collapsedPreview = block.kind != "compactSummary"
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp).border(1.dp, tokens.border, RoundedCornerShape(8.dp)).padding(12.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)
+        .background(tokens.inputBg, RoundedCornerShape(12.dp)).padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TesseraKicker(semanticTitle)
-            Spacer(Modifier.weight(1f))
+            Text(semanticTitle, Modifier.weight(1f), style = TesseraType.section, color = tokens.fgMuted)
             block.displayTimeMillis?.let { displayTime ->
-                Text(agentDisplayTime(displayTime), style = TesseraType.rowMicro, color = tokens.fgDim)
-                Spacer(Modifier.width(8.dp))
+                Text(agentDisplayTime(displayTime), style = TesseraType.rowMicro, color = tokens.fgMuted)
             }
-            if (collapsible) TesseraButton(stringResource(if (expanded) R.string.agent_center_collapse else R.string.agent_center_details),
-                { expanded = !expanded }, compact = true, modifier = Modifier.testTag("agent-block-expand-${block.recordID}"))
         }
-        val summary = block.body.lineSequence().firstOrNull().orEmpty()
-        if (collapsible && !expanded) {
-            if (collapsedPreview) Text(summary, Modifier.padding(top = 5.dp), style = TesseraType.bodySmall, color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else {
-            AgentTranscriptSelectionContainer {
-                if (block.kind == "subagentGroup" || block.kind == "compactSummary") {
-                    TesseraMarkdownText(block.body, Modifier.padding(top = 5.dp))
-                } else {
-                    Text(body, Modifier.padding(top = 5.dp), style = TesseraType.bodySmall, color = tokens.fg)
+        AgentTranscriptSelectionContainer {
+            Text(body, Modifier.padding(top = 4.dp), style = TesseraType.bodySmall, color = tokens.fg)
+        }
+    }
+}
+
+@Composable
+private fun AgentReviewPointerBubble(kind: AgentReviewPointer.Kind, modifier: Modifier) {
+    // The copy button under the bubble still copies the whole pointer (copyText == block.body).
+    Box(Modifier.fillMaxWidth(0.8f).wrapContentWidth(Alignment.End)) {
+        AgentReviewPointerChip(kind, TesseraType.body, modifier)
+    }
+}
+
+private val agentMessageCopyGlyphSlot = 16.dp
+private val agentMessageCopyTargetWidth = 48.dp
+private val agentMessageCopyBottomGap = 4.dp
+
+@Composable private fun AgentMessageCopyButton(text: String, messageKey: String) {
+    val tokens = LocalTesseraTokens.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val description = stringResource(R.string.agent_center_copy_message)
+    val copiedDescription = stringResource(R.string.agent_center_copied)
+    var copied by remember { mutableStateOf(false) }
+    var resetFeedback by remember { mutableStateOf<Job?>(null) }
+    // Compose would otherwise expand the short target symmetrically into the prose.
+    val configuration = androidx.compose.ui.platform.LocalViewConfiguration.current
+    val exactTouchBounds = remember(configuration) {
+        object : androidx.compose.ui.platform.ViewConfiguration by configuration {
+            override val minimumTouchTargetSize = androidx.compose.ui.unit.DpSize.Zero
+        }
+    }
+    CompositionLocalProvider(androidx.compose.ui.platform.LocalViewConfiguration provides exactTouchBounds) {
+        Box(
+            Modifier.testTag("agent-message-copy-$messageKey")
+                .semantics {
+                    contentDescription = description
+                    liveRegion = LiveRegionMode.Polite
+                    if (copied) stateDescription = copiedDescription
+                }
+                .clickable(
+                    interactionSource = null,
+                    indication = null,
+                    enabled = !LocalAgentCenterLocked.current,
+                    role = Role.Button,
+                ) {
+                    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@clickable
+                    clipboard.setPrimaryClip(ClipData.newPlainText("", text))
+                    copied = true
+                    resetFeedback?.cancel()
+                    resetFeedback = scope.launch {
+                        delay(1_500)
+                        copied = false
+                    }
+                }
+                .padding(bottom = agentMessageCopyBottomGap),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                if (copied) TesseraIcons.Check else TesseraIcons.Copy,
+                contentDescription = null,
+                modifier = Modifier.layout { measurable, constraints ->
+                    val glyph = measurable.measure(constraints)
+                    val slotHeight = agentMessageCopyGlyphSlot.roundToPx()
+                    val targetWidth = agentMessageCopyTargetWidth.roundToPx()
+                    // Keep the original glyph alignment at fractional densities.
+                    val glyphTop = (slotHeight - targetWidth) / 2 + Alignment.CenterVertically.align(glyph.height, targetWidth)
+                    layout(glyph.width, slotHeight) { glyph.placeRelative(0, glyphTop) }
+                }.size(14.dp),
+                tint = tokens.fgDim,
+            )
+        }
+    }
+}
+
+/**
+ * The person's answers in the agent's own question dialog (Codex request_user_input,
+ * Claude's AskUserQuestion), on their side of the conversation like their messages:
+ * each question, then what they chose and any note.
+ */
+@Composable private fun AgentAnsweredQuestionsCard(block: AgentBlock) {
+    val tokens = LocalTesseraTokens.current
+    val isUser = block.role == "user"
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
+    ) {
+        AgentTranscriptSelectionContainer {
+            Column(
+                Modifier.then(if (isUser) Modifier.fillMaxWidth(0.8f) else Modifier.fillMaxWidth())
+                    .background(tokens.accentSoft, RoundedCornerShape(11.dp))
+                    .border(1.dp, tokens.accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
+                    .padding(12.dp)
+                    .testTag("agent-answered-questions"),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(TesseraIcons.Check, contentDescription = null, Modifier.size(16.dp), tint = tokens.fgMuted)
+                    Text(stringResource(R.string.agent_center_block_answered), Modifier.padding(start = 6.dp),
+                        style = TesseraType.section, color = tokens.fgMuted)
+                }
+                block.answers.forEachIndexed { index, item ->
+                    if (index > 0) TesseraHairline(Modifier.padding(vertical = 10.dp))
+                    Column(Modifier.fillMaxWidth().padding(top = if (index == 0) 8.dp else 0.dp).semantics(mergeDescendants = true) {}) {
+                        item.header?.let { Text(it, style = TesseraType.rowMicro, color = tokens.fgDim) }
+                        Text(item.question, style = TesseraType.bodySmall, color = tokens.fgMuted)
+                        item.answer?.let {
+                            Text(it, Modifier.padding(top = 2.dp), style = TesseraType.body.copy(fontWeight = FontWeight.SemiBold), color = tokens.fg)
+                        }
+                        // A note without a choice is the whole answer.
+                        item.note?.let {
+                            Text(it, Modifier.padding(top = 2.dp), style = if (item.answer == null) TesseraType.body else TesseraType.bodySmall,
+                                color = if (item.answer == null) tokens.fg else tokens.fgMuted)
+                        }
+                    }
                 }
             }
         }
-        if (artifactOpener != null && change != null) {
-            TesseraButton(
-                text = stringResource(R.string.agent_center_open_as_tab),
-                onClick = {
-                    keyboardController?.hide()
-                    focusManager.clearFocus(force = true)
-                    artifactOpener.open(change)
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 48.dp)
-                    .testTag("agent-edit-open-${block.recordID}"),
-            )
+        block.displayTimeMillis?.let { displayTime ->
+            Text(agentDisplayTime(displayTime), Modifier.padding(top = 4.dp), style = TesseraType.rowMicro, color = tokens.fgDim)
         }
     }
 }
@@ -1644,23 +2523,28 @@ private fun AgentPromptTextField(value: String, onValueChange: (String) -> Unit,
     onQueue: (() -> Unit)?,
     sending: Boolean,
     uploading: Boolean,
+    interruptible: @Composable () -> Boolean = { false },
+    provider: String = "",
 ) {
+    val canInterrupt = interruptible()
     val tokens = LocalTesseraTokens.current
     val configuration = LocalConfiguration.current
     val showSendShortcutHint = configuration.keyboard == Configuration.KEYBOARD_QWERTY &&
         configuration.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO &&
         enabled && !uploading && !sending && draft.isSafeComposerDraft()
-    var queueMenu by remember { mutableStateOf(false) }
-    var attachmentMenu by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().background(tokens.panelBg)) {
-        TesseraHairline()
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp).fillMaxWidth()
-            .border(1.dp, tokens.border, RoundedCornerShape(24.dp)).testTag("agent-composer-frame"), verticalAlignment = Alignment.Bottom) {
+    val locked = LocalAgentCenterLocked.current
+    var queueMenu by remember(locked) { mutableStateOf(false) }
+    var attachmentMenu by remember(locked) { mutableStateOf(false) }
+    // As Messages draws it: an attach button, then one rounded message field
+    // with the microphone inside it, which becomes Send once there is text.
+    Column(Modifier.fillMaxWidth().background(tokens.bg)) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.Bottom) {
         if (uploading) ComposerProgress(stringResource(R.string.agent_center_uploading_attachment), "agent-upload-progress")
         else Box {
-            TesseraIconButton(TesseraIcons.Plus, stringResource(R.string.agent_center_add_attachment), { attachmentMenu = true },
-                enabled = enabled && !sending, modifier = Modifier.testTag("agent-attach"))
-            DropdownMenu(expanded = attachmentMenu, onDismissRequest = { attachmentMenu = false }) {
+            TesseraIconButton(TesseraIcons.Plus, stringResource(R.string.agent_center_add_attachment), { if (!locked) attachmentMenu = true },
+                enabled = enabled && !sending, prominent = true, modifier = Modifier.testTag("agent-attach"))
+            if (!locked) DropdownMenu(expanded = attachmentMenu, onDismissRequest = { attachmentMenu = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.agent_center_attach_file)) }, onClick = {
                     attachmentMenu = false
                     onAttach()
@@ -1671,6 +2555,9 @@ private fun AgentPromptTextField(value: String, onValueChange: (String) -> Unit,
                 }, enabled = enabled && !sending, modifier = Modifier.testTag("agent-attach-photo"))
             }
         }
+        Row(Modifier.weight(1f).heightIn(min = 48.dp).background(tokens.inputBgSoft, RoundedCornerShape(24.dp))
+            .testTag("agent-composer-frame").padding(start = 16.dp), verticalAlignment = Alignment.Bottom) {
+        Box(Modifier.weight(1f)) {
         BasicTextField(
             value = draft, onValueChange = onDraftChange,
             singleLine = false, maxLines = 5, enabled = enabled,
@@ -1682,7 +2569,7 @@ private fun AgentPromptTextField(value: String, onValueChange: (String) -> Unit,
                     field()
                 }
             },
-            modifier = Modifier.weight(1f).padding(top = 14.dp, bottom = 14.dp)
+            modifier = Modifier.fillMaxWidth().padding(top = 13.dp, bottom = 13.dp)
                 .testTag("agent-composer")
                 .onPreviewKeyEvent { event ->
                     handleComposerSendShortcut(
@@ -1711,6 +2598,11 @@ private fun AgentPromptTextField(value: String, onValueChange: (String) -> Unit,
             },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
         )
+        if (agentShellCommand(provider, draft) != null) {
+            AgentShellCommandLabel(Modifier.align(Alignment.TopStart).testTag("agent-composer-shell-indicator"), compact = true)
+        }
+        }
+        if (canInterrupt && draft.isNotBlank()) AgentComposerInterrupt(onInterrupt)
         if (sending) ComposerProgress(stringResource(R.string.agent_center_sending_message), "agent-send-progress")
         else Box {
             val sendDescription = stringResource(when {
@@ -1726,30 +2618,58 @@ private fun AgentPromptTextField(value: String, onValueChange: (String) -> Unit,
                     enabled = enabled && !uploading && (if (draft.isBlank()) speechAvailable else draft.isSafeComposerDraft()),
                     role = Role.Button,
                     onLongClickLabel = if (onQueue != null && draft.isNotBlank()) queueOptions else null,
-                    onLongClick = if (onQueue != null && draft.isNotBlank()) ({ queueMenu = true }) else null,
+                    onLongClick = if (!locked && onQueue != null && draft.isNotBlank()) ({ queueMenu = true }) else null,
                     onClick = { if (draft.isBlank()) onStartSpeech() else onSend() },
                 ), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center) {
-                    Icon(if (draft.isBlank()) TesseraIcons.Microphone else TesseraIcons.ArrowUp,
-                        contentDescription = null, tint = if (enabled && !uploading) tokens.fg else tokens.fgDim,
-                        modifier = Modifier.size(if (showSendShortcutHint) 20.dp else 22.dp))
+                    val active = enabled && !uploading
+                    if (draft.isBlank()) {
+                        Icon(TesseraIcons.Microphone, contentDescription = null,
+                            tint = if (active && speechAvailable) tokens.fgMuted else tokens.fgFaint,
+                            modifier = Modifier.size(if (showSendShortcutHint) 20.dp else 22.dp))
+                    } else {
+                        // Send is the field's one filled control.
+                        val sendable = active && draft.isSafeComposerDraft()
+                        Box(Modifier.size(if (showSendShortcutHint) 26.dp else 32.dp)
+                            .background(if (sendable) MaterialTheme.colorScheme.primary else tokens.fgFaint, CircleShape),
+                            contentAlignment = Alignment.Center) {
+                            Icon(TesseraIcons.ArrowUp, contentDescription = null,
+                                tint = if (sendable) MaterialTheme.colorScheme.onPrimary else tokens.bg,
+                                modifier = Modifier.size(if (showSendShortcutHint) 16.dp else 20.dp))
+                        }
+                    }
                     if (showSendShortcutHint) {
-                        Text("ctrl ↵", Modifier.clearAndSetSemantics { testTag = "agent-send-shortcut-hint" },
+                        Text("Ctrl ↵", Modifier.clearAndSetSemantics { testTag = "agent-send-shortcut-hint" },
                             style = TesseraType.rowMicro, color = tokens.fgMuted)
                     }
                 }
             }
-            DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
+            if (!locked) DropdownMenu(expanded = queueMenu, onDismissRequest = { queueMenu = false }) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.agent_center_queue_message)) }, onClick = {
                     queueMenu = false
                     if (enabled && !uploading && !sending && draft.isSafeComposerDraft()) onQueue?.invoke()
                 })
             }
         }
+        if (canInterrupt && draft.isBlank()) AgentComposerInterrupt(onInterrupt)
+        }
         }
         if (draft.any { (it.code < 32 && it != '\n') || it.code == 127 }) {
-            Text(stringResource(R.string.agent_center_control_key_paste), Modifier.padding(top = 4.dp), style = TesseraType.rowMicro, color = tokens.fgMuted)
+            Text(stringResource(R.string.agent_center_control_key_paste), Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+                style = TesseraType.rowMicro, color = tokens.fgMuted)
+        }
+    }
+}
+
+@Composable private fun AgentComposerInterrupt(onInterrupt: () -> Unit) {
+    val tokens = LocalTesseraTokens.current
+    val description = stringResource(R.string.agent_center_interrupt)
+    Box(Modifier.size(48.dp).testTag("agent-interrupt")
+        .semantics { contentDescription = description }
+        .clickable(role = Role.Button, onClick = onInterrupt), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(30.dp).background(tokens.fg, CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(10.dp).background(tokens.panelBg))
         }
     }
 }
@@ -1845,14 +2765,20 @@ internal fun AgentSpawnSheet(
                     // Choices are the only just-proven paths this route may
                     // launch in.  Typing is retained for accessibility/paste,
                     // but it must exactly match one of those live proofs.
+                    // A choice, not an action: radio rows, so Spawn stays the
+                    // sheet's one filled button.
                     target.provenDirectories.forEach { directory ->
-                        TesseraButton(
-                            directory,
-                            { draft = draft.copy(directory = directory) },
-                            style = if (draft.directory.trim() == directory) TesseraButtonStyle.Primary else TesseraButtonStyle.Default,
-                            compact = true,
-                            modifier = Modifier.fillMaxWidth().testTag("agent-launch-directory-choice"),
-                        )
+                        val chosen = draft.directory.trim() == directory
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                .selectable(selected = chosen, role = Role.RadioButton) { draft = draft.copy(directory = directory) }
+                                .testTag("agent-launch-directory-choice"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = chosen, onClick = null)
+                            Text(directory, Modifier.padding(start = 12.dp), style = TesseraType.code, color = LocalTesseraTokens.current.fg,
+                                maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                        }
                     }
                     val directoryIsProven = draft.directory.trim() in target.provenDirectories && validProvenDirectory(draft.directory.trim())
                     TesseraTextField(
@@ -1929,30 +2855,79 @@ private fun Key.promptOptionIndexOrNull(): Int? = when (this) {
     else -> null
 }
 
-/** The iOS thread-row dot: 7dp, toned by [agentStatusDotTone], with a soft halo while the agent works. */
+/** Resolve once for the bar and info, with no stale glyph during a new lookup. */
 @Composable
-private fun AgentStatusDot(row: AgentThreadRow) {
-    val tokens = LocalTesseraTokens.current
-    val color = when (agentStatusDotTone(row.status, row.attention)) {
-        AgentStatusDotTone.Amber -> tokens.amber
-        AgentStatusDotTone.Green -> tokens.green
-        AgentStatusDotTone.Faint -> tokens.fgFaint
+private fun rememberAgentChangesetLocations(detail: AgentThreadDetail): List<ChangesetLocation> {
+    val access = LocalChangesetAccess.current
+    val directories = remember(detail.changes, detail.provenDirectories) {
+        agentChangesetDirectories(detail.changes.mapNotNull { it.path }, detail.provenDirectories)
     }
-    val halo = if (row.status == "working") Modifier.drawBehind {
-        // SwiftUI's shadow(radius: 4) at 60% opacity: a blurred copy of the
-        // dot, about half strength at its edge, gone 4dp beyond it.
-        val dotRadius = size.minDimension / 2
-        val haloRadius = dotRadius + 4.dp.toPx()
-        drawCircle(
-            Brush.radialGradient(
-                0f to color.copy(alpha = 0.6f),
-                dotRadius / haloRadius to color.copy(alpha = 0.3f),
-                1f to Color.Transparent,
-                center = center,
-                radius = haloRadius,
-            ),
-            radius = haloRadius,
-        )
-    } else Modifier
-    TesseraStatusDot(color, halo.testTag("agent-status-dot-${row.key}"), size = 7.dp)
+    var locations by remember(access, detail.row.hostID, detail.row.key, directories) { mutableStateOf(emptyList<ChangesetLocation>()) }
+    var lastLookupEdits by remember(access, detail.row.hostID, detail.row.key) { mutableStateOf<List<AgentBlock>?>(null) }
+    LaunchedEffect(access, detail.row.hostID, detail.row.key, directories, detail.changes) {
+        access?.availability(detail.row.hostID)?.collectLatest { opportunity ->
+            if (opportunity == null) return@collectLatest
+            // Let a burst of edits share one worktree count while keeping its current badge.
+            if (lastLookupEdits?.let { it != detail.changes } == true) kotlinx.coroutines.delay(250)
+            lastLookupEdits = detail.changes
+            val answered = mutableSetOf<String>()
+            kotlinx.coroutines.coroutineScope {
+                directories.forEach { directory ->
+                    launch {
+                        access.locateUpdates(detail.row.hostID, directory).collect { found ->
+                            if (found != null) {
+                                answered += found.directoryToken
+                                val existing = locations.firstOrNull { it.directoryToken == found.directoryToken }
+                                val next = found.keepingKnownCount(existing)
+                                locations = if (existing == null) locations + next else locations.map { if (it.directoryToken == found.directoryToken) next else it }
+                            }
+                        }
+                    }
+                }
+            }
+            locations = locations.filter { it.directoryToken in answered }
+        }
+    }
+    return locations
+}
+
+internal fun agentChangesetDirectories(paths: List<String>, provenDirectories: List<String>): List<String> =
+    paths.mapNotNull { path ->
+        if (path.isBlank() || path.contains('\u0000') || path.startsWith('~')) null
+        else if (path.startsWith('/')) path.substringBeforeLast('/').ifEmpty { "/" }
+        else provenDirectories.singleOrNull()?.takeIf { it.startsWith('/') && !it.contains('\u0000') }
+            ?.let { "$it/${path.substringBeforeLast('/', "")}" }
+    }.distinct().sorted()
+
+@Composable private fun AgentShellCommandLabel(modifier: Modifier = Modifier, compact: Boolean = false) {
+    val tokens = LocalTesseraTokens.current
+    val label = stringResource(R.string.agent_center_shell_command)
+    val style = androidx.compose.material3.MaterialTheme.typography.labelSmall
+    Row(modifier.semantics(mergeDescendants = true) { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(TesseraIcons.Terminal, null, Modifier.size(if (compact) 10.dp else 12.dp), tint = tokens.fgMuted)
+        Text(label, Modifier.clearAndSetSemantics {}, style = style, color = tokens.fgMuted, maxLines = 1)
+    }
+}
+
+@Composable private fun AgentShellCommandContent(command: String, output: String? = null, exitCode: Int? = null,
+    truncated: Boolean = false, expanded: Boolean = false, onToggle: () -> Unit = {}) {
+    val tokens = LocalTesseraTokens.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        AgentShellCommandLabel()
+        AgentTranscriptSelectionContainer {
+            Text(command, style = TesseraType.code, color = tokens.fg)
+        }
+        if (!output.isNullOrEmpty()) {
+            AgentTranscriptSelectionContainer {
+                Text(output + if (truncated) "\n…" else "", style = TesseraType.code,
+                    color = tokens.fgMuted, maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis)
+            }
+            // Mirrors iOS: short output shows whole; offer details whenever 4 lines may cut it.
+            if (truncated || output.encodeToByteArray().size > 120 || output.split('\n').size > 4) TesseraButton(
+                stringResource(if (expanded) R.string.agent_center_collapse else R.string.agent_center_details), onToggle,
+                compact = true, modifier = Modifier.heightIn(min = 48.dp))
+        }
+        if (exitCode != null && exitCode != 0) Text(stringResource(R.string.agent_center_shell_exit, exitCode), style = TesseraType.rowMicro, color = tokens.fgMuted)
+    }
 }

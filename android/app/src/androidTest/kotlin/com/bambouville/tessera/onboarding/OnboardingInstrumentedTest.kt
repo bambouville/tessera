@@ -15,6 +15,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -69,13 +71,13 @@ class OnboardingInstrumentedTest {
                 OnboardingHost(testController(snapshot = null), hostCount = 0, blocked = false, onNavigate = {}) { }
             }
         }
-        compose.onNodeWithText("welcome to Tessera").assertDoesNotExist()
-        compose.onNodeWithText("what's new in 0.4.1").assertDoesNotExist()
+        compose.onNodeWithText("Welcome to Tessera").assertDoesNotExist()
+        compose.onNodeWithText("What's new in 0.4.2").assertDoesNotExist()
         compose.runOnIdle {
             controller.updatePreferences(AppPreferences(hasSeenWelcome = true, lastSeenWhatsNewVersion = "0.4.0"))
         }
-        compose.onNodeWithText("what's new in 0.4.1").assertIsDisplayed()
-        compose.onNodeWithText("welcome to Tessera").assertDoesNotExist()
+        compose.onNodeWithText("What's new in 0.4.2").assertIsDisplayed()
+        compose.onNodeWithText("Welcome to Tessera").assertDoesNotExist()
     }
 
     @Test
@@ -86,11 +88,11 @@ class OnboardingInstrumentedTest {
                 OnboardingHost(testController(), hostCount = 0, blocked = blocked.value, onNavigate = {}) { }
             }
         }
-        compose.onNodeWithText("welcome to Tessera").assertDoesNotExist()
+        compose.onNodeWithText("Welcome to Tessera").assertDoesNotExist()
         compose.runOnIdle { blocked.value = false }
-        compose.onNodeWithText("welcome to Tessera").assertIsDisplayed()
-        compose.onNodeWithText("skip").performClick()
-        compose.onNodeWithText("welcome to Tessera").assertDoesNotExist()
+        compose.onNodeWithText("Welcome to Tessera").assertIsDisplayed()
+        compose.onNodeWithText("Skip").performClick()
+        compose.onNodeWithText("Welcome to Tessera").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(1, receipts)
             assertEquals(OnboardingPhase.Inactive, controller.phase)
@@ -99,24 +101,27 @@ class OnboardingInstrumentedTest {
             blocked.value = true
         }
         compose.runOnIdle { blocked.value = false }
-        compose.onNodeWithText("what's new in 0.4.1").assertDoesNotExist()
+        compose.onNodeWithText("What's new in 0.4.2").assertDoesNotExist()
     }
 
     @Test
-    fun showMeRecordsSeenAndUsesOnlyTheFourMovedAndNewSteps() {
+    fun releaseCardListsSixRowsAndHasNoWalkthrough() {
         compose.setContent {
             TesseraTheme {
-                OnboardingHost(testController(), hostCount = 1, blocked = false, onNavigate = {}) { }
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 3.5f)) {
+                    OnboardingHost(testController(AppPreferences(hasSeenWelcome = true, lastSeenWhatsNewVersion = "0.4.1")), hostCount = 1, blocked = false, onNavigate = {}) { }
+                }
             }
         }
-        compose.onNodeWithText("what's new in 0.4.1").assertIsDisplayed()
-        compose.onNodeWithText("show me").performClick()
-        compose.runOnIdle { assertEquals(1, receipts) }
-        listOf("keys, protected your way", "files from your phone", "artifacts", "open in artifacts").forEachIndexed { index, title ->
-            compose.onNodeWithText(title).assertIsDisplayed()
-            compose.onNodeWithText(if (index == 3) "done" else "next").performClick()
+        // Sentence case, as the native-design copy has it.
+        listOf("Review an agent's changes", "Comment on docs and pages", "Tap terminal links",
+            "Agent forwarding", "Pane to thread", "Icons in any font").forEach { title ->
+            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
         }
-        compose.onNodeWithTag("onboarding-centered").assertDoesNotExist()
+        compose.onNodeWithText("show me", ignoreCase = true).assertDoesNotExist()
+        compose.onNodeWithText("Done").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals(1, receipts) }
     }
 
     @Test
@@ -126,7 +131,7 @@ class OnboardingInstrumentedTest {
                 OnboardingHost(testController(), hostCount = 1, blocked = false, onNavigate = {}) { }
             }
         }
-        compose.onNodeWithText("done").performClick()
+        compose.onNodeWithText("Done").performClick()
         compose.runOnIdle {
             assertEquals(1, receipts)
             assertEquals(OnboardingPhase.Inactive, controller.phase)
@@ -140,11 +145,11 @@ class OnboardingInstrumentedTest {
                 OnboardingHost(testController(), hostCount = 0, blocked = false, onNavigate = {}) { }
             }
         }
-        compose.onNodeWithText("start the tour").performClick()
+        compose.onNodeWithText("Start the tour").performClick()
         compose.runOnIdle { assertEquals(0, receipts) }
-        repeat(10) { compose.onNodeWithText("next").performClick() }
-        compose.onNodeWithText("terminal controls").assertIsDisplayed()
-        compose.onNodeWithText("done").performClick()
+        repeat(10) { compose.onNodeWithText("Next").performClick() }
+        compose.onNodeWithText("Terminal controls").assertIsDisplayed()
+        compose.onNodeWithText("Done").performClick()
         compose.runOnIdle {
             assertEquals(1, receipts)
             assertEquals(OnboardingPhase.Inactive, controller.phase)
@@ -168,11 +173,11 @@ class OnboardingInstrumentedTest {
         }
         compose.runOnIdle { controller.replayWalkthrough() }
         compose.onNodeWithTag("onboarding-spotlight").assertExists()
-        compose.onNodeWithText("next").performClick()
-        compose.onNodeWithText("keys, protected your way").assertIsDisplayed()
+        compose.onNodeWithText("Next").performClick()
+        compose.onNodeWithText("Keys, protected your way").assertIsDisplayed()
         compose.onNodeWithTag("onboarding-centered").assertExists()
         compose.runOnIdle { backDispatcher.onBackPressed() }
-        compose.onNodeWithText("add your first host").assertIsDisplayed()
+        compose.onNodeWithText("Add your first host").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(OnboardingTarget.AddHost, OnboardingTarget.Settings, OnboardingTarget.AddHost), navigations) }
     }
 
@@ -203,17 +208,17 @@ class OnboardingInstrumentedTest {
             }
         }
         compose.runOnIdle { controller.replayWalkthrough() }
-        compose.onNodeWithText("add your first host").assertDoesNotExist()
+        compose.onNodeWithText("Add your first host").assertDoesNotExist()
         compose.runOnIdle {
             assertTrue(navigations.isEmpty())
             blocked.value = false
         }
-        compose.onNodeWithText("next").performClick()
+        compose.onNodeWithText("Next").performClick()
         compose.runOnIdle { blocked.value = true }
-        compose.onNodeWithText("keys, protected your way").assertDoesNotExist()
+        compose.onNodeWithText("Keys, protected your way").assertDoesNotExist()
         compose.runOnIdle { blocked.value = false }
-        compose.onNodeWithText("keys, protected your way").assertIsDisplayed()
-        compose.onNodeWithContentDescription("back").assertIsDisplayed()
+        compose.onNodeWithText("Keys, protected your way").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
     }
 
     @Test
@@ -239,7 +244,7 @@ class OnboardingInstrumentedTest {
             assertTrue("The oracle must first prove that the shell button can take focus", shellFocused)
             controller.replayWalkthrough()
         }
-        compose.onNodeWithText("add your first host").assertIsDisplayed()
+        compose.onNodeWithText("Add your first host").assertIsDisplayed()
         compose.runOnIdle {
             shellFocus.requestFocus()
             assertFalse(shellFocused)
@@ -265,12 +270,12 @@ class OnboardingInstrumentedTest {
                 }
             }
         }
-        compose.onNodeWithText("replay walkthrough").assertDoesNotExist()
-        compose.onNodeWithText("what's new in 0.4.1").assertDoesNotExist()
+        compose.onNodeWithText("Replay walkthrough").assertDoesNotExist()
+        compose.onNodeWithText("What's new in 0.4.2").assertDoesNotExist()
         compose.runOnIdle { provided.value = true }
-        compose.onNodeWithText("replay walkthrough").performScrollTo().performClick()
+        compose.onNodeWithText("Replay walkthrough").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(OnboardingPhase.Touring, controller.phase) }
-        compose.onNodeWithText("what's new in 0.4.1").performScrollTo().performClick()
+        compose.onNodeWithText("What's new in 0.4.2").performScrollTo().performClick()
         compose.runOnIdle { assertEquals(OnboardingPhase.WhatsNew, controller.phase) }
     }
 }

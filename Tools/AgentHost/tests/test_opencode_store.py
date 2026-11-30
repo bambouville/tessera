@@ -316,7 +316,13 @@ class OpenCodeStoreTests(unittest.TestCase):
         self.part()
         self.db.execute('INSERT INTO part VALUES(?,?,?,?,?,?)',
             ('prt_foreign','msg_foreign','ses_foreign',2,2,json.dumps(dict(type='text',text='foreign content'))))
-        self.db.execute('ALTER TABLE part ADD COLUMN rowid INTEGER')
+        # SQLite 3.54 refuses ALTER TABLE ... ADD COLUMN rowid, but a table
+        # created with a declared rowid column still shadows the real one.
+        self.db.executescript('''
+            CREATE TABLE part_shadow(id TEXT PRIMARY KEY,message_id TEXT,session_id TEXT,time_created INTEGER,time_updated INTEGER,data TEXT,rowid INTEGER);
+            INSERT INTO part_shadow SELECT id,message_id,session_id,time_created,time_updated,data,NULL FROM part ORDER BY time_created;
+            DROP TABLE part;
+            ALTER TABLE part_shadow RENAME TO part;''')
         self.db.execute('UPDATE part SET rowid=2 WHERE id=?',('prt_synthetic',)); self.db.commit()
         result=self.probe()
         self.assertIn('error',result,'declared rowid must not redirect the blob read')

@@ -28,7 +28,10 @@ class SelectedArtifactPageRequestTest {
             "/work/a.txt" to SharedArtifactsLinkClass.Unsupported,
         )) {
             for (openerAvailable in listOf(true, false)) {
-                assertEquals(SelectedArtifactLinkRoute.Default, selectedArtifactLinkRoute(
+                val expected = if (classification == SharedArtifactsLinkClass.External) {
+                    if (openerAvailable) SelectedArtifactLinkRoute.Web(ArtifactOpenRequest.Web("host", input, ArtifactOpenOrigin.TerminalLink)) else SelectedArtifactLinkRoute.Refused
+                } else SelectedArtifactLinkRoute.Default
+                assertEquals(expected, selectedArtifactLinkRoute(
                     TerminalSelectionPathAction.QuickOpen, input, "host", null, openerAvailable,
                 ) { classification })
             }

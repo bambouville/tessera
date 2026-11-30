@@ -225,7 +225,7 @@ struct AppSwitcherPrivacyCover: UIViewRepresentable {
                 let label = UILabel()
                 label.text = "Tessera"
                 label.textColor = .white
-                label.font = .monospacedSystemFont(ofSize: 20, weight: .regular)
+                label.font = .systemFont(ofSize: 20, weight: .regular)
                 label.translatesAutoresizingMaskIntoConstraints = false
                 controller.view.addSubview(label)
                 NSLayoutConstraint.activate([label.centerXAnchor.constraint(equalTo: controller.view.centerXAnchor),

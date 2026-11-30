@@ -31,7 +31,7 @@ final class LaptopShellPolicyTests: XCTestCase {
         XCTAssertEqual(LaptopShellPolicy.sections(agentCenterEnabled: false), [.hosts, .sessions, .artifacts, .settings])
         let tabs: [CompactRootTab] = [.hosts, .sessions, .agents, .artifacts, .settings]
         XCTAssertEqual(tabs.map(\.sectionSymbol),
-                       ["server.rack", "rectangle.stack.fill", "sparkles", "square.stack.3d.up", "gearshape.fill"])
+                       ["server.rack", "terminal", "sparkles", "square.stack.3d.up", "gearshape"])
         XCTAssertEqual(Set(tabs.map(\.sectionIdentifier)).count, tabs.count)
     }
 
@@ -173,6 +173,20 @@ final class LaptopShellPolicyTests: XCTestCase {
         let lowFold = DuoFold(frame: CGRect(x: 0, y: 420, width: 669, height: 40), splitsSideBySide: false)
         XCTAssertNil(LaptopSheetLayout.deskHeight(safeBottom: 600, fold: lowFold), "too little desk for a sheet")
     }
+
+    /// The tab bar is shared: only the selected tab's pushed page hides it, so
+    /// a tab loading behind it can't show it again (iPhone landscape, artifact
+    /// page under Agents' notification prompt).
+    func testOnlyTheSelectedTabsRequestHidesTheSharedTabBar() {
+        XCTAssertTrue(LaptopShellPolicy.compactTabBarHidden(laptopPose: false, selected: CompactRootTab.artifacts,
+                                                            requesting: [.artifacts]))
+        XCTAssertFalse(LaptopShellPolicy.compactTabBarHidden(laptopPose: false, selected: CompactRootTab.hosts,
+                                                             requesting: [.artifacts, .agents]))
+        XCTAssertFalse(LaptopShellPolicy.compactTabBarHidden(laptopPose: false, selected: CompactRootTab.artifacts,
+                                                             requesting: []))
+        XCTAssertTrue(LaptopShellPolicy.compactTabBarHidden(laptopPose: true, selected: CompactRootTab.settings,
+                                                            requesting: []))
+    }
 }
 
 /// The lock screen, onboarding and continuation cards in laptop pose.
@@ -245,6 +259,9 @@ final class LaptopSheetPresentationTests: XCTestCase {
     }
 
     func testAHalfSheetOnTheDeskPutsItsTopOnTheFoldsBottom() throws {
+        // The laptop pose is the Duo's, an iPhone. An iPad floats a sheet as
+        // a centered form sheet (iPadOS 26), which no desk could lift.
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "the laptop desk exists only on an iPhone")
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1

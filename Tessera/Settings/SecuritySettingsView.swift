@@ -13,8 +13,8 @@ struct SecuritySettingsView: View {
     private func autoLockLabel(minutes: Int) -> String {
         switch minutes {
         case 0:  return String(localized: "Never", comment: "Auto-lock delay: never lock")
-        case 1:  return String(localized: "1 minute", comment: "Auto-lock delay")
-        case 60: return String(localized: "1 hour", comment: "Auto-lock delay")
+        case 1:  return String(localized: "1 Minute", comment: "Auto-lock delay")
+        case 60: return String(localized: "1 Hour", comment: "Auto-lock delay")
         default: return String(localized: "\(minutes) minutes", comment: "Auto-lock delay: two or more minutes")
         }
     }
@@ -38,69 +38,48 @@ struct SecuritySettingsView: View {
     var body: some View {
         @Bindable var appearance = appearance
 
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsH("security")
+        Form {
 
-            ToggleRow(
-                title: "require device owner authentication to unlock",
+            SettingsFormToggle(
+                title: "Require Device Owner Authentication to Unlock",
                 subtitle: "Face ID first, with device-passcode fallback",
                 isOn: $appearance.requireFaceIDToUnlock
             )
-            .padding(.bottom, 18)
 
-            Field(label: "auto-lock after idle") {
-                Menu {
+            Section("Auto-Lock") {
+                Picker("Auto-Lock After Idle", selection: $appearance.autoLockMinutes) {
                     ForEach(autoLockOptions, id: \.self) { minutes in
-                        Button(autoLockLabel(minutes: minutes)) {
-                            appearance.autoLockMinutes = minutes
-                        }
+                        Text(verbatim: autoLockLabel(minutes: minutes)).tag(minutes)
                     }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(verbatim: autoLockLabel(minutes: appearance.autoLockMinutes))
-                            .font(Typography.tesseraMono(size: 13))
-                            .foregroundStyle(T.fg)
-                        Spacer()
-                        Image(systemName: "chevron.up.chevron.down")
-                            .font(Typography.tesseraMono(size: 11))
-                            .foregroundStyle(T.fgDim)
+                    if !autoLockOptions.contains(appearance.autoLockMinutes) {
+                        Text(verbatim: autoLockLabel(minutes: appearance.autoLockMinutes)).tag(appearance.autoLockMinutes)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(T.inputBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(T.border, lineWidth: 1)
-                    )
                 }
-                .buttonStyle(.plain)
+                .pickerStyle(.menu)
             }
 
-            ToggleRow(
-                title: "lock when backgrounded",
-                subtitle: "also enables device owner authentication",
+            SettingsFormToggle(
+                title: "Lock When Backgrounded",
+                subtitle: "Also enables device owner authentication",
                 isOn: backgroundLockBinding
             )
-            .padding(.bottom, 18)
 
-            ToggleRow(
-                title: "hide content in app switcher",
+            SettingsFormToggle(
+                title: "Hide Content in App Switcher",
                 subtitle: appearance.requireFaceIDToUnlock
-                    ? "always on while device owner authentication is required"
-                    : "show a blank screen in the app switcher instead of Tessera's content",
+                    ? "Always on while device owner authentication is required"
+                    : "Show a blank screen in the app switcher instead of Tessera's content",
                 isOn: hideContentInAppSwitcherBinding
             )
             .disabled(appearance.requireFaceIDToUnlock)
-            .padding(.bottom, 18)
 
-            ToggleRow(
-                title: "authorize key connection bursts",
+            SettingsFormToggle(
+                title: "Authorize Key Connection Bursts",
                 subtitle: "Face ID or passcode; a grant may cover the same endpoint and key for 30 seconds",
                 isOn: $appearance.requireBiometricForKeyUse
             )
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .formStyle(.grouped)
+        .stackBoundary()
     }
 }

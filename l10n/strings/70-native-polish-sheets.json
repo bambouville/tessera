@@ -1,0 +1,26 @@
+{
+  "To": {
+    "de": "An",
+    "es": "Para",
+    "fr": "À",
+    "ja": "宛先",
+    "zh-Hans": "收件人",
+    "zh-Hant": "收件人"
+  },
+  "Overall Note": {
+    "de": "Allgemeine Anmerkung",
+    "es": "Nota general",
+    "fr": "Note générale",
+    "ja": "全体へのメモ",
+    "zh-Hans": "总体备注",
+    "zh-Hant": "整體備註"
+  },
+  "Message": {
+    "de": "Nachricht",
+    "es": "Mensaje",
+    "fr": "Message",
+    "ja": "メッセージ",
+    "zh-Hans": "消息",
+    "zh-Hant": "訊息"
+  }
+}

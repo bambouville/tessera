@@ -1,0 +1,58 @@
+{
+  "Forward SSH Agent": {
+    "de": "SSH-Agent weiterleiten",
+    "es": "Reenviar agente SSH",
+    "fr": "Transférer l’agent SSH",
+    "ja": "SSH エージェントを転送",
+    "zh-Hans": "转发 SSH 代理",
+    "zh-Hant": "轉送 SSH 代理"
+  },
+  "Allow Agent Forwarding": {
+    "de": "Agent-Weiterleitung erlauben",
+    "es": "Permitir reenvío del agente",
+    "fr": "Autoriser le transfert de l’agent",
+    "ja": "エージェント転送を許可",
+    "zh-Hans": "允许代理转发",
+    "zh-Hant": "允許代理轉送"
+  },
+  "Every signature requires biometrics or passcode on this device.": {
+    "de": "Jede Signatur erfordert Biometrie oder Gerätecode auf diesem Gerät.",
+    "es": "Cada firma requiere biometría o el código de este dispositivo.",
+    "fr": "Chaque signature nécessite la biométrie ou le code de cet appareil.",
+    "ja": "署名のたびに、このデバイスの生体認証またはパスコードが必要です。",
+    "zh-Hans": "每次签名都需要在此设备上进行生物识别或输入密码。",
+    "zh-Hant": "每次簽章都需要在此裝置上進行生物辨識或輸入密碼。"
+  },
+  "Agent forwarding is unavailable after the Mosh SSH bootstrap.": {
+    "de": "Nach dem Mosh-SSH-Start ist keine Agent-Weiterleitung verfügbar.",
+    "es": "El reenvío del agente no está disponible tras el inicio SSH de Mosh.",
+    "fr": "Le transfert de l’agent est indisponible après le démarrage SSH de Mosh.",
+    "ja": "Mosh の SSH 起動後はエージェント転送を利用できません。",
+    "zh-Hans": "Mosh 的 SSH 启动完成后无法使用代理转发。",
+    "zh-Hant": "Mosh 的 SSH 啟動完成後無法使用代理轉送。"
+  },
+  "Sign in as %@": {
+    "de": "Als %@ anmelden",
+    "es": "iniciar sesión como %@",
+    "fr": "se connecter en tant que %@",
+    "ja": "%@ としてサインイン",
+    "zh-Hans": "以 %@ 身份登录",
+    "zh-Hant": "以 %@ 身分登入"
+  },
+  "Sign Data (%@)": {
+    "de": "Daten signieren (%@)",
+    "es": "Firmar datos (%@)",
+    "fr": "Signer les données (%@)",
+    "ja": "データに署名（%@）",
+    "zh-Hans": "签署数据（%@）",
+    "zh-Hant": "簽署資料（%@）"
+  },
+  "Sign Unrecognised Data": {
+    "de": "Unbekannte Daten signieren",
+    "es": "Firmar datos no reconocidos",
+    "fr": "Signer des données non reconnues",
+    "ja": "認識できないデータに署名",
+    "zh-Hans": "签署无法识别的数据",
+    "zh-Hant": "簽署無法辨識的資料"
+  }
+}

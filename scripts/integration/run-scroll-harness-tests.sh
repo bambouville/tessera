@@ -79,11 +79,13 @@ TESSERA_SCROLL_CAPTURE=1 xcodebuild "$BUILD_ACTION" \
   -derivedDataPath "$derived_data" \
   -resultBundlePath "$result_bundle" \
   -only-testing:TesseraUITests/GridAuthorityEventHarnessTests \
+  -only-testing:TesseraUITests/TmuxWindowListHarnessTests \
+  -only-testing:TesseraUITests/SessionMoreMenuHarnessTests \
   -only-testing:TesseraUITests/TerminalScrollHarnessTests/testIdleRedrawAndSplitColorRepaint \
   -only-testing:TesseraUITests/TerminalScrollHarnessTests/testMarkdownPreviewDismissalPreservesPrompt \
   -only-testing:TesseraUITests/TerminalScrollHarnessTests/testPrimaryScrollMovesIntoHistoryAndBackToBottom \
   -only-testing:TesseraUITests/TerminalScrollHarnessTests/testHookProvenWorkingAgentConsumesPointerScrollAndShowsNotice
-require_harness_results "$result_bundle" 6
+require_harness_results "$result_bundle" 10
 
 xcrun simctl spawn "$udid" launchctl unsetenv TESSERA_SCROLL_CAPTURE
 xcrun simctl spawn "$udid" launchctl unsetenv TESSERA_SCROLL_HARNESS
@@ -104,6 +106,7 @@ TESSERA_SCROLL_CAPTURE=1 TESSERA_TOUCH_SCROLL_CAPTURE=1 xcodebuild test-without-
   -destination "platform=iOS Simulator,id=$touch_udid" \
   -derivedDataPath "$derived_data" \
   -resultBundlePath "$touch_result_bundle" \
+  -only-testing:TesseraUITests/SessionMoreMenuHarnessTests \
   -only-testing:TesseraUITests/TerminalScrollHarnessTests/testIdleRedrawAndSplitColorRepaint \
   -only-testing:TesseraUITests/TerminalScrollHarnessTests/testMarkdownPreviewDismissalPreservesPrompt \
   -only-testing:TesseraUITests/TerminalTouchScrollHarnessTests/testTouchSwipeForwardsMouseWheelInAlternateScreen \
@@ -112,5 +115,5 @@ TESSERA_SCROLL_CAPTURE=1 TESSERA_TOUCH_SCROLL_CAPTURE=1 xcodebuild test-without-
   -only-testing:TesseraUITests/TerminalTouchScrollHarnessTests/testHookProvenWorkingAgentConsumesDiagonalMoshPrimaryFingerPan \
   -only-testing:TesseraUITests/TerminalTouchScrollHarnessTests/testInlinePrimaryFingerFramesReachTheHostThroughTheGlide \
   -only-testing:TesseraUITests/TerminalTouchScrollHarnessTests/testHookProvenWorkingAgentConsumesDiagonalInlinePrimaryFingerPan
-require_harness_results "$touch_result_bundle" 8
+require_harness_results "$touch_result_bundle" 9
 script_completed=1

@@ -1,6 +1,8 @@
 package com.bambouville.tessera.feature.agentcenter
 
 import com.bambouville.tessera.agent.platform.*
+import com.bambouville.tessera.design.ChangesetReviewDelivery
+import com.bambouville.tessera.core.bridge.SharedAgentValue
 import com.bambouville.tessera.core.bridge.CoreCallResult
 import com.bambouville.tessera.core.bridge.SharedAgentIntegrationInstallOutcome
 import com.bambouville.tessera.core.bridge.SharedAgentRuntimeEvent
@@ -181,6 +183,10 @@ class AgentCenterActionTest {
             },
             ask(call),
         )
+        projectRecords(rig, thread, records)
+    }
+
+    private suspend fun projectRecords(rig: Rig, thread: AgentThreadDetail, records: List<JSONObject>) {
         val page = JSONObject().put("sourceIdentity", "source").put("cursor", "${records.size}").put("hasMore", false)
             .put("records", org.json.JSONArray(records.mapIndexed { index, record ->
                 JSONObject().put("sequence", index + 1).put("recordID", "record-${index + 1}").put("record", record)
@@ -191,6 +197,65 @@ class AgentCenterActionTest {
                 .put("threadID", thread.row.threadIDJson()).put("bindingToken", token)
                 .put("projection", page).toString().encodeToByteArray())
         })
+    }
+
+    /**
+     * Codex's TUI (0.162) records a question dialog only as request_user_input's
+     * call and its output; the real core turns them into the answered card.
+     */
+    @Test fun codexQuestionToolOutputBecomesTheAnsweredCard() = runBlocking {
+        val rig = Rig()
+        try {
+            rig.frame("Q", rig.ssh, provider = "codex")
+            rig.await { it.projectedDetails.containsKey(rig.ssh.threadKey("Q", "codex")) }
+            val arguments = """{"questions":[{"header":"Accent","id":"accent","question":"Which accent?","options":[{"label":"Indigo (Recommended)","description":"Use indigo."},{"label":"Amber","description":"Use amber."}]}]}"""
+            val output = """{"answers":{"accent":{"answers":["None of the above","user_note: Use teal."]}}}"""
+            projectRecords(rig, rig.detail("Q", rig.ssh, "codex"), listOf(
+                JSONObject().put("type", "message").put("role", "assistant").put("blocks", org.json.JSONArray()
+                    .put(JSONObject().put("type", "tool_call").put("name", "request_user_input").put("preview", arguments).put("toolCallID", "call_q"))),
+                JSONObject().put("type", "message").put("role", "tool").put("blocks", org.json.JSONArray()
+                    .put(JSONObject().put("type", "tool_result").put("preview", output).put("toolCallID", "call_q"))),
+            ))
+            rig.await { state -> state.projectedDetails[rig.ssh.threadKey("Q", "codex")]?.live?.any { it.kind == "answeredQuestions" } == true }
+            val live = rig.detail("Q", rig.ssh, "codex").live
+            assertEquals(listOf(AgentAnsweredQuestion("Accent", "Which accent?", "Use teal.", null)),
+                live.single { it.kind == "answeredQuestions" }.answers)
+            assertTrue(live.none { it.body.contains("\"answers\"") || it.body.contains("user_note") })
+        } finally { rig.close() }
+    }
+
+    /**
+     * Esc at a Codex approval (peer v35): the declined call's PostToolUse was
+     * stamped just after the turn's abort. Its turn ID, sent through the real
+     * core, lets the abort still end the turn.
+     */
+    @Test fun codexAbortedTurnsOwnLaterPostToolUseLeavesItReady() = runBlocking<Unit> {
+        for (frameFirst in listOf(true, false)) {
+            val rig = Rig()
+            try {
+                val start = 1_793_124_116_000_000_000L
+                val abort = start + 2_000_000_000L
+                val key = rig.ssh.threadKey("Z", "codex")
+                rig.frame("Z", rig.ssh, event = "PreToolUse", provider = "codex", timestampNs = start, turnId = "turn-1")
+                rig.await { it.projectedDetails[key]?.row?.status == "working" }
+                suspend fun declined() = rig.frame("Z", rig.ssh, event = "PostToolUse", provider = "codex",
+                    timestampNs = abort + 20_000_000L, turnId = "turn-1")
+                if (frameFirst) declined()
+                projectRecords(rig, rig.detail("Z", rig.ssh, "codex"), listOf(
+                    JSONObject().put("type", "system").put("text", "Turn interrupted: interrupted").put("turnID", "turn-1")
+                        .put("timestamp", java.time.Instant.ofEpochSecond(abort / 1_000_000_000L).toString()),
+                ))
+                rig.await { it.projectedDetails[key]?.row?.status == "idle" }
+                if (!frameFirst) {
+                    declined()
+                    // Fenced: the frame changes nothing, so the row stays idle.
+                    rig.frame("Z", rig.ssh, event = "SessionStart", provider = "codex", timestampNs = abort + 30_000_000L)
+                    rig.await { it.projectedDetails[key]?.row?.status == "idle" }
+                }
+                rig.frame("Z", rig.ssh, event = "PreToolUse", provider = "codex", timestampNs = abort + 1_000_000_000L, turnId = "turn-2")
+                rig.await { it.projectedDetails[key]?.row?.status == "working" }
+            } finally { rig.close() }
+        }
     }
 
     @Test fun candidateAnswerSerializesItsPaneWithoutBlockingAnIndependentEndpoint() = runBlocking {
@@ -454,6 +519,312 @@ class AgentCenterActionTest {
         }
     }
 
+    @Test fun reviewWaitsForItsSubmitAcknowledgementAndIgnoresAnotherThread() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.frame("B", rig.ssh)
+            rig.await { it.projectedDetails.size == 2 }
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            rig.mosh.keyGate = entered to release
+            val a = rig.detail("A", rig.mosh)
+            val first = async { rig.review(a, "review pointer") }
+            withTimeout(8_000) { entered.await() }
+            assertNotNull(rig.presenter.state.value.acceptedSend)
+            assertFalse("a plan is not delivery", first.isCompleted)
+            rig.frame("B", rig.ssh, event = "PreToolUse")
+            rig.await { it.projectedDetails[rig.ssh.threadKey("B")]?.row?.status == "working" }
+            val b = rig.detail("B", rig.ssh)
+            val second = async { rig.review(b, "review pointer") }
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { second.await() })
+            assertEquals("queue", rig.lease(b.row.key).getString("action"))
+            assertFalse("another thread's identical text is not this delivery", first.isCompleted)
+            release.complete(Unit)
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { first.await() })
+        } finally { rig.close() }
+    }
+
+    @Test fun cancellingAReviewObserverKeepsOwnershipUntilItsExactActionSettles() = runBlocking<Unit> {
+        val rig = Rig()
+        val release = CompletableDeferred<Unit>()
+        try {
+            rig.frame("A", rig.mosh)
+            rig.await { it.projectedDetails.size == 1 }
+            val entered = CompletableDeferred<Unit>()
+            rig.mosh.keyGate = entered to release
+            rig.onPresenter { it.reviewPlanDeadlineMillis = 100 }
+            val detail = rig.detail("A", rig.mosh)
+            val delivered = CompletableDeferred<ChangesetReviewDelivery>()
+            val observer = rig.startReview(detail, "review pointer", delivered)
+            withTimeout(8_000) { entered.await() }
+            delay(150) // The pre-plan deadline must not release an admitted write.
+            observer.cancel()
+            // Run behind cancellation on the presenter dispatcher, rather than
+            // assuming that a still-scheduled finally has already executed.
+            rig.onPresenter { }
+            assertFalse(delivered.isCompleted)
+            assertFalse(observer.isCompleted)
+            assertTrue(detail.row.key in rig.presenter.state.value.sendingThreads)
+            assertEquals(ChangesetReviewDelivery.NotDelivered, rig.review(detail, "review pointer"))
+            release.complete(Unit)
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { delivered.await() })
+            observer.join()
+            assertEquals(1, rig.mosh.writes.size)
+        } finally { release.complete(Unit); rig.close() }
+    }
+
+    @Test fun reviewRetainsDraftsWhenSubmitFailsAfterPlanAcceptance() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh)
+            rig.await { it.projectedDetails.size == 1 }
+            rig.mosh.keyResult = AgentEndpointResult.Failed("verificationFailed")
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            assertEquals(ChangesetReviewDelivery.Unconfirmed, withTimeout(8_000) { result.await() })
+            assertNotNull("the plan was accepted before the failure", rig.presenter.state.value.acceptedSend)
+            assertEquals(1, rig.mosh.writes.size)
+        } finally { rig.close() }
+    }
+
+    @Test fun reviewRefusalBeforeWritingDoesNotConfirmDelivery() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh)
+            rig.await { it.projectedDetails.size == 1 }
+            rig.mosh.writeResult = AgentEndpointResult.Failed("raw_input_unavailable", inputNotAdmitted = true)
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            assertTrue(rig.mosh.writes.isEmpty())
+            assertNotNull(rig.presenter.state.value.acceptedSend)
+        } finally { rig.close() }
+    }
+
+    @Test fun disablingAgentCenterSettlesAReviewAsUndelivered() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh)
+            rig.await { it.projectedDetails.size == 1 }
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            rig.mosh.inspectionGate = entered to release
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            withTimeout(8_000) { entered.await() }
+            rig.onPresenter { it.close() }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            release.complete(Unit)
+        } finally { rig.close() }
+    }
+
+    @Test fun reviewPrePlanDeadlineSettlesWithoutWriting() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            rig.onPresenter { it.reviewPlanDeadlineMillis = 100; rig.holdPlans = true }
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            rig.await { rig.heldPlans.isNotEmpty() }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            assertTrue(rig.mosh.writes.isEmpty())
+            assertTrue(rig.presenter.state.value.sendingThreads.isEmpty())
+        } finally { rig.close() }
+    }
+
+    @Test fun undecodableReviewPlanSettlesWithoutWriting() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            rig.onPresenter { rig.holdPlans = true }
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            rig.await { rig.heldPlans.isNotEmpty() }
+            rig.onPresenterSuspend { presenter ->
+                val plan = rig.heldPlans.single().snapshot
+                presenter.consume(SharedAgentRuntimeEvent.Snapshot(plan.copy(payload = SharedAgentValue.ObjectValue(plan.payload.fields - "thread"))))
+            }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            assertTrue(rig.mosh.writes.isEmpty())
+        } finally { rig.close() }
+    }
+
+    @Test fun unreliableOrderRejectionSettlesTheOnlyPrePlanReview() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            rig.onPresenter { rig.holdPlans = true }
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            rig.await { rig.heldPlans.isNotEmpty() }
+            rig.onPresenterSuspend { presenter ->
+                presenter.consume(SharedAgentRuntimeEvent.Failure(rig.heldPlans.single().runtimeGeneration + 2,
+                    "invalidField@action", SharedAgentValue.ObjectValue(emptyMap())))
+            }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            assertTrue(rig.mosh.writes.isEmpty())
+        } finally { rig.close() }
+    }
+
+    @Test fun ownerRetirementSettlesAPrePlanReview() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            rig.onPresenter { rig.holdPlans = true }
+            val detail = rig.detail("A", rig.mosh)
+            val result = async { rig.review(detail, "review pointer") }
+            rig.await { rig.heldPlans.isNotEmpty() }
+            rig.onPresenterSuspend { presenter ->
+                val event = rig.heldPlans.single()
+                val lease = event.snapshot.payload.obj("lease")!!
+                val token = rig.bindingTokens().getValue(lease.obj("binding")!!.toJson().tokenKey(detail.row.key))
+                presenter.consume(SharedAgentRuntimeEvent.RoutesRetired(event.runtimeGeneration,
+                    listOf(SharedAgentRouteRetirement(lease.obj("threadID")!!, token, null, "absent"))))
+            }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            assertTrue(rig.mosh.writes.isEmpty())
+        } finally { rig.close() }
+    }
+
+    @Test fun conversationEndSettlesAPrePlanReview() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            rig.onPresenter { rig.holdPlans = true }
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            rig.await { rig.heldPlans.isNotEmpty() }
+            rig.frame("A", rig.mosh, event = "SessionEnd")
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            assertTrue(rig.mosh.writes.isEmpty())
+        } finally { rig.close() }
+    }
+
+    @Test fun lateAbandonedPlanCannotWriteOrTakeAReplacementRequest() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            rig.onPresenter { it.reviewPlanDeadlineMillis = 100; rig.holdPlans = true }
+            val detail = rig.detail("A", rig.mosh)
+            val result = async { rig.review(detail, "review pointer") }
+            rig.await { rig.heldPlans.isNotEmpty() }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { result.await() })
+            // Identical text must not be used as correlation while the old reply is missing.
+            assertEquals(ChangesetReviewDelivery.NotDelivered, rig.review(detail, "review pointer"))
+            rig.releasePlans()
+            assertTrue(rig.mosh.writes.isEmpty())
+            rig.await { rig.acceptedNotSent(rig.lease(detail.row.key)) }
+            rig.onPresenter { it.reviewPlanDeadlineMillis = 120_000 }
+            val replacement = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { replacement.await() })
+            assertEquals(1, rig.mosh.writes.size)
+        } finally { rig.close() }
+    }
+
+    @Test fun abandonedReviewsUnkeyedRejectionQuarantineExpires() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            val detail = rig.detail("A", rig.mosh)
+            val tokenKey = detail.binding!!.toJson().tokenKey(detail.row.key)
+            val correctToken = rig.onPresenter { rig.bindingTokens().getValue(tokenKey) }
+            // Core rejects (as production does: no thread or request ID) only after the deadline abandoned the review.
+            rig.onPresenter { it.reviewPlanDeadlineMillis = 1_000; rig.holdActionRejections = true; rig.bindingTokens()[tokenKey] = UUID.randomUUID().toString() }
+            val first = async { rig.review(detail, "review pointer") }
+            rig.await { rig.heldActionRejections.isNotEmpty() }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { first.await() })
+            rig.releaseActionRejections()
+            rig.onPresenter { rig.bindingTokens()[tokenKey] = correctToken }
+            // Still quarantined: the unkeyed rejection cannot be attributed to the abandoned request.
+            assertEquals(1, rig.onPresenter { rig.abandonedThreads() })
+            withTimeout(8_000) { while (rig.onPresenter { rig.abandonedThreads() } != 0) delay(50) }
+            rig.onPresenter { it.reviewPlanDeadlineMillis = 120_000 }
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { rig.review(rig.detail("A", rig.mosh), "review pointer") })
+            assertEquals(1, rig.mosh.writes.size)
+        } finally { rig.close() }
+    }
+
+    @Test fun orphanPlanFinishesWithoutWriting() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            rig.onPresenter { rig.holdPlans = true }
+            val detail = rig.detail("A", rig.mosh)
+            assertTrue(rig.onPresenter { it.requestAction(detail, "send", "ordinary composer") })
+            rig.await { rig.heldPlans.isNotEmpty() }
+            rig.onPresenter { rig.removePending(detail.row.key) }
+            rig.releasePlans()
+            rig.await { rig.acceptedNotSent(rig.lease(detail.row.key)) }
+            assertTrue(rig.mosh.writes.isEmpty())
+        } finally { rig.close() }
+    }
+
+    @Test fun disablingAfterWriteLatchIsUnconfirmed() = runBlocking<Unit> {
+        val rig = Rig(AgentEndpointTransport.SSH_TMUX)
+        val release = CompletableDeferred<Unit>()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            val entered = CompletableDeferred<Unit>()
+            rig.mosh.writeGate = entered to release
+            val result = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            withTimeout(8_000) { entered.await() }
+            rig.onPresenter { it.close() }
+            assertEquals(ChangesetReviewDelivery.Unconfirmed, withTimeout(8_000) { result.await() })
+        } finally { release.complete(Unit); rig.close() }
+    }
+
+    @Test fun definitivePrePlanRejectionAllowsTheReviewToRetry() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.await { it.projectedDetails.size == 1 }
+            val detail = rig.detail("A", rig.mosh)
+            val tokenKey = detail.binding!!.toJson().tokenKey(detail.row.key)
+            val correctToken = rig.onPresenter { rig.bindingTokens().getValue(tokenKey) }
+            rig.onPresenter { rig.bindingTokens()[tokenKey] = UUID.randomUUID().toString() }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { rig.review(detail, "review pointer") })
+            assertTrue(rig.mosh.writes.isEmpty())
+            rig.onPresenter { rig.bindingTokens()[tokenKey] = correctToken }
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { rig.review(detail, "review pointer") })
+        } finally { rig.close() }
+    }
+
+    @Test fun anAbandonedThreadsUnattributedRejectionCannotSettleAnotherThread() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.frame("B", rig.ssh); rig.await { it.projectedDetails.size == 2 }
+            rig.onPresenter { rig.holdPlans = true; it.reviewPlanDeadlineMillis = 100 }
+            val first = async { rig.review(rig.detail("A", rig.mosh), "review pointer") }
+            rig.await { rig.heldPlans.size == 1 }
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { first.await() })
+            rig.onPresenter { it.reviewPlanDeadlineMillis = 120_000 }
+            val second = async { rig.review(rig.detail("B", rig.ssh), "review pointer") }
+            rig.await { rig.heldPlans.size == 2 }
+            rig.onPresenterSuspend { presenter ->
+                presenter.consume(SharedAgentRuntimeEvent.Failure(rig.heldPlans.last().runtimeGeneration,
+                    "invalidField@action", SharedAgentValue.ObjectValue(emptyMap())))
+            }
+            assertFalse(second.isCompleted)
+            rig.releasePlans()
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { second.await() })
+            assertTrue(rig.mosh.writes.isEmpty()); assertEquals(1, rig.ssh.writes.size)
+        } finally { rig.close() }
+    }
+
+    @Test fun consecutiveDefinitiveRejectionsPreserveFifoAndBothThreadsCanRetry() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.frame("A", rig.mosh); rig.frame("B", rig.ssh); rig.await { it.projectedDetails.size == 2 }
+            val a = rig.detail("A", rig.mosh); val b = rig.detail("B", rig.ssh)
+            val tokens = rig.onPresenter { rig.bindingTokens().toMap() }
+            rig.onPresenter {
+                rig.holdActionRejections = true
+                tokens.keys.forEach { key -> rig.bindingTokens()[key] = UUID.randomUUID().toString() }
+            }
+            val first = async { rig.review(a, "review pointer") }
+            val second = async { rig.review(b, "review pointer") }
+            rig.await { rig.heldActionRejections.size == 2 }
+            rig.releaseActionRejections()
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { first.await() })
+            assertEquals(ChangesetReviewDelivery.NotDelivered, withTimeout(8_000) { second.await() })
+            rig.onPresenter { rig.bindingTokens().putAll(tokens) }
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { rig.review(a, "review pointer") })
+            assertEquals(ChangesetReviewDelivery.Delivered, withTimeout(8_000) { rig.review(b, "review pointer") })
+        } finally { rig.close() }
+    }
+
     private class Rig(transport: AgentEndpointTransport = AgentEndpointTransport.MOSH) {
         private val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -469,6 +840,10 @@ class AgentCenterActionTest {
         val presenter = AgentCenterPresenter(coordinator, metadata(), unusedPreferences(), scope, integration,
             diagnostics = { event, fields -> logs.add(event to fields) })
         val runtime = coordinator.runtime()
+        @Volatile var holdActionRejections = false
+        val heldActionRejections = CopyOnWriteArrayList<SharedAgentRuntimeEvent.Failure>()
+        @Volatile var holdPlans = false
+        val heldPlans = CopyOnWriteArrayList<SharedAgentRuntimeEvent.Snapshot>()
         @Volatile var retireBeforeActionStart = false
         /** Runs once, before the presenter sees Core's next "promptCurrent" reply. */
         @Volatile var beforePromptCurrent: (suspend () -> Unit)? = null
@@ -479,6 +854,14 @@ class AgentCenterActionTest {
             field("applicationForeground").setBoolean(presenter, false)
             scope.launch { runtime.events.collect { event ->
                 events.add(event)
+                if (holdActionRejections && event is SharedAgentRuntimeEvent.Failure && event.code.endsWith("@action")) {
+                    heldActionRejections.add(event)
+                    return@collect
+                }
+                if (holdPlans && event is SharedAgentRuntimeEvent.Snapshot && event.snapshot.kind == SharedAgentSnapshotKind.ActionPlan) {
+                    heldPlans.add(event)
+                    return@collect
+                }
                 if (event is SharedAgentRuntimeEvent.Snapshot && event.snapshot.payload.string("code") == "promptCurrent") {
                     beforePromptCurrent?.let { beforePromptCurrent = null; it() }
                 }
@@ -497,10 +880,25 @@ class AgentCenterActionTest {
                 }
             } }
         }
+        suspend fun releaseActionRejections() = withContext(dispatcher) {
+            holdActionRejections = false
+            heldActionRejections.toList().forEach { presenter.consume(it) }
+            heldActionRejections.clear()
+        }
+        suspend fun releasePlans() = withContext(dispatcher) {
+            holdPlans = false
+            heldPlans.toList().forEach { presenter.consume(it) }
+            heldPlans.clear()
+        }
+        @Suppress("UNCHECKED_CAST") fun abandonedThreads(): Int = (field("abandonedActionRequests").get(presenter) as Map<String, Any>).size
+        @Suppress("UNCHECKED_CAST") fun removePending(key: String) {
+            (field("pendingActions").get(presenter) as MutableMap<String, Any>).remove(key)
+        }
+        suspend fun <T> onPresenterSuspend(action: suspend (AgentCenterPresenter) -> T): T = withContext(dispatcher) { action(presenter) }
         fun register(endpoint: Endpoint) { endpoints.add(endpoint); registrations.add(registry.register(endpoint)) }
         suspend fun frame(session: String, endpoint: Endpoint, event: String = "SessionStart", provider: String = "claude",
             child: String? = null, root: String? = null, reason: String? = null,
-            timestampNs: Long = System.nanoTime(), toolUseId: String? = null) = withContext(dispatcher) {
+            timestampNs: Long = System.nanoTime(), toolUseId: String? = null, turnId: String? = null) = withContext(dispatcher) {
             val transcript = Base64.getUrlEncoder().withoutPadding().encodeToString("/fixture/$session".encodeToByteArray())
             presenter.consumeLifecycle(endpoint, AgentLifecycleFrame(endpoint.binding.value, JSONObject()
                 .put("version", 9).put("provider", provider).put("event", event)
@@ -511,7 +909,7 @@ class AgentCenterActionTest {
                 })
                 .putOpt("reason", reason)
                 .put("timestampNs", "$timestampNs").put("sessionId", session).put("agentPid", 42)
-                .putOpt("agentId", child).putOpt("rootAgentId", root).putOpt("toolUseId", toolUseId)
+                .putOpt("agentId", child).putOpt("rootAgentId", root).putOpt("toolUseId", toolUseId).putOpt("turnId", turnId)
                 .put("transcriptRef", transcript).toString().encodeToByteArray()))
         }
         fun detail(session: String, endpoint: Endpoint, provider: String = "claude") = presenter.state.value.projectedDetails.getValue(endpoint.threadKey(session, provider))
@@ -540,6 +938,12 @@ class AgentCenterActionTest {
         fun ended(threadKey: String) = events.any { event ->
             event is SharedAgentRuntimeEvent.Snapshot && event.snapshot.payload.obj("thread")?.bool("conversationEnded") == true &&
                 AgentPresentation.detail(event.snapshot)?.row?.key == threadKey
+        }
+        fun startReview(detail: AgentThreadDetail, pointer: String, delivered: CompletableDeferred<ChangesetReviewDelivery>): Job = scope.launch {
+            delivered.complete(presenter.submitChangesetReview(detail, pointer))
+        }
+        suspend fun review(detail: AgentThreadDetail, pointer: String): ChangesetReviewDelivery = withContext(dispatcher) {
+            presenter.submitChangesetReview(detail, pointer)
         }
         suspend fun <T> onPresenter(action: (AgentCenterPresenter) -> T): T = withContext(dispatcher) { action(presenter) }
         // Predicates may read presenter fields, logs or events that change
@@ -579,7 +983,10 @@ class AgentCenterActionTest {
         @Volatile var background = false
         @Volatile var screen: String? = null
         val inspections = java.util.concurrent.atomic.AtomicInteger()
+        @Volatile var writeGate: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
         @Volatile var writeResult: AgentEndpointResult<Unit> = AgentEndpointResult.Success(Unit)
+        @Volatile var keyResult: AgentEndpointResult<Unit> = AgentEndpointResult.Success(Unit)
+        @Volatile var keyGate: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
         val writes = CopyOnWriteArrayList<ByteArray>()
         val keys = CopyOnWriteArrayList<AgentSemanticKey>()
         val proofs = CopyOnWriteArrayList<Boolean>()
@@ -612,6 +1019,7 @@ class AgentCenterActionTest {
                 currentCursorLine = line, cursorRow = 0, cursorColumn = 2 + draft.length, cursorVisible = true))
         }
         override suspend fun sendInput(binding: AgentEndpointBinding, bytes: ByteArray): AgentEndpointResult<Unit> {
+            writeGate?.let { (entered, release) -> writeGate = null; entered.complete(Unit); release.await() }
             if (!isCurrentRoute(binding)) return AgentEndpointResult.Failed("staleBinding", inputNotAdmitted = true)
             if (writeResult !is AgentEndpointResult.Success) return writeResult
             writes.add(bytes.copyOf())
@@ -620,9 +1028,10 @@ class AgentCenterActionTest {
             return AgentEndpointResult.Success(Unit)
         }
         override suspend fun sendSemanticKey(binding: AgentEndpointBinding, key: AgentSemanticKey): AgentEndpointResult<Unit> {
+            keyGate?.let { (entered, release) -> keyGate = null; entered.complete(Unit); release.await() }
             if (!isCurrentRoute(binding)) return AgentEndpointResult.StaleBinding
             keys.add(key)
-            return AgentEndpointResult.Success(Unit)
+            return keyResult
         }
         private fun unavailable() = AgentEndpointResult.Unavailable("host-free action fixture")
         override suspend fun execute(binding: AgentEndpointBinding, request: AgentExecRequest): AgentEndpointResult<AgentRemoteExecStream> = unavailable()

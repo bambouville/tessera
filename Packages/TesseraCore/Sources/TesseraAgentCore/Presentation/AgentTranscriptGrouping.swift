@@ -32,13 +32,17 @@ public struct AgentTranscriptMessagePart: Equatable, Sendable {
     public let displayTime: Date?
     public let blocks: [AgentBlock]
     public let firstBlockIndex: Int
+    /// The full message's Markdown, carried only by its last part with prose.
+    public let copyText: String?
 
-    public init(recordID: String, role: AgentRole, displayTime: Date?, blocks: [AgentBlock], firstBlockIndex: Int) {
+    public init(recordID: String, role: AgentRole, displayTime: Date?, blocks: [AgentBlock],
+                firstBlockIndex: Int, copyText: String? = nil) {
         self.recordID = recordID
         self.role = role
         self.displayTime = displayTime
         self.blocks = blocks
         self.firstBlockIndex = firstBlockIndex
+        self.copyText = copyText
     }
 
     public var id: String { "\(recordID)#\(firstBlockIndex)" }
@@ -251,20 +255,30 @@ public enum AgentTranscriptGrouping {
         flushPart()
         flushRun()
 
-        // The timestamp belongs to the last visible part of each message.
-        var stamped = Set<Int>()
+        // The timestamp follows the final block, while copy follows the last text block.
+        var copyStamped = Set<Int>()
         for index in items.indices.reversed() {
-            guard let messageIndex = itemMessageIndex[index], !stamped.contains(messageIndex),
-                  case .message(let part) = items[index],
-                  part.firstBlockIndex + part.blocks.count == messages[messageIndex].blocks.count
-            else { continue }
-            stamped.insert(messageIndex)
+            guard let messageIndex = itemMessageIndex[index], case .message(let part) = items[index] else { continue }
+            let message = messages[messageIndex]
+            let isFinalPart = part.firstBlockIndex + part.blocks.count == message.blocks.count
+            var copyText: String?
+            if (message.role == .user || message.role == .assistant), !copyStamped.contains(messageIndex),
+               part.blocks.contains(where: { if case .text = $0 { return true } else { return false } }) {
+                copyStamped.insert(messageIndex)
+                let texts = message.blocks.compactMap { block -> String? in
+                    guard case .text(let text) = block else { return nil }
+                    return text
+                }
+                copyText = texts.count == 1 ? texts[0] : texts.joined(separator: "\n\n")
+            }
+            guard isFinalPart || copyText != nil else { continue }
             items[index] = .message(AgentTranscriptMessagePart(
                 recordID: part.recordID,
                 role: part.role,
-                displayTime: messages[messageIndex].displayTime,
+                displayTime: isFinalPart ? message.displayTime : part.displayTime,
                 blocks: part.blocks,
-                firstBlockIndex: part.firstBlockIndex
+                firstBlockIndex: part.firstBlockIndex,
+                copyText: copyText
             ))
         }
         return items

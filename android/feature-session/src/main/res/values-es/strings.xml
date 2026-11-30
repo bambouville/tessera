@@ -24,58 +24,58 @@
     <string name="host_key_reverted_warning">Este servidor volvió a presentar la clave en la que se confiaba antes de una sustitución. Verifica el servidor antes de restaurarla.</string>
     <string name="host_key_trust">Confiar y conectar</string>
     <string name="host_key_replace">Sustituir la clave de confianza</string>
-    <string name="host_key_endpoint_label">endpoint</string>
-    <string name="host_key_algorithm_label">algoritmo</string>
-    <string name="host_key_fingerprint_label">huella</string>
-    <string name="host_key_previous_label">de confianza anterior</string>
+    <string name="host_key_endpoint_label">Endpoint</string>
+    <string name="host_key_algorithm_label">Algoritmo</string>
+    <string name="host_key_fingerprint_label">Huella</string>
+    <string name="host_key_previous_label">De confianza anterior</string>
     <string name="host_key_unknown_body">Compara esta huella con la que muestra el servidor antes de confiar en ella.</string>
     <string name="bell_channel_name">Campanas del terminal</string>
     <string name="bell_channel_description">Avisos de campana de terminales en segundo plano</string>
-    <string name="bell_notification_body">hizo sonar una campana que requiere atención</string>
+    <string name="bell_notification_body">Hizo sonar una campana que requiere atención</string>
 
     <!-- Launch and recovery overlay (SessionLaunchOverlay) -->
-    <string name="session_launch_connecting">conectando</string>
-    <string name="session_launch_starting_tmux">iniciando tmux</string>
-    <string name="session_launch_attaching_tmux">conectando a tmux</string>
-    <string name="session_launch_attaching_pane">conectando al panel</string>
+    <string name="session_launch_connecting">Conectando</string>
+    <string name="session_launch_starting_tmux">Iniciando tmux</string>
+    <string name="session_launch_attaching_tmux">Conectando a tmux</string>
+    <string name="session_launch_attaching_pane">Conectando al panel</string>
     <string name="session_launch_stalled_connecting">Sigue conectando. Esta etapa no ha terminado; puedes reintentar sin forzar el cierre de Tessera.</string>
     <string name="session_launch_stalled_starting_tmux">Sigue iniciando tmux. Esta etapa no ha terminado; puedes reintentar sin forzar el cierre de Tessera.</string>
     <string name="session_launch_stalled_attaching_tmux">Sigue conectando a tmux. Esta etapa no ha terminado; puedes reintentar sin forzar el cierre de Tessera.</string>
     <string name="session_launch_stalled_attaching_pane">Sigue conectando al panel. Esta etapa no ha terminado; puedes reintentar sin forzar el cierre de Tessera.</string>
-    <string name="session_launch_connection_failed">falló la conexión</string>
-    <string name="session_launch_edit_host">editar el host</string>
-    <string name="session_launch_retry">reintentar</string>
-    <string name="session_launch_back">atrás</string>
+    <string name="session_launch_connection_failed">Falló la conexión</string>
+    <string name="session_launch_edit_host">Editar el host</string>
+    <string name="session_launch_retry">Reintentar</string>
+    <string name="session_launch_back">Atrás</string>
 
     <!-- Shared tmux grid held by another device (ContinuedElsewhereOverlay, TmuxResumingIndicator) -->
-    <string name="session_authority_takes_control_when_reconnected">tomará el control al reconectar</string>
-    <string name="session_authority_taking_back">recuperando el control…</string>
-    <string name="session_authority_continued_elsewhere">continuada en otro lugar</string>
-    <string name="session_authority_continued_on">continuada en %1$s</string>
-    <string name="session_authority_cancel_pending">cancelar</string>
+    <string name="session_authority_takes_control_when_reconnected">Tomará el control al reconectar</string>
+    <string name="session_authority_taking_back">Recuperando el control…</string>
+    <string name="session_authority_continued_elsewhere">Continuada en otro lugar</string>
+    <string name="session_authority_continued_on">Continuada en %1$s</string>
+    <string name="session_authority_cancel_pending">Cancelar</string>
     <string name="session_authority_controlled_elsewhere">Esta sesión se está controlando desde otro dispositivo.</string>
-    <string name="session_authority_take_back">recuperar el control</string>
+    <string name="session_authority_take_back">Recuperar el control</string>
     <string name="session_authority_resuming">Reanudando…</string>
 
     <!-- Session switcher (SessionSwitcherSheet) -->
-    <string name="session_switcher_placeholder">cambiar de sesión, ventana o panel</string>
+    <string name="session_switcher_placeholder">Cambiar de sesión, ventana o panel</string>
     <string name="session_switcher_clear_search">Borrar la búsqueda del selector</string>
-    <string name="session_switcher_no_sessions">no hay sesiones activas</string>
-    <string name="session_switcher_no_matches">sin coincidencias</string>
-    <string name="session_switcher_hosts_home">inicio de hosts</string>
-    <string name="session_switcher_home_subtitle">volver a la barra de pestañas · la sesión sigue activa</string>
-    <string name="session_switcher_windows_header">ventanas · %1$s</string>
-    <string name="session_switcher_sessions_header">sesiones</string>
-    <string name="session_switcher_tidy_numbers">reordenar números</string>
+    <string name="session_switcher_no_sessions">No hay sesiones activas</string>
+    <string name="session_switcher_no_matches">Sin coincidencias</string>
+    <string name="session_switcher_hosts_home">Inicio de hosts</string>
+    <string name="session_switcher_home_subtitle">Volver a la barra de pestañas · la sesión sigue activa</string>
+    <string name="session_switcher_windows_header">Ventanas · %1$s</string>
+    <string name="session_switcher_sessions_header">Sesiones</string>
+    <string name="session_switcher_tidy_numbers">Reordenar números</string>
     <string name="session_switcher_dismiss">Cerrar el selector</string>
     <string name="session_switcher_show_details">Mostrar detalles</string>
-    <string name="session_switcher_tmux_window">ventana de tmux</string>
+    <string name="session_switcher_tmux_window">Ventana de tmux</string>
     <string name="session_switcher_window_actions">Acciones para %1$s</string>
     <string name="session_switcher_pane_actions">Acciones para el panel %1$s</string>
-    <string name="session_switcher_switch_to">cambiar a</string>
-    <string name="session_switcher_split_left_right">dividir izquierda / derecha</string>
-    <string name="session_switcher_split_top_bottom">dividir arriba / abajo</string>
-    <string name="session_switcher_close_pane_menu">cerrar el panel</string>
+    <string name="session_switcher_switch_to">Cambiar a</string>
+    <string name="session_switcher_split_left_right">Dividir izquierda / derecha</string>
+    <string name="session_switcher_split_top_bottom">Dividir arriba / abajo</string>
+    <string name="session_switcher_close_pane_menu">Cerrar el panel</string>
     <string name="session_switcher_label">Cambiar de sesión, ventana o panel</string>
     <string name="session_switcher_label_with_notice">Cambiar de sesión, ventana o panel. %1$s</string>
 
@@ -143,13 +143,13 @@
     <string name="session_close">Cerrar</string>
     <string name="session_done">OK</string>
     <string name="session_ok">OK</string>
-    <string name="session_link_not_opened">no se ha podido abrir este enlace</string>
-    <string name="session_upload_path_copied">subido: ruta copiada en el portapapeles</string>
-    <string name="session_uploaded_to">subido a %1$s</string>
-    <string name="session_share_cancelled">uso compartido cancelado: la sesión no se conectó</string>
-    <string name="session_share_copied_take_back">copiado en el portapapeles: recupera el control para pegar</string>
-    <string name="session_clip_label_remote_path">ruta remota</string>
-    <string name="session_clip_label_shared_text">texto compartido</string>
+    <string name="session_link_not_opened">No se ha podido abrir este enlace</string>
+    <string name="session_upload_path_copied">Subido: ruta copiada en el portapapeles</string>
+    <string name="session_uploaded_to">Subido a %1$s</string>
+    <string name="session_share_cancelled">Uso compartido cancelado: la sesión no se conectó</string>
+    <string name="session_share_copied_take_back">Copiado en el portapapeles: recupera el control para pegar</string>
+    <string name="session_clip_label_remote_path">Ruta remota</string>
+    <string name="session_clip_label_shared_text">Texto compartido</string>
     <string name="session_unlock_key_title">Desbloquear la clave de Tessera</string>
     <string name="session_unlock_key_reason">Usar la clave de %1$s@%2$s</string>
     <string name="session_stop_upload_title">¿Detener esta subida?</string>
@@ -166,9 +166,9 @@
     <string name="session_show_keyboard">Mostrar el teclado</string>
     <string name="session_find_in_terminal">Buscar en el terminal</string>
     <string name="session_continue_on_another_device">Continuar en otro dispositivo</string>
-    <string name="session_continue_on_another_device_lower">continuar en otro dispositivo</string>
-    <string name="session_reconnect_on_another_device">reconectar en otro dispositivo</string>
-    <string name="session_find_placeholder">buscar</string>
+    <string name="session_continue_on_another_device_lower">Continuar en otro dispositivo</string>
+    <string name="session_reconnect_on_another_device">Reconectar en otro dispositivo</string>
+    <string name="session_find_placeholder">Buscar</string>
     <string name="session_previous_match">Coincidencia anterior</string>
     <string name="session_next_match">Coincidencia siguiente</string>
     <string name="session_close_find">Cerrar la búsqueda</string>
@@ -180,13 +180,38 @@
     <string name="session_tmux_degraded_nested">Este host ya está dentro de tmux: se abrió un shell simple en su lugar.</string>
     <string name="session_tmux_degraded_start_failed">tmux no pudo iniciar una sesión: se abrió un shell simple en su lugar.</string>
     <string name="session_mosh_preconnect_overflow">Mosh generó demasiada salida de terminal antes de estar listo</string>
-    <string name="session_mosh_transport_failed">falló el transporte nativo de Mosh</string>
+    <string name="session_mosh_transport_failed">Falló el transporte nativo de Mosh</string>
     <string name="session_mosh_ended_before_ready">Mosh terminó antes de que el terminal estuviera listo</string>
-    <string name="session_mosh_cleanup_unverified">no se pudo verificar la limpieza del mosh-server remoto</string>
-    <string name="session_tmux_control_writer_unavailable">el canal de escritura del control de tmux no está disponible</string>
+    <string name="session_mosh_cleanup_unverified">No se pudo verificar la limpieza del Mosh-server remoto</string>
+    <string name="session_tmux_control_writer_unavailable">El canal de escritura del control de tmux no está disponible</string>
     <string name="session_forwarding_side_channel_unavailable">El canal lateral de reenvío no está disponible: %1$s</string>
     <string name="session_forwarding_side_channel_host_key_not_trusted">El canal lateral de reenvío no está disponible: No se confió en la clave de host del servidor</string>
     <string name="session_forwarding_side_channel_keystore_key_invalidated">El canal lateral de reenvío no está disponible: La clave del Android Keystore se invalidó; genera y selecciona una clave de reemplazo</string>
     <string name="session_host_key_not_trusted">No se confió en la clave de host del servidor</string>
     <string name="session_keystore_key_invalidated">La clave del Android Keystore se invalidó; genera y selecciona una clave de reemplazo</string>
+    <string name="pane_thread_this_pane">Este panel</string>
+    <string name="pane_thread_open">Abrir conversación</string>
+    <string name="pane_thread_idle">Inactivo</string>
+    <string name="pane_thread_needs_you">Te necesita</string>
+    <string name="pane_thread_state_label">%1$s, %2$s</string>
+    <string name="pane_thread_attention_label">%1$s; %2$s</string>
+    <plurals name="pane_thread_waiting_count">
+        <item quantity="one">%1$d en espera</item>
+        <item quantity="other">%1$d en espera</item>
+        <item quantity="many">%1$d en espera</item>
+    </plurals>
+
+    <string name="pane_thread_shortcut_hint">%1$s abre su conversación</string>
+
+    <string name="session_bar_more">Más</string>
+    <string name="session_bar_new_window">Nueva ventana</string>
+    <string name="session_bar_find">Buscar en el terminal</string>
+    <string name="session_bar_tunnels">Túneles</string>
+    <string name="session_bar_continue">Continuar en otro dispositivo</string>
+    <string name="session_bar_disconnect">Desconectar</string>
+    <plurals name="session_bar_serving">
+        <item quantity="one">%1$d en servicio</item>
+        <item quantity="other">%1$d en servicio</item>
+        <item quantity="many">%1$d en servicio</item>
+    </plurals>
 </resources>

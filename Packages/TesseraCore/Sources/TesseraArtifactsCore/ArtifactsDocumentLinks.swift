@@ -114,7 +114,8 @@ public enum ArtifactsDocumentLinks {
             rest = path[...]
         }
         guard let decoded = decodedSegments(rest) else { return .refused }
-        return .file(path: resolved(base + "/" + decoded))
+        let destination = resolved(base + "/" + decoded)
+        return destination.utf8.elementsEqual(documentPath.utf8) ? .ignored : .file(path: destination)
     }
 
     /// RFC 3986: a letter, then letters, digits, "+", "-" or ".", then ":",
@@ -168,8 +169,7 @@ public enum ArtifactsDocumentLinks {
 
     /// "." and ".." as a browser applies them; ".." stops at the root. A
     /// link is a URL, so this happens before the host sees it, unlike an
-    /// image's fetch path (`MarkdownLocalImage.remotePath`), and a file has
-    /// one tab whichever document links to it.
+    /// image's fetch path (`MarkdownLocalImage.remotePath`).
     static func resolved(_ path: String) -> String {
         var parts: [Substring] = []
         for part in path.split(separator: "/") {

@@ -7,7 +7,7 @@ class OnboardingPolicyTest {
     @Test
     fun firstPresentationMatrixSeparatesNewInstallsFromUpdates() {
         val versions = listOf(null, "", "0.3.9", "0.4.0", "0.4.1", "0.4.2", "0.5.0", "1.0.0", "invalid")
-        val seenVersions = setOf("0.4.1", "0.4.2", "0.5.0", "1.0.0")
+        val seenVersions = setOf( "0.4.2", "0.5.0", "1.0.0")
         for (hostCount in listOf(0, 1, 5)) {
             for (hasSeenWelcome in listOf(false, true)) {
                 for (version in versions) {

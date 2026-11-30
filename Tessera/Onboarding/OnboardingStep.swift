@@ -102,74 +102,74 @@ extension OnboardingStep {
     static func firstRun(_ notation: ModifierNotation, agentCenterEnabled: Bool = true) -> [OnboardingStep] { [
 
         OnboardingStep(
-            title: String(localized: "add your first host"),
+            title: String(localized: "Add Your First Host"),
             body: String(localized: "Start here. Name it, drop in an address, pick an SSH key, then connect. \(Chord.cmd("n").rendered(notation)) works from anywhere."),
             kind: .spotlight(.addHost, .below),
             compactBody: String(localized: "Start here. Name it, enter an address, choose an SSH key, then connect."),
             compactKind: .spotlight(.addHost, .below)
         ),
         OnboardingStep(
-            title: String(localized: "keys, protected your way"),
+            title: String(localized: "Keys, Protected Your Way"),
             body: String(localized: "Keys and known hosts live in Settings now, beside security. Create recoverable Ed25519 keys or device-bound P-256 keys. Biometrics or passcode are optional, and Tessera can install the public key for you."),
             kind: .spotlight(.settingsNav, .right),
             compactBody: String(localized: "Keys and known hosts moved into Settings, beside security. Generate, import and copy a key to a host as before."),
             compactKind: .spotlight(.settingsNav, .above)
         ),
         OnboardingStep(
-            title: String(localized: "tmux windows & panes"),
+            title: String(localized: "tmux Windows & Panes"),
             body: String(localized: "In tmux sessions, every window is a tab up top — \(Chord.cmd("t").rendered(notation)) opens one, \(ChordRange(modifiers: [.command], from: "1", to: "9").rendered(notation, compact: true)) jumps, and \(Chord.cmd("d").rendered(notation)) splits a pane. Native control mode, not a passthrough."),
             kind: .illustration(.mockTerminal),
             compactBody: String(localized: "Open and switch tmux windows from the top bar. Split panes stay intact while the focused pane fits the phone viewport.")
         ),
         OnboardingStep(
-            title: String(localized: "agent center"),
+            title: String(localized: "Agent Center"),
             body: String(localized: "Follow Claude Code and Codex across every session. See who needs input, answer a prompt, or jump straight to the right terminal."),
             kind: .illustration(.agentCenter),
-            compactTitle: agentCenterEnabled ? String(localized: "agents, its own tab") : nil,
+            compactTitle: agentCenterEnabled ? String(localized: "Agents, Its Own Tab") : nil,
             compactBody: agentCenterEnabled ? String(localized: "Claude Code and Codex across every session, a tap from anywhere. It shows while Agent Center is on.") : nil,
             compactKind: agentCenterEnabled ? .spotlight(.agentsNav, .above) : .illustration(.agentCenter)
         ),
         OnboardingStep(
-            title: String(localized: "swipe pad"),
+            title: String(localized: "Swipe Pad"),
             body: String(localized: "Touch the center puck, then swipe toward an option and release to send it. The layout follows live prompts; double-tap the center for dictation."),
             kind: .illustration(.swipePad)
         ),
         OnboardingStep(
-            title: String(localized: "files, beside your shell"),
-            body: String(localized: "A folder glyph up top — or \(Chord.cmdShift("e").rendered(notation)) — slides out a panel that tracks your shell's directory. Browse, download, and open files in Artifacts, over SSH and mosh alike."),
+            title: String(localized: "Files, Beside Your Shell"),
+            body: String(localized: "A folder glyph up top — or \(Chord.cmdShift("e").rendered(notation)) — slides out a panel that tracks your shell's directory. Browse, download, and open files in Artifacts, over SSH and Mosh alike."),
             kind: .illustration(.filesPanel),
-            compactTitle: String(localized: "files from your phone"),
-            compactBody: String(localized: "Open Files from the terminal top bar to browse, download, and open files in Artifacts. SSH, tmux, and mosh sessions share the same file tools.")
+            compactTitle: String(localized: "Files from Your Phone"),
+            compactBody: String(localized: "Open Files from the terminal top bar to browse, download, and open files in Artifacts. SSH, tmux, and Mosh sessions share the same file tools.")
         ),
         OnboardingStep(
-            title: String(localized: "artifacts"),
+            title: String(localized: "Artifacts"),
             body: String(localized: "Every tab from every session, grouped by host. The pages tunnels used to open are tabs here now."),
             kind: .spotlight(.artifactsNav, .right),
             compactBody: String(localized: "Every tab from every session, grouped by host. A file you open lands here, and sessions keeps your terminal where you left it."),
             compactKind: .spotlight(.artifactsNav, .above)
         ),
         OnboardingStep(
-            title: String(localized: "open in artifacts"),
+            title: String(localized: "Open in Artifacts"),
             body: String(localized: "Quick Look is now Open in Artifacts — in a file's long-press menu and on a path you select. A localhost link opens here too, over a forward made for its tab."),
             kind: .illustration(.openInArtifacts)
         ),
         OnboardingStep(
-            title: String(localized: "share, in and out"),
+            title: String(localized: "Share, In and Out"),
             body: String(localized: "Drag or share a remote file out to Files, Mail, or Photos. Share a file into Tessera from any app and it lands on the host — the native iOS share sheet, both directions."),
             kind: .illustration(.shareInOut),
             compactBody: String(localized: "Send a remote file to another app, or share a local file into Tessera and choose its host. The native iOS share sheet works in both directions.")
         ),
         OnboardingStep(
-            title: String(localized: "paste a screenshot"),
+            title: String(localized: "Paste a Screenshot"),
             body: String(localized: "Share an image in, or drop one on the terminal — Tessera uploads it and types the path. Claude Code and Codex pick it up automatically, just like dragging a file in on the desktop."),
             kind: .illustration(.agentImagePaste),
             compactBody: String(localized: "Share an image into Tessera and choose an active session. Tessera uploads it, types the path, and Claude Code or Codex attaches it automatically.")
         ),
         OnboardingStep(
-            title: String(localized: "keyboard shortcuts"),
+            title: String(localized: "Keyboard Shortcuts"),
             body: String(localized: "With a Magic Keyboard, global and context-aware actions stay a chord away:"),
             kind: .illustration(.shortcuts),
-            compactTitle: String(localized: "terminal controls"),
+            compactTitle: String(localized: "Terminal Controls"),
             compactBody: String(localized: "The keyboard bar keeps Escape, arrows, Tab, Control, and other shell keys within reach. Tap a modifier once for the next key, or twice to lock it."),
             compactKind: .illustration(.phoneControls)
         )

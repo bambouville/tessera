@@ -16,6 +16,14 @@ final class AppleAgentCenterRuntimeBridge {
     @ObservationIgnored private var requestedTitleSeeds: Set<String> = []
     @ObservationIgnored private var titleGenerationTask: Task<Void, Never>?
     @ObservationIgnored private var titleCharacterBudget = 0
+    @ObservationIgnored var onOutgoingPresentationExpired: (@MainActor () async -> Void)?
+    @ObservationIgnored private let snapshotReader: @Sendable (AgentThreadID) async -> AgentCenterRuntime.SequencedSnapshot
+    @ObservationIgnored private let outgoingPresentationSnapshot: @Sendable (AgentActionLease) async -> AgentCenterRuntime.SequencedSnapshot?
+    @ObservationIgnored private let outgoingWillSubmit: @Sendable (AgentActionLease) async throws -> Void
+    @ObservationIgnored private var appliedSnapshotSequences: [AgentThreadID: UInt64] = [:]
+    @ObservationIgnored private var inFlightSnapshotReads: [AgentThreadID: Int] = [:]
+    @ObservationIgnored private var outgoingPresentationGeneration: UInt64 = 0
+    @ObservationIgnored private var outgoingPresentationTasks: [UUID: Task<Void, Never>] = [:]
 
     private(set) var listSnapshot = AgentCenterListSnapshot(threads: [])
     private(set) var threadSnapshots: [AgentThreadID: AgentThreadSnapshot] = [:]
@@ -31,9 +39,19 @@ final class AppleAgentCenterRuntimeBridge {
     private(set) var searchSnapshot = AgentSearchSnapshot(results: [])
     private(set) var lastActionError: AgentActionError?
 
-    init(runtime: AgentCenterRuntime = .init(), titleGenerator: AgentTitleGenerating? = AppleAgentTitleGenerator()) {
+    init(runtime: AgentCenterRuntime = .init(), titleGenerator: AgentTitleGenerating? = AppleAgentTitleGenerator(),
+         snapshotReader: (@Sendable (AgentThreadID) async -> AgentCenterRuntime.SequencedSnapshot)? = nil,
+         outgoingPresentationSnapshot: (@Sendable (AgentActionLease) async -> AgentCenterRuntime.SequencedSnapshot?)? = nil,
+         outgoingWillSubmit: (@Sendable (AgentActionLease) async throws -> Void)? = nil) {
         self.runtime = runtime
         self.titleGenerator = titleGenerator
+        self.snapshotReader = snapshotReader ?? { await runtime.sequencedSnapshot(for: $0) }
+        self.outgoingPresentationSnapshot = outgoingPresentationSnapshot ?? { await runtime.outgoingReceiptPresentationExpirySnapshot($0) }
+        self.outgoingWillSubmit = outgoingWillSubmit ?? { try await runtime.markOutgoingWillSubmit($0) }
+    }
+
+    deinit {
+        outgoingPresentationTasks.values.forEach { $0.cancel() }
     }
 
     /// Reports how many characters of an opening prompt a list row can show.
@@ -84,8 +102,7 @@ final class AppleAgentCenterRuntimeBridge {
 
     func updateHostDisplayLabels(_ labels: [UUID: String]) async {
         for id in await runtime.updateHostDisplayLabels(labels) {
-            threadSnapshots[id] = await runtime.snapshot(for: id)
-            presentationChanges.insert(id)
+            await refresh(id, refreshList: false)
         }
         await refreshList()
     }
@@ -134,6 +151,13 @@ final class AppleAgentCenterRuntimeBridge {
     func replaceBinding(_ binding: AgentTerminalBinding?, for threadID: AgentThreadID) async {
         await runtime.replaceBinding(binding, for: threadID)
         await refresh(threadID)
+    }
+
+    /// Clears the binding only while it belongs to `retired`'s connection.
+    func clearBinding(onCarrierOf retired: AgentTerminalBinding, for threadID: AgentThreadID) async -> AgentCenterRuntime.CarrierClear {
+        let outcome = await runtime.clearBinding(for: threadID, onCarrierOf: retired)
+        if outcome == .cleared { await refresh(threadID) }
+        return outcome
     }
 
     func retireProjection(
@@ -212,24 +236,59 @@ final class AppleAgentCenterRuntimeBridge {
     func refresh(_ threadID: AgentThreadID, refreshList: Bool = true, successor: AgentThreadID? = nil) async {
         let started = Date()
         defer { AgentCenterV2PerformanceDiagnostics.shared.record("snapshotRead", since: started) }
-        if let snapshot = await runtime.snapshot(for: threadID) {
+        beginSnapshotRead(threadID)
+        defer { finishSnapshotRead(threadID) }
+        let read = await snapshotReader(threadID)
+        if applySnapshot(read, for: threadID), read.snapshot == nil {
+            // A nil read is sequenced too. Keep its tombstone while any older
+            // read is in flight, including while finding its successor.
+            var replacement = successor
+            if replacement == nil { replacement = await runtime.conversationReplacing(threadID) }
+            if appliedSnapshotSequences[threadID] == read.sequence, let replacement {
+                presentationSuccessors[threadID] = replacement
+            }
+        }
+        // The list is an independent read, also when this thread read lost.
+        if refreshList { await self.refreshList() }
+    }
+
+    @discardableResult
+    private func applySnapshot(_ read: AgentCenterRuntime.SequencedSnapshot, for threadID: AgentThreadID) -> Bool {
+        guard read.sequence > (appliedSnapshotSequences[threadID] ?? 0) else { return false }
+        appliedSnapshotSequences[threadID] = read.sequence
+        if let snapshot = read.snapshot {
             if threadSnapshots[threadID] != snapshot {
                 threadSnapshots[threadID] = snapshot
                 presentationChanges.insert(threadID)
             }
             presentationSuccessors.removeValue(forKey: threadID)
-        } else {
-            var successor = successor
-            if threadSnapshots.removeValue(forKey: threadID) != nil {
-                presentationChanges.remove(threadID)
-                presentationRemovals.insert(threadID)
-                // Any read can meet the replaced thread first, such as the
-                // open transcript's refresh; Core still knows where it went.
-                if successor == nil { successor = await runtime.conversationReplacing(threadID) }
-            }
-            if let successor { presentationSuccessors[threadID] = successor }
+        } else if threadSnapshots.removeValue(forKey: threadID) != nil {
+            presentationChanges.remove(threadID)
+            presentationRemovals.insert(threadID)
         }
-        if refreshList { await self.refreshList() }
+        return true
+    }
+
+    private func beginSnapshotRead(_ threadID: AgentThreadID) {
+        inFlightSnapshotReads[threadID, default: 0] += 1
+    }
+
+    private func finishSnapshotRead(_ threadID: AgentThreadID) {
+        let remaining = (inFlightSnapshotReads[threadID] ?? 1) - 1
+        if remaining > 0 { inFlightSnapshotReads[threadID] = remaining; return }
+        inFlightSnapshotReads.removeValue(forKey: threadID)
+        // Only cached threads and in-flight reads need sequence storage. Once
+        // all reads of a removed thread returned, no older result can revive
+        // it; a later read necessarily executes later in Core.
+        if threadSnapshots[threadID] == nil { appliedSnapshotSequences.removeValue(forKey: threadID) }
+    }
+
+    /// Synchronous at disable start, before Core's purge/cleanup can suspend.
+    /// A re-enable can immediately schedule new reads and new expiry tasks.
+    func cancelOutgoingPresentationExpiry() {
+        outgoingPresentationGeneration &+= 1
+        outgoingPresentationTasks.values.forEach { $0.cancel() }
+        outgoingPresentationTasks.removeAll()
     }
 
     /// Offers the thread's snapshot to the next publish again.
@@ -266,6 +325,7 @@ final class AppleAgentCenterRuntimeBridge {
     /// Disabling purges content in Core. Re-read every cached snapshot, so the
     /// presentation's next full take cannot restore what was purged.
     func reloadSnapshotsAfterDisable() async {
+        cancelOutgoingPresentationExpiry()
         for threadID in Array(threadSnapshots.keys) { await refresh(threadID, refreshList: false) }
         presentationNeedsAll = true
     }
@@ -294,6 +354,7 @@ final class AppleAgentCenterRuntimeBridge {
             let milliseconds = elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000
             DiagnosticLogStore.appendAgentCenter("send-latency \(label) stage=\(stage) elapsedMs=\(milliseconds)")
         }
+        let outgoingWillSubmit = self.outgoingWillSubmit
         return await performLeaseAction(threadID: request.threadID, action: request.queueWhenWorking ? .queue : .send, binding: request.binding, textRequest: request, onAccepted: onAccepted, onNotSent: onNotSent, prepareReceipt: { lease in
             // Nothing has been written while the receipt is prepared.
             do { try await prepareReceipt(lease) } catch {
@@ -304,13 +365,28 @@ final class AppleAgentCenterRuntimeBridge {
             timing("receipt-ready")
             try await terminal.sendText(request, beforeWrite: { try await runtime.markOutgoingDispatched(lease) })
             timing("text-write-ack")
-            do { try await terminal.sendReturn(binding: request.binding) } catch {
+            do { try await terminal.sendReturn(binding: request.binding, beforeWrite: {
+                do { try await outgoingWillSubmit(lease) } catch {
+                    let reason = (error as? AgentActionError)?.rawValue ?? "unavailable"
+                    DiagnosticLogStore.appendAgentCenter("send-will-submit-unavailable \(label) reason=\(reason)")
+                }
+            }) } catch {
                 // The text reached the composer but no key followed it.
-                DiagnosticLogStore.appendAgentCenter("send-submit-refused \(label) error=\(String(describing: error))")
+                let code = (error as? AgentActionError)?.rawValue ?? (error is CancellationError ? "cancelled" : "unavailable")
+                DiagnosticLogStore.appendAgentCenter("send-submit-refused \(label) error=\(code)")
                 throw error
             }
             timing("submit-key-ack")
-            try await terminal.verifySubmission(threadID: request.threadID, binding: request.binding)
+            let outcome: AgentActionResultStatus
+            do {
+                outcome = try await terminal.submissionOutcome(threadID: request.threadID, binding: request.binding)
+            } catch AppleAgentPlatformError.staleBinding {
+                throw AgentActionError.staleBinding
+            }
+            if outcome == .submissionAcknowledged {
+                timing("submit-departure-inconclusive")
+            }
+            return outcome
         }
     }
 
@@ -324,6 +400,7 @@ final class AppleAgentCenterRuntimeBridge {
             try await terminal.answer(request, freshObservation: observation, screen: {
                 await Self.answerScreen($0, threadID: request.threadID, runtime: runtime)
             }, beforeWrite: { try await runtime.requirePromptCurrent(lease) }, commitWrite: { permit.commitWrite() })
+            return .verified
         }
     }
 
@@ -347,6 +424,7 @@ final class AppleAgentCenterRuntimeBridge {
     ) async -> Result<Void, AgentActionError> {
         await performLeaseAction(threadID: threadID, action: .interrupt, binding: binding) { _ in
             try await terminal.interrupt(binding: binding)
+            return .verified
         }
     }
 
@@ -358,16 +436,29 @@ final class AppleAgentCenterRuntimeBridge {
         onAccepted: (() async -> Void)? = nil,
         onNotSent: ((AppleAgentSendNotWritten) async -> Void)? = nil,
         prepareReceipt: ((AgentActionLease) async throws -> Void)? = nil,
-        operation: @escaping @Sendable (AgentActionLease) async throws -> Void
+        operation: @escaping @Sendable (AgentActionLease) async throws -> AgentActionResultStatus
     ) async -> Result<Void, AgentActionError> {
+        let expiryGeneration = outgoingPresentationGeneration
         let lease: AgentActionLease
         do {
             lease = try await runtime.acquireLease(threadID: threadID, action: action, binding: binding, textRequest: textRequest)
         } catch let error as AgentActionError {
             lastActionError = error
+            // Core refused before any lease: nothing was written. Peer r10: an iPad review send
+            // was refused as "the terminal changed" with no row, so name the step and, for a
+            // stale binding, the fields that differ from Core's current one (names only).
+            var row = "\(textRequest == nil ? "action-refused action=\(action.rawValue)" : "send-refused") provider=\(threadID.providerID.rawValue) transport=\(binding.transport.rawValue) error=\(error.rawValue) reason=admission attempts=0"
+            if error == .staleBinding {
+                if let current = await runtime.snapshot(for: threadID) {
+                    row += " " + Self.bindingDrift(held: binding, current: current.binding)
+                } else { row += " thread=gone" }
+            }
+            DiagnosticLogStore.appendAgentCenter(row)
+            if textRequest != nil { await onNotSent?(.init(error: error, reason: "admission", attempts: 0, shape: nil)) }
             return .failure(error)
         } catch {
             lastActionError = .unavailable
+            if textRequest != nil { await onNotSent?(.init(error: .unavailable, reason: "admission", attempts: 0, shape: nil)) }
             return .failure(.unavailable)
         }
 
@@ -383,8 +474,27 @@ final class AppleAgentCenterRuntimeBridge {
             } catch is CancellationError {
                 throw AppleAgentSendNotWritten(error: .cancelled, reason: "cancelled", attempts: 0, shape: nil)
             }
-            try await operation(lease)
-            await runtime.releaseLease(lease, result: .verified)
+            let result = try await operation(lease)
+            let released = await runtime.releaseLease(lease, result: result)
+            if result == .submissionAcknowledged, !released { throw AgentActionError.staleBinding }
+            if (result == .verified || result == .submissionAcknowledged), outgoingPresentationGeneration == expiryGeneration {
+                outgoingPresentationTasks[lease.token] = Task { [weak self, runtime] in
+                    defer { self?.outgoingPresentationTasks.removeValue(forKey: lease.token) }
+                    let graceExpired = await runtime.awaitOutgoingReceiptPresentationExpiry(lease)
+                    let expired = graceExpired ? true : await runtime.awaitOutgoingReceiptPresentationLimit(lease)
+                    guard expired, !Task.isCancelled, let self,
+                          self.outgoingPresentationGeneration == expiryGeneration else { return }
+                    self.beginSnapshotRead(threadID)
+                    defer { self.finishSnapshotRead(threadID) }
+                    guard let read = await self.outgoingPresentationSnapshot(lease), read.snapshot != nil,
+                          !Task.isCancelled, self.outgoingPresentationGeneration == expiryGeneration else { return }
+                    self.applySnapshot(read, for: threadID)
+                    // If a newer Core read won, it already contains the hidden
+                    // bubble. Its background caller may not publish: still owe
+                    // the callback, without overwriting that fresher cache entry.
+                    await self.onOutgoingPresentationExpired?()
+                }
+            }
             lastActionError = nil
             await refresh(threadID)
             return .success(())
@@ -413,5 +523,26 @@ final class AppleAgentCenterRuntimeBridge {
             await refresh(threadID)
             return .failure(.unavailable)
         }
+    }
+}
+
+extension AppleAgentCenterRuntimeBridge {
+    /// "binding=<fields>": the binding fields that differ between the one an action was
+    /// prepared with and the thread's current one. Field names only: no session, pane or text.
+    nonisolated static func bindingDrift(held: AgentTerminalBinding, current: AgentTerminalBinding?) -> String {
+        guard let current else { return "binding=none" }
+        var fields: [String] = []
+        if current.liveSessionID != held.liveSessionID { fields.append("liveSession") }
+        if current.carrierGeneration != held.carrierGeneration { fields.append("carrierGeneration") }
+        if current.incarnation != held.incarnation { fields.append("incarnation") }
+        if current.transport != held.transport { fields.append("transport") }
+        if current.tmuxSession != held.tmuxSession { fields.append("tmuxSession") }
+        if current.windowID != held.windowID { fields.append("window") }
+        if current.paneID != held.paneID { fields.append("pane") }
+        if current.agentPID != held.agentPID { fields.append(current.agentPID == nil ? "pid=gone" : held.agentPID == nil ? "pid=new" : "pid") }
+        if current.capabilities != held.capabilities {
+            fields.append("capabilities=\(held.capabilities.rawValue)->\(current.capabilities.rawValue)")
+        }
+        return "binding=" + (fields.isEmpty ? "same" : fields.joined(separator: ","))
     }
 }

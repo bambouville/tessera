@@ -324,3 +324,198 @@ final class AgentConversationNormalizationTests: XCTestCase {
         XCTAssertEqual(normalized.context?.percentUsed, 56.25)
     }
 }
+
+final class AgentShellCommandTests: XCTestCase {
+    private func codex(_ command: String = "ls", output: String = "OUT", exit: String = "0") -> String {
+        "<user_shell_command>\n<command>\n\(command)\n</command>\n<result>\nExit code: \(exit)\nDuration: 0.0123 seconds\nOutput:\n\(output)\n</result>\n</user_shell_command>"
+    }
+
+    private func record(_ text: String, role: String = "user", sequence: UInt64 = 1) -> AgentProjectionRecord {
+        .init(sequence: sequence, recordID: "r-\(sequence)", record: .object([
+            "type": .string("message"), "role": .string(role),
+            "blocks": .array([.object(["type": .string("text"), "text": .string(text)])])
+        ]))!
+    }
+
+    private func normalize(_ provider: AgentProviderID, _ text: String, role: String = "user") -> AgentMessage? {
+        AgentTranscriptNormalizer().normalize(providerID: provider, record: record(text, role: role)).message
+    }
+
+    func testClaudeInputAndOutputShapes() {
+        XCTAssertEqual(normalize(.claude, "<bash-input>ls</bash-input>")?.blocks,
+            [.shellCommand(command: "ls", output: nil, exitCode: nil, outputTruncated: false)])
+        XCTAssertEqual(normalize(.claude, "<bash-input>ls</bash-input>")?.role, .user)
+        var legacy = record("<bash-input>ls</bash-input>").record.objectValue!
+        legacy["type"] = .string("user")
+        legacy.removeValue(forKey: "role")
+        let legacyRecord = AgentProjectionRecord(sequence: 1, recordID: "legacy", record: .object(legacy))!
+        XCTAssertEqual(AgentTranscriptNormalizer().normalize(providerID: .claude, record: legacyRecord).message?.blocks,
+            [.shellCommand(command: "ls", output: nil, exitCode: nil, outputTruncated: false)])
+        legacy["isMeta"] = .bool(true)
+        XCTAssertNil(AgentTranscriptNormalizer().normalize(providerID: .claude,
+            record: AgentProjectionRecord(sequence: 1, recordID: "meta", record: .object(legacy))!).message)
+        for (out, err, expected) in [("OUT", "", "OUT"), ("OUT", "ERR", "OUT\nERR"), ("", "ERR", "ERR"), ("", "", ""),
+            ("(Bash completed with no output)", "", "(Bash completed with no output)")] {
+            let message = normalize(.claude, "<bash-stdout>\(out)</bash-stdout><bash-stderr>\(err)</bash-stderr>")
+            XCTAssertEqual(message?.role, .tool)
+            XCTAssertEqual(message?.blocks, [.toolResult(preview: expected, truncated: false, callID: nil)])
+        }
+    }
+
+    func testCodexRolesExitStatusAndLineEndings() {
+        for role in ["user", "system"] {
+            for lineEnding in ["\n", "\r\n"] {
+                for suffix in ["", "\n"] {
+                    let raw = (codex("printf 'a\\nb'", output: "a\nb", exit: "7") + suffix).replacingOccurrences(of: "\n", with: lineEnding)
+                    let message = normalize(.codex, raw, role: role)
+                    XCTAssertEqual(message?.role, .user)
+                    XCTAssertEqual(message?.blocks, [.shellCommand(command: "printf 'a\\nb'", output: "a\nb", exitCode: 7, outputTruncated: false)])
+                }
+            }
+        }
+        XCTAssertEqual(normalize(.codex, codex(output: ""))?.blocks,
+            [.shellCommand(command: "ls", output: "", exitCode: 0, outputTruncated: false)])
+    }
+
+    /// The host clips text blocks to 16 KB and marks the record `truncated`.
+    private func clipped(_ provider: AgentProviderID, _ text: String, role: String = "user", flagged: Bool = true) -> AgentMessage? {
+        let record = AgentProjectionRecord(sequence: 1, recordID: "r-clipped", record: .object([
+            "type": .string("message"), "role": .string(role), "truncated": .bool(flagged),
+            "blocks": .array([.object(["type": .string("text"), "text": .string(String(text.prefix(16_384)))])])
+        ]))!
+        return AgentTranscriptNormalizer().normalize(providerID: provider, record: record).message
+    }
+
+    func testHostClippedWrappersKeepTheCommandAndMarkTheOutputShortened() {
+        let long = String(repeating: "o", count: 20_000)
+        let codexHeader = "<user_shell_command>\n<command>\nls\n</command>\n<result>\nExit code: 0\nDuration: 0.0123 seconds\nOutput:\n"
+        for role in ["user", "system"] {
+            let message = clipped(.codex, codex(output: long), role: role)
+            XCTAssertEqual(message?.role, .user)
+            XCTAssertEqual(message?.blocks, [.shellCommand(command: "ls", output: String(long.prefix(16_384 - codexHeader.count)),
+                                                           exitCode: 0, outputTruncated: true)])
+            // A long output must not leave the send waiting for its receipt.
+            XCTAssertTrue(AgentTextInsertion.matchesReceipt(provider: "codex", text: "!ls", blocks: message?.blocks ?? []))
+        }
+        // A clip that ends inside the closing markers keeps the whole output.
+        let shortWrapper = codex(output: "abc")
+        XCTAssertEqual(clipped(.codex, String(shortWrapper.dropLast(12)))?.blocks,
+            [.shellCommand(command: "ls", output: "abc", exitCode: 0, outputTruncated: true)])
+        XCTAssertEqual(clipped(.claude, "<bash-stdout>" + long + "</bash-stdout><bash-stderr></bash-stderr>")?.blocks,
+            [.toolResult(preview: String(long.prefix(16_384 - "<bash-stdout>".count)), truncated: true, callID: nil)])
+        XCTAssertEqual(clipped(.claude, "<bash-stdout>OUT</bash-stdout><bash-stderr>" + long)?.blocks,
+            [.toolResult(preview: "OUT\n" + String(long.prefix(16_384 - "<bash-stdout>OUT</bash-stdout><bash-stderr>".count)), truncated: true, callID: nil)])
+        XCTAssertEqual(clipped(.claude, "<bash-input>" + long)?.blocks,
+            [.shellCommand(command: String(long.prefix(16_384 - "<bash-input>".count)), output: nil, exitCode: nil, outputTruncated: false)])
+        // Without the host's mark, an unterminated wrapper is ordinary text.
+        let unmarked = "<bash-input>" + String(repeating: "a", count: 40)
+        XCTAssertEqual(clipped(.claude, unmarked, flagged: false)?.blocks, [.text(unmarked)])
+        // A clip before the output starts is not a recognizable wrapper.
+        XCTAssertEqual(clipped(.codex, "<user_shell_command>\n<command>\n" + long)?.blocks.contains(where: \.isShellCommand), false)
+    }
+
+    func testShellWrappersGetNoAdmissionAllowance() {
+        // The JSON admission fence is unchanged: the host already clips text,
+        // so an oversized wrapper is as invalid as any oversized string.
+        for raw in [codex(output: String(repeating: "o", count: 16_385)),
+                    "<bash-stdout>" + String(repeating: "o", count: 16_385) + "</bash-stdout><bash-stderr></bash-stderr>"] {
+            XCTAssertFalse(AgentJSONValue.object(["type": .string("text"), "text": .string(raw)]).isBounded())
+        }
+    }
+
+    func testOutputUnderTheHostBoundIsKeptWhole() {
+        let output = String(repeating: "a", count: 15_000)
+        XCTAssertEqual(normalize(.claude, "<bash-stdout>\(output)</bash-stdout><bash-stderr></bash-stderr>")?.blocks,
+            [.toolResult(preview: output, truncated: false, callID: nil)])
+        XCTAssertEqual(normalize(.codex, codex(output: output))?.blocks,
+            [.shellCommand(command: "ls", output: output, exitCode: 0, outputTruncated: false)])
+    }
+
+    func testNearMissesAndOtherProvidersKeepExistingBehavior() {
+        for raw in ["before <bash-input>ls</bash-input>", "<bash-input>ls</bash-input> after", "<bash-input>ls</bash-input>\n"] {
+            XCTAssertEqual(normalize(.claude, raw)?.blocks, [.text(raw)])
+        }
+        for raw in [codex().replacingOccurrences(of: "</result>", with: ""), codex(exit: "unknown"), "before " + codex(), codex() + "after",
+                    // No number: the end marker's leading space then sits inside the label.
+                    codex().replacingOccurrences(of: "Duration: 0.0123 seconds", with: "Duration: seconds"),
+                    codex().replacingOccurrences(of: "Duration: 0.0123 seconds", with: "Duration:  seconds"),
+                    codex().replacingOccurrences(of: "Duration: 0.0123 seconds", with: "Duration: soon seconds")] {
+            XCTAssertEqual(normalize(.codex, raw)?.blocks, [.text(raw)])
+            XCTAssertNil(normalize(.codex, raw, role: "system"))
+        }
+        for provider in [AgentProviderID.pi, .kimi, .opencode] {
+            for raw in ["<bash-input>ls</bash-input>", codex()] {
+                XCTAssertEqual(normalize(provider, raw)?.blocks, [.text(raw)])
+            }
+        }
+        XCTAssertEqual(normalize(.claude, "<bash-input>ls</bash-input>", role: "assistant")?.blocks, [.text("<bash-input>ls</bash-input>")])
+        XCTAssertNil(normalize(.codex, codex(), role: "developer"))
+        var multi = record("<bash-input>ls</bash-input>").record.objectValue!
+        multi["blocks"] = .array([.object(["type": .string("text"), "text": .string("<bash-input>ls</bash-input>")]), .object(["type": .string("text"), "text": .string("extra")])])
+        let mixed = AgentProjectionRecord(sequence: 1, recordID: "mixed", record: .object(multi))!
+        XCTAssertFalse(AgentTranscriptNormalizer().normalize(providerID: .claude, record: mixed).message!.blocks.contains(where: \.isShellCommand))
+    }
+
+    func testShellRuleAndExactReceiptMatching() {
+        let shell: [AgentBlock] = [.shellCommand(command: "ls", output: nil, exitCode: nil, outputTruncated: false)]
+        for provider in ["claude", "codex"] {
+            for text in ["!ls", "! ls", " \t\n!ls\n", "\u{0085}!ls"] {
+                XCTAssertNotNil(AgentTextInsertion.shellCommand(provider: provider, text: text))
+                XCTAssertTrue(AgentTextInsertion.matchesReceipt(provider: provider, text: text, blocks: shell))
+            }
+            XCTAssertFalse(AgentTextInsertion.matchesReceipt(provider: provider, text: "!pwd", blocks: shell))
+            XCTAssertFalse(AgentTextInsertion.matchesReceipt(provider: provider, text: "ls", blocks: shell))
+            XCTAssertFalse(AgentTextInsertion.matchesReceipt(provider: provider, text: "", blocks: shell))
+            XCTAssertFalse(AgentTextInsertion.matchesReceipt(provider: provider, text: "!ls", blocks: shell + [.text("!ls")]))
+            XCTAssertTrue(AgentTextInsertion.matchesReceipt(provider: provider, text: "!ls", blocks: [.text("!ls")]))
+            XCTAssertTrue(AgentTextInsertion.matchesReceipt(provider: provider, text: "!ls\r\npwd", blocks:
+                [.shellCommand(command: "ls\npwd", output: nil, exitCode: nil, outputTruncated: false)]))
+            XCTAssertEqual(AgentTextInsertion.shellCommand(provider: provider, text: "!"), "")
+            XCTAssertNil(AgentTextInsertion.shellCommand(provider: provider, text: "hello !ls"))
+            XCTAssertNil(AgentTextInsertion.shellCommand(provider: provider, text: "\u{001C}!ls"))
+            for prefix in ["\t", "\r\n", "\u{00A0}", "\u{1680}", "\u{2007}", "\u{202F}", "\u{3000}"] {
+                XCTAssertEqual(AgentTextInsertion.shellCommand(provider: provider, text: prefix + "!ls"), "ls")
+            }
+        }
+        for provider in ["pi", "kimi", "opencode"] {
+            XCTAssertNil(AgentTextInsertion.shellCommand(provider: provider, text: "!ls"))
+            XCTAssertFalse(AgentTextInsertion.matchesReceipt(provider: provider, text: "!ls", blocks: shell))
+        }
+    }
+
+    func testShellRecordsNeverSeedTitlesIncludingPageMetadata() async throws {
+        for provider in [AgentProviderID.claude, .codex] {
+            for windowed in [false, true] {
+                for longMetadata in [false, true] {
+                    let runtime = AgentCenterRuntime()
+                    let id = AgentThreadID(hostID: UUID(), providerID: provider, providerSessionID: "shell-title")!
+                    await runtime.register(.init(id: id, providerName: provider.rawValue, availability: .init(content: true, status: true, actions: false, spawn: false, fork: false, search: true)))
+                    let raw = provider == .claude ? "<bash-input>\(longMetadata ? String(repeating: "a", count: 5_000) : "ls")</bash-input>"
+                        : codex(output: longMetadata ? String(repeating: "o", count: 5_000) : "OUT")
+                    let records = [record(raw), record("explain the files", sequence: 2)]
+                    let ingestion: AgentIngestionRange?
+                    if windowed {
+                        let tx = try AgentIngestionWindowTransaction(lane: .bootstrap, version: 1, segmentID: "shell-head", before: "before", after: "after", hasOlder: false)
+                        ingestion = .init(epoch: "epoch", requestID: "shell", operation: .bootstrap, liveCursor: "live", window: tx)
+                    } else { ingestion = nil }
+                    let page = AgentProjectionPage(sourceIdentity: "fixture", records: records, cursor: nil, hasMore: false,
+                        summary: .object(["openingPrompt": .string(String(raw.prefix(4_096)))]), ingestion: ingestion)!
+                    let result = await runtime.apply(page: page, to: id)
+                    XCTAssertTrue(result.accepted)
+                    let snapshot = await runtime.snapshot(for: id)
+                    XCTAssertEqual(snapshot?.summary.titleSeed, "explain the files")
+                    let shellOnly = AgentTranscriptNormalizer().authoredOpeningPrompt(providerID: provider, text: raw)
+                    XCTAssertNil(shellOnly)
+                }
+            }
+        }
+    }
+
+    func testShellCommandAndOutputAreSearchable() throws {
+        let id = AgentThreadID(hostID: UUID(), providerID: .codex, providerSessionID: "search")!
+        let page = AgentProjectionPage(sourceIdentity: "fixture", records: [record(codex("unique-command", output: "unique-output"), role: "system")], cursor: nil, hasMore: false)!
+        for query in ["unique-command", "unique-output"] {
+            XCTAssertEqual(AgentNativePageSearch.matches(page: page, threadID: id, query: query).map(\.recordID), ["r-1"])
+        }
+    }
+}

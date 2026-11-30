@@ -7,4 +7,7 @@
   <string name="reveal_selected_path">Mostrar en Archivos</string>
   <string name="terminal_page_up">Retroceder página</string>
   <string name="terminal_page_down">Avanzar página</string>
+  <string name="open_terminal_link">Abrir %1$s</string>
+  <string name="copy_terminal_link">Copiar enlace</string>
+    <string name="open_terminal_link_browser">Abrir en el navegador</string>
 </resources>

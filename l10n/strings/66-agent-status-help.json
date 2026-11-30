@@ -1,0 +1,98 @@
+{
+  "Agent Status Colours": {
+    "de": "Farben des Agentenstatus",
+    "es": "Colores del estado del agente",
+    "fr": "Couleurs du statut des agents",
+    "ja": "エージェントの状態の色",
+    "zh-Hans": "代理状态颜色",
+    "zh-Hant": "代理狀態顏色"
+  },
+  "Thread Dots": {
+    "de": "Thread-Punkte",
+    "es": "Puntos de conversación",
+    "fr": "Points des conversations",
+    "ja": "スレッドの点",
+    "zh-Hans": "对话圆点",
+    "zh-Hant": "對話圓點"
+  },
+  "Pane Glyph": {
+    "de": "Pane-Symbol",
+    "es": "Símbolo del panel",
+    "fr": "Symbole du panneau",
+    "ja": "ペインの記号",
+    "zh-Hans": "窗格图标",
+    "zh-Hant": "窗格圖示"
+  },
+  "Other Panes": {
+    "de": "Andere Panes",
+    "es": "Otros paneles",
+    "fr": "Autres panneaux",
+    "ja": "他のペイン",
+    "zh-Hans": "其他窗格",
+    "zh-Hant": "其他窗格"
+  },
+  "Needs you / waiting for input": {
+    "de": "Braucht dich / wartet auf Eingabe",
+    "es": "Te necesita / esperando entrada",
+    "fr": "A besoin de vous / attend une saisie",
+    "ja": "対応が必要 / 入力待ち",
+    "zh-Hans": "需要你 / 等待输入",
+    "zh-Hant": "需要你 / 等待輸入"
+  },
+  "Idle / not running": {
+    "de": "Inaktiv / läuft nicht",
+    "es": "Inactivo / sin ejecutar",
+    "fr": "Inactif / arrêté",
+    "ja": "待機中 / 未実行",
+    "zh-Hans": "空闲 / 未运行",
+    "zh-Hant": "閒置 / 未執行"
+  },
+  "Another agent waiting": {
+    "de": "Anderer Agent wartet",
+    "es": "Otro agente esperando",
+    "fr": "Un autre agent attend",
+    "ja": "別のエージェントが待機中",
+    "zh-Hans": "另一个代理正在等待",
+    "zh-Hant": "另一個代理正在等待"
+  },
+  "N waiting": {
+    "de": "N wartend",
+    "es": "N en espera",
+    "fr": "N en attente",
+    "ja": "N 件待機中",
+    "zh-Hans": "N 个等待中",
+    "zh-Hant": "N 個等待中"
+  },
+  "N failed": {
+    "de": "N fehlgeschlagen",
+    "es": "N fallidos",
+    "fr": "N en échec",
+    "ja": "N 件失敗",
+    "zh-Hans": "N 个失败",
+    "zh-Hant": "N 個失敗"
+  },
+  "N finished": {
+    "de": "N fertig",
+    "es": "N terminados",
+    "fr": "N terminés",
+    "ja": "N 件完了",
+    "zh-Hans": "N 个已完成",
+    "zh-Hant": "N 個已完成"
+  },
+  "Compact layouts hide other-pane counts. Only this agent sets the glyph colour.": {
+    "de": "Kompakte Layouts blenden Zähler anderer Panes aus. Nur dieser Agent bestimmt die Symbolfarbe.",
+    "es": "Los diseños compactos ocultan los recuentos de otros paneles. Solo este agente determina el color del símbolo.",
+    "fr": "Les dispositions compactes masquent les compteurs des autres panneaux. Seul cet agent détermine la couleur du symbole.",
+    "ja": "コンパクトな表示では他のペインの件数は非表示です。記号の色はこのエージェントの状態だけで決まります。",
+    "zh-Hans": "紧凑布局隐藏其他窗格的计数。图标颜色仅由此代理决定。",
+    "zh-Hant": "緊湊佈局隱藏其他窗格的計數。圖示顏色僅由此代理決定。"
+  },
+  "%@ opens its thread": {
+    "de": "%@ öffnet den Thread",
+    "es": "%@ abre su conversación",
+    "fr": "%@ ouvre sa conversation",
+    "ja": "%@ でスレッドを開く",
+    "zh-Hans": "%@ 打开其对话",
+    "zh-Hant": "%@ 開啟其對話"
+  }
+}

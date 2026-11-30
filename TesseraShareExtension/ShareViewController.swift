@@ -345,11 +345,11 @@ final class ShareViewController: UIViewController {
     }
 
     private static func statusText(for target: UploadTarget) -> String {
-        if target.isActiveSession { return String(localized: "active session") }
-        if target.isConnected { return String(localized: "connected") }
-        if target.isConnecting { return String(localized: "connecting") }
-        if target.isFailed { return String(localized: "reconnect failed") }
-        return String(localized: "saved host")
+        if target.isActiveSession { return String(localized: "Active session") }
+        if target.isConnected { return String(localized: "Connected") }
+        if target.isConnecting { return String(localized: "Connecting") }
+        if target.isFailed { return String(localized: "Reconnect failed") }
+        return String(localized: "Saved host")
     }
 
     @MainActor
@@ -450,7 +450,7 @@ private struct ShareSheetView: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("upload to host")
+                    Text("Upload to Host")
                         .font(Typography.sheetTitle)
                         .foregroundStyle(T.fg)
                         .accessibilityAddTraits(.isHeader)
@@ -461,7 +461,7 @@ private struct ShareSheetView: View {
 
                     if !model.targets.isEmpty {
                         Text("Host")
-                            .font(Typography.tesseraMono(size: 11, weight: .medium))
+                            .font(Typography.ui(size: 11, weight: .medium))
                             .foregroundStyle(T.fgDim)
                             .padding(.top, 2)
                             .accessibilityAddTraits(.isHeader)
@@ -473,7 +473,7 @@ private struct ShareSheetView: View {
                     }
 
                     statusLine
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11))
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("share.status")
                 }
@@ -533,13 +533,13 @@ private struct ShareSheetView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: label)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if isSingleFile {
-                    Text("file")
-                        .font(Typography.tesseraMono(size: 11))
+                    Text("File")
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.fgMuted)
                 }
             }
@@ -596,14 +596,14 @@ private struct ShareSheetView: View {
 
     private func hostLabel(_ target: UploadTarget) -> some View {
         Text(verbatim: target.label)
-            .font(Typography.tesseraMono(size: 13))
+            .font(Typography.ui(size: 13))
             .foregroundStyle(T.fg)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private func hostStatus(_ target: UploadTarget) -> some View {
         Text(verbatim: statusText(target))
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.ui(size: 11))
             .foregroundStyle(T.fgDim)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -644,8 +644,8 @@ private struct ShareSheetView: View {
             .accessibilityIdentifier("share.save")
         } else {
             Btn(style: .primary, full: full, action: queue) {
-                Text("Queue upload")
-                    .font(Typography.tesseraMono(size: 13, weight: .semibold))
+                Text("Queue Upload")
+                    .font(Typography.ui(size: 13, weight: .semibold))
                     .frame(minHeight: 24)
             }
             .disabled(model.selectedTargetID == nil)

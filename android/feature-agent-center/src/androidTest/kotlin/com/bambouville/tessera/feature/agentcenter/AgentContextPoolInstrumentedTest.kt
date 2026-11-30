@@ -91,7 +91,7 @@ class AgentContextPoolInstrumentedTest {
             var resets = 0
             connection.onCapacity = { fail("host failure is not local retention pressure") }
             connection.onReadStatus = { _, status -> codes.add(status.code) }
-            connection.onResync = { resets++ }
+            connection.onResync = { _, _ -> resets++ }
             val stream = endpoint.streams.single()
             val status = JSONObject().put("v", 1).put("state", "resourceLimited").put("domain", "host")
                 .put("recovery", "manual").put("code", "codexIndexCapacity")
@@ -112,12 +112,15 @@ class AgentContextPoolInstrumentedTest {
             for (transport in AgentEndpointTransport.entries) {
                 val context = InstrumentationRegistry.getInstrumentation().targetContext
                 val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-                val coordinator = AndroidAgentSessionCoordinator(LiveAgentSessionRegistry())
+                val registry = LiveAgentSessionRegistry()
+                val coordinator = AndroidAgentSessionCoordinator(registry)
                 val integration = AgentSessionIntegrationCoordinator(coordinator.directory, scope, coordinator)
                 val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
                     AndroidAgentCenterViewPreferences(context), scope, integration)
                 val endpoint = ContextEndpoint(transport)
+                val registration = registry.register(endpoint)
                 try {
+                    presenter.openSurface()
                     presenter.setEnabled(true)
                     val (host, connection) = presenter.nativeConnection(endpoint)
                     val thread = AgentCenterPresenter.NativeThread("thread")
@@ -173,7 +176,7 @@ class AgentContextPoolInstrumentedTest {
                     thread.window = JSONObject().put("version", 1)
                     thread.liveCursor = "retained-head"
                     stream.heldControlKind = "window.release"
-                    presenter.setCardVisible("visible-card", true)
+                    connection.onCapacity?.invoke("thread")
                     val pendingRelease = withTimeout(2_000) { stream.heldControlRequests.receive() }
                     // Model local Core retention pressure directly. Native
                     // read/index limits use the independent read-status path.
@@ -181,7 +184,7 @@ class AgentContextPoolInstrumentedTest {
                     connection.request(JSONObject().put("kind", "heartbeat"))
                     assertTrue(thread.paused)
                     stream.heldControlKind = null
-                    stream.replyAck(pendingRelease.getString("id"))
+                    stream.replyRelease(pendingRelease)
                     withTimeout(2_000) { while (thread.window != null) delay(10) }
                     delay(150)
                     assertTrue(thread.paused)
@@ -202,7 +205,7 @@ class AgentContextPoolInstrumentedTest {
                     presenter.setCardVisible("visible-card", true)
                     val freesOldCapacity = withTimeout(2_000) { stream.heldControlRequests.receive() }
                     stream.heldControlKind = null
-                    stream.replyAck(freesOldCapacity.getString("id"))
+                    stream.replyRelease(freesOldCapacity)
                     withTimeout(2_000) {
                         while (thread.fast != false || stream.sentKinds.count { it == "subscribe" } == capacitySubscriptions) delay(10)
                     }
@@ -216,7 +219,7 @@ class AgentContextPoolInstrumentedTest {
                     connection.request(JSONObject().put("kind", "heartbeat"))
                     delay(150)
                     assertEquals(subscriptions, stream.sentKinds.count { it == "subscribe" })
-                } finally { presenter.close(); endpoint.close(); coordinator.close(); scope.cancel() }
+                } finally { presenter.close(); registration.close(); integration.close(); coordinator.close(); scope.cancel() }
             }
         }
     }
@@ -233,7 +236,7 @@ class AgentContextPoolInstrumentedTest {
                 connection.onWindowPage = { _, _ ->
                     entered.complete(Unit); release.await()
                     AgentIngestionConnection.WindowCommit(JSONObject().put("epoch", connection.epoch).put("version", 1)
-                        .put("viewportSegmentIDs", JSONArray().put("head")).put("headSegmentID", "head"), true)
+                        .put("viewportSegmentIDs", JSONArray().put("head")).put("headSegmentID", "head").put("liveCursor", "live"), true)
                 }
                 stream.watchWindow("watch_first")
                 withTimeout(5_000) { entered.await() }
@@ -255,7 +258,7 @@ class AgentContextPoolInstrumentedTest {
                 stream.busyReads = 2
                 connection.request(JSONObject().put("kind", "window.read").put("thread", "thread"))
                 assertEquals(0, stream.busyReads)
-                stream.busyReads = 6
+                stream.busyReads = 10
                 val exhausted = runCatching { connection.request(JSONObject().put("kind", "window.read").put("thread", "thread")) }
                 assertEquals("busy", exhausted.exceptionOrNull()?.message)
                 assertEquals("Busy retries must remain bounded", 1, stream.busyReads)
@@ -288,7 +291,7 @@ class AgentContextPoolInstrumentedTest {
                 connection.onWindowPage = { _, _ ->
                     if (watches.incrementAndGet() == 1) { watchEntered.complete(Unit); releaseWatch.await() }
                     AgentIngestionConnection.WindowCommit(JSONObject().put("epoch", connection.epoch).put("version", 1)
-                        .put("viewportSegmentIDs", JSONArray().put("head")).put("headSegmentID", "head"), true)
+                        .put("viewportSegmentIDs", JSONArray().put("head")).put("headSegmentID", "head").put("liveCursor", "live"), true)
                 }
                 try {
                     stream.watchWindow("watch_before_unsent_timeout")
@@ -398,13 +401,16 @@ class AgentContextPoolInstrumentedTest {
         withContext(Dispatchers.Main) {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            val coordinator = AndroidAgentSessionCoordinator(LiveAgentSessionRegistry())
+            val registry = LiveAgentSessionRegistry()
+            val coordinator = AndroidAgentSessionCoordinator(registry)
             val integration = AgentSessionIntegrationCoordinator(coordinator.directory, scope, coordinator)
             val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
                 AndroidAgentCenterViewPreferences(context), scope, integration)
             val endpoint = ContextEndpoint(AgentEndpointTransport.SSH_TMUX)
             val siblingEndpoint = ContextEndpoint(AgentEndpointTransport.MOSH_TMUX)
+            val registrations = listOf(endpoint, siblingEndpoint).map(registry::register)
             try {
+                presenter.openSurface()
                 presenter.setEnabled(true)
                 val retired = presenter.nativeConnection(endpoint)
                 val sibling = presenter.nativeConnection(siblingEndpoint)
@@ -428,9 +434,41 @@ class AgentContextPoolInstrumentedTest {
                 assertEquals(mapOf("failed" to failure, "sibling" to progress), presenter.state.value.ingestionReadStatuses)
                 assertFalse(sibling.second.isClosed)
             } finally {
-                presenter.close(); endpoint.close(); siblingEndpoint.close()
+                presenter.close(); registrations.forEach { it.close() }
                 integration.close(); coordinator.close(); scope.cancel()
             }
+        }
+    }
+
+    @Test fun selectedFourthContextCanReclaimTheOldestSlowCardPeer() = runBlocking {
+        withContext(Dispatchers.Main) {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            val registry = LiveAgentSessionRegistry()
+            val coordinator = AndroidAgentSessionCoordinator(registry)
+            val integration = AgentSessionIntegrationCoordinator(coordinator.directory, scope, coordinator)
+            val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
+                AndroidAgentCenterViewPreferences(context), scope, integration)
+            val endpoint = ContextEndpoint(AgentEndpointTransport.SSH_TMUX)
+            val registration = registry.register(endpoint)
+            try {
+                presenter.openSurface()
+                presenter.setEnabled(true)
+                val cards = (101..103).map { pid ->
+                    val (host, connection) = presenter.nativeConnection(endpoint, pid)
+                    val handle = "card_$pid"
+                    host.threads[handle] = AgentCenterPresenter.NativeThread(handle).also { it.lastOpened = pid.toLong() }
+                    presenter.setCardVisible(handle, true)
+                    withTimeout(3_000) { while (host.threads[handle]?.fast != false) delay(10) }
+                    assertTrue(connection.isSubscribed(handle))
+                    connection
+                }
+                assertEquals("context capacity", runCatching { presenter.nativeConnection(endpoint, 104) }.exceptionOrNull()?.message)
+                val (_, reader) = presenter.nativeConnection(endpoint, 104, demand = AgentCenterPresenter.NativeDemand.Selected)
+                assertTrue(cards.first().isClosed)
+                assertTrue(cards.drop(1).none { it.isClosed })
+                assertFalse(reader.isClosed)
+            } finally { presenter.close(); registration.close(); integration.close(); coordinator.close(); scope.cancel() }
         }
     }
 
@@ -445,7 +483,9 @@ class AgentContextPoolInstrumentedTest {
                 val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
                     AndroidAgentCenterViewPreferences(context), scope, integration)
                 val endpoint = ContextEndpoint(transport)
+                val registration = registry.register(endpoint)
                 try {
+                    presenter.openSurface()
                     presenter.setEnabled(true)
                     val baseline = presenter.nativeConnection(endpoint)
                     presenter.requireCurrentNativeConnection(baseline.first, baseline.second)
@@ -464,10 +504,11 @@ class AgentContextPoolInstrumentedTest {
                     presenter.claimNativeThread("collision", baseline.first)
                     assertTrue(runCatching { presenter.claimNativeThread("collision", other.first) }.isFailure)
                     val otherSession = ContextEndpoint(transport)
+                    val otherRegistration = registry.register(otherSession)
                     try {
                         val foreign = presenter.nativeConnection(otherSession, 99, "incarnation")
                         assertTrue(runCatching { presenter.claimNativeThread("collision", foreign.first) }.isFailure)
-                    } finally { otherSession.close() }
+                    } finally { otherRegistration.close() }
                     baseline.second.request(JSONObject().put("kind", "heartbeat"))
                     assertEquals(listOf(0, 42, 99), endpoint.contexts)
                     val abandoned = async { presenter.nativeConnection(endpoint, 200, "incarnation") }
@@ -518,7 +559,7 @@ class AgentContextPoolInstrumentedTest {
                     }.exceptionOrNull()?.message)
                     resumeCommit.complete(Unit)
                     assertEquals("staleEpoch", withTimeout(5_000) { staleSummary.await() })
-                    resumed.second.onResync?.invoke("thread")
+                    resumed.second.onResync?.invoke("thread", null)
                     resumed.second.onCapacity?.invoke("thread")
                     assertEquals("retained-before-retirement", retiredThread.liveCursor)
                     assertFalse("Retired callbacks must not poison current UI", "retired" in presenter.state.value.ingestionCapacityThreads)
@@ -563,7 +604,7 @@ class AgentContextPoolInstrumentedTest {
                     }
                     assertTrue("Disable must retire cached context aliases", scopes.isEmpty())
                 } finally {
-                    presenter.close(); scope.cancel(); endpoint.close(); coordinator.close()
+                    presenter.close(); scope.cancel(); registration.close(); integration.close(); coordinator.close()
                 }
             }
         } }
@@ -595,6 +636,11 @@ class AgentContextPoolInstrumentedTest {
                     .put("id", request.getString("id")).put("serviceEpoch", epoch)))
                 return
             }
+            if (request.getString("kind") == "window.ack") {
+                inject(JSONObject().put("kind", "window.acked").put("id", request.getString("id")).put("thread", request.getString("thread"))
+                    .put("windowVersion", request.getLong("windowVersion")).put("liveCursor", "live"))
+                return
+            }
             if (request.getString("kind") == "summary") { summaryRequests.send(request.getString("id")); return }
             if (request.getString("kind") in setOf("subscribe", "unsubscribe", "window.release")) controlRejection?.let { code ->
                 frames.send(AgentIngestionConnection.frame(JSONObject().put("kind", "error").put("code", code)
@@ -603,6 +649,9 @@ class AgentContextPoolInstrumentedTest {
             }
             if (request.getString("kind") == heldControlKind) { heldControlRequests.send(request); return }
             replyAck(request.getString("id"))
+        }
+        suspend fun replyRelease(request: JSONObject) {
+            inject(JSONObject().put("kind", "window.released").put("id", request.getString("id")).put("thread", request.getString("thread")))
         }
         suspend fun replyAck(id: String) {
             frames.send(AgentIngestionConnection.frame(JSONObject().put("kind", "ack")

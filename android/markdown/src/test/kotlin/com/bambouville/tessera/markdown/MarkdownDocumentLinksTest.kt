@@ -21,6 +21,17 @@ class MarkdownDocumentLinksTest {
         assertEquals(links.map { it.url }, opened)
     }
 
+    @Test fun contextActionsResolveTheDestinationOnlyInsideTheLinkRange() {
+        val text=agentMarkdownAnnotatedString(listOf(Node("text",text="before "),link("http://localhost:5173/app"),Node("text",text=" after")),Color.Blue,labels)
+        assertNull(markdownLinkAtOffset(text,6))
+        assertEquals("http://localhost:5173/app",markdownLinkAtOffset(text,7))
+        val end=7+"http://localhost:5173/app".length
+        assertEquals("http://localhost:5173/app",markdownLinkAtOffset(text,end-1))
+        assertNull(markdownLinkAtOffset(text,end))
+        assertNull(markdownLinkAtOffset(text,-1))
+        assertNull(markdownLinkAtOffset(text,text.length))
+    }
+
     @Test fun aSoftBreakReadsAsASpaceAndAHardBreakStartsALine() {
         val text = agentMarkdownAnnotatedString(
             listOf(Node("text", text = "one Vite"), Node("softBreak"), Node("text", text = "front end"), Node("lineBreak"), Node("text", text = "next")),

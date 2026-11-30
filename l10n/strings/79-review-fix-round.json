@@ -1,0 +1,42 @@
+{
+  "Unread": {
+    "fr": "Non lu",
+    "de": "Ungelesen",
+    "es": "No leído",
+    "ja": "未読",
+    "zh-Hans": "未读",
+    "zh-Hant": "未讀"
+  },
+  "This form cannot continue in a different tab.": {
+    "fr": "Ce formulaire ne peut pas continuer dans un autre onglet.",
+    "de": "Dieses Formular kann nicht in einem anderen Tab fortgesetzt werden.",
+    "es": "Este formulario no puede continuar en otra pestaña.",
+    "ja": "このフォームは別のタブでは続行できません。",
+    "zh-Hans": "此表单无法在其他标签页中继续。",
+    "zh-Hant": "此表單無法在其他分頁中繼續。"
+  },
+  "Copy Prompt Preview": {
+    "fr": "Copier l’aperçu du prompt",
+    "de": "Prompt-Vorschau kopieren",
+    "es": "Copiar vista previa del prompt",
+    "ja": "プロンプトのプレビューをコピー",
+    "zh-Hans": "复制提示词预览",
+    "zh-Hant": "複製提示詞預覽"
+  },
+  "Show Prompt Preview": {
+    "fr": "Afficher l’aperçu du prompt",
+    "de": "Prompt-Vorschau anzeigen",
+    "es": "Mostrar vista previa del prompt",
+    "ja": "プロンプトのプレビューを表示",
+    "zh-Hans": "显示提示词预览",
+    "zh-Hant": "顯示提示詞預覽"
+  },
+  "Comments can be up to 16 KB": {
+    "fr": "Les commentaires peuvent atteindre 16 Ko",
+    "de": "Kommentare dürfen bis zu 16 KB groß sein",
+    "es": "Los comentarios pueden tener hasta 16 KB",
+    "ja": "コメントは16 KBまでです",
+    "zh-Hans": "评论最多 16 KB",
+    "zh-Hant": "留言最多 16 KB"
+  }
+}

@@ -26,6 +26,13 @@ dependencies {
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.core.ktx)
     testImplementation(libs.junit4)
+    testImplementation(libs.json)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
+}
+
+// Shared vectors are runtime JVM inputs; a vector-only edit must rerun tests.
+tasks.withType<Test>().configureEach {
+    inputs.file("../../SharedAssets/terminal-link-vectors.json")
+        .withPropertyName("terminalLinkVectors")
 }

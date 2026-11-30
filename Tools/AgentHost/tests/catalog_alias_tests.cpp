@@ -4,11 +4,23 @@
 #include <string>
 #include <cassert>
 #include <iostream>
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static std::filesystem::path leafPath, backupPath, otherPath;
 static bool replaceLeaf = false, symlinkReplacement = false;
+static unsigned namedStats = 0, realPaths = 0, componentOpens = 0, leafOpens = 0;
+static int catalogTestLstat(const char* path, struct stat* info) {
+    ++namedStats; return ::lstat(path, info);
+}
+static int catalogTestOpenat(int directory, const char* name, int flags) {
+    ++componentOpens;
+    if (!(flags & O_DIRECTORY)) ++leafOpens;
+    return ::openat(directory, name, flags);
+}
 static char* catalogTestRealpath(const char* path, char* resolved) {
+    ++realPaths;
     if (replaceLeaf) {
         replaceLeaf = false;
         std::filesystem::rename(leafPath, backupPath);
@@ -20,7 +32,11 @@ static char* catalogTestRealpath(const char* path, char* resolved) {
 // Interpose precisely between the production initial lstat and ancestor
 // resolution. This is a deterministic filesystem race, not a timing loop.
 #define realpath catalogTestRealpath
+#define lstat catalogTestLstat
+#define openat catalogTestOpenat
 #include "../src/Catalog.cpp"
+#undef openat
+#undef lstat
 #undef realpath
 
 int main(int argc, char** argv) {
@@ -79,6 +95,49 @@ int main(int argc, char** argv) {
     const auto inventory = catalog.inventory();
     assert(inventory.size() == 2);
     assert(inventory[0].path != inventory[1].path);
+    const auto canonical = std::filesystem::canonical(directory);
+    const auto route = std::filesystem::path(root) / "route";
+    std::filesystem::create_directory_symlink(canonical, route);
+    const auto alias = route / mainPath.filename();
+    const auto outside = std::filesystem::path(root) / "outside";
+    std::filesystem::create_directories(outside);
+    std::filesystem::create_directory_symlink(outside, canonical / "escape");
+    namedStats = realPaths = componentOpens = leafOpens = 0;
+    for (const auto& hint : {alias, outside / "missing.jsonl", canonical / "../escape.jsonl",
+                             std::filesystem::path(canonical.parent_path().string() + "-sibling/file.jsonl")}) {
+        assert(!catalog.allowsWarmPath("claude", hint));
+    }
+    assert(!catalog.allowsWarmPath("pi", canonical / mainPath.filename()));
+    assert(!namedStats && !realPaths && !componentOpens);
+    const auto nestedHint = catalog.warmSource("claude", canonical / "escape/missing.jsonl");
+    try { catalog.open(nestedHint); assert(false); } catch (const std::runtime_error&) {}
+    assert(componentOpens && !leafOpens && !namedStats && !realPaths);
+    assert(catalog.resolve("claude", alias).path == canonical / mainPath.filename());
+    std::filesystem::remove(route); std::filesystem::create_directory_symlink(outside, route);
+    namedStats = realPaths = componentOpens = leafOpens = 0;
+    assert(!catalog.allowsWarmPath("claude", route / "results.jsonl"));
+    assert(!catalog.allowsWarmPath("claude", alias));
+    assert(!componentOpens && !namedStats && !realPaths);
+    const auto sibling = catalog.warmSource("claude", canonical / "results.jsonl");
+    const int fd = catalog.open(sibling); assert(fd >= 0); ::close(fd);
+    assert(leafOpens == 1);
+    const auto kimiRoot = std::filesystem::canonical(root) / "kimi";
+    const auto sessionDir = kimiRoot / "sessions/work/session_fixture";
+    const auto wire = sessionDir / "agents/main/wire.jsonl";
+    std::filesystem::create_directories(wire.parent_path());
+    std::ofstream(wire) << "{}\n";
+    const auto sessionIndex = kimiRoot / "session_index.jsonl";
+    std::ofstream(sessionIndex) << R"({"sessionId":"session_fixture","sessionDir":")" << sessionDir.string() << "\"}\n";
+    tessera::Source kimi; kimi.path = wire; kimi.provider = "kimi"; kimi.sessionID = "session_fixture";
+    {
+        tessera::JsonlContinuation io; tessera::JsonlContinuation::Scope scope(io);
+        for (bool rebuild : {true, false, true}) {
+            if (rebuild) std::ofstream(sessionIndex, std::ios::app) << ' ';
+            std::chrono::steady_clock::duration elapsed{}; io.beginSlice(1, &elapsed);
+            const int opened = catalog.open(kimi); assert(opened >= 0); ::close(opened);
+            assert((elapsed > std::chrono::steady_clock::duration::zero()) == rebuild);
+        }
+    }
     const auto codexDirectory = std::filesystem::path(root) / "codex/sessions";
     const auto archiveDirectory = std::filesystem::path(root) / "codex/archived_sessions";
     std::filesystem::create_directories(codexDirectory);

@@ -1,39 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <string name="forwarding_title">port forwarding</string>
+    <string name="forwarding_title">Port forwarding</string>
     <string name="forwarding_intro">Local and dynamic listeners stay on this device. Remote binds are server-side.</string>
-    <string name="forwarding_add">add</string>
+    <string name="forwarding_add">Add</string>
     <string name="forwarding_no_rules">No forwarding rules.</string>
-    <string name="forwarding_enabled">enabled</string>
-    <string name="forwarding_open">↗ open</string>
-    <string name="forwarding_edit">edit</string>
-    <string name="forwarding_delete">delete</string>
-    <string name="forwarding_stop">stop</string>
-    <string name="forwarding_start">start</string>
+    <string name="forwarding_enabled">Enabled</string>
+    <string name="forwarding_open">Open</string>
+    <string name="forwarding_edit">Edit</string>
+    <string name="forwarding_delete">Delete</string>
+    <string name="forwarding_stop">Stop</string>
+    <string name="forwarding_start">Start</string>
     <string name="forwarding_summary_remote">%1$s → device %2$s</string>
-    <string name="forwarding_rule_title">forwarding rule</string>
-    <string name="forwarding_edit_title">edit %1$s</string>
-    <string name="forwarding_cancel" tools:ignore="ButtonCase">cancel</string>
-    <string name="forwarding_save">save</string>
-    <string name="forwarding_label">label</string>
-    <string name="forwarding_optional">optional</string>
-    <string name="forwarding_bind_address">bind address</string>
-    <string name="forwarding_loopback_only">loopback only</string>
-    <string name="forwarding_bind_port">bind port</string>
-    <string name="forwarding_bind_port_zero_allowed">bind port · 0 allowed</string>
-    <string name="forwarding_remote_host">remote host</string>
-    <string name="forwarding_device_host">device host</string>
-    <string name="forwarding_target_port">target port</string>
+    <string name="forwarding_rule_title">Forwarding rule</string>
+    <string name="forwarding_edit_title">Edit %1$s</string>
+    <string name="forwarding_cancel">Cancel</string>
+    <string name="forwarding_save">Save</string>
+    <string name="forwarding_label">Label</string>
+    <string name="forwarding_optional">Optional</string>
+    <string name="forwarding_bind_address">Bind address</string>
+    <string name="forwarding_loopback_only">Loopback only</string>
+    <string name="forwarding_bind_port">Bind port</string>
+    <string name="forwarding_bind_port_zero_allowed">Bind port · 0 allowed</string>
+    <string name="forwarding_remote_host">Remote host</string>
+    <string name="forwarding_device_host">Device host</string>
+    <string name="forwarding_target_port">Target port</string>
     <string name="forwarding_ports_whole_numbers">Ports must be whole numbers.</string>
     <string name="forwarding_direction_local">Local</string>
     <string name="forwarding_direction_remote">Remote</string>
     <string name="forwarding_direction_dynamic">Dynamic</string>
     <string name="forwarding_status_stopped">Stopped</string>
     <string name="forwarding_status_starting">Starting</string>
-    <string name="forwarding_status_serving">serving · 0 active</string>
-    <string name="forwarding_status_nothing_serving">listening · nothing serving on remote port %1$s</string>
-    <string name="forwarding_status_checking">listening · checking…</string>
-    <string name="forwarding_status_listening">listening · 0 active</string>
+    <string name="forwarding_status_serving">Serving · 0 active</string>
+    <string name="forwarding_status_nothing_serving">Listening · nothing serving on remote port %1$s</string>
+    <string name="forwarding_status_checking">Listening · checking…</string>
+    <string name="forwarding_status_listening">Listening · 0 active</string>
     <string name="forwarding_invalid_bind_address">A bind address is required.</string>
     <string name="forwarding_invalid_bind_port">Bind port must be valid.</string>
     <string name="forwarding_non_loopback_local_bind">Local and dynamic forwarding must bind to loopback.</string>
@@ -53,15 +53,15 @@
         <item quantity="one">Port forwarding, %1$d serving</item>
         <item quantity="other">Port forwarding, %1$d serving</item>
     </plurals>
-    <string name="forwarding_browser_back">back</string>
-    <string name="forwarding_browser_forward">forward</string>
-    <string name="forwarding_browser_stop">stop</string>
-    <string name="forwarding_browser_reload">reload</string>
-    <string name="forwarding_browser_done">done</string>
-    <string name="forwarding_browser_no_answer">this tunnel did not answer</string>
-    <string name="forwarding_browser_check_rule">check that the rule is listening and that the remote service is up.</string>
-    <string name="forwarding_browser_retry">retry</string>
-    <string name="forwarding_browser_connection_failed">the connection failed</string>
+    <string name="forwarding_browser_back">Back</string>
+    <string name="forwarding_browser_forward">Forward</string>
+    <string name="forwarding_browser_stop">Stop</string>
+    <string name="forwarding_browser_reload">Reload</string>
+    <string name="forwarding_browser_done">Done</string>
+    <string name="forwarding_browser_no_answer">This tunnel did not answer</string>
+    <string name="forwarding_browser_check_rule">Check that the rule is listening and that the remote service is up.</string>
+    <string name="forwarding_browser_retry">Retry</string>
+    <string name="forwarding_browser_connection_failed">The connection failed</string>
     <plurals name="forwarding_status_active_connections">
         <item quantity="one">%1$d active connection</item>
         <item quantity="other">%1$d active connections</item>
@@ -74,4 +74,7 @@
         <item quantity="one">%1$d active tunnel, %2$d serving</item>
         <item quantity="other">%1$d active tunnels, %2$d serving</item>
     </plurals>
+    <string name="forwarding_delete_body">Delete this forwarding rule? Its saved configuration will be removed.</string>
+
+    <string name="forwarding_rule_actions">Actions for %1$s</string>
 </resources>

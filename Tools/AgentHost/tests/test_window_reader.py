@@ -11,26 +11,53 @@ from native_mock import native_mock
 
 DRIVER = str(Path(sys.argv.pop(1)).resolve())
 MOCK = '''#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
+def trace(phase):
+    path=os.environ.get('MOCK_TRACE')
+    if path:
+        with open(path,'a') as output:
+            output.write(json.dumps(dict(phase=phase,pid=os.getpid(),wall=time.monotonic_ns(),cpu=time.process_time_ns()))+'\\n')
+def delay(phase, item=None):
+    path=os.environ.get('MOCK_DELAY')
+    if not path: return
+    with open(path) as source: control=json.load(source)
+    if control['phase']==phase and control['remaining'] and (control.get('item') is None or control['item']==item):
+        control['remaining']-=1
+        with open(path,'w') as output: json.dump(control,output)
+        trace('delay.'+phase)
+        time.sleep(control['seconds'])
+trace('started')
+cached_items=None; cached_stamp=None
 if '--version' in sys.argv:
     print('codex-cli 0.154.0'); raise SystemExit(0)
 assert os.environ.get('CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED') == '1'
 for line in sys.stdin:
     request=json.loads(line); method=request['method']
     if method=='initialized': continue
-    if method=='initialize': result={}
+    if method=='initialize':
+        trace('initialize.begin'); delay('initialize'); result={}; trace('initialize.end')
     elif method=='thread/items/list':
-        with open(os.environ['MOCK_ITEMS']) as source: items=json.load(source)
+        trace('items.begin')
+        # The fixture changes between requests; reload only when that file
+        # changes instead of parsing all 1,000 items for every single-item RPC.
+        info=os.stat(os.environ['MOCK_ITEMS'])
+        stamp=(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+        if stamp!=cached_stamp:
+            with open(os.environ['MOCK_ITEMS']) as source: cached_items=json.load(source)
+            cached_stamp=stamp; trace('items.reload')
+        items=cached_items
         p=request['params']; asc=p['sortDirection']=='asc'; cursor=p.get('cursor')
         boundary=int(cursor.split('-',1)[1]) if cursor else (-1 if asc else len(items))
         reverse=bool(cursor and cursor.startswith('reverse-'))
         indices=[n for n in (range(len(items)) if asc else reversed(range(len(items))))
                  if ((n>=boundary if asc else n<=boundary) if reverse else (n>boundary if asc else n<boundary))]
         selected=indices[:p['limit']]
+        delay('items', selected[0] if selected else None)
         result={'data':[items[n] for n in selected], 'nextCursor':f'opaque-{selected[-1]}' if len(indices)>len(selected) else None,
                 'backwardsCursor':f'reverse-{selected[0]}' if selected else None}
     else: raise SystemExit(3)
     print(json.dumps({'id':request['id'],'result':result}),flush=True)
+    trace('response.'+method)
 '''
 
 
@@ -49,7 +76,7 @@ class WindowReaderTests(unittest.TestCase):
             self.process.stdout.close(); self.process.stderr.close()
         self.directory.cleanup()
 
-    def start(self, provider, count=1000, entries=None):
+    def start(self, provider, count=1000, entries=None, lazy=False, mock_delay=None, trace=False):
         home = self.root / provider
         path = home / ('sessions/rollout-00000000-0000-0000-0000-000000000001.jsonl' if provider == 'codex' else 'projects/project/session.jsonl')
         path.parent.mkdir(parents=True)
@@ -64,20 +91,35 @@ class WindowReaderTests(unittest.TestCase):
         if provider == 'codex':
             self.items.write_text(json.dumps([{'turnId': 'synthetic', 'item': {'type': 'agentMessage', 'id': f'r{index}', 'text': 'synthetic'}} for index in range(count)]))
             executable = self.root / 'bin/codex'; executable.parent.mkdir(); executable.write_text(MOCK); executable.chmod(0o700)
-            native_mock(executable)
+            native_mock(executable, version="codex-cli 0.154.0")
+            self.trace = self.root / 'mock-trace.jsonl'
+            if trace: environment['MOCK_TRACE'] = str(self.trace)
+            if mock_delay:
+                control = self.root / 'mock-delay.json'; control.write_text(json.dumps(mock_delay))
+                environment['MOCK_DELAY'] = str(control)
             environment.update(PATH=str(executable.parent) + os.pathsep + os.environ['PATH'], MOCK_ITEMS=str(self.items))
-        self.process = subprocess.Popen([DRIVER, provider, str(path)], env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.process = subprocess.Popen([DRIVER, provider, str(path)] + (["lazy"] if lazy else []), env=environment, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def request(self, **request):
         expected_error = request.pop('expected_error', None)
-        self.process.stdin.write(json.dumps(request) + '\n'); self.process.stdin.flush()
-        self.assertTrue(select.select([self.process.stdout], [], [], 5)[0], 'reader deadline')
-        line = self.process.stdout.readline()
-        self.assertTrue(line, 'reader disconnected')
-        reply = json.loads(line)
-        if expected_error: self.assertEqual(reply.get('error'), expected_error)
-        else: self.assertNotIn('error', reply, reply)
-        return reply
+        self.last_retries = 0
+        while True:
+            self.process.stdin.write(json.dumps(request) + '\n'); self.process.stdin.flush()
+            self.assertTrue(select.select([self.process.stdout], [], [], 5)[0], 'reader deadline')
+            line = self.process.stdout.readline()
+            self.assertTrue(line, 'reader disconnected')
+            reply = json.loads(line)
+            # Match the app's read recovery contract, while a persistent timeout
+            # must still fail. Expected errors and other failure kinds stay exact.
+            if (not expected_error and reply.get('error') == 'codexReadDeadlineExceeded' and
+                    reply.get('status', {}).get('recovery') == 'retryRead' and self.last_retries < 2):
+                self.last_retries += 1
+                print(f'native read retry {self.last_retries}/2: {request}', file=sys.stderr)
+                continue
+            if expected_error: self.assertEqual(reply.get('error'), expected_error, reply)
+            else: self.assertNotIn('error', reply, reply)
+            self.assertLessEqual(self.last_retries, 2)
+            return reply
 
     def test_canonical_authority_reads_prefix_not_unfinished_tail(self):
         self.start('codex', entries=[dict(type='session_meta', payload=dict(
@@ -327,6 +369,175 @@ class WindowReaderTests(unittest.TestCase):
         fresh = self.request(op='read')
         self.assertEqual([row['id'] for row in fresh['records']], ['root', 'replacement'])
 
+    def test_text_only_fragments_keep_parent_context(self):
+        for lazy in (False, True):
+            for meta in (False, True):
+                with self.subTest(lazy=lazy, meta=meta), tempfile.TemporaryDirectory() as directory:
+                    self.root = Path(directory).resolve()
+                    rows = [self.message('u'),
+                            dict(type='assistant', uuid='a', parentUuid='u', message=dict(id='api', role='assistant', content='text')),
+                            dict(type='user', uuid='context', parentUuid='a', isMeta=True, message=dict(role='user', content='injected')) if meta else
+                            dict(type='attachment', uuid='context', parentUuid='a', attachment=dict(type='queued_command', content='queued')),
+                            dict(type='assistant', uuid='b', parentUuid='context', message=dict(id='api', role='assistant', content='tail'))]
+                    self.start('claude', entries=rows[:1], lazy=lazy)
+                    try:
+                        page = self.request(op='read')
+                        delivered = ['u']
+                        for index, row in enumerate(rows[1:], 1):
+                            with self.path.open('a') as output: output.write(json.dumps(row) + '\n')
+                            page = self.request(op='read', page=page['page'], direction='after')
+                            delivered += [record['id'] for record in page['records']]
+                            fresh = self.request(op='fresh')
+                            expected = [value['uuid'] for value in rows[:index + 1]]
+                            self.assertEqual(delivered, expected)
+                            self.assertEqual([record['id'] for record in fresh['records']], expected)
+                    finally:
+                        self.process.stdin.close(); self.process.wait(timeout=5)
+                        self.process.stdout.close(); self.process.stderr.close(); self.process = None
+
+    def test_later_fragments_after_result_or_context_never_revisit(self):
+        fixtures = Path(__file__).with_name('fixtures')
+        for name in ('later-text-fragment-after-result.jsonl', 'later-tool-fragment-after-result.jsonl',
+                     'text-then-tool-fragment-after-result.jsonl'):
+            original = [json.loads(line) for line in (fixtures / name).read_text().splitlines()]
+            for lazy in (False, True):
+                for context in (False, True):
+                    for unrelated in (False, True):
+                        with self.subTest(name=name, lazy=lazy, context=context, unrelated=unrelated), tempfile.TemporaryDirectory() as directory:
+                            self.root = Path(directory).resolve()
+                            rows = json.loads(json.dumps(original))
+                            if context:
+                                answer = next(row for row in rows if row.get('uuid') in ('ra', 'rA'))
+                                answer['type'] = 'attachment'
+                                answer.pop('message')
+                                answer['attachment'] = dict(type='queued_command', content='queued')
+                            if unrelated:
+                                rows.insert(1, dict(type='progress', uuid='unrelated', parentUuid=None, isSidechain=True))
+                                for index in range(len(rows) - 1, 1, -1):
+                                    rows.insert(index, dict(type='queue-operation'))
+                            self.start('claude', entries=rows[:1], lazy=lazy)
+                            try:
+                                page = self.request(op='read')
+                                delivered = [rows[0]['uuid']]
+                                expected = list(delivered)
+                                for row in rows[1:]:
+                                    with self.path.open('a') as output: output.write(json.dumps(row) + '\n')
+                                    if row.get('uuid') and not row.get('isSidechain'): expected.append(row['uuid'])
+                                    page = self.request(op='read', page=page['page'], direction='after')
+                                    delivered += [record['id'] for record in page['records'] if record['id']]
+                                    fresh = self.request(op='fresh')
+                                    actual = [record['id'] for record in fresh['records'] if record['id']]
+                                    self.assertEqual(actual, expected)
+                                    self.assertEqual(delivered, expected)
+                                    self.assertEqual(len(actual), len(set(actual)))
+                            finally:
+                                self.process.stdin.close()
+                                self.process.wait(timeout=5)
+                                self.process.stdout.close(); self.process.stderr.close()
+                                self.process = None
+
+    def test_equal_size_prefix_replacement_retires_continuation(self):
+        for lazy in (False, True):
+            with self.subTest(lazy=lazy), tempfile.TemporaryDirectory() as directory:
+                self.root = Path(directory).resolve()
+                def tool(identifier, parent, name):
+                    return dict(type='assistant', uuid=identifier, parentUuid=parent, message=dict(id='api', role='assistant',
+                        content=[dict(type='tool_use', id=name, name='Read', input={})]))
+                def result(identifier, parent, name):
+                    return dict(type='user', uuid=identifier, parentUuid=parent, message=dict(role='user',
+                        content=[dict(type='tool_result', tool_use_id=name, content='done')]))
+                def context(identifier):
+                    return dict(type='attachment', uuid=identifier, parentUuid='a', attachment=dict(type='queued_command', content='queued'))
+                rows = [self.message('u'), tool('a', 'u', 'A'), context('q1'), result('ra', 'a', 'A'),
+                        dict(type='user', uuid='x', parentUuid='u', message=dict(role='user', content='fork')), context('q2'),
+                        tool('b', 'ra', 'B'), result('rb', 'b', 'B'),
+                        dict(type='assistant', uuid='n', parentUuid='rb', message=dict(id='next-api', role='assistant', content='text'))]
+                self.start('claude', entries=rows, lazy=lazy)
+                try:
+                    old = self.request(op='read')
+                    self.assertEqual([record['id'] for record in old['records']], ['u', 'a', 'q1', 'ra', 'b', 'rb', 'n'])
+                    with self.path.open('a') as output:
+                        for identifier, parent in (('q1', 'a'), ('x', 'u')):
+                            output.write(json.dumps(dict(type='user', uuid=identifier, parentUuid=parent, isSidechain=True,
+                                message=dict(role='user', content='hidden'))) + '\n')
+                    self.request(op='read', page=old['page'], direction='after', expected_error='sourceChanged')
+                    fresh = self.request(op='read')
+                    self.assertEqual([record['id'] for record in fresh['records']], ['u', 'a', 'ra', 'q2', 'b', 'rb', 'n'])
+                finally:
+                    self.process.stdin.close(); self.process.wait(timeout=5)
+                    self.process.stdout.close(); self.process.stderr.close(); self.process = None
+
+    def test_text_to_tool_insertion_retires_old_continuation(self):
+        for lazy in (False, True):
+            with self.subTest(lazy=lazy), tempfile.TemporaryDirectory() as directory:
+                self.root = Path(directory).resolve()
+                rows = [self.message('u'),
+                        dict(type='assistant', uuid='a', parentUuid='u', message=dict(id='api', role='assistant', content='text')),
+                        dict(type='attachment', uuid='q1', parentUuid='a', attachment=dict(type='queued_command', content='queued')),
+                        dict(type='attachment', uuid='q2', parentUuid='a', attachment=dict(type='queued_command', content='queued')),
+                        dict(type='assistant', uuid='b', parentUuid='q2', message=dict(id='api', role='assistant', content='text'))]
+                self.start('claude', entries=rows, lazy=lazy)
+                try:
+                    old = self.request(op='read')
+                    self.assertEqual([record['id'] for record in old['records']], ['u', 'a', 'q2', 'b'])
+                    with self.path.open('a') as output:
+                        output.write(json.dumps(dict(type='assistant', uuid='c', parentUuid='b', message=dict(id='api', role='assistant',
+                            content=[dict(type='tool_use', id='C', name='Read', input={})]))) + '\n')
+                    self.request(op='read', page=old['page'], direction='after', expected_error='sourceChanged')
+                    fresh = self.request(op='read')
+                    self.assertEqual([record['id'] for record in fresh['records']], ['u', 'a', 'q1', 'q2', 'b', 'c'])
+                    with self.path.open('a') as output:
+                        output.write(json.dumps(dict(type='user', uuid='result', parentUuid='c', message=dict(role='user',
+                            content=[dict(type='tool_result', tool_use_id='C', content='done')]))) + '\n')
+                    continued = self.request(op='read', page=fresh['page'], direction='after')
+                    self.assertEqual([record['id'] for record in continued['records']], ['result'])
+                finally:
+                    self.process.stdin.close(); self.process.wait(timeout=5)
+                    self.process.stdout.close(); self.process.stderr.close(); self.process = None
+
+    def test_text_to_tool_context_after_tail_preserves_continuation(self):
+        for lazy in (False, True):
+            with self.subTest(lazy=lazy), tempfile.TemporaryDirectory() as directory:
+                self.root = Path(directory).resolve()
+                rows = [self.message('u'),
+                        dict(type='assistant', uuid='a', parentUuid='u', message=dict(id='api', role='assistant', content='text')),
+                        dict(type='assistant', uuid='b', parentUuid='a', message=dict(id='api', role='assistant', content='text')),
+                        dict(type='attachment', uuid='q', parentUuid='a', attachment=dict(type='queued_command', content='queued'))]
+                self.start('claude', entries=rows, lazy=lazy)
+                try:
+                    old = self.request(op='read')
+                    self.assertEqual([record['id'] for record in old['records']], ['u', 'a', 'b'])
+                    with self.path.open('a') as output:
+                        output.write(json.dumps(dict(type='assistant', uuid='c', parentUuid='b', message=dict(id='api', role='assistant',
+                            content=[dict(type='tool_use', id='C', name='Read', input={})]))) + '\n')
+                    continued = self.request(op='read', page=old['page'], direction='after')
+                    self.assertEqual([record['id'] for record in continued['records']], ['q', 'c'])
+                finally:
+                    self.process.stdin.close(); self.process.wait(timeout=5)
+                    self.process.stdout.close(); self.process.stderr.close(); self.process = None
+
+    def test_claude_parallel_batch_keeps_prebatch_anchor(self):
+        self.start('claude', entries=[self.message('root')])
+        anchor = self.request(op='read')['page']
+        expected = []
+        def assistant(identifier, parent, tool):
+            return dict(type='assistant', uuid=identifier, parentUuid=parent, message=dict(
+                id='one-api-message', role='assistant', content=[dict(type='tool_use', id=tool, name='Read', input={})]))
+        def result(identifier, parent, tool):
+            return dict(type='user', uuid=identifier, parentUuid=parent, message=dict(
+                role='user', content=[dict(type='tool_result', tool_use_id=tool, content='done')]))
+        rows = [assistant('a', 'root', 'A'), assistant('b', 'a', 'B'),
+                result('rb', 'b', 'B'), dict(type='last-prompt', lastPrompt='metadata'), result('ra', 'a', 'A'),
+                dict(type='assistant', uuid='next', parentUuid='rb', message=dict(
+                    id='next-api', role='assistant', content='continued'))]
+        for row in rows:
+            with self.path.open('a') as output: output.write(json.dumps(row) + '\n')
+            if 'uuid' in row: expected.append(row['uuid'])
+            # Reuse the original anchor after EVERY append, including both
+            # sibling results and the continuation from the earlier result.
+            page = self.request(op='read', page=anchor, direction='after')
+            self.assertEqual([record['id'] for record in page['records'] if record['id'] in expected], expected)
+
     def test_claude_terminal_progress_selects_main_branch_over_later_sidechain(self):
         rows = [self.message('root'), self.message('main', 'root'),
                 {'type': 'progress', 'uuid': 'progress', 'parentUuid': 'main'},
@@ -429,6 +640,44 @@ class WindowReaderTests(unittest.TestCase):
     def test_jsonl_both_directions(self): self.traverse('claude')
     def test_native_both_directions(self): self.traverse('codex')
 
+    def test_native_mock_version_probe_does_not_start_interpreter(self):
+        self.start('codex', trace=True)
+        executable = self.root / 'bin/codex'
+        version = subprocess.run([str(executable), '--version'], env=dict(os.environ, MOCK_TRACE=str(self.trace)),
+                                 capture_output=True, text=True, timeout=5)
+        self.assertEqual(version.returncode, 0)
+        self.assertEqual(version.stdout, 'codex-cli 0.154.0\n')
+        self.assertFalse(self.trace.exists(), 'version probe started the Python fixture')
+        self.assertEqual(len(self.request(op='read')['records']), 100)
+
+    def test_native_mock_reuses_unchanged_items_and_reloads_revisions(self):
+        self.start('codex', trace=True)
+        page = self.request(op='read')
+        self.assertEqual(sum(json.loads(row)['phase'] == 'items.reload' for row in self.trace.read_text().splitlines()), 1)
+        items = json.loads(self.items.read_text())
+        items[900]['item']['text'] = 'revised fixture'
+        self.items.write_text(json.dumps(items))
+        reply = self.request(op='revise', page=page['page'], index=0)
+        self.assertTrue(reply['changed'])
+        self.assertEqual(reply['recordID'], 'r900')
+        self.assertEqual(sum(json.loads(row)['phase'] == 'items.reload' for row in self.trace.read_text().splitlines()), 2)
+
+    def test_native_deadline_retry_keeps_page_atomic(self):
+        # A timeout after half a page must retry the original anchor, not
+        # publish half a page or duplicate records already decoded locally.
+        self.start('codex', mock_delay=dict(phase='items', remaining=1, seconds=1.7, item=950), trace=True)
+        page = self.request(op='read')
+        self.assertEqual(self.last_retries, 1)
+        self.assertEqual([row['id'] for row in page['records']], [f'r{n}' for n in range(900, 1000)])
+        self.assertEqual(sum(json.loads(row)['phase'] == 'delay.items' for row in self.trace.read_text().splitlines()), 1)
+
+    def test_native_deadline_retry_is_bounded(self):
+        self.start('codex', mock_delay=dict(phase='initialize', remaining=3, seconds=1.7), trace=True)
+        with self.assertRaisesRegex(AssertionError, 'codexReadDeadlineExceeded'):
+            self.request(op='read')
+        self.assertEqual(self.last_retries, 2)
+        self.assertEqual(sum(json.loads(row)['phase'] == 'delay.initialize' for row in self.trace.read_text().splitlines()), 3)
+
     @staticmethod
     def codex_completed(ordinal, identifier, text, owner='00000000-0000-0000-0000-000000000001'):
         return dict(ordinal=ordinal, type='event_msg', payload=dict(type='item_completed', thread_id=owner,
@@ -466,6 +715,83 @@ class WindowReaderTests(unittest.TestCase):
         page = self.request(op='read', fallback=True)
         self.assertEqual([row['id'] for row in page['records']], ['own'])
         self.assertFalse(page['hasOlder'])
+
+    def check_paginated_shell_command(self, lazy):
+        raw = "<user_shell_command>\n<command>\npwd\n</command>\n<result>\nExit code: 0\nDuration: 0.0123 seconds\nOutput:\n/tmp\n</result>\n</user_shell_command>"
+
+        def wrapper(ordinal, *parts, role='user', annotated=True):
+            payload = dict(type='message', role=role, content=[dict(type='input_text', text=text) for text in parts])
+            if annotated:
+                payload['internal_chat_message_metadata_passthrough'] = dict(content_item_kinds=['context.user_shell_command'] * len(parts))
+            return dict(ordinal=ordinal, type='response_item', payload=payload)
+
+        def execution(ordinal, identifier, source):
+            row = self.codex_completed(ordinal, identifier, '')
+            row['payload']['item'] = dict(type='CommandExecution', id=identifier, source=source,
+                command=['/bin/sh', '-lc', 'pwd'], aggregated_output='/tmp')
+            return row
+
+        rows = [dict(ordinal=0, type='session_meta', payload=dict(id='00000000-0000-0000-0000-000000000001',
+            history_mode='paginated', subagent_history_start_ordinal=2)), wrapper(1, raw),
+            dict(wrapper(2, raw), isSidechain=True), wrapper(3, raw, role='assistant'),
+            wrapper(4, raw.replace('</command>', ''), annotated=False), execution(5, 'shell-exec', 'user_shell')]
+        self.start('codex', entries=rows, lazy=lazy)
+        first = self.request(op='read', fallback=True)
+        self.assertEqual([row['id'] for row in first['records']], ['shell-exec'])
+        offset = self.path.stat().st_size
+        rows += [wrapper(6, raw[:30], raw[30:]), execution(7, 'agent-exec', 'agent')]
+        rows += [self.codex_completed(i, f'r{i}', 'padding') for i in range(8, 106)]
+        with self.path.open('a') as output:
+            output.writelines(json.dumps(row) + '\n' for row in rows[6:])
+        latest = self.request(op='read', fallback=True)
+        self.assertTrue(latest['hasOlder'])
+        shell, agent = latest['records'][:2]
+        older = self.request(op='read', page=latest['page'], direction='before')
+        prior, = older['records']
+        for row, identifier in [(prior, 'shell-exec'), (agent, 'agent-exec')]:
+            self.assertEqual((row['id'], row['body']['role'], row['body']['blocks'][0]['name']),
+                             (identifier, 'tool', 'Command'))
+        self.assertEqual((shell['order'], shell['sourceOffset'], shell['receiptSourceOffset']), (1, offset, offset))
+        self.assertEqual(shell['receiptSourceIdentity'], prior['receiptSourceIdentity'])
+        self.assertEqual(shell['body']['role'], 'system')
+        self.assertEqual(shell['body']['blocks'], [dict(type='text', text=raw, truncated=False)])
+
+        # An execution revision and a later shell send keep the original receipt at its wrapper.
+        long = raw.replace('/tmp', 'x' * 20_000)
+        with self.path.open('a') as output:
+            output.write(json.dumps(execution(len(rows), 'shell-exec', 'user_shell')) + '\n')
+            output.write(json.dumps(wrapper(len(rows) + 1, long, annotated=False)) + '\n')
+        clipped, = self.request(op='read', page=latest['page'], direction='after')['records']
+        self.assertEqual(clipped['body']['role'], 'user')
+        self.assertTrue(clipped['body']['truncated'])
+        self.assertTrue(long.startswith(clipped['body']['blocks'][0]['text']))
+        again = self.request(op='read', page=older['page'], direction='after')['records'][0]
+        self.assertEqual(dict(again, revision=shell['revision']), shell)
+
+        rows[0]['payload']['history_mode'] = 'legacy'
+        self.path.write_text(''.join(json.dumps(row) + '\n' for row in [rows[0], rows[6], wrapper(7, long, annotated=False)]))
+        full = self.request(op='fresh')['records']
+        self.assertEqual([r['body'] for r in full[-2:]], [shell['body'], clipped['body']])
+
+    def test_paginated_shell_command(self):
+        self.check_paginated_shell_command(lazy=False)
+
+    def test_lazy_paginated_shell_command(self):
+        self.check_paginated_shell_command(lazy=True)
+
+    def test_paginated_sidechain_abort_diagnostic(self):
+        rows = [dict(ordinal=0, type='session_meta', payload=dict(
+            id='00000000-0000-0000-0000-000000000001', history_mode='paginated'))]
+        stamp = '2026-11-24T12:00:01Z'
+        for flag in [{}, {'isSidechain': True}, {'isSubagent': True}]:
+            rows.append(dict(ordinal=len(rows), type='event_msg', timestamp=stamp, **flag,
+                             payload=dict(type='turn_aborted', turn_id='turn', reason='future_reason')))
+        self.start('codex', entries=rows)
+        bodies = [r['body'] for r in self.request(op='read', fallback=True)['records']]
+        self.assertEqual([r.get('isSidechain', False) for r in bodies], [False, True, True])
+        for body in bodies:
+            self.assertEqual((body['type'], body['sourceType'], body['timestamp'], body['reason']),
+                             ('unknown', 'event_msg/turn_aborted', stamp, 'future_reason'))
 
     def test_legacy_codex_fallback_does_not_require_completed_items(self):
         rows = [dict(type='session_meta', payload=dict(id='00000000-0000-0000-0000-000000000001', history_mode='legacy')),

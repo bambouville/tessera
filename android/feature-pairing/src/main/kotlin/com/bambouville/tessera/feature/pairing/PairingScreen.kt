@@ -26,6 +26,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -72,6 +79,8 @@ import com.bambouville.tessera.design.TesseraButton
 import com.bambouville.tessera.design.TesseraButtonStyle
 import com.bambouville.tessera.design.TesseraEmptyState
 import com.bambouville.tessera.design.TesseraHairline
+import com.bambouville.tessera.design.TesseraIconButton
+import com.bambouville.tessera.design.TesseraIcons
 import com.bambouville.tessera.design.TesseraKicker
 import com.bambouville.tessera.design.TesseraSubPageHeader
 import com.bambouville.tessera.design.TesseraTextField
@@ -84,6 +93,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** Compact-phone pairing UI. QR text has a strict manual/clipboard fallback. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PairingScreen(
     hosts: List<SavedHost>,
@@ -201,8 +211,17 @@ fun PairingScreen(
                     )
                     else {
                         TesseraKicker(stringResource(R.string.pairing_show_qr_kicker))
-                        hosts.forEach { host ->
-                            TesseraButton(host.displayName, { selectedHost = host }, style = if (host == selectedHost) TesseraButtonStyle.Primary else TesseraButtonStyle.Default)
+                        // Choosing a host is a selection, not an action: chips,
+                        // so the screen keeps one filled button.
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            hosts.forEach { host ->
+                                FilterChip(
+                                    selected = host == selectedHost,
+                                    onClick = { selectedHost = host },
+                                    label = { Text(host.displayName) },
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                )
+                            }
                         }
                         TesseraButton(stringResource(R.string.pairing_continue_host, selectedHost!!.displayName), {
                             val host = selectedHost ?: return@TesseraButton
@@ -221,7 +240,9 @@ fun PairingScreen(
                         }, style = TesseraButtonStyle.Default)
                     }
                     TesseraKicker(stringResource(R.string.pairing_scan_kicker))
-                    TesseraButton(stringResource(R.string.pairing_scan_code), { manualCodeError = null; scanning = true }, style = TesseraButtonStyle.Primary)
+                    // Filled only when there is no host to show a code for.
+                    TesseraButton(stringResource(R.string.pairing_scan_code), { manualCodeError = null; scanning = true },
+                        style = if (selectedHost == null) TesseraButtonStyle.Primary else TesseraButtonStyle.Default)
                     if (scanning) Dialog(
                         onDismissRequest = { scanning = false },
                         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -230,8 +251,20 @@ fun PairingScreen(
                             modifier = Modifier.padding(20.dp).widthIn(max = 600.dp).fillMaxWidth().fillMaxHeight(0.85f),
                             shape = RoundedCornerShape(28.dp), color = tokens.bg,
                         ) {
-                        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        PairingHeading(stringResource(R.string.pairing_scan_title), stringResource(R.string.pairing_scan_detail))
+                        Column {
+                        // A Material dialog bar: close, then the title.
+                        TopAppBar(
+                            title = { Text(stringResource(R.string.pairing_scan_title)) },
+                            navigationIcon = {
+                                TesseraIconButton(TesseraIcons.Close, stringResource(R.string.pairing_cancel_scan), { scanning = false },
+                                    prominent = true)
+                            },
+                            windowInsets = WindowInsets(0, 0, 0, 0),
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.bg),
+                        )
+                        Column(Modifier.weight(1f).padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Text(stringResource(R.string.pairing_scan_detail), style = MaterialTheme.typography.bodyLarge, color = tokens.fgMuted)
                         PairingQrScanner(
                         onScanned = { scanned ->
                             qrText = scanned
@@ -245,7 +278,7 @@ fun PairingScreen(
                         onFailure = { message -> manualCodeError = message; scanning = false; manualEntry = true },
                         modifier = Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp)),
                     )
-                        TesseraButton(stringResource(R.string.pairing_cancel_scan), { scanning = false }, style = TesseraButtonStyle.Default)
+                        }
                         }
                         }
                     }

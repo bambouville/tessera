@@ -108,8 +108,7 @@ public:
     }
     ~CodexHistoryCache() { if (budget_) budget_->unregisterFamily(this); }
     CodexHistoryIndex& get(const std::string& path);
-    void pin(std::set<std::string> paths);
-    void lineage(const std::string& path, std::vector<std::string> dependencies);
+    void pin(std::set<std::string> paths) { pinned_ = std::move(paths); }
     void beginRead() { transientPins_.clear(); }
     const std::set<std::string>& readPaths() const { return transientPins_; }
     // Queued I/O continuations retain admitted index prefixes across other
@@ -118,7 +117,7 @@ public:
     void hold(const std::string& key) { transientPins_.insert(key); }
     size_t budgetFor(const std::string& path);
 private:
-    struct Cached { CodexHistoryIndex index; uint64_t touched = 0; std::vector<std::string> dependencies; };
+    struct Cached { CodexHistoryIndex index; uint64_t touched = 0; };
     std::map<std::string, Cached> indexes_;
     std::set<std::string> pinned_;
     std::set<std::string> transientPins_;
@@ -127,6 +126,5 @@ private:
     bool evict(const std::string& except);
     size_t usedBytes() const;
     HistoryMetadataBudget* budget_;
-    static size_t overhead(const std::string& key, const Cached& cached);
 };
 }

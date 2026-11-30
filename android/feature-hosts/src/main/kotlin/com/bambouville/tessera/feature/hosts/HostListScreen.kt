@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -108,6 +109,15 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
+/**
+ * A host action asked for from outside the list, such as Edit or Delete in
+ * the Sessions list's row menu: the list opens its own editor or its own
+ * confirmed delete for [hostId], once.
+ */
+data class HostListRequest(val hostId: String, val action: Action) {
+    enum class Action { Edit, Delete }
+}
+
 @Composable
 fun HostListScreen(
     repository: HostRepository,
@@ -117,6 +127,13 @@ fun HostListScreen(
     addHostButtonModifier: Modifier = Modifier,
     /** A connected host's session tunnels; the forwarding page shows them live. */
     liveForwarding: (hostId: String) -> LiveForwarding? = { null },
+    /**
+     * Ends a connected host's session, as Disconnect in the Sessions list
+     * does. Null hides the menu item.
+     */
+    onDisconnectHost: ((SavedHost) -> Unit)? = null,
+    request: HostListRequest? = null,
+    onRequestHandled: () -> Unit = {},
     onOpenHost: (SavedHost) -> Unit,
 ) {
     val context = LocalContext.current
@@ -139,6 +156,18 @@ fun HostListScreen(
     var creating by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var importError by remember { mutableStateOf<String?>(null) }
+    // Answered once the database has: a host that is gone asks nothing.
+    LaunchedEffect(request, loadedHosts) {
+        val asked = request ?: return@LaunchedEffect
+        val loaded = loadedHosts ?: return@LaunchedEffect
+        loaded.firstOrNull { it.id == asked.hostId }?.let { host ->
+            when (asked.action) {
+                HostListRequest.Action.Edit -> editing = host
+                HostListRequest.Action.Delete -> deleting = host
+            }
+        }
+        onRequestHandled()
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             try {
@@ -179,7 +208,7 @@ fun HostListScreen(
             modifier = modifier,
         )
     } else Column(modifier.background(tokens.bg)) {
-        TesseraPageHeader(title = stringResource(R.string.hosts_title), hero = true) {
+        TesseraPageHeader(title = stringResource(R.string.hosts_title)) {
             TesseraIconButton(
                 icon = TesseraIcons.Download,
                 contentDescription = stringResource(R.string.host_import_action),
@@ -236,6 +265,7 @@ fun HostListScreen(
                             }
                         },
                         connected = host.id in connectedHostIds,
+                        onDisconnect = onDisconnectHost?.let { disconnect -> { disconnect(host) } },
                     )
                 }
             }
@@ -360,6 +390,7 @@ private fun EmptyHosts(modifier: Modifier, filtered: Boolean, onAdd: () -> Unit)
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CompactHostRow(
     host: SavedHost,
@@ -369,6 +400,7 @@ private fun CompactHostRow(
     onForwarding: () -> Unit,
     onExport: () -> Unit,
     connected: Boolean,
+    onDisconnect: (() -> Unit)? = null,
 ) {
     val tokens = LocalTesseraTokens.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -377,7 +409,7 @@ private fun CompactHostRow(
             .fillMaxWidth()
             .heightIn(min = 70.dp)
             .testTag("host-row")
-            .clickable(onClick = onOpen)
+            .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true })
             .padding(start = 18.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -405,7 +437,7 @@ private fun CompactHostRow(
                     host.port,
                 ),
                 color = tokens.fgMuted,
-                style = TesseraType.rowMeta,
+                style = TesseraType.code,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -414,7 +446,7 @@ private fun CompactHostRow(
         // the transport always, the tmux mode only when one is set.
         Text(
             listOfNotNull(
-                if (host.transportKind == TransportKinds.MOSH) "mosh" else "ssh",
+                if (host.transportKind == TransportKinds.MOSH) "Mosh" else "SSH",
                 when (host.tmuxMode) {
                     TmuxModes.AUTOMATIC -> "tmux"
                     TmuxModes.PINNED -> "tmux:${host.tmuxTarget.orEmpty()}"
@@ -435,6 +467,12 @@ private fun CompactHostRow(
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.host_open)) },
                     onClick = { menuOpen = false; onOpen() },
+                )
+                // Only a host whose session is connected now has one to end.
+                if (connected && onDisconnect != null) DropdownMenuItem(
+                    text = { Text(stringResource(R.string.host_disconnect)) },
+                    onClick = { menuOpen = false; onDisconnect() },
+                    modifier = Modifier.testTag("host-disconnect"),
                 )
                 DropdownMenuItem(
                     text = { Text(stringResource(R.string.host_edit)) },
@@ -487,6 +525,7 @@ private fun HostEditorForm(
     var identityId by remember(host?.id) { mutableStateOf(host?.identityId) }
     var jumpPicker by remember { mutableStateOf(false) }
     var identityPicker by remember { mutableStateOf(false) }
+    var agentForwarding by remember(host?.id) { mutableStateOf(AgentForwardingEditorState(host?.agentForwarding ?: false)) }
     var transportKind by remember(host?.id) { mutableStateOf(host?.transportKind ?: TransportKinds.SSH) }
     var tmuxMode by remember(host?.id) { mutableStateOf(host?.tmuxMode ?: TmuxModes.OFF) }
     var tmuxTarget by remember(host?.id) { mutableStateOf(host?.tmuxTarget.orEmpty()) }
@@ -496,14 +535,18 @@ private fun HostEditorForm(
     var startupSnippet by remember(host?.id) { mutableStateOf(host?.startupSnippet.orEmpty()) }
     val scope = rememberCoroutineScope()
     val portNotNumber = stringResource(R.string.hosts_port_not_number)
+    val saveFailed = stringResource(R.string.host_save_failed)
 
     fun save() {
         if (saving) return
         saving = true
         error = null
+        if (host != null && host.agentForwarding && agentForwarding.permissionForSave == false) {
+            com.bambouville.tessera.security.SSHAgentApprovalGate.shared.cancelHost(host.id)
+        }
         scope.launch {
             try {
-                repository.save(
+                agentForwarding.save(repository,
                     HostDraft(
                         id = host?.id,
                         displayName = displayName,
@@ -523,8 +566,9 @@ private fun HostEditorForm(
                     ),
                 )
                 onDismiss()
-            } catch (failure: IllegalArgumentException) {
-                error = failure.message
+            } catch (failure: Exception) {
+                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                error = if (failure is IllegalArgumentException) failure.message ?: saveFailed else saveFailed
                 saving = false
             }
         }
@@ -568,6 +612,7 @@ private fun HostEditorForm(
         )
         TesseraTextField(
             value = hostname,
+            textStyle = TesseraType.code,
             onValueChange = { hostname = it },
             modifier = Modifier.fillMaxWidth(),
             inputTestTag = "host-address",
@@ -577,6 +622,7 @@ private fun HostEditorForm(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TesseraTextField(
                 value = username,
+                textStyle = TesseraType.code,
                 onValueChange = { username = it },
                 modifier = Modifier.weight(1f),
                 inputTestTag = "host-username",
@@ -584,6 +630,7 @@ private fun HostEditorForm(
             )
             TesseraTextField(
                 value = port,
+                textStyle = TesseraType.code,
                 onValueChange = { port = it.filter(Char::isDigit).take(5) },
                 modifier = Modifier.weight(0.6f),
                 inputTestTag = "host-port",
@@ -597,6 +644,14 @@ private fun HostEditorForm(
                 ?: stringResource(R.string.host_jump_direct),
             onClick = { jumpPicker = true },
             inputTestTag = "host-jump-selector",
+        )
+        TesseraToggleRow(
+            title = stringResource(R.string.agent_forward_host),
+            subtitle = stringResource(if (transportKind == TransportKinds.SSH) R.string.agent_forward_approval_body else R.string.agent_forward_mosh_unavailable),
+            checked = agentForwarding.enabled,
+            enabled = transportKind == TransportKinds.SSH,
+            onCheckedChange = { agentForwarding = agentForwarding.edited(it) },
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 10.dp),
         )
         // Transport (ssh / mosh) and session mode (off / tmux / pinned) are
         // orthogonal: every combination is a valid host, and the pairing
@@ -660,6 +715,7 @@ private fun HostEditorForm(
         if (tmuxMode == TmuxModes.PINNED) {
             TesseraTextField(
                 value = tmuxTarget,
+                textStyle = TesseraType.code,
                 onValueChange = { tmuxTarget = it.take(100) },
                 modifier = Modifier.fillMaxWidth(),
             inputTestTag = "host-tmux-target",
@@ -719,6 +775,7 @@ fun IdentityListScreen(
     onBack: (() -> Unit)? = null,
 ) {
     val tokens = LocalTesseraTokens.current
+    val agentSettingFailed = stringResource(R.string.agent_setting_failed)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val loadedIdentities by repository.loadedIdentities.collectAsState()
@@ -883,6 +940,18 @@ fun IdentityListScreen(
         IdentityDetailsDialog(
             identity = identity,
             credentialStore = credentialStore,
+            onAgentForwardingChange = { allowed ->
+                if (!allowed) com.bambouville.tessera.security.SSHAgentApprovalGate.shared.cancelKey(identity.id)
+                scope.launch {
+                    try {
+                        repository.setAgentForwarding(identity.id, allowed)
+                        selectedIdentity = identity.copy(agentForwarding = allowed)
+                    } catch (failure: Exception) {
+                        if (failure is kotlinx.coroutines.CancellationException) throw failure
+                        error = agentSettingFailed
+                    }
+                }
+            },
             deletable = identity.id !in referencedIdentityIds,
             onInstall = { installingIdentity = identity; selectedIdentity = null },
             onDelete = { deletingIdentity = identity; selectedIdentity = null },
@@ -911,6 +980,7 @@ fun IdentityListScreen(
                 busy = true
                 scope.launch {
                     withContext(Dispatchers.IO) {
+                        com.bambouville.tessera.security.SSHAgentApprovalGate.shared.cancelKey(identity.id)
                         credentialStore.delete(identity.credentialReference)
                         repository.delete(identity.id)
                     }
@@ -962,6 +1032,7 @@ private fun IdentityStatusLine(
 private fun IdentityDetailsDialog(
     identity: SavedIdentity,
     credentialStore: AndroidKeystoreCredentialStore,
+    onAgentForwardingChange: (Boolean) -> Unit,
     deletable: Boolean,
     onInstall: () -> Unit,
     onDelete: () -> Unit,
@@ -1031,6 +1102,13 @@ private fun IdentityDetailsDialog(
                         tone = tokens.green,
                     )
                 }
+                TesseraToggleRow(
+                    title = stringResource(R.string.agent_forward_key),
+                    subtitle = stringResource(R.string.agent_forward_approval_body),
+                    checked = identity.agentForwarding,
+                    onCheckedChange = onAgentForwardingChange,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 10.dp),
+                )
                 DetailBlock(label = stringResource(R.string.identity_fingerprint), value = fingerprint.orEmpty())
                 DetailBlock(
                     label = stringResource(R.string.identity_public_key),
@@ -1319,3 +1397,11 @@ private fun KeySecurityLevel.label(): String = stringResource(
 
 private fun String.openSshComment(): String =
     trim().replace(Regex("\\s+"), "-").filter { it.code in 33..126 }.take(64).ifEmpty { "tessera-android" }
+
+/** Untouched editors preserve the database value, including another editor's revocation. */
+internal data class AgentForwardingEditorState(val enabled: Boolean, private val edited: Boolean = false) {
+    val permissionForSave: Boolean? get() = enabled.takeIf { edited }
+    fun edited(enabled: Boolean) = AgentForwardingEditorState(enabled, true)
+    suspend fun save(repository: HostRepository, draft: HostDraft): SavedHost =
+        repository.save(draft.copy(agentForwarding = permissionForSave))
+}

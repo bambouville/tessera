@@ -38,19 +38,19 @@ struct FindBar: View {
             optionToggles
             actions
         }
-        .padding(.horizontal, horizontalInset)
+        .padding(.horizontal, 8)
+        .chromeGlassContainer(appearance.chromeMaterial)
         .frame(maxWidth: .infinity)
         .frame(height: barHeight)
         // Fixed-height chrome tied to the top-bar height setting — cap label
         // scaling like SessionTopBar rather than overflowing the bar.
         // Container-level is safe here: FindBar presents no sheets/popovers.
         .chromeBarTextCap()
-        .background(T.bg)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 0.5)
-        }
+        .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                       in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .chromeBorder(appearance.chromeMaterial, color: T.border,
+                      in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, max(10, horizontalInset))
         .onChange(of: controller.isOpen) { _, nowOpen in
             if nowOpen, !controller.query.isEmpty {
                 // If the user re-opens the bar with a query already
@@ -80,20 +80,14 @@ struct FindBar: View {
         // pipeline so the TextField doesn't fire its native submit
         // behavior (which would surrender first responder back to the
         // terminal under some iPadOS keyboard configurations).
-        .onKeyPress(keys: [.return], phases: .down) { keyPress in
-            if keyPress.modifiers.contains(.shift) {
-                controller.previous()
-            } else {
-                controller.next()
+        .screenShortcutContext(.standard(.find), active: inputFocused && controller.isOpen)
+        .onKeyPress(keys: ScreenShortcutContext.standard(.find).routingKeys, phases: .down) { press in
+            switch ScreenShortcutContext.standard(.find).route(press.key, modifiers: press.modifiers) {
+            case .nextMatch: controller.next()
+            case .previousMatch: controller.previous()
+            case .dismiss: controller.close()
+            default: return .ignored
             }
-            return .handled
-        }
-        // Esc is not registered as a UIKeyCommand on the terminal
-        // container — esc-as-0x1B must keep flowing to the terminal
-        // when the find bar is closed. Hooking it here means esc only
-        // closes the bar while the find input has first responder.
-        .onKeyPress(.escape) {
-            controller.close()
             return .handled
         }
     }
@@ -107,12 +101,12 @@ struct FindBar: View {
                 .font(.system(size: 11 * scale))
                 .foregroundStyle(T.fgDim)
 
-            TextField("find in scrollback", text: $controller.query)
+            TextField("Find in scrollback", text: $controller.query)
                 // The query field's on-screen position is a regression surface:
                 // the session's keyboard translation once carried it off the top
                 // of the screen. `IPhoneFindBarKeyboardHarnessTests` reads this.
                 .accessibilityIdentifier("find-query-field")
-                .font(Typography.tesseraMono(size: 12 * scale))
+                .font(Typography.code(size: 12 * scale))
                 .foregroundStyle(T.fg)
                 .literalTextInput()
                 .focused($inputFocused)
@@ -140,12 +134,12 @@ struct FindBar: View {
         if controller.query.isEmpty {
             EmptyView()
         } else if controller.matchCount == 0 {
-            Text("no matches")
-                .font(Typography.tesseraMono(size: 11 * scale))
+            Text("No matches")
+                .font(Typography.ui(size: 11 * scale))
                 .foregroundStyle(T.fgDim)
         } else {
             Text("\(controller.currentMatchIndex) of \(controller.matchCount)")
-                .font(Typography.tesseraMono(size: 11 * scale))
+                .font(Typography.ui(size: 11 * scale).monospacedDigit())
                 .foregroundStyle(T.fgDim)
         }
     }
@@ -155,15 +149,15 @@ struct FindBar: View {
     @ViewBuilder
     private var optionToggles: some View {
         HStack(spacing: 2 * scale) {
-            toggle(label: "Aa", isOn: controller.caseSensitive, hint: "case sensitive") {
+            toggle(label: "Aa", isOn: controller.caseSensitive, hint: "Case sensitive") {
                 controller.caseSensitive.toggle()
                 controller.updateSearch()
             }
-            toggle(label: "[w]", isOn: controller.wholeWord, hint: "whole word") {
+            toggle(label: "[w]", isOn: controller.wholeWord, hint: "Whole word") {
                 controller.wholeWord.toggle()
                 controller.updateSearch()
             }
-            toggle(label: ".*", isOn: controller.regex, hint: "regex") {
+            toggle(label: ".*", isOn: controller.regex, hint: "Regex") {
                 controller.regex.toggle()
                 controller.updateSearch()
             }
@@ -180,14 +174,13 @@ struct FindBar: View {
     ) -> some View {
         Button(action: action) {
             Text(verbatim: label)
-                .font(Typography.tesseraMono(size: 11 * scale, weight: isOn ? .semibold : .regular))
+                .font(Typography.ui(size: 11 * scale, weight: isOn ? .semibold : .regular))
                 .foregroundStyle(isOn ? T.accent : T.fgMuted)
                 .padding(.horizontal, 7 * scale)
                 .frame(height: 22 * scale)
-                .background(
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(isOn ? T.accentSoft : Color.clear)
-                )
+                .chromeSelection(appearance.chromeMaterial, isOn: isOn,
+                                 tint: T.accentSoft, solidFill: T.chromeSolidBg,
+                                 in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -199,13 +192,13 @@ struct FindBar: View {
     @ViewBuilder
     private var actions: some View {
         HStack(spacing: 2 * scale) {
-            actionButton(systemName: "arrow.up", label: "previous match") {
+            actionButton(systemName: "arrow.up", label: "Previous Match") {
                 controller.previous()
             }
-            actionButton(systemName: "arrow.down", label: "next match") {
+            actionButton(systemName: "arrow.down", label: "Next Match") {
                 controller.next()
             }
-            actionButton(systemName: "xmark", label: "close") {
+            actionButton(systemName: "xmark", label: "Close") {
                 controller.close()
             }
         }

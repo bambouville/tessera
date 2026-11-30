@@ -46,7 +46,7 @@ struct ArtifactShareFileButton: View {
     var body: some View {
         let share = store.shareableFile(for: tab.id)
         if share != .none {
-            ArtifactChromeButton(symbol: "square.and.arrow.up", label: "share file", enabled: share.isReady) {
+            ArtifactChromeButton(symbol: "square.and.arrow.up", label: "Share File", enabled: share.isReady) {
                 request = ArtifactShareStaging.request(for: store.shareableFile(for: tab.id))
             }
             .accessibilityHint(Text(verbatim: share.reason ?? ""))

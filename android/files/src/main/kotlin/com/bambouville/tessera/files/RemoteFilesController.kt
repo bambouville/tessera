@@ -62,7 +62,9 @@ class RemoteFilesController(
     private val backend: AndroidSshBackend = AndroidSshBackend(),
     private val recordDiagnostic: (String, Map<String, String>) -> Unit = { _, _ -> },
     /** Days a `paste-` temp upload survives on the host. 0 disables the reaper. */
-    private val reaperDays: Int = RemoteFilesConstants.DEFAULT_REAPER_DAYS,
+    reaperDays: Int = RemoteFilesConstants.DEFAULT_REAPER_DAYS,
+    /** Read when the reaper starts, so a Settings change reaches a mounted session. */
+    private val currentReaperDays: () -> Int = { reaperDays },
     private val hostId: String? = null,
     private val sessionHint: String? = null,
     /** Read at the action, so a retained controller follows the current app root. */
@@ -251,6 +253,23 @@ class RemoteFilesController(
      * returns null when it holds none. It deliberately never dials: a follow
      * poll must not authenticate a route on its own — only a real browse does.
      */
+    override suspend fun rawCommandOnLiveChannel(command: String, maximumBytes: Int): ChangesetExecResult? {
+        val live = connection.currentOrNull ?: return null
+        val result = ChangesetShell.run(command, maximumBytes) { shell, limit, input ->
+            val raw = live.executeRawCommand(shell, limit, input)
+            ChangesetExecResult(raw.stdout, raw.stderr, raw.exitStatus, raw.capped)
+        } ?: return null
+        return ChangesetExecResult(result.stdout, result.stderr, result.exitStatus, result.capped)
+            .takeIf { connection.currentOrNull === live }
+    }
+
+    override suspend fun documentReviewCommand(command: String, maximumBytes: Int, stdin: ByteArray?): ChangesetExecResult? {
+        val live = connection.currentOrNull ?: return null
+        val result = live.executeRawCommand(command, maximumBytes, stdin)
+        return ChangesetExecResult(result.stdout, result.stderr, result.exitStatus, result.capped)
+            .takeIf { connection.currentOrNull === live }
+    }
+
     override suspend fun probeOnLiveChannel(command: String): String? {
         val live = connection.currentOrNull ?: return null
         return try {
@@ -448,6 +467,7 @@ class RemoteFilesController(
             browserDirectoryFallback = false,
             // The miss becomes an Agent Center notice.
             failureResources = englishResources,
+            transcriptAction = RemoteSelectionPathResolver.transcriptPathAction(selection),
         ) { resolved ->
             if (intent == SelectedPathIntent.OPEN_IN_ARTIFACTS && resolved.kind == RemoteFileKind.FILE) {
                 present(resolved, RemoteFilePresentationAction.OPEN, ArtifactOpenOrigin.TerminalSelection, onPresentationLaunched)
@@ -636,6 +656,7 @@ class RemoteFilesController(
      * carrying the `paste-` prefix inside the temp directory.
      */
     private suspend fun reapTempUploads(bridge: SshFileConnection, directory: String) {
+        val reaperDays = currentReaperDays()
         if (reaperRan || reaperDays <= 0) return
         reaperRan = true
         val cutoff = Instant.now().minusSeconds(reaperDays.toLong() * 86_400L).epochSecond
@@ -851,6 +872,7 @@ class RemoteFilesController(
         browserDirectoryFallback: Boolean = true,
         /** The language [onFailure] receives a miss in; Files shows it in the current one. */
         failureResources: Resources = appContext.resources,
+        transcriptAction: RemoteSelectionPathResolver.TranscriptPathAction? = null,
         onResolved: (RemoteFileEntry) -> Unit,
     ) {
         scope.launch {
@@ -858,7 +880,7 @@ class RemoteFilesController(
                 // Both readings of the selection: the strict token, then the
                 // whitespace-collapsed rejoin for a path an agent's wrapped
                 // TUI output broke across rows.
-                val candidates = RemoteSelectionPathResolver.pathCandidates(selection)
+                val candidates = transcriptAction?.candidates ?: RemoteSelectionPathResolver.pathCandidates(selection)
                 val candidate = candidates.firstOrNull()
                     ?: return@launch selectedPathFailure(
                         DisplayText.Resource(R.string.files_selection_not_a_path),
@@ -871,12 +893,13 @@ class RemoteFilesController(
                     mutableState.update { it.copy(homePath = home) }
                 }
                 val absolutes = candidates.mapNotNull {
-                    RemoteSelectionPathResolver.expand(
-                        it,
-                        homePath = home,
-                        currentDirectory = terminalDirectory
-                            ?: mutableState.value.currentPath.takeIf { browserDirectoryFallback },
-                    )
+                    val directory = terminalDirectory
+                        ?: mutableState.value.currentPath.takeIf { browserDirectoryFallback }
+                    if (transcriptAction?.allowsWhitespaceGuessing == false) {
+                        RemoteSelectionPathResolver.expandExactPath(it, homePath = home, currentDirectory = directory)
+                    } else {
+                        RemoteSelectionPathResolver.expand(it, homePath = home, currentDirectory = directory)
+                    }
                 }
                 if (absolutes.isEmpty()) {
                     return@launch selectedPathFailure(
@@ -885,7 +908,8 @@ class RemoteFilesController(
                         onFailure,
                     )
                 }
-                val resolved = resolveRemotePath(bridge, absolutes)
+                val resolved = resolveRemotePath(bridge, absolutes,
+                    allowsWhitespaceGuessing = transcriptAction?.allowsWhitespaceGuessing != false)
                     ?: return@launch selectedPathFailure(
                         DisplayText.Resource(R.string.files_selection_not_found, listOf(absolutes.first())),
                         failureResources,
@@ -938,8 +962,10 @@ class RemoteFilesController(
     private suspend fun resolveRemotePath(
         bridge: SshFileConnection,
         absolutes: List<String>,
+        allowsWhitespaceGuessing: Boolean,
     ): Pair<String, SshRemoteEntry>? {
         absolutes.forEach { absolute -> statOrNull(bridge, absolute)?.let { return it } }
+        if (!allowsWhitespaceGuessing) return null
         absolutes.forEach { absolute ->
             val tolerant = RemoteTolerantPathWalk.resolve(absolute, SshRemoteEntry::name) {
                 listOrNull(bridge, it)

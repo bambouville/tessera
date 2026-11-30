@@ -570,6 +570,14 @@ final class CompactNavigationPresentationTests: XCTestCase {
         }
     }
 
+    func test_settingsPlacesAgentsImmediatelyAfterFilesWithStableIdentity() throws {
+        XCTAssertEqual(SettingsSection.agents.rawValue, "agents")
+        XCTAssertEqual(SettingsSection.agents.identifier, "agents")
+        let sections = SettingsSection.allCases
+        let filesIndex = try XCTUnwrap(sections.firstIndex(of: .files))
+        XCTAssertEqual(sections.dropFirst(filesIndex + 1).first, .agents)
+    }
+
     func test_settingsPlacesKeysAndKnownHostsImmediatelyAfterSecurity() throws {
         let sections = SettingsSection.allCases
         let securityIndex = try XCTUnwrap(sections.firstIndex(of: .security))

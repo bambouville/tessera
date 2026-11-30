@@ -8,6 +8,196 @@ final class AgentPromptScreenTests: XCTestCase {
 
     // MARK: Screens
 
+    func testClaudePermissionDiffSidebarDoesNotChangePromptIdentity() throws {
+        let fixture = F.claudePermissionDiffSidebar
+        let rows = fixture.text.components(separatedBy: "\n")
+        let left = rows.map { String($0.prefix(91)) }
+        let cursorRow = try XCTUnwrap(fixture.cursorRow)
+        let expected = try XCTUnwrap(parse(left.joined(separator: "\n"), .claude, cursor: left[cursorRow]))
+
+        let decoded = try JSONDecoder().decode(AgentPromptObservationRequest.self, from: JSONEncoder().encode(request(fixture)))
+        let prompt = try XCTUnwrap(AgentPromptGrammar.observe(decoded))
+        XCTAssertEqual(prompt.kind, .permission)
+        XCTAssertTrue(prompt.isBlocking)
+        XCTAssertEqual(prompt.title, "Read file")
+        XCTAssertEqual(prompt.question, "Do you want to proceed?")
+        XCTAssertEqual(prompt.options.map(\.label), [
+            "Yes", "Yes, allow reading from /tmp/tessera-review-501 during this session", "No"
+        ])
+        XCTAssertEqual(prompt.selectedOptionID, "1")
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(prompt), as: UTF8.self).contains("│"))
+        XCTAssertEqual(prompt, expected)
+
+        let diffRows = F.claudeIdleDiffSidebar.text.components(separatedBy: "\n")
+        var busySidebar = rows
+        for (dialogRow, diffRow) in zip(39...50, 7...18) {
+            busySidebar[dialogRow] = String(left[dialogRow]) + String(diffRows[diffRow].dropFirst(91))
+        }
+        XCTAssertEqual(parse(busySidebar.joined(separator: "\n"), .claude, cursor: busySidebar[cursorRow]), expected)
+    }
+
+    func testClaudePermissionDiffSidebarMatchesBottomSlicesWithAnEmptySidebar() throws {
+        let fixture = F.claudePermissionDiffSidebar
+        let rows = fixture.text.components(separatedBy: "\n")
+        let left = rows.map { String($0.prefix(91)) }
+        let cursorRow = try XCTUnwrap(fixture.cursorRow)
+        let expected = try XCTUnwrap(parse(left.joined(separator: "\n"), .claude, cursor: left[cursorRow]))
+
+        for count in [12, 20] {
+            let cropped = rows.suffix(count).joined(separator: "\n")
+            XCTAssertEqual(parse(cropped, .claude, cursor: fixture.cursorLine), expected, "Last \(count) rows")
+        }
+    }
+
+    func testClaudeDiffSidebarCropsTheLegacyCursorRow() throws {
+        let left = ["Quick safety check:", "    Do you want to proceed?", "❯ 1. Yes", "  2. No"] +
+            Array(repeating: "", count: 8)
+        let capture = left.map { $0.padding(toLength: 40, withPad: " ", startingAt: 0) + "│ 11 + diff text" }
+        let expected = try XCTUnwrap(parse(left.joined(separator: "\n"), .claude, cursor: left[1]))
+        // No separator or key hints anchor a structural dialog. The legacy
+        // reader needs the cursor's entire row to match the blocking question.
+        let text = capture.joined(separator: "\n")
+        XCTAssertEqual(parse(text, .claude, cursor: capture[1]), expected)
+        XCTAssertEqual(parse(text, .claude, cursor: capture[1].trimmingCharacters(in: .whitespaces)), expected)
+    }
+
+    func testClaudeDiffSidebarUsesTheIndexedOrLastMatchingCursorRow() throws {
+        let line = "  Synthetic".padding(toLength: 40, withPad: " ", startingAt: 0) + "│ synthetic extra"
+        let rows = Array(repeating: line, count: 8) + [String(repeating: "━", count: 64), line]
+        let sidebar = try XCTUnwrap(ClaudeDiffSidebar(rows: rows))
+        let cursor = line.trimmingCharacters(in: .whitespaces)
+
+        XCTAssertEqual(sidebar.removing(from: cursor, matching: rows, at: 0), "  Synthetic")
+        XCTAssertEqual(sidebar.removing(from: cursor, matching: rows, at: 9), cursor)
+        XCTAssertEqual(sidebar.removing(from: cursor, matching: rows, at: 8), cursor)
+        XCTAssertEqual(sidebar.removing(from: cursor, matching: rows), cursor)
+
+        let uncaptured = line + " draft"
+        XCTAssertEqual(sidebar.removing(from: uncaptured, matching: rows, at: 0), uncaptured)
+    }
+
+    func testClaudeDiffSidebarDoesNotTurnAMultilineDraftIntoAPermissionPrompt() throws {
+        let tableRow = "│ Synthetic entry".padding(toLength: 40, withPad: " ", startingAt: 0) + "│ example amount"
+        let table = Array(repeating: tableRow, count: 12)
+        let rule = String(repeating: "─", count: 64)
+        let question = "Do you want to proceed?".padding(toLength: 40, withPad: " ", startingAt: 0) + "│ notes"
+        let rows = table + [rule, "❯ Example draft", question, "1. Yes", "2. No", rule,
+                            "⏵⏵ accept edits on (shift+tab to cycle)"]
+        let sidebar = try XCTUnwrap(ClaudeDiffSidebar(rows: rows))
+        XCTAssertEqual(sidebar.leftColumns(at: 0), 40)
+        XCTAssertNil(sidebar.leftColumns(at: table.count + 2))
+        let text = rows.joined(separator: "\n")
+        XCTAssertNil(parse(text, .claude, cursor: question))
+        XCTAssertNil(parse(text, .claude, cursor: "1. Yes"))
+    }
+
+    /// A cut table row that reads as a permission question must not take its
+    /// options from a draft below Claude's composer rule.
+    func testClaudeDiffSidebarKeepsLegacyOptionsAboveTheComposer() throws {
+        let tableRow = "│ Synthetic entry".padding(toLength: 40, withPad: " ", startingAt: 0) + "│ example amount"
+        let question = "Do you want to proceed?".padding(toLength: 40, withPad: " ", startingAt: 0) + "│ notes"
+        let rule = String(repeating: "─", count: 64)
+        let rows = Array(repeating: tableRow, count: 12) + [question, rule, "❯ 1. Yes", "  2. No", rule,
+                                                              "⏵⏵ accept edits on (shift+tab to cycle)"]
+        let sidebar = try XCTUnwrap(ClaudeDiffSidebar(rows: rows))
+        XCTAssertEqual(sidebar.composerStart, 13)
+        let text = rows.joined(separator: "\n")
+        XCTAssertNil(parse(text, .claude, cursor: "❯ 1. Yes"))
+        XCTAssertNil(parse(text, .claude, cursor: "  2. No"))
+        XCTAssertNil(parse(text, .claude, cursor: "2. No"))
+    }
+
+    /// A cropped draft that copies a permission dialog, divider and all, is
+    /// not a dialog: Claude's dialogs replace the composer and its rules.
+    func testClaudeDiffSidebarIgnoresACroppedDraftThatLooksLikeADialog() throws {
+        func padded(_ text: String) -> String { text.padding(toLength: 40, withPad: " ", startingAt: 0) + "│ notes" }
+        let draft = ["❯ Example", "  context one", "  context two", "  context three",
+                     "  Do you want to proceed?", "  1. Yes", "  2. No", "  context four"].map(padded)
+        let rows = draft + [String(repeating: "─", count: 64), "⏵⏵ accept edits on (shift+tab to cycle)"]
+        XCTAssertTrue(try XCTUnwrap(ClaudeDiffSidebar(rows: rows)).hasCrossingRule)
+        let text = rows.joined(separator: "\n")
+        XCTAssertNil(parse(text, .claude, cursor: "1. Yes"))
+        XCTAssertNil(parse(text, .claude, cursor: padded("  1. Yes")))
+    }
+
+    func testClaudeDiffSidebarUsesDisplayColumns() throws {
+        let fixture = F.claudePermissionDiffSidebar
+        var rows = fixture.text.components(separatedBy: "\n")
+        var left = rows.map { String($0.prefix(91)) }
+        // 9 cells, including a fullwidth letter, a ZWJ emoji, VS16, and a
+        // combining accent. The divider stays at column 91.
+        let wide = "界Ａ👩‍💻✈️e\u{301}"
+        let titleRow = 40
+        left[titleRow] = " Read file " + wide + String(repeating: " ", count: 91 - 11 - 9)
+        rows[titleRow] = left[titleRow] + "│ + sidebar text"
+        let expected = try XCTUnwrap(parse(left.joined(separator: "\n"), .claude, cursor: fixture.cursorLine.map { String($0.prefix(91)) }))
+        XCTAssertEqual(expected.title, "Read file " + wide)
+        XCTAssertEqual(parse(rows.joined(separator: "\n"), .claude, cursor: fixture.cursorLine), expected)
+    }
+
+    func testClaudeDiffSidebarDoesNotSupplyStyledTabRuns() throws {
+        let plain = [
+            String(repeating: "─", count: 60),
+            "←  ☐ First  ☐ Second  ✔ Submit  →", "", "Which one?", "",
+            "❯ 1. First", "  2. Second", "  3. Type something.", "",
+            "Enter to select · Esc to cancel"
+        ]
+        func screen(highlighted: Bool, sidebar: Bool) -> String {
+            plain.enumerated().map { index, row in
+                let left = highlighted && index == 1
+                    ? row.replacingOccurrences(of: "☐ Second", with: "\u{1b}[44m☐ Second\u{1b}[0m")
+                    : row
+                guard sidebar else { return left }
+                return left + String(repeating: " ", count: 60 - row.count) + "\u{1b}[41m│ ☐ Submit in the diff\u{1b}[0m"
+            }.joined(separator: "\n")
+        }
+        for highlighted in [false, true] {
+            let expected = try XCTUnwrap(parse(screen(highlighted: highlighted, sidebar: false), .claude, cursor: nil))
+            XCTAssertEqual(AgentPromptObservationResult.placementParts(expected.placement)["tab"], highlighted ? "2" : nil)
+            XCTAssertEqual(parse(screen(highlighted: highlighted, sidebar: true), .claude, cursor: nil), expected)
+        }
+    }
+
+    func testClaudeDiffSidebarLeavesShortTranscriptTablesIntact() {
+        let table = ["│ item                │ amount       │", "│ synthetic           │ 42           │"]
+        let transcript = Array(repeating: "Transcript line", count: 10) + table + ["❯", "⏵⏵ accept edits on"]
+        XCTAssertNil(ClaudeDiffSidebar(rows: transcript))
+    }
+
+    func testClaudeDiffSidebarLeavesBoxedDialogsIntactWithOrWithoutCorners() {
+        let rule = String(repeating: "─", count: 40)
+        let body = "  Do you want to proceed?".padding(toLength: 40, withPad: " ", startingAt: 0) + "│"
+        let leadingRail = "  │ Do you want to proceed?".padding(toLength: 40, withPad: " ", startingAt: 0) + "│"
+        // The corners land at the right edge, even when the left edge is
+        // missing and the divider candidate reaches exactly 90%.
+        let box = [rule + "┐"] + Array(repeating: body, count: 18) + [rule + "┘"]
+        XCTAssertNil(ClaudeDiffSidebar(rows: box))
+        // With both corners off-screen, the leading rails still identify a box.
+        let cropped = Array(repeating: leadingRail, count: 5) + Array(repeating: body, count: 5)
+        XCTAssertNil(ClaudeDiffSidebar(rows: cropped))
+    }
+
+    func testClaudeDiffSidebarRequiresEightRowsAndNineTenthsOfNonblankRows() {
+        let row = String(repeating: " ", count: 40) + "│"
+        let eight = Array(repeating: row, count: 8)
+        XCTAssertNil(ClaudeDiffSidebar(rows: Array(eight.dropLast()) + [""]))
+        let rule = String(repeating: "─", count: 64)
+        XCTAssertNil(ClaudeDiffSidebar(rows: Array(eight.dropLast()) + [rule, row, row]))
+        XCTAssertNotNil(ClaudeDiffSidebar(rows: eight))
+        XCTAssertNil(ClaudeDiffSidebar(rows: eight + ["Transcript line"]))
+        XCTAssertNotNil(ClaudeDiffSidebar(rows: eight + [row, "Transcript line", "", "   "]))
+
+        let tied = row + String(repeating: " ", count: 9) + "│ x"
+        XCTAssertNil(ClaudeDiffSidebar(rows: Array(repeating: tied, count: 8)))
+    }
+
+    func testExistingClaudeFixturesDoNotLoseAnyRowsToSidebarDetection() {
+        for (name, fixture) in F.all where name.hasPrefix("claude") && !name.hasSuffix("DiffSidebar") {
+            let rows = AgentPromptGrammar.withoutEscapes(fixture.text).components(separatedBy: "\n")
+            XCTAssertNil(ClaudeDiffSidebar(rows: rows), name)
+        }
+    }
+
     func testClaudeQuestionPermissionAndReviewScreens() throws {
         let ask = try observe(F.claudeAskSingle)
         XCTAssertEqual(ask.kind, .question)
@@ -105,6 +295,49 @@ final class AgentPromptScreenTests: XCTestCase {
         let approval = try observe(F.codexExecApproval)
         XCTAssertEqual(approval.kind, .permission)
         XCTAssertEqual(approval.options.map(\.responseMacro), ["y", "p", "\u{1b}"])
+        XCTAssertEqual(approval.detail, "Reason: Run the hello script outside the sandbox\n$ python3 hello.py")
+    }
+
+    /// Codex draws its reason and command under the question; the card showed
+    /// the transcript above it instead (peer v35: the person's own prompt on
+    /// iPad, the agent's last lines on a phone-width pane).
+    func testCodexApprovalCardShowsItsReasonAndCommand() throws {
+        let tail = ["› 1. Yes, proceed (y)", "  2. Yes, and don't ask again for commands that start",
+                    "     with `touch v35-approval-android` (p)", "  3. No, and tell Codex what to do differently (esc)",
+                    "", "  Press enter to confirm or esc to cancel"]
+        let phone = ["  another command or choose a different tool or path.", "", "• I'll request the required approval to create the",
+                     "  file.", "", "• Running touch v35-approval-android", "", "  Would you like to run the following command?", "",
+                     "  $ touch v35-approval-android", ""] + tail
+        let wide = ["› Create one empty synthetic file by running exactly touch v35-approval-ipad.", "",
+                    "• Running touch v35-approval-ipad", "", "  Would you like to run the following command?", "",
+                    "  Reason: May I create the empty file v35-approval-ipad in the current directory?", "",
+                    "  $ touch v35-approval-ipad", ""] + tail
+        for (rows, detail) in [(phone, "$ touch v35-approval-android"),
+                               (wide, "Reason: May I create the empty file v35-approval-ipad in the current directory?\n$ touch v35-approval-ipad")] {
+            let approval = try XCTUnwrap(parse((Array(repeating: "", count: 20) + rows).joined(separator: "\n"), .codex, cursor: tail.last))
+            XCTAssertEqual(approval.kind, .permission)
+            XCTAssertEqual(approval.question, "Would you like to run the following command?")
+            XCTAssertEqual(approval.detail, detail)
+            XCTAssertEqual(approval.options.map(\.responseMacro), ["y", "p", "\u{1b}"])
+            XCTAssertEqual(approval.options[1].label, "Yes, and don't ask again for commands that start with `touch v35-approval-android`")
+        }
+        // Claude's command sits above its question, and stays the card's detail
+        // even with a row under the question.
+        let claude = ["╭───╮", "│ Bash command │", "│   rm -rf build │", "│   Clean the build │", "", "Do you want to proceed?",
+                      "  This command removes files.", "❯ 1. Yes", "  2. No, and tell Claude what to do differently (esc)"]
+        let asked = try XCTUnwrap(parse(claude.joined(separator: "\n"), .claude, cursor: "❯ 1. Yes"))
+        XCTAssertEqual(asked.detail, "╭───╮\n│ Bash command │\n│   rm -rf build │\n│   Clean the build │")
+        // Codex's other blocking menus keep the lines above them.
+        let trust = ["  You are in /home/dev/project", "", "  Do you trust the contents of this directory? Working with untrusted contents",
+                     "  comes with higher risk of prompt injection.", "", "› 1. Yes, continue", "  2. No, quit", "",
+                     "  Press enter to continue"]
+        let trusted = try XCTUnwrap(parse((Array(repeating: "", count: 20) + trust).joined(separator: "\n"), .codex, cursor: "  Press enter to continue"))
+        XCTAssertEqual(trusted.detail, "You are in /home/dev/project")
+        // A command longer than the card shows says it was cut.
+        let heredoc = ["• Running cat <<EOF > notes.txt", "", "  Would you like to run the following command?", ""]
+            + (1...14).map { "  $ line \($0)" } + [""] + tail
+        let long = try XCTUnwrap(parse((Array(repeating: "", count: 10) + heredoc).joined(separator: "\n"), .codex, cursor: tail.last))
+        XCTAssertEqual(long.detail, ((1...12).map { "$ line \($0)" } + ["…"]).joined(separator: "\n"))
     }
 
     /// Codex 0.162 raises an execpolicy `prompt` rule's approval under the
@@ -134,6 +367,57 @@ final class AgentPromptScreenTests: XCTestCase {
         XCTAssertEqual(approval.kind, .permission)
         XCTAssertTrue(approval.isBlocking)
         XCTAssertEqual(approval.options.map(\.responseMacro), ["y", "\u{1b}"])
+        XCTAssertEqual(approval.detail, "Reason: `/bin/bash -lc 'cat src/auth/keys.ts; sed -n 1,80p src/tokens.ts; npm run\n"
+            + "migrate:tokens -- --dry-run'` requires approval: Token migrations need a person to approve them.\n"
+            + "$ cat src/auth/keys.ts; sed -n 1,80p src/tokens.ts; npm run migrate:tokens -- --dry-run")
+    }
+
+    /// A 54-column phone pane wraps "don't ask again" onto a row indented to
+    /// the label. The card showed "…commands that start" with no command, and
+    /// answered with the digit instead of the (p) shortcut a wide pane uses.
+    func testCodexApprovalFoldsAWrappedOptionIntoItsLabel() throws {
+        let narrow = ["• Running npm test -- billing", "", "  Would you like to run the following command?", "",
+                      "  Environment: local", "", "  Reason: May I run the billing tests outside the",
+                      "  sandbox so Vitest can write its temporary files?", "", "  $ npm test -- billing", "",
+                      "› 1. Yes, proceed (y)", "  2. Yes, and don't ask again for commands that start ",
+                      "     with `npm test -- billing` (p)", "  3. No, and tell Codex what to do differently",
+                      "     (esc)", "", "  Press enter to confirm or esc to cancel"]
+        let wide = narrow.prefix(11) + ["› 1. Yes, proceed (y)",
+                    "  2. Yes, and don't ask again for commands that start with `npm test -- billing` (p)",
+                    "  3. No, and tell Codex what to do differently (esc)", "", "  Press enter to confirm or esc to cancel"]
+        let folded = try XCTUnwrap(parse((Array(repeating: "", count: 20) + narrow).joined(separator: "\n"), .codex, cursor: narrow.last))
+        let unwrapped = try XCTUnwrap(parse((Array(repeating: "", count: 20) + wide).joined(separator: "\n"), .codex, cursor: wide.last))
+        XCTAssertEqual(folded.options.map(\.label), unwrapped.options.map(\.label))
+        XCTAssertEqual(folded.options.map(\.label), ["Yes, proceed", "Yes, and don't ask again for commands that start with `npm test -- billing`",
+                                                    "No, and tell Codex what to do differently"])
+        XCTAssertEqual(folded.options.map(\.responseMacro), ["y", "p", "\u{1b}"])
+        XCTAssertEqual(folded.options.map(\.isDefault), [true, false, false])
+        // The cursor still has to be on the question, an option row or the footer.
+        XCTAssertNotNil(parse(narrow.joined(separator: "\n"), .codex, cursor: "2. Yes, and don't ask again for commands that start"))
+        XCTAssertNil(parse(narrow.joined(separator: "\n"), .codex, cursor: "with `npm test -- billing` (p)"))
+        // A row at the option's own column, or a blank row, ends the wrap.
+        let separate = narrow.prefix(15) + ["  (esc)", "", "  Press enter to confirm or esc to cancel"]
+        let shallow = try XCTUnwrap(parse(separate.joined(separator: "\n"), .codex, cursor: separate.last))
+        XCTAssertEqual(shallow.options.last?.label, "No, and tell Codex what to do differently")
+        XCTAssertEqual(shallow.options.last?.responseMacro, "3")
+        let gap = narrow.prefix(15) + ["", "     (esc)", "", "  Press enter to confirm or esc to cancel"]
+        XCTAssertEqual(try XCTUnwrap(parse(gap.joined(separator: "\n"), .codex, cursor: gap.last)).options.last?.responseMacro, "3")
+    }
+
+    func testCodexApprovalKeepsNumberedCommandLinesOutOfTheMenu() throws {
+        let rows = [
+            "  Would you like to run the following command?", "",
+            "  $ cat <<'EOF' > notes.md", "  1. Overview", "", "  4. Release notes", "  Last argument", "  EOF", "",
+            "› 1. Yes, proceed (y)", "  2. No, and tell Codex what to do differently (esc)", "",
+            "  Press enter to confirm or esc to cancel",
+        ]
+        let approval = try XCTUnwrap(parse(rows.joined(separator: "\n"), .codex, cursor: rows.last))
+        XCTAssertEqual(approval.detail, "$ cat <<'EOF' > notes.md\n1. Overview\n\n4. Release notes\nLast argument\nEOF")
+        XCTAssertEqual(approval.options.map(\.id), ["1", "2"])
+        XCTAssertEqual(approval.options.map(\.responseMacro), ["y", "\u{1b}"])
+        let moved = rows.map { $0.replacingOccurrences(of: "› 1.", with: "  1.").replacingOccurrences(of: "  2. No", with: "› 2. No") }
+        XCTAssertEqual(parse(moved.joined(separator: "\n"), .codex, cursor: moved.last)?.signature, approval.signature)
+        XCTAssertNil(parse(rows.joined(separator: "\n"), .codex, cursor: "  4. Release notes"))
     }
 
     func testCodexDeferredQuestionsWithUltraComposer() throws {

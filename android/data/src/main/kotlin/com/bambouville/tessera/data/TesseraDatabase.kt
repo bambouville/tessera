@@ -25,6 +25,17 @@ internal interface HostDao {
     @Upsert
     suspend fun upsert(host: HostEntity)
 
+    @Transaction
+    suspend fun savePreservingAgentForwarding(host: HostEntity, explicitPermission: Boolean?): HostEntity {
+        val current = get(host.id)
+        val saved = host.copy(
+            agentForwarding = explicitPermission ?: current?.agentForwarding ?: false,
+            createdAtEpochMilliseconds = current?.createdAtEpochMilliseconds ?: host.createdAtEpochMilliseconds,
+        )
+        upsert(saved)
+        return saved
+    }
+
     @Query("DELETE FROM hosts WHERE id = :id")
     suspend fun delete(id: String): Int
 }
@@ -34,6 +45,14 @@ internal interface IdentityDao {
     @Upsert
     suspend fun upsert(identity: IdentityEntity)
 
+    @Transaction
+    suspend fun savePreservingAgentForwarding(identity: IdentityEntity): IdentityEntity {
+        val current = get(identity.id)
+        val saved = identity.copy(agentForwarding = current?.agentForwarding ?: false)
+        upsert(saved)
+        return saved
+    }
+
     @Query("SELECT * FROM identities WHERE id = :id")
     suspend fun get(id: String): IdentityEntity?
 
@@ -42,6 +61,9 @@ internal interface IdentityDao {
 
     @Query("DELETE FROM identities WHERE id = :id")
     suspend fun delete(id: String): Int
+
+    @Query("UPDATE identities SET agentForwarding = :allowed WHERE id = :id")
+    suspend fun setAgentForwarding(id: String, allowed: Boolean)
 }
 
 @Dao
@@ -211,7 +233,7 @@ internal interface AgentMetadataDao {
         AgentThreadLineageEntity::class,
         AgentLaunchReceiptEntity::class,
     ],
-    version = 8,
+    version = 9,
     exportSchema = true,
 )
 internal abstract class TesseraDatabase : RoomDatabase() {
@@ -232,7 +254,7 @@ internal abstract class TesseraDatabase : RoomDatabase() {
                     TesseraDatabase::class.java,
                     "tessera.db",
                 ).addMigrations(Migration1To2, Migration2To3, Migration3To4, Migration4To5, Migration5To6, Migration6To7,
-                    Migration7To8).build().also { instance = it }
+                    Migration7To8, Migration8To9).build().also { instance = it }
             }
 
         internal val Migration1To2 = object : Migration(1, 2) {
@@ -299,6 +321,13 @@ internal abstract class TesseraDatabase : RoomDatabase() {
          * Nullable, content-free completion identities from shared Core, so a
          * relaunch keeps a finish's read state. Existing rows read as unknown.
          */
+        internal val Migration8To9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE hosts ADD COLUMN agentForwarding INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE identities ADD COLUMN agentForwarding INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         internal val Migration7To8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE agent_thread_metadata ADD COLUMN unreadCompletionKey TEXT")

@@ -81,6 +81,9 @@ final class ArtifactsShortcutRelay {
 
     @discardableResult
     func fire(_ command: ArtifactsBrowserCommand) -> Bool {
+        #if DEBUG
+        NSLog("[BrowserKeys] fire %@ available=%d mounts=%d", String(describing: command), available.contains(command) ? 1 : 0, mounts)
+        #endif
         guard available.contains(command) else { return false }
         perform(command)
         return true
@@ -105,16 +108,50 @@ final class ArtifactsKeyboardFocus {
     }
 
     private var claims: [Claim] = []
+    #if DEBUG
+    @ObservationIgnored private(set) var writesForTesting = 0
+    #endif
 
-    func claim(_ id: UUID, anchor: UIView, relay: ArtifactsShortcutRelay) {
-        if claims.last?.id == id, claims.last?.anchor === anchor, claims.last?.relay === relay { return }
+    /// Claims the keyboard. An anchor re-asserts its claim from every
+    /// `updateUIView`, and every change here re-runs those updates, so a
+    /// re-assertion keeps its place: were it to move last, two claiming
+    /// scopes on screen at once (a navigation push, two windows) would each
+    /// move themselves last in turn, forever. Only a touch inside
+    /// (`bringsForward`) takes the keyboard back from a later claim.
+    func claim(_ id: UUID, anchor: UIView, relay: ArtifactsShortcutRelay, bringsForward: Bool = false) {
+        if let index = claims.firstIndex(where: { $0.id == id }) {
+            let held = claims[index]
+            let same = held.anchor === anchor && held.relay === relay
+            if bringsForward {
+                if same, index == claims.count - 1 { return }
+            } else {
+                if same { return }
+                // Another anchor still on screen under this id keeps the
+                // claim until it leaves, or the two would trade it forever.
+                if held.anchor !== anchor, held.anchor?.window != nil, held.relay != nil { return }
+                noteWrite()
+                claims[index] = Claim(id: id, anchor: anchor, relay: relay)
+                return
+            }
+        }
+        noteWrite()
         claims.removeAll { $0.id == id || $0.anchor == nil || $0.relay == nil }
         claims.append(Claim(id: id, anchor: anchor, relay: relay))
     }
 
-    func release(_ id: UUID) {
-        guard claims.contains(where: { $0.id == id }) else { return }
+    /// Drops `id`'s claim. An anchor passes itself, so a predecessor leaving
+    /// never drops the claim its replacement under the same id now holds.
+    func release(_ id: UUID, anchor: UIView? = nil) {
+        guard let held = claims.first(where: { $0.id == id }) else { return }
+        if let anchor, let holder = held.anchor, holder !== anchor { return }
+        noteWrite()
         claims.removeAll { $0.id == id }
+    }
+
+    private func noteWrite() {
+        #if DEBUG
+        writesForTesting += 1
+        #endif
     }
 
     func holds(_ id: UUID) -> Bool { claims.contains { $0.id == id } }
@@ -191,7 +228,7 @@ struct ArtifactsBrowserShortcutButtons: View {
                 }
                 if let modifiers = StoredShortcut.binding(.browserSelectTab, in: shortcutStore)?.modifiers {
                     ForEach(1...9, id: \.self) { digit in
-                        Button(digit == 9 ? String(localized: "last tab") : String(localized: "tab \(digit)")) {
+                        Button(digit == 9 ? String(localized: "Last Tab") : String(localized: "Tab \(digit)")) {
                             relay.fire(.selectTab(digit))
                         }
                         .keyboardShortcut(KeyEquivalent(Character("\(digit)")), modifiers: EventModifiers(modifiers))
@@ -212,7 +249,10 @@ struct ArtifactsBrowserShortcutButtons: View {
 /// touch anywhere on the surface counts as a touch inside it.
 @MainActor
 struct ArtifactsBrowserKeyboardScope: View {
-    let focusID: UUID
+    var focusID: UUID? = nil
+    // Navigation screens can overlap during a push/pop. Each mounted scope
+    // needs its own claim unless a Duo pane supplies its stable identity.
+    @State private var mountedFocusID = UUID()
     let relay: ArtifactsShortcutRelay
     /// The page: while it shows. A Duo pane: while it is on screen, then
     /// a touch inside claims.
@@ -227,14 +267,31 @@ struct ArtifactsBrowserKeyboardScope: View {
 
     var body: some View {
         ZStack {
-            ArtifactsKeyboardFocusAnchor(id: focusID, relay: relay, isActive: watches, claimsWhileActive: claimsWhileActive,
+            ArtifactsKeyboardFocusAnchor(id: focusID ?? mountedFocusID, relay: relay, isActive: watches, claimsWhileActive: claimsWhileActive,
                                          pausesTouches: pausesTouches)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             ArtifactsBrowserShortcutButtons(isActive: holdsKeyboard, relay: relay, available: available, perform: perform)
         }
-        .onAppear { relay.mounted(available: available, perform: perform) }
-        .onDisappear { relay.unmounted() }
+        .screenShortcutContext(ScreenShortcutContext(screen: .artifacts,
+            registryActions: ShortcutAction.browserActions.filter { action in
+                available.contains { $0.action == action }
+            }), active: watches && holdsKeyboard, fallback: true)
+        .onAppear {
+            relay.mounted(available: available, perform: perform)
+            #if DEBUG
+            NSLog("[BrowserKeys] scope appear holds=%d watches=%d", holdsKeyboard ? 1 : 0, watches ? 1 : 0)
+            #endif
+        }
+        .onDisappear {
+            relay.unmounted()
+            #if DEBUG
+            NSLog("[BrowserKeys] scope disappear")
+            #endif
+        }
+        #if DEBUG
+        .onChange(of: holdsKeyboard) { _, holds in NSLog("[BrowserKeys] scope holds=%d", holds ? 1 : 0) }
+        #endif
     }
 }
 
@@ -275,7 +332,7 @@ final class ArtifactsKeyboardFocusAnchorView: UIView, UIGestureRecognizerDelegat
 
     func configure(id: UUID, relay: ArtifactsShortcutRelay, isActive: Bool, claimsWhileActive: Bool,
                    pausesTouches: Bool = false) {
-        if let old = self.id, old != id { ArtifactsKeyboardFocus.shared.release(old) }
+        if let old = self.id, old != id { ArtifactsKeyboardFocus.shared.release(old, anchor: self) }
         self.id = id
         self.relay = relay
         self.isActive = isActive
@@ -286,7 +343,7 @@ final class ArtifactsKeyboardFocusAnchorView: UIView, UIGestureRecognizerDelegat
 
     func tearDown() {
         removeRecognizer()
-        if let id { ArtifactsKeyboardFocus.shared.release(id) }
+        if let id { ArtifactsKeyboardFocus.shared.release(id, anchor: self) }
         isActive = false
     }
 
@@ -300,12 +357,12 @@ final class ArtifactsKeyboardFocusAnchorView: UIView, UIGestureRecognizerDelegat
         if claimsWhileActive {
             removeRecognizer()
             if isActive, window != nil, let relay { ArtifactsKeyboardFocus.shared.claim(id, anchor: self, relay: relay) }
-            else { ArtifactsKeyboardFocus.shared.release(id) }
+            else { ArtifactsKeyboardFocus.shared.release(id, anchor: self) }
             return
         }
         guard isActive, let window else {
             removeRecognizer()
-            ArtifactsKeyboardFocus.shared.release(id)
+            ArtifactsKeyboardFocus.shared.release(id, anchor: self)
             return
         }
         if recognizer?.view !== window {
@@ -329,8 +386,8 @@ final class ArtifactsKeyboardFocusAnchorView: UIView, UIGestureRecognizerDelegat
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard let id, isActive, !pausesTouches, window != nil else { return false }
         let inside = bounds.contains(touch.location(in: self)) && !isHidden && alpha > 0
-        if inside, let relay { ArtifactsKeyboardFocus.shared.claim(id, anchor: self, relay: relay) }
-        else if !inside { ArtifactsKeyboardFocus.shared.release(id) }
+        if inside, let relay { ArtifactsKeyboardFocus.shared.claim(id, anchor: self, relay: relay, bringsForward: true) }
+        else if !inside { ArtifactsKeyboardFocus.shared.release(id, anchor: self) }
         return false
     }
 }

@@ -9,6 +9,17 @@ final class SSHClientInboundChannelHandler: Sendable {
         [SSHRemotePortForward: TCPIPForwardHandler]()
     )
 
+    private let agentForwarding = NIOLockedValueBox<SSHAgentForwarding?>(nil)
+
+    func installAgentForwarding(_ forwarding: SSHAgentForwarding) {
+        let previous = agentForwarding.withLockedValue { current in
+            let previous = current
+            current = forwarding
+            return previous
+        }
+        previous?.retire()
+    }
+
     init() {}
 
     enum HandleRegistrationResult: Error {
@@ -42,6 +53,11 @@ final class SSHClientInboundChannelHandler: Sendable {
 
     nonisolated func handleChannel(channel: Channel, channelType: SSHChannelType) -> EventLoopFuture<Void> {
         switch channelType {
+        case .authAgent:
+            guard let forwarding = agentForwarding.withLockedValue({ $0 }) else {
+                return channel.eventLoop.makeFailedFuture(CitadelError.unsupported)
+            }
+            return forwarding.open(channel)
         case .session:
             return channel.eventLoop.makeFailedFuture(CitadelError.unsupported)
         case .directTCPIP:

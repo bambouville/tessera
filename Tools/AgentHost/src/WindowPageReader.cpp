@@ -100,6 +100,7 @@ WindowPageReader::HistorySegment WindowPageReader::describeHistory(const Source&
     return result;
 }
 void WindowPageReader::prepareHistory(const Source& source) {
+    JsonlContinuation::IndexTimer timer;
     historySegments_.clear(); activeHistory_.reset(); histories_->beginRead();
     historyCount_ = 0; historySourceEnd_ = 0; historyPreparationBytes_ = 0;
     historyPath_ = source.path; historyRoot_ = source; historyGeneration_.clear(); lazyLineage_ = false;
@@ -155,6 +156,7 @@ std::pair<WindowPageReader::HistorySegment&, CodexHistoryIndex::Entry> WindowPag
         return position >= segment.offset && position - segment.offset < segment.count;
     };
     if (!activeHistory_ || !contains(*activeHistory_)) {
+        JsonlContinuation::IndexTimer timer;
         if (!lazyLineage_) {
             const auto found = std::find_if(historySegments_.begin(), historySegments_.end(), contains);
             if (found == historySegments_.end()) throw std::runtime_error("sourceChanged");
@@ -340,12 +342,22 @@ WindowRead WindowPageReader::read(const Source& source, const std::string& gener
         }
         if (source.provider == "claude" || source.provider == "pi") {
             const auto key = source.provider == "pi" ? "pi:" + source.path : source.path;
-            auto& index = chains_->get(key);
-            try { index.refresh(reader, cancelled_, chains_->budgetFor(key), source.provider == "pi", source.sessionID); }
-            catch (...) { chains_->enforce(key); throw; }
+            bool wasWarm;
+            auto& index = chains_->get(key, &wasWarm);
+            try {
+                index.refresh(reader, cancelled_, chains_->budgetFor(key), source.provider == "pi", source.sessionID);
+                if (source.provider == "pi" && (!index.size() || index.entry(reader, 0, cancelled_).id != source.sessionID))
+                    throw std::runtime_error("piIdentityConflict");
+            } catch (const std::runtime_error& error) {
+                if (wasWarm && std::string_view(error.what()) != "readPending") chains_->discardFailedAdoption(key);
+                else chains_->enforce(key);
+                throw;
+            } catch (...) {
+                if (wasWarm) chains_->discardFailedAdoption(key);
+                else chains_->enforce(key);
+                throw;
+            }
             chains_->enforce(key);
-            if (source.provider == "pi" && (!index.size() || index.entry(reader, 0, cancelled_).id != source.sessionID))
-                throw std::runtime_error("piIdentityConflict");
             const auto& identity = index.generation();
             const auto count = index.size();
             checkIndexAnchor(identity, count);
@@ -357,8 +369,8 @@ WindowRead WindowPageReader::read(const Source& source, const std::string& gener
             result.before = boundary(position, false); result.after = boundary(position, true);
             while ((forward ? position < count : position > 0) && result.segment.records.size() < limit) {
                 const auto ordinal = forward ? position : position - 1;
-                const auto entry = index.entry(reader, ordinal, cancelled_);
-                auto record = reader.readRecord(entry.start, entry.end);
+                PositionedRecord record;
+                index.entry(reader, ordinal, cancelled_, &record);
                 // Canonical ordinals stay stable across a proven append. A
                 // branch rewrite changes generation before exposing records.
                 record.start = ordinal; record.end = ordinal + 1;

@@ -1,16 +1,16 @@
 {
-  "send to developer": {
-    "de": "an den Entwickler senden",
-    "es": "enviar al desarrollador",
-    "fr": "envoyer au développeur",
+  "Send to Developer": {
+    "de": "An den Entwickler senden",
+    "es": "Enviar al desarrollador",
+    "fr": "Envoyer au développeur",
     "ja": "開発者に送る",
     "zh-Hans": "发送给开发者",
     "zh-Hant": "傳送給開發者"
   },
-  "mail not set up": {
+  "Mail Not Set Up": {
     "de": "Mail nicht eingerichtet",
-    "es": "correo no configurado",
-    "fr": "messagerie non configurée",
+    "es": "Correo no configurado",
+    "fr": "Messagerie non configurée",
     "ja": "メールが未設定",
     "zh-Hans": "未设置邮件账户",
     "zh-Hant": "未設定郵件帳號"

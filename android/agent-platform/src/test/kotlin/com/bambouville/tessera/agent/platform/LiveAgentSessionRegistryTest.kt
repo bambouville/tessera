@@ -63,28 +63,29 @@ class LiveAgentSessionRegistryTest {
         val key = routeKey(claimedPID = 4_242)
         val issued = issuedBinding()
 
-        assertNull(memo.remembered(key))
-        memo.remember(key, issued)
-        assertSame(issued, memo.remembered(key))
+        assertNull(memo.remembered(key, endpoint))
+        memo.remember(key, issued, endpoint)
+        assertSame(issued, memo.remembered(key, endpoint))
+        assertNull(memo.remembered(key, FakeEndpoint(endpoint.key)))
 
         now += 999
-        assertSame(issued, memo.remembered(key))
+        assertSame(issued, memo.remembered(key, endpoint))
         // Past the window the proof is no longer evidence of anything: the
         // agent may have exited, and a row that still offered to interrupt it
         // would be offering to interrupt whatever took its place.
         now += 2
-        assertNull(memo.remembered(key))
+        assertNull(memo.remembered(key, endpoint))
     }
 
     @Test
     fun aDifferentProcessOrThreadNeverReadsAnothersProof() {
         val memo = IssuedRouteMemo(freshNanos = 1_000_000, capacity = 4, clock = { 0L })
         val issued = issuedBinding()
-        memo.remember(routeKey(claimedPID = 4_242), issued)
+        memo.remember(routeKey(claimedPID = 4_242), issued, endpoint)
 
-        assertNull(memo.remembered(routeKey(claimedPID = 4_243)))
-        assertNull(memo.remembered(routeKey(claimedPID = 4_242, session = "other-session")))
-        assertNull(memo.remembered(routeKey(claimedPID = null)))
+        assertNull(memo.remembered(routeKey(claimedPID = 4_243), endpoint))
+        assertNull(memo.remembered(routeKey(claimedPID = 4_242, session = "other-session"), endpoint))
+        assertNull(memo.remembered(routeKey(claimedPID = null), endpoint))
     }
 
     @Test
@@ -92,16 +93,16 @@ class LiveAgentSessionRegistryTest {
         val memo = IssuedRouteMemo(freshNanos = 1_000_000, capacity = 4, clock = { 0L })
         val retired = issuedBinding(token = "retired")
         val other = issuedBinding(token = "other-thread")
-        memo.remember(routeKey(claimedPID = 4_242), retired)
-        memo.remember(routeKey(claimedPID = 4_242, session = "other-session"), other)
+        memo.remember(routeKey(claimedPID = 4_242), retired, endpoint)
+        memo.remember(routeKey(claimedPID = 4_242, session = "other-session"), other, endpoint)
 
         // Identical authority keeps its token, so it stays remembered.
         memo.retireOthers("host-a\u0000claude\u0000session-a", retired)
-        assertSame(retired, memo.remembered(routeKey(claimedPID = 4_242)))
+        assertSame(retired, memo.remembered(routeKey(claimedPID = 4_242), endpoint))
         // Any other mint for the thread (inventory, another pane) retired it.
         memo.retireOthers("host-a\u0000claude\u0000session-a", issuedBinding(token = "fresh"))
-        assertNull(memo.remembered(routeKey(claimedPID = 4_242)))
-        assertSame(other, memo.remembered(routeKey(claimedPID = 4_242, session = "other-session")))
+        assertNull(memo.remembered(routeKey(claimedPID = 4_242), endpoint))
+        assertSame(other, memo.remembered(routeKey(claimedPID = 4_242, session = "other-session"), endpoint))
     }
 
     @Test
@@ -117,8 +118,10 @@ class LiveAgentSessionRegistryTest {
         assertNotEquals(identity("session-a"), identity("session-b"))
     }
 
+    private val endpoint = FakeEndpoint(AgentSessionKey("live-1", 1))
+
     private fun routeKey(claimedPID: Int?, session: String = "session-a") = IssuedRouteKey(
-        binding = AgentEndpointBinding(AgentSessionKey("live-1", 1), "host-a", AgentEndpointTransport.SSH_TMUX),
+        binding = AgentEndpointBinding(endpoint.key, "host-a", AgentEndpointTransport.SSH_TMUX),
         threadIdentity = "host-a\u0000claude\u0000$session",
         providerID = "claude",
         claimedPID = claimedPID,

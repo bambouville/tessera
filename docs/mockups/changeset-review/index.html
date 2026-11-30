@@ -1,0 +1,1123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera — change-set review</title>
+<style>
+  @font-face{font-family:"JetBrains Mono";
+    src:url("../../../SharedAssets/fonts/font/jetbrains_mono.ttf") format("truetype");
+    font-weight:100 800;font-display:swap}
+  :root{
+    --bg:#000; --panel:#0A0A0A; --input:#141414; --input-soft:#1C1C1E;
+    --fg:#FFF; --fg-muted:rgba(235,235,245,.60); --fg-dim:rgba(235,235,245,.35); --fg-faint:rgba(235,235,245,.18);
+    --accent:#5B9FFF; --accent-soft:rgba(91,159,255,.14);
+    --green:#30D158; --green-soft:rgba(48,209,88,.10);
+    --red:#FF453A; --red-soft:rgba(255,69,58,.10);
+    --amber:#FF9F0A; --amber-soft:rgba(255,159,10,.14);
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.14);
+    --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:#17181b;font-family:var(--mono);color:var(--fg);-webkit-font-smoothing:antialiased}
+  body{padding-bottom:90px}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+  b{font-weight:500}
+  button{font-family:var(--mono);cursor:pointer}
+
+  /* ---------- page furniture ---------- */
+  .masthead{padding:48px 0 6px}
+  .kick{font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:var(--fg-dim)}
+  .masthead h1{font-size:26px;font-weight:500;letter-spacing:.2px;margin-top:10px}
+  .lead{font-size:12.5px;line-height:1.78;color:#9a9aa2;margin-top:14px;max-width:880px}
+  .lead b{color:#d5d5dc}
+  .sec{margin-top:44px}
+  .sec-h{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--fg-dim);padding-bottom:10px;
+         border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .sec-h .r{margin-left:auto;text-transform:none;letter-spacing:0;color:var(--fg-dim)}
+  .cap{font-size:11px;line-height:1.7;color:#9a9aa2;margin-top:12px;max-width:880px}
+  .cap b{color:#d5d5dc}
+
+  .specbar{display:flex;flex-wrap:wrap;margin-top:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .specbar > div{flex:1;min-width:190px;padding:12px 16px;border-right:1px solid var(--border)}
+  .specbar > div:last-child{border-right:0}
+  .specbar .k{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim)}
+  .specbar .v{font-size:12.5px;color:var(--fg);margin-top:5px}
+  .specbar .n{font-size:10px;color:var(--fg-dim);margin-top:4px;line-height:1.55}
+
+  /* open questions */
+  .oq{margin-top:18px;border:1px solid rgba(255,159,10,.35);border-radius:10px;background:rgba(255,159,10,.05);padding:14px 16px}
+  .oq h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--amber);font-weight:500}
+  .oq ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px 26px}
+  .oq li{font-size:11.5px;line-height:1.6;color:#d5d5dc;padding-left:28px;position:relative}
+  .oq li .n{position:absolute;left:0;top:1px}
+  .oq li span.o{display:block;color:#9a9aa2;font-size:10.5px;margin-top:3px}
+  .oq li span.o b{color:var(--amber);font-weight:400}
+  .qn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:9px;
+      border:1px dashed var(--amber);color:var(--amber);font-size:10px;background:#17181b;flex:none}
+  .qm{position:absolute;z-index:30}
+  .qbox{outline:1px dashed rgba(255,159,10,.7);outline-offset:3px;border-radius:6px}
+  .cmpb{margin-top:8px;font-size:10.5px}
+  .cmpb b{color:var(--accent);font-weight:400}
+  .cmph{display:flex;align-items:center;gap:6px;font-size:11px}
+  .cmph b{color:var(--accent);font-weight:400} .cmph .sp{margin-left:auto;color:var(--fg-dim);font-size:10px}
+  .dec{margin-top:18px;border:1px solid rgba(48,209,88,.3);border-radius:10px;background:rgba(48,209,88,.04);padding:14px 16px}
+  .dec h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--green);font-weight:500}
+  .dec ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px 26px}
+  .dec li{font-size:11px;line-height:1.6;color:#c5c5cc}
+  .dec li b{color:var(--fg);font-weight:400}
+
+  /* ---------- device frames ---------- */
+  .boards{display:flex;flex-wrap:wrap;gap:26px;margin-top:18px;align-items:flex-start}
+  .board .lbl{font-size:10px;color:var(--fg-dim);margin-bottom:8px;letter-spacing:.4px;line-height:1.5;min-height:30px}
+  .board.ph{width:320px}
+  .dev{position:relative;background:var(--bg);border:1px solid var(--border-strong);overflow:hidden}
+  .ipad{width:1132px;height:800px;border-radius:26px}
+  .phone{width:320px;height:680px;border-radius:38px}
+  .droid{width:320px;height:680px;border-radius:26px}
+
+  .topbar{height:28px;display:flex;align-items:center;padding:0 16px;font-size:10px;color:var(--fg-dim);border-bottom:1px solid var(--border);gap:8px}
+  .topbar .mid{margin:0 auto;display:flex;align-items:center;gap:6px;color:var(--fg-muted)}
+  .dot{width:6px;height:6px;border-radius:3px;background:var(--green);display:inline-block}
+  .dot.a{background:var(--amber)} .dot.b{background:var(--accent)}
+
+  .ipad .body{display:grid;grid-template-columns:188px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:calc(100% - 28px)}
+  .side{border-right:1px solid var(--border);background:rgba(210,210,214,.05);display:flex;flex-direction:column}
+  .side .h{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:14px 14px 6px}
+  .side .s{padding:8px 14px;font-size:11px;color:var(--fg-muted);display:flex;align-items:center;gap:8px}
+  .side .s small{display:block;color:var(--fg-dim);font-size:9px;margin-top:2px}
+  .side .nav{margin-top:auto;border-top:1px solid var(--border);display:flex}
+  .side .nav div{flex:1;text-align:center;padding:12px 0 14px;font-size:9.5px;color:var(--fg-dim)}
+  .side .nav div.on{color:var(--fg)}
+  .main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+
+  .tabs{height:44px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid var(--border)}
+  .tab{height:34px;display:flex;align-items:center;gap:7px;padding:0 12px;border-radius:8px;font-size:11px;color:var(--fg-muted);white-space:nowrap}
+  .tab small{font-size:9px;color:var(--fg-dim)}
+  .tab.on{background:var(--input);color:var(--fg);border:1px solid var(--border)}
+  .tab .u{width:5px;height:5px;border-radius:3px;background:var(--accent)}
+  .glyph{font-family:var(--sans);font-size:12px;color:var(--fg-muted)}
+  .tabs .sp{margin-left:auto;display:flex;gap:14px;padding-right:6px}
+
+  .addr{height:44px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--border)}
+  .addr .field{flex:1;height:30px;border-radius:7px;background:var(--input);border:.5px solid var(--border);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11px;color:var(--fg-muted);min-width:0;white-space:nowrap;overflow:hidden}
+  .addr .field b{color:var(--fg);font-weight:400}
+  .seg{display:flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;flex:none}
+  .seg button{background:transparent;border:0;color:var(--fg-muted);font-size:10.5px;padding:7px 11px}
+  .seg button.on{background:var(--input-soft);color:var(--fg)}
+  .seg button + button{border-left:1px solid var(--border)}
+
+  .cs{flex:1;display:grid;grid-template-columns:272px minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0}
+  .files{border-right:1px solid var(--border);overflow:auto}
+  .fh{padding:10px 12px;font-size:10px;color:var(--fg-dim);display:flex;gap:8px;border-bottom:1px solid var(--border);white-space:nowrap}
+  .g{color:var(--green)} .r{color:var(--red)} .am{color:var(--amber)} .ac{color:var(--accent)}
+  .frow{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:11px;border-bottom:1px solid var(--border);cursor:pointer;min-height:44px}
+  .frow.on{background:var(--input)}
+  .frow .st{width:12px;text-align:center;font-size:10px;color:var(--fg-dim);flex:none}
+  .frow .st.A,.frow .st.U{color:var(--green)} .frow .st.D{color:var(--red)} .frow .st.M{color:var(--amber)} .frow .st.R{color:var(--accent)}
+  .frow .p{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+  .frow .p i{font-style:normal;color:var(--fg-dim)}
+  .frow .p small{display:block;font-size:9px;color:var(--fg-dim);margin-top:2px}
+  .frow .c{font-size:9.5px;white-space:nowrap;flex:none}
+  .badge{font-size:9px;color:var(--accent);border:1px solid rgba(91,159,255,.4);border-radius:8px;padding:1px 6px;flex:none}
+  .chk{width:16px;height:16px;border-radius:8px;border:1px solid var(--border-strong);flex:none;display:flex;align-items:center;justify-content:center;font-size:9px;color:transparent;font-family:var(--sans)}
+  .chk.on{border-color:var(--fg-dim);color:var(--fg-muted)}
+
+  .diff{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .dh{display:flex;align-items:center;gap:10px;padding:0 12px;height:40px;background:var(--input);border-bottom:1px solid var(--border);font-size:11px;color:var(--fg-muted);white-space:nowrap;flex:none}
+  .dh .path{overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .dh .sp{margin-left:auto;display:flex;gap:12px;align-items:center;font-size:10px;color:var(--fg-dim)}
+  .pill{border:1px solid var(--border);border-radius:11px;padding:3px 9px;font-size:10px;color:var(--fg-muted);background:transparent}
+  .pill.on{color:var(--fg);border-color:var(--border-strong)}
+  .rows{overflow:auto;flex:1;padding:6px 0;font-size:11px}
+  .ln{display:flex;align-items:baseline;line-height:1.75;cursor:pointer;position:relative;white-space:pre}
+  .ln .no{width:38px;text-align:right;color:var(--fg-dim);padding-right:6px;flex:none;font-size:10px;user-select:none}
+  .ln .mk{width:18px;text-align:center;flex:none}
+  .ln .tx{padding-right:16px}
+  .ln.add{background:var(--green-soft);color:var(--green)}
+  .ln.del{background:var(--red-soft);color:var(--red)}
+  .ln.ctx{color:var(--fg-muted)}
+  .ln.hunk{background:var(--input);color:var(--fg-dim);cursor:default;padding:1px 0}
+  .ln.sel{box-shadow:inset 2px 0 0 var(--accent);background:var(--accent-soft)}
+  .ln.sel.add,.ln.sel.del{background:var(--accent-soft)}
+  .wrapx .ln{white-space:pre-wrap;word-break:break-word}
+  .note{margin:6px 12px 8px 62px;border:1px solid var(--border);border-radius:9px;background:var(--panel);padding:9px 11px;font-size:11px;line-height:1.6;color:var(--fg);white-space:normal;max-width:620px}
+  .note .who{font-size:9.5px;color:var(--fg-dim);display:flex;gap:8px;margin-bottom:4px}
+  .note .who .x{margin-left:auto;cursor:pointer}
+  .comp{margin:6px 12px 8px 62px;border:1px solid var(--border-strong);border-radius:9px;background:var(--input);padding:9px 11px;max-width:620px;white-space:normal}
+  .comp .q{font-size:9.5px;color:var(--fg-dim);margin-bottom:6px}
+  .comp textarea{width:100%;background:transparent;border:0;outline:0;color:var(--fg);font-family:var(--mono);font-size:11px;line-height:1.6;resize:none;height:38px}
+  .comp .bt{display:flex;gap:8px;justify-content:flex-end;margin-top:6px;align-items:center}
+  .comp .hint{margin-right:auto;font-size:9.5px;color:var(--fg-dim)}
+  .btn{border:1px solid var(--border-strong);background:transparent;color:var(--fg);border-radius:8px;font-size:10.5px;padding:7px 12px;min-height:30px}
+  .btn.p{background:var(--fg);color:#000;border-color:var(--fg)}
+  .btn.q{color:var(--fg-muted);border-color:var(--border)}
+  .collapsed{margin:14px 12px;border:1px dashed var(--border-strong);border-radius:9px;padding:14px;font-size:11px;color:var(--fg-muted);line-height:1.7;white-space:normal}
+
+  .rbar{height:52px;border-top:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 14px;font-size:11px;color:var(--fg-muted);flex:none;background:var(--panel)}
+  .rbar .to{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:12px;padding:4px 10px;font-size:10px}
+  .rbar .sp{margin-left:auto;display:flex;gap:10px;align-items:center}
+
+  .sheet{position:absolute;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:40}
+  .sheet.on{display:flex}
+  .card{width:620px;max-height:86%;display:flex;flex-direction:column;background:#0f0f10;border:1px solid var(--border-strong);border-radius:14px;overflow:hidden}
+  .card .ch{padding:14px 16px;font-size:12px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)}
+  .card .ch .x{margin-left:auto;color:var(--fg-dim);cursor:pointer;font-family:var(--sans)}
+  .card .cb{padding:14px 16px;overflow:auto}
+  .card label{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim);display:block;margin:0 0 6px}
+  .msg{background:var(--input);border:1px solid var(--border);border-radius:9px;padding:11px 12px;font-size:10.5px;line-height:1.65;color:var(--fg-muted);white-space:pre-wrap;word-break:break-word}
+  .ov{width:100%;background:var(--input);border:1px solid var(--border);border-radius:9px;padding:9px 11px;color:var(--fg);font-family:var(--mono);font-size:11px;line-height:1.6;resize:none;height:54px;outline:0;margin-bottom:14px}
+  .card .cf{padding:12px 16px;border-top:1px solid var(--border);display:flex;align-items:center;gap:10px;font-size:10px;color:var(--fg-dim)}
+  .card .cf .sp{margin-left:auto;display:flex;gap:8px}
+  .toast{position:absolute;left:50%;bottom:70px;transform:translateX(-50%);background:#1c1c1e;border:1px solid var(--border-strong);border-radius:16px;padding:8px 14px;font-size:10.5px;color:var(--fg);display:none;z-index:45;white-space:nowrap}
+  .toast.on{display:block}
+
+  /* ---------- phone ---------- */
+  .phone .topbar,.droid .topbar{padding:0 18px}
+  .pnav{height:44px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--border);font-size:12px}
+  .pnav .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pnav small{display:block;font-size:9px;color:var(--fg-dim);margin-top:1px}
+  .pbody{position:absolute;top:72px;left:0;right:0;bottom:0;display:flex;flex-direction:column}
+  .phone .rows,.droid .rows{font-size:10px}
+  .phone .ln .no,.droid .ln .no{width:26px;font-size:9px}
+  .phone .ln .mk,.droid .ln .mk{width:12px}
+  .phone .note,.droid .note,.phone .comp{margin-left:12px;font-size:10.5px}
+  .pbar{border-top:1px solid var(--border);display:flex;align-items:center;gap:8px;padding:0 12px;height:52px;font-size:10.5px;color:var(--fg-muted);background:var(--panel);flex:none}
+  .pbar .sp{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .tabbar{height:58px;border-top:1px solid var(--border);display:flex;flex:none}
+  .tabbar div{flex:1;text-align:center;font-size:8.5px;color:var(--fg-dim);padding-top:12px}
+  .tabbar div.on{color:var(--fg)}
+  .kb{height:216px;background:#101011;border-top:1px solid var(--border);padding:8px 4px;display:flex;flex-direction:column;gap:7px;flex:none}
+  .kb div{display:flex;gap:5px;justify-content:center}
+  .kb span{height:34px;flex:1;max-width:28px;border-radius:5px;background:#2a2a2d}
+  .kb .w span{max-width:none}
+  .dock{border-top:1px solid var(--border-strong);background:var(--input);padding:8px 12px;flex:none}
+  .dock .q{font-size:9px;color:var(--fg-dim);margin-bottom:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dock .in{font-size:10.5px;line-height:1.55;color:var(--fg);min-height:32px}
+  .dock .bt{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+  .caret{display:inline-block;width:1px;height:12px;background:var(--accent);vertical-align:-2px;margin-left:1px}
+
+  /* agent center entry */
+  .thread{padding:12px 14px;font-size:11px;line-height:1.7;color:var(--fg-muted)}
+  .bub{border:1px solid var(--border);border-radius:10px;background:var(--input);padding:10px 12px;margin-top:10px}
+  .bub .row{display:flex;align-items:center;gap:9px;font-size:10.5px}
+  .bub .row .sp{margin-left:auto}
+  .ed{margin-top:8px;border:1px solid var(--border);border-radius:8px;padding:7px 9px;font-size:10px;color:var(--fg-muted);display:flex;gap:8px}
+  .ed .sp{margin-left:auto}
+  .trow{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);font-size:11px}
+  .trow small{display:block;font-size:9px;color:var(--fg-dim);margin-top:2px}
+  .trow .sp{margin-left:auto;font-size:9.5px;white-space:nowrap}
+
+  /* states */
+  .states{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:18px}
+  .state{border:1px solid var(--border);border-radius:10px;background:var(--bg);overflow:hidden}
+  .state .v{height:118px;padding:12px;font-size:10.5px;line-height:1.65;color:var(--fg-muted);display:flex;flex-direction:column;justify-content:center;gap:6px}
+  .state .t{border-top:1px solid var(--border);padding:9px 12px;font-size:10px;color:#9a9aa2;line-height:1.55;background:var(--panel)}
+  .state .t b{color:#d5d5dc;display:block;margin-bottom:2px}
+
+  .how{margin-top:18px;border:1px solid var(--border);border-radius:10px;background:var(--panel);overflow:hidden}
+  .how div{display:grid;grid-template-columns:210px 1fr;border-top:1px solid var(--border);font-size:11px;line-height:1.7}
+  .how div:first-child{border-top:0}
+  .how div b{padding:11px 14px;color:var(--fg);font-weight:400;border-right:1px solid var(--border)}
+  .how div span{padding:11px 14px;color:#9a9aa2}
+  .how code{color:var(--accent);font-family:var(--mono);font-size:10.5px}
+  /* working trees, pickers, entry points */
+  svg.i{width:1em;height:1em;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+  .wt{display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--border);background:var(--input);color:var(--fg);font-size:11px;white-space:nowrap}
+  .wt small{font-size:9.5px;color:var(--fg-dim)}
+  .live{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--fg-dim);flex:none}
+  .pop{position:absolute;z-index:35;top:36px;right:0;width:440px;background:#0f0f10;border:1px solid var(--border-strong);border-radius:12px;padding:8px;display:none;white-space:normal}
+  .pop.on{display:block}
+  .pop.up{top:auto;bottom:34px;left:0;right:auto;width:400px}
+  .pop .pt{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:8px 8px 6px}
+  .prow{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:8px;font-size:11px;color:var(--fg);cursor:pointer;min-height:44px}
+  .prow:hover,.prow.on{background:var(--input)}
+  .prow small{display:block;font-size:9.5px;color:var(--fg-dim);margin-top:2px}
+  .prow > div{min-width:0}
+  .prow .sp{margin-left:auto;font-size:9.5px;color:var(--fg-dim);white-space:nowrap;text-align:right}
+  .prow .ck{width:14px;color:var(--accent);font-family:var(--sans);font-size:11px;flex:none}
+  .pop .pf{border-top:1px solid var(--border);margin-top:6px;padding-top:6px}
+  .fsub{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:14px 12px 7px;border-bottom:1px solid var(--border)}
+  .wtrow{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:11px;border-bottom:1px solid var(--border);cursor:pointer;min-height:44px;color:var(--fg)}
+  .wtrow > div{min-width:0}
+  .wtrow small{display:block;font-size:9px;color:var(--fg-dim);margin-top:2px}
+  .wtrow .sp{margin-left:auto;font-size:9.5px;color:var(--fg-dim);white-space:nowrap}
+  .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:11.5px;color:var(--fg-muted);text-align:center}
+  .empty small{font-size:10px;color:var(--fg-dim)}
+  .acoff .rbar{display:none}
+  .sw{border:1px solid var(--border-strong);border-radius:11px;padding:3px 10px;font-size:10px;color:var(--fg);background:transparent;text-transform:none;letter-spacing:0;margin-right:14px}
+  .boards.wrapb{flex-wrap:wrap}
+  .imenu{width:262px;border-radius:13px;background:rgba(36,36,38,.96);border:.5px solid var(--border-strong);overflow:hidden;font:15px var(--sans);color:var(--fg);margin:12px auto 0}
+  .imenu .mi{display:flex;align-items:center;min-height:44px;padding:0 16px;border-top:.5px solid var(--border)}
+  .imenu .mi:first-child{border-top:0}
+  .imenu .mi .g{margin-left:auto;font-size:15px;color:inherit}
+  .imenu .mi.new{background:rgba(91,159,255,.10)}
+  .imenu .mi.red{color:var(--red)}
+  .imenu .sepr{height:8px;background:rgba(0,0,0,.35);border-top:.5px solid var(--border)}
+  .fpanel{width:300px;height:100%;border-left:1px solid var(--border);background:rgba(210,210,214,.06);display:flex;flex-direction:column;margin-left:auto}
+  .fpanel .fp-h{height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);font-size:11px;color:var(--fg-muted);white-space:nowrap;overflow:hidden}
+  .fpanel .fp-r{display:flex;align-items:center;gap:9px;padding:0 12px;min-height:40px;font-size:11px;border-bottom:1px solid var(--border);color:var(--fg)}
+  .fpanel .fp-r .sp{margin-left:auto;font-size:9.5px;color:var(--fg-dim)}
+  .fpanel .fp-r.chg{background:var(--accent-soft);min-height:44px}
+  /* views: unified / side by side, changes / full file, stepping through changes */
+  .vbar{display:flex;align-items:center;gap:10px;padding:0 12px;height:36px;border-bottom:1px solid var(--border);font-size:10px;color:var(--fg-dim);flex:none;white-space:nowrap;background:var(--panel)}
+  .vbar .seg button{padding:4px 10px;font-size:10px}
+  .vbar .sp{margin-left:auto;display:flex;align-items:center;gap:9px}
+  .vbar .glyph,.dh .glyph[id]{cursor:pointer}
+  .vbar .glyph{font-size:13px}
+  .kbd{display:inline-block;min-width:15px;text-align:center;border:1px solid var(--border-strong);border-radius:4px;padding:0 4px;font-size:9.5px;line-height:15px;color:var(--fg-muted)}
+  .ln.cur{box-shadow:inset 3px 0 0 var(--fg)}
+  .ln.cur.sel{box-shadow:inset 3px 0 0 var(--accent)}
+  .ln.gap{justify-content:center;color:var(--accent);background:var(--input);font-size:10px;padding:2px 0}
+  .sx{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .sx .ln{min-width:0;white-space:pre-wrap;word-break:break-word}
+  .sx .ln + .ln{border-left:1px solid var(--border)}
+  .ln.fill{background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(255,255,255,.04) 6px 7px);cursor:default}
+  .cs.nofiles{grid-template-columns:0 minmax(0,1fr)}
+  .cs.nofiles .files{display:none}
+  .keys{display:flex;flex-wrap:wrap;gap:7px 20px;font-size:10.5px;color:#9a9aa2;margin-top:10px;max-width:880px}
+  @media (max-width:1200px){ .ipadwrap{overflow-x:auto} .oq ol{grid-template-columns:1fr} .states{grid-template-columns:1fr 1fr} }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="fork" viewBox="0 0 16 16"><circle cx="4" cy="3.2" r="1.7"/><circle cx="12" cy="3.2" r="1.7"/><circle cx="4" cy="12.8" r="1.7"/><path d="M4 4.9v6.2M12 4.9c0 3.4-8 2.2-8 5.4"/></symbol>
+</svg>
+<div class="wrap">
+
+  <div class="masthead">
+    <div class="kick">Tessera · 0.4.2 · mockup</div>
+    <h1>See a working tree's changes, and reply to the agent on lines</h1>
+    <p class="lead">Today Artifacts can show the diff of <b>one edit</b> an agent made. This adds a <b>changes tab per working tree</b>: every uncommitted difference, read with git on the host, whoever made it — an agent's edit tool, a shell command it ran, a formatter, or you. It works on any git folder, <b>with or without Agent Center</b>. Read it <b>unified or side by side</b>, <b>changes only or the whole file</b>, and step from change to change with a key. With Agent Center on you can also leave comments on lines and <b>send them to an agent as one reply</b>. The first board is live: switch working trees, pick files, change the view, press <span class="kbd">n</span> and <span class="kbd">p</span>, tap lines, add comments, choose the agent, open the send sheet, and turn Agent Center off.</p>
+  </div>
+
+  <div class="specbar">
+    <div><div class="k">source</div><div class="v">git on the host, read-only</div><div class="n">over the session's own SSH; needs no agent integration on the host</div></div>
+    <div><div class="k">one tab is</div><div class="v">one working tree</div><div class="n">the main checkout and every git worktree are separate change sets, each on its own branch</div></div>
+    <div><div class="k">shows</div><div class="v">uncommitted changes, live</div><div class="n">tracked and untracked files; unified or side by side, changes only or the full file</div></div>
+    <div><div class="k">reply · agent center</div><div class="v">one message, previewed</div><div class="n">file:line, the quoted lines, your comment — to the agent you pick, when its turn ends</div></div>
+    <div><div class="k">the app never</div><div class="v">changes the repository</div><div class="n">no stage, discard or commit: changes go through the agent or your terminal</div></div>
+  </div>
+
+  <div class="dec">
+    <h2>Decided — your answers of 15 November (all questions answered)</h2>
+    <ol>
+      <li><b>1 · clean tree:</b> it says so and offers "compare ⟨branch⟩ with ⟨branch ▾⟩", a read-only change set between two branches (E · states).</li>
+      <li><b>2 · picker:</b> agents in this working tree first, then elsewhere in the repository, then the rest of the host.</li>
+      <li><b>3 · several working trees:</b> one review per working tree; this also works with Agent Center off.</li>
+      <li><b>4 · entry points without an agent:</b> a row in Files and a row in the terminal tab's menu. Artifacts does not start one.</li>
+      <li><b>5 · keys:</b> <span class="kbd">j</span> <span class="kbd">k</span> next and previous change, vim's down and up; the other keys as drawn.</li>
+      <li><b>6 · branch compare with uncommitted edits:</b> the commits only. Uncommitted edits stay in the working tree's own view, which follows the agent live.</li>
+      <li><b>7 · compare starts from:</b> the repository's default branch; any other branch from the menu.</li>
+    </ol>
+  </div>
+
+
+  <!-- ================= iPad ================= -->
+  <div class="sec">
+    <div class="sec-h">A · iPad, landscape — the changes tab in Artifacts <span class="r"><button class="sw" id="actoggle">Agent Center: on</button>live: working trees · files · views · j / k · lines · comments · agent · send</span></div>
+    <div class="ipadwrap">
+    <div class="boards"><div class="board">
+      <div class="dev ipad" id="ipad">
+        <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web · ssh + tmux</span><span>100%</span></div>
+        <div class="body">
+          <div class="side">
+            <div class="h">sessions</div>
+            <div class="s"><span class="dot"></span><div>prod-web<small>3 windows · 3 agents</small></div></div>
+            <div class="s"><span class="dot"></span><div>devbox<small>1 window</small></div></div>
+            <div class="h">agents</div>
+            <div class="s"><span class="dot a"></span><div>rate limiter<small>claude · working</small></div></div>
+            <div class="s"><span class="dot"></span><div>lead<small>claude · idle</small></div></div>
+            <div class="s"><span class="dot b"></span><div>flaky test hunt<small>codex · working</small></div></div>
+            <div class="nav"><div>agents</div><div class="on">artifacts</div><div>settings</div></div>
+          </div>
+          <div class="main">
+            <div class="tabs">
+              <div class="tab"><span class="glyph">▤</span>README.md <small>prod-web</small></div>
+              <div class="tab"><span class="glyph">◎</span>:5173 <small>prod-web</small></div>
+              <div class="tab on"><span class="glyph">±</span><span id="tabname">rate-limit</span> <small>prod-web</small><span class="u"></span></div>
+              <div class="sp"><span class="glyph">＋</span><span class="glyph">▦</span></div>
+            </div>
+            <div class="addr">
+              <div class="field"><span class="glyph">±</span><span>prod-web · <b id="wtpath"></b></span></div>
+              <span style="position:relative;flex:none">
+                <button class="wt" id="wtbtn"><svg class="i"><use href="#fork"/></svg><span id="wtname"></span><small id="wtbranch"></small><span>▾</span></button>
+                <div class="pop" id="wtpop"></div>
+              </span>
+              <span class="live"><span class="dot"></span>live</span><span class="glyph">⋯</span>
+            </div>
+            <div class="cs">
+              <div class="files" id="files"></div>
+              <div class="diff" id="diff"></div>
+            </div>
+            <div class="rbar">
+              <span id="draftcount"></span>
+              <span style="position:relative">
+                <span class="to" id="tobtn" style="cursor:pointer"><span class="dot a"></span><span id="toname"></span> ▾</span>
+                
+                <div class="pop up" id="topop"></div>
+              </span>
+              <span class="sp"><span id="viewed" style="font-size:10px;color:var(--fg-dim)"></span><button class="btn p" id="send">Send review…</button></span>
+            </div>
+            <div class="toast" id="toast"></div>
+            <div class="sheet" id="sheet">
+              <div class="card">
+                <div class="ch">Send review <span class="to" style="border:1px solid var(--border);border-radius:12px;padding:3px 9px;font-size:10px;color:var(--fg-muted)"><span class="dot a"></span> <span id="sheetto"></span></span><span class="x" id="sx">✕</span></div>
+                <div class="cb">
+                  <label>overall note (optional)</label>
+                  <textarea class="ov" id="overall">Close. Fix these, then run the tests again.</textarea>
+                  <label>the agent receives exactly this</label>
+                  <div class="msg" id="msg"></div>
+                </div>
+                <div class="cf"><span>if the agent is working, this sends when its turn ends</span>
+                  <span class="sp"><button class="btn q" id="copy">Copy</button><button class="btn p" id="go">Send</button></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+    </div>
+    <p class="cap"><b>Working trees.</b> The chooser beside the path lists every working tree of the repository — the main checkout and each git worktree — with its branch, how much has changed, and which agents work there. Each is its own change set and its own tab. A working tree that lives inside another checkout (the common <b>.worktrees/…</b> layout) appears in the outer list as one row that opens it, never as thousands of untracked files. <b>Reading.</b> The list on the left is the change set: status, path, added and removed lines, and a viewed mark you set as you go. A file edited again after you marked it loses the mark. The view follows the agent's edits as they happen; your place in the open file holds.</p>
+    <p class="cap"><b>Views.</b> Two switches above the diff, remembered from tab to tab. <b>Unified</b> stacks removed and added lines. <b>Side by side</b> puts the old file on the left and the new one on the right, pairs changed lines row for row, and folds the file list away to make room (▤ brings it back). <b>Changes</b> shows each change with a few lines around it; the unchanged rows between them open in place when tapped. <b>Full file</b> shows every line with the changes marked in it. Comments work the same in all four combinations, and in the full file any line can be commented, changed or not. <b>Moving.</b> ↑ and ↓ step from change to change and run on into the next file after the last one; the counter says where you are. With a hardware keyboard:</p>
+    <div class="keys"><span><span class="kbd">j</span> <span class="kbd">k</span> next, previous change</span><span><span class="kbd">]</span> <span class="kbd">[</span> next, previous file</span><span><span class="kbd">u</span> unified or side by side</span><span><span class="kbd">f</span> full file or changes</span><span><span class="kbd">v</span> mark viewed</span><span><span class="kbd">c</span> comment on the current change</span><span><span class="kbd">esc</span> close the composer</span></div>
+    <div class="boards" style="margin-top:20px"><div class="board"><div class="lbl">A2 · the same file side by side, full file, at its second change</div>
+      <div class="dev" id="splitdemo" style="width:1132px;height:452px;border-radius:16px;display:flex;flex-direction:column"></div>
+    </div></div>
+    <p class="cap"><b>Commenting — Agent Center.</b> Tap a line to select it; tap another to extend the range; the composer opens under the selection. Removed lines can be commented too. Comments stay as drafts until you send, and follow their lines as the file changes. <b>Sending.</b> You choose the agent; the picker starts on the thread the tab was opened from, or the agent working in this tree. One review, one message: you see the exact text first and can add an overall note. <b>Agent Center off.</b> The same tab without the comment and send controls: a read-only view of the folder's changes.</p>
+    <div style="display:grid;grid-template-columns:200px minmax(0,760px);gap:18px;margin-top:18px;align-items:start">
+      <div class="cap" style="margin-top:0"><b>What the agent receives</b> for the two drafts above. Plain text: the working tree's full path first, because the agent you pick may be running somewhere else in the repository; then a path and line numbers, the lines quoted so the comment still makes sense after the file moves on, then your words.</div>
+      <div class="msg" id="msgstatic"></div>
+    </div>
+  </div>
+
+  <!-- ================= iPhone ================= -->
+  <div class="sec">
+    <div class="sec-h">B · iPhone, portrait — list, then one file at a time</div>
+    <div class="boards">
+      <div class="board ph"><div class="lbl">B1 · the change set</div>
+        <div class="dev phone">
+          <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web</span><span>100%</span></div>
+          <div class="pnav"><span class="glyph">‹</span><div class="t">rate-limit<small>acme-web · agent/rate-limit ▾</small></div><span class="live"><span class="dot"></span></span><span class="glyph">⋯</span></div>
+          <div class="pbody">
+            <div class="fh"><span>9 files</span><span class="g">+352</span><span class="r">−77</span><span style="margin-left:auto">2 of 9 viewed</span></div>
+            <div style="flex:1;overflow:hidden" id="pfiles"></div>
+            <div class="pbar"><span>2 drafts</span><span class="to" style="border:1px solid var(--border);border-radius:12px;padding:4px 9px;font-size:9.5px"><span class="dot a"></span> rate limiter ▾</span><span class="sp"><button class="btn p">Send…</button></span></div>
+            <div class="tabbar"><div>hosts</div><div>sessions</div><div>agents</div><div class="on">artifacts</div><div>settings</div></div>
+          </div>
+        </div></div>
+      <div class="board ph"><div class="lbl">B2 · commenting: the composer docks above the keyboard</div>
+        <div class="dev phone">
+          <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web</span><span>100%</span></div>
+          <div class="pnav"><span class="glyph">‹</span><div class="t">rateLimit.ts<small>src/server · 1 of 9</small></div><span class="pill">wrap</span><span class="chk">✓</span></div>
+          <div class="pbody">
+            <div class="rows wrapx" id="pdiff" style="padding-bottom:0"></div>
+            <div class="dock"><div class="q">rateLimit.ts:54–56 · 3 lines</div><div class="in">This window restarts on every request. Keep the first hit's start time<span class="caret"></span></div>
+              <div class="bt"><button class="btn q">Cancel</button><button class="btn p">Add comment</button></div></div>
+            <div class="kb"><div><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div class="w"><span style="flex:1"></span><span style="flex:4"></span><span style="flex:1.4"></span></div></div>
+          </div>
+        </div></div>
+      <div class="board ph"><div class="lbl">B3 · reading: files ‹ › and changes ↑ ↓ under the thumb</div>
+        <div class="dev phone">
+          <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web</span><span>100%</span></div>
+          <div class="pnav"><span class="glyph">‹</span><div class="t">login.ts<small>src/server/routes · 2 of 9</small></div><span class="pill on">wrap</span><span class="chk on">✓</span></div>
+          <div class="pbody">
+            <div class="rows wrapx" id="pdiff2"></div>
+            <div class="pbar"><span class="glyph" style="font-size:16px;padding:0 8px">‹</span><span>2 of 9</span><span class="glyph" style="font-size:16px;padding:0 8px">›</span><span class="glyph" style="font-size:15px;padding:0 8px 0 16px">↑</span><span class="glyph" style="font-size:15px;padding:0 8px">↓</span><span class="sp"><button class="btn p">Send 2…</button></span></div>
+            <div class="tabbar"><div>hosts</div><div>sessions</div><div>agents</div><div class="on">artifacts</div><div>settings</div></div>
+          </div>
+        </div></div>
+    </div>
+    <p class="cap"><b>Compact rules.</b> The title's ▾ is the working tree chooser, as a sheet. One line-number column (the new side; removed lines show the old number). Long lines wrap by default on a phone and scroll sideways on iPad; the toggle is per tab. The whole row is the tap target, not the number. While the keyboard is up the composer sits above it with the quoted range, and the diff scrolls so the selected lines stay visible. Swiping back from a file returns to the list at the same row. With Agent Center off the bottom bar holds only the arrows. <b>Views on a phone.</b> ‹ › step through files and ↑ ↓ through changes, both in the bottom bar. Portrait is unified only; side by side appears in landscape and in any window wide enough for two readable halves, and is not offered otherwise. Full file is in the ⋯ menu.</p>
+  </div>
+
+  <!-- ================= entry points ================= -->
+  <div class="sec">
+    <div class="sec-h">C · where it opens from</div>
+    <div class="boards wrapb">
+      <div class="board"><div class="lbl">C1 · agent thread — the changes card lists the working trees it touched</div>
+        <div class="dev" style="width:520px;height:366px;border-radius:16px">
+          <div class="pnav"><span class="dot"></span><div class="t">lead<small>claude · acme-web · main</small></div><span class="glyph">⋯</span></div>
+          <div class="thread">
+            The limiter is in place in the rate-limit worktree and the login route uses it. I also bumped the package manager in the main checkout.
+            <div class="bub">
+              <div class="row"><span>changes</span><span style="color:var(--fg-faint)">2 working trees</span></div>
+              <div style="position:relative">
+                <div class="ed" style="color:var(--fg)"><svg class="i"><use href="#fork"/></svg>.worktrees/rate-limit<span style="color:var(--fg-dim)">agent/rate-limit</span><span class="sp"><span class="g">+352</span> <span class="r">−77</span> · 9 files ›</span></div>
+                <div class="ed" style="color:var(--fg)"><svg class="i"><use href="#fork"/></svg>main checkout<span style="color:var(--fg-dim)">main</span><span class="sp"><span class="g">+16</span> <span class="r">−1</span> · 2 files ›</span></div>
+                
+              </div>
+              <div class="ed"><span class="glyph">✎</span>src/server/rateLimit.ts<span class="sp"><span class="g">+42</span> <span class="r">−7</span></span></div>
+              <div class="ed" style="color:var(--fg-dim)">5 more edits</div>
+            </div>
+          </div>
+        </div></div>
+      <div class="board"><div class="lbl">C2 · a one-edit tab keeps its place, and links to the whole change set</div>
+        <div class="dev" style="width:520px;height:366px;border-radius:16px">
+          <div class="tabs">
+            <div class="tab on"><span class="glyph">✎</span>rateLimit.ts <small>one edit</small></div>
+            <div class="tab"><span class="glyph">▤</span>README.md</div>
+          </div>
+          <div class="addr">
+            <div class="field"><span class="glyph">✎</span><span>one edit · 14:02 · from rate limiter</span></div>
+            <button class="wt" style="color:var(--accent);border-color:rgba(91,159,255,.4)"><span class="glyph" style="color:var(--accent)">±</span>all changes</button>
+          </div>
+          <div class="rows" id="cdiff" style="flex:none"></div>
+          <div style="font-size:10px;color:var(--fg-dim);padding:10px 14px;line-height:1.6">"all changes" opens a new Artifacts tab on the working tree that holds this file, at this file.</div>
+        </div></div>
+      <div class="board"><div class="lbl">C3 · Files — a folder inside a repository offers its changes</div>
+        <div class="dev" style="width:520px;height:366px;border-radius:16px;flex-direction:row;display:flex">
+          <div style="flex:1;padding:14px;font-size:11px;line-height:1.7;color:var(--fg-dim)">$ pnpm test<br>&nbsp;✓ rateLimit.test.ts (6)<br>&nbsp;✓ login.test.ts (4)<br>$ <span style="background:var(--fg-dim);color:#000">&nbsp;</span></div>
+          <div class="fpanel">
+            <div class="fp-h"><span class="glyph">‹</span>~/src/acme-web/.worktrees/rate-limit</div>
+            <div class="fp-r chg" style="position:relative"><span class="glyph" style="color:var(--accent)">±</span>9 changes<span class="sp" style="color:var(--accent)">agent/rate-limit ›</span></div>
+            <div class="fp-r"><span class="glyph">▸</span>docs</div>
+            <div class="fp-r"><span class="glyph">▸</span>scripts</div>
+            <div class="fp-r"><span class="glyph">▸</span>src</div>
+            <div class="fp-r"><span class="glyph">▤</span>package.json<span class="sp">1.2 KB</span></div>
+            <div class="fp-r"><span class="glyph">▤</span>pnpm-lock.yaml<span class="sp">212 KB</span></div>
+          </div>
+        </div></div>
+      <div class="board"><div class="lbl">C4 · terminal — the tab's menu, for the folder its pane is in</div>
+        <div class="dev" style="width:300px;height:366px;border-radius:16px;background:var(--page,#17181b);border-color:transparent;overflow:visible">
+          <div style="position:relative">
+            <div class="imenu">
+              <div class="mi new">Changes in This Folder<span class="g">±</span></div>
+              <div class="sepr"></div>
+              <div class="mi">Rename<span class="g">✎</span></div>
+              <div class="sepr"></div>
+              <div class="mi">Move Left<span class="g">←</span></div>
+              <div class="mi">Move Right<span class="g">→</span></div>
+              <div class="sepr"></div>
+              <div class="mi red">Close Window<span class="g">✕</span></div>
+            </div>
+            
+          </div>
+          <div style="font-size:10px;color:var(--fg-dim);padding:12px 20px;line-height:1.6">Shown when the pane's folder is inside a repository. Sessions without tmux have no tabs; Files covers them.</div>
+        </div></div>
+    </div>
+    <p class="cap">A changes tab belongs to a <b>host and a working tree</b>, so it outlives the session and is shared by every agent working there. None of these entry points needs an agent: C3 and C4 work with Agent Center off, and an open changes tab is listed in Artifacts like any other tab. Artifacts itself does not start one. With it on, the tab also knows which agents are in the tree and offers the picker.</p>
+  </div>
+
+  <!-- ================= Android ================= -->
+  <div class="sec">
+    <div class="sec-h">D · Android — same model, its own furniture</div>
+    <div class="boards">
+      <div class="board ph"><div class="lbl">D1 · a file</div>
+        <div class="dev droid">
+          <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web</span><span>100%</span></div>
+          <div class="pnav" style="height:52px"><span class="glyph">←</span><div class="t">rateLimit.ts<small>rate-limit · 1 of 9</small></div><span class="chk">✓</span><span class="glyph">⋮</span></div>
+          <div class="pbody" style="top:80px">
+            <div class="rows wrapx" id="adiff"></div>
+            <div class="pbar"><span class="glyph" style="font-size:16px;padding:0 8px">‹</span><span>1 of 9</span><span class="glyph" style="font-size:16px;padding:0 8px">›</span><span class="glyph" style="font-size:15px;padding:0 8px 0 16px">↑</span><span class="glyph" style="font-size:15px;padding:0 8px">↓</span><span class="sp"><button class="btn p" style="border-radius:16px">Send 2…</button></span></div>
+            <div class="tabbar"><div>hosts</div><div>sessions</div><div>agents</div><div class="on" style="color:var(--accent)">artifacts</div><div>settings</div></div>
+          </div>
+        </div></div>
+      <div class="board" style="max-width:420px"><div class="lbl">notes</div>
+        <div class="cap" style="margin-top:0">
+          <b>Back</b> walks file → list → overview, as the page viewer walks its history today.<br><br>
+          <b>⋮</b> holds wrap, full file, side by side (when the window is wide enough), the working tree chooser and "copy path"; iOS keeps the same items in the ⋯ menu. A hardware keyboard gets the same keys as iPad.<br><br>
+          The comment composer and the agent picker are bottom sheets; the composer rises with the keyboard, quoting the selected range, with the same two buttons.<br><br>
+          Reading git, the list model, comment anchoring and the message text are one implementation in the shared core, so both apps show the same change set and send the same review for the same drafts.
+        </div></div>
+    </div>
+  </div>
+
+  <!-- ================= states ================= -->
+  <div class="sec">
+    <div class="sec-h">E · states</div>
+    <div class="states">
+      <div class="state"><div class="v"><div class="collapsed" style="margin:0">pnpm-lock.yaml · <span class="g">+212</span> <span class="r">−4</span><br>generated file — <span class="ac">show diff</span></div></div><div class="t"><b>Collapsed by default</b>Lockfiles, minified output and diffs past a size limit open on request, one file at a time.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>this file is 4.2 MB</span><span style="color:var(--fg-dim)">showing its changes only</span></div><div class="t"><b>Too large for the full file</b>Past a size limit the full-file switch is off for that file. Its changes still show.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span class="live"><span class="dot"></span>live · 3 files just changed</span><span style="color:var(--fg-dim)">your place and your drafts hold</span></div><div class="t"><b>The agent keeps working</b>The list and the open file update as edits land. Nothing jumps: the lines you are reading stay where they are.</div></div>
+      <div class="state"><div class="v"><div class="note" style="margin:0;max-width:none"><div class="who"><span>rateLimit.ts:54–56</span><span class="am">lines changed since</span></div>This window restarts on every request…</div></div><div class="t"><b>Outdated comment</b>A draft whose lines changed keeps its quoted text and is still sent, marked as written against an earlier version.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center;position:relative"><span>working tree is clean</span><span style="color:var(--fg-dim)">fix/upload is 3 commits ahead of main</span><button class="pill cmpb">compare fix/upload with <b>main ▾</b></button></div><div class="t"><b>Nothing uncommitted</b>Says so, and offers to compare the branch with another one: the menu lists the repository's branches, the default first.</div></div><div class="state"><div class="v" style="position:relative"><div class="cmph"><svg class="i"><use href="#fork"/></svg><span>fix/upload</span><span style="color:var(--fg-dim)">compared with</span><b>main ▾</b><span class="sp">3 commits · 5 files</span></div><div style="color:var(--fg-dim);font-size:10px;line-height:1.6;margin-top:6px">the same list, diff and comments as a working tree; reads the branch's commits, so it moves only when a commit lands</div></div><div class="t"><b>Comparing branches</b>A read-only change set between two branches, from where they split. Comments and the reply to an agent work as they do on uncommitted changes.</div></div>
+      <div class="state"><div class="v"><div class="wtrow" style="border:0;padding:0;min-height:0"><svg class="i"><use href="#fork"/></svg><div>.worktrees/rate-limit<small>working tree · agent/rate-limit</small></div><span class="sp">9 files ›</span></div></div><div class="t"><b>A working tree inside this one</b>One row that opens its own change set. Its files are never listed as untracked here.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span class="am">this working tree was removed</span><span class="ac">other working trees of acme-web ›</span></div><div class="t"><b>Working tree gone</b>The tab says so and offers the repository's remaining working trees. Drafts stay until you close it.</div></div>
+      <div class="state"><div class="v"><div class="frow" style="border:0;padding:0;min-height:0"><span class="st M">M</span><span class="p">assets/diagram.png<small>binary · 48 KB → 52 KB</small></span></div><div class="frow" style="border:0;padding:0;min-height:0"><span class="st R">R</span><span class="p">docs/rate-limits.md<small>renamed from docs/throttle.md</small></span></div><div class="frow" style="border:0;padding:0;min-height:0"><span class="st M">M</span><span class="p">vendor/proto<small>submodule · 2 commits</small></span></div></div><div class="t"><b>Binary, rename, delete, mode, submodule</b>Shown as a row with a file-level comment; images open in the existing viewer.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>~/notes is not a git repository</span></div><div class="t"><b>No repository</b>The entry points do not appear. An agent's own edits stay listed in its thread, as today.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>no agent to send to</span><span><button class="btn">Copy review</button></span></div><div class="t"><b>Agent Center on, no agent running</b>The review text is copied so you can paste it into any terminal or agent.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>9 files · <span class="g">+352</span> <span class="r">−77</span></span><span style="color:var(--fg-dim)">no comment or send controls</span></div><div class="t"><b>Agent Center off</b>The tab is a read-only view. Tapping a line does nothing; there is no review bar.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span class="am">git is not installed on prod-web</span><span style="color:var(--fg-dim)">or the folder is on a mount git cannot read</span></div><div class="t"><b>Cannot read</b>Says what failed in plain words, with retry. Never a blank tab.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>agent/rate-limit → <b>detached at 9be02d1</b></span><span style="color:var(--fg-dim)">the branch changed under the tab</span></div><div class="t"><b>Branch switched or detached</b>The tab keeps following the folder, shows the new name, and marks every draft as written against an earlier version.</div></div>
+    </div>
+  </div>
+
+  <!-- ================= how ================= -->
+  <div class="sec">
+    <div class="sec-h">F · how it is read</div>
+    <div class="how">
+      <div><b>the list</b><span>One short command per read, run at the working tree's root: status of tracked and untracked files plus added/removed counts. <code>GIT_OPTIONAL_LOCKS=0</code> so reading never takes the index lock and cannot make an agent's own <code>git commit</code> fail.</span></div>
+      <div><b>a file's diff</b><span>Read when the file is opened, with external diff tools and text converters switched off (<code>--no-ext-diff --no-textconv</code>), so opening a diff can never run a program configured in the repository.</span></div>
+      <div><b>the full file</b><span>Read only when asked for, one file at a time: the working copy the way Files reads it, the old side from git. Side by side is laid out on the device from the same diff, with no second read.</span></div>
+      <div><b>working trees</b><span><code>git worktree list</code> names the repository's working trees; each is read on its own, and only when its tab or the chooser is open. Any folder inside a working tree resolves to that tree's root, so Files, a terminal's folder and an agent's edits all land on the right one.</span></div>
+      <div><b>no agent integration</b><span>Only git over the session's SSH connection. The Agent Center helper on the host is not involved, so this works on hosts where it was never installed. Agent Center contributes two things on top: which agents are where, and delivery of the review.</span></div>
+      <div><b>all four transports</b><span>SSH and SSH + tmux use the session's connection. Mosh and mosh + tmux use the side connection that already carries Files.</span></div>
+      <div><b>following live</b><span>Re-read when a listed file changes, when an agent's turn ends, and at a slow interval while the tab is on screen. Never more than one read in flight per working tree, and none while the tab is hidden.</span></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ---- sample change sets (illustrative content) ----
+const L=(k,o,n,t)=>({k,o,n,t});
+const FILES=[
+ {st:'M',path:'src/server/rateLimit.ts',add:42,del:7,viewed:false,
+  pre:['import type { Request, Response } from "express";','','export interface Hit { count: number; resetAt: number }','','export interface Store {','  hit(key: string, windowMs: number): Promise<Hit>;','}','','export interface Options {','  windowMs: number;','  max: number;','  store?: Store;','  keyFor(req: Request): string | undefined;','  onLimited(req: Request, res: Response, hit: Hit): void;','}','','export function rateLimit(opts: Options) {'],
+  gaps:[['','export function keyByAddress(req: Request) {','  return req.ip;','}','','export function limited(_req: Request, res: Response, hit: Hit) {','  const seconds = Math.ceil((hit.resetAt - Date.now()) / 1000);','  res.setHeader("Retry-After", String(Math.max(1, seconds)));','  res.status(429).json({ error: "rate_limited" });','}','','interface Entry {','  start: number;','  count: number;','}','','class MemoryStore implements Store {','  private readonly sweepEvery = 60_000;','']],
+  post:['','  reset(key: string) {','    this.forget(key);','  }','}'],
+  hunks:[
+  {h:'@@ -18,6 +18,14 @@ export function rateLimit(opts: Options) {',lines:[
+   L(' ',18,18,'  const { windowMs, max } = opts;'),
+   L(' ',19,19,'  const store = opts.store ?? new MemoryStore();'),
+   L('-',20,null,'  return throttle(store, max);'),
+   L('+',null,20,'  return async (req, res, next) => {'),
+   L('+',null,21,'    const key = opts.keyFor(req);'),
+   L('+',null,22,'    if (!key) return next();'),
+   L(' ',21,23,''),
+   L('+',null,24,'    const hit = await store.hit(key, windowMs);'),
+   L('+',null,25,'    res.setHeader("RateLimit-Limit", String(max));'),
+   L('+',null,26,'    res.setHeader("RateLimit-Remaining", String(Math.max(0, max - hit.count)));'),
+   L('+',null,27,'    if (hit.count <= max) return next();'),
+   L(' ',22,28,''),
+   L('+',null,29,'    return opts.onLimited(req, res, hit);'),
+   L('+',null,30,'  };'),
+   L(' ',23,31,'}'),
+  ]},
+  {h:'@@ -43,5 +51,8 @@ class MemoryStore implements Store {',lines:[
+   L(' ',43,51,'  async hit(key: string, windowMs: number) {'),
+   L('-',44,null,'    const count = (this.counts.get(key) ?? 0) + 1;'),
+   L('-',45,null,'    this.counts.set(key, count);'),
+   L('+',null,52,'    const now = Date.now();'),
+   L('+',null,53,'    const entry = this.entries.get(key);'),
+   L('+',null,54,'    const start = now;'),
+   L('+',null,55,'    const count = (entry?.count ?? 0) + 1;'),
+   L('+',null,56,'    this.entries.set(key, { start, count });'),
+   L(' ',46,57,'    return { count, resetAt: start + windowMs };'),
+   L(' ',47,58,'  }'),
+  ]}]},
+ {st:'M',path:'src/server/routes/login.ts',add:9,del:3,viewed:true,
+  pre:['import { Router } from "express";','import { login } from "../auth/login";','import { rateLimit } from "../rateLimit";','','const router = Router();','','// Sign-in is the one route an anonymous caller can hammer.',''],
+  post:['','export default router;'],
+  hunks:[
+  {h:'@@ -9,5 +9,10 @@ import { rateLimit } from "../rateLimit";',lines:[
+   L(' ',9,9,'const limiter = rateLimit({'),
+   L('-',10,null,'  max: 100,'),
+   L('+',null,10,'  max: 5,'),
+   L('+',null,11,'  windowMs: 60_000,'),
+   L('+',null,12,'  keyFor: (req) => req.ip,'),
+   L('+',null,13,'  onLimited: (_req, res) => {'),
+   L('+',null,14,'    return res.status(403).json({ error: "rate_limited" });'),
+   L('+',null,15,'  },'),
+   L(' ',11,16,'});'),
+   L(' ',12,17,''),
+   L('-',13,null,'router.post("/login", throttleLegacy, login);'),
+   L('+',null,18,'router.post("/login", limiter, login);'),
+  ]}]},
+ {st:'A',path:'src/server/__tests__/rateLimit.test.ts',add:58,del:0,viewed:false,hunks:[
+  {h:'@@ -0,0 +1,58 @@',lines:[
+   L('+',null,1,'import { rateLimit } from "../rateLimit";'),
+   L('+',null,2,'import { fakeClock } from "./helpers";'),
+   L('+',null,3,''),
+   L('+',null,4,'test("allows up to max hits in a window", async () => {'),
+   L('+',null,5,'  const clock = fakeClock();'),
+   L('+',null,6,'  const limit = rateLimit({ max: 2, windowMs: 1000, keyFor: () => "k" });'),
+   L('+',null,7,'  // …'),
+  ]}]},
+ {st:'M',path:'package.json',add:1,del:0,viewed:true,
+  pre:['{','  "name": "acme-web",','  "version": "2.8.0",','  "private": true,','  "type": "module",'],
+  post:['  },','  "dependencies": {','    "express": "^4.19.2"','  }','}'],
+  hunks:[
+  {h:'@@ -6,2 +6,3 @@',lines:[L(' ',6,6,'  "scripts": {'),L('+',null,7,'    "bench:login": "bash scripts/bench-login.sh",'),L(' ',7,8,'    "test": "vitest run"')]}]},
+ {st:'M',path:'pnpm-lock.yaml',add:212,del:4,viewed:false,gen:true,hunks:[]},
+ {st:'D',path:'src/server/legacyThrottle.ts',add:0,del:61,viewed:false,hunks:[
+  {h:'@@ -1,61 +0,0 @@',lines:[L('-',1,null,'// Deprecated: use rateLimit.ts'),L('-',2,null,'export function throttleLegacy(req, res, next) {'),L('-',3,null,'  // …')]}]},
+ {st:'R',path:'docs/rate-limits.md',from:'docs/throttle.md',add:6,del:2,viewed:false,
+  post:['','Limits are counted per address.','','## Headers','','Every response carries `RateLimit-Limit` and `RateLimit-Remaining`.'],
+  hunks:[
+  {h:'@@ -1,5 +1,9 @@',lines:[L('-',1,null,'# Throttling'),L('+',null,1,'# Rate limits'),L(' ',2,2,''),L('+',null,3,'Login allows 5 attempts a minute per address.')]}]},
+ {st:'U',path:'scripts/bench-login.sh',add:24,del:0,viewed:false,note:'untracked',hunks:[
+  {h:'@@ -0,0 +1,24 @@',lines:[L('+',null,1,'#!/usr/bin/env bash'),L('+',null,2,'set -euo pipefail'),L('+',null,3,'for i in $(seq 1 20); do curl -s -o /dev/null -w "%{http_code}\\n" -X POST localhost:3000/login; done')]}]},
+ {st:'M',path:'assets/diagram.png',add:0,del:0,viewed:false,bin:true,hunks:[]},
+];
+const MAIN_FILES=[
+ {st:'M',path:'package.json',add:2,del:1,viewed:false,
+  pre:['{','  "name": "acme-web",'],
+  post:['    "test": "vitest run"','  }','}'],
+  hunks:[
+  {h:'@@ -3,7 +3,8 @@',lines:[L(' ',3,3,'  "version": "2.8.0",'),L('-',4,null,'  "packageManager": "pnpm@9.1.0",'),L('+',null,4,'  "packageManager": "pnpm@9.4.0",'),L('+',null,5,'  "engines": { "node": ">=20" },'),L(' ',5,6,'  "scripts": {')]}]},
+ {st:'U',path:'notes/rollout.md',add:14,del:0,viewed:false,note:'untracked',hunks:[
+  {h:'@@ -0,0 +1,14 @@',lines:[L('+',null,1,'# Rate limit rollout'),L('+',null,2,''),L('+',null,3,'1. Ship behind the flag to 5 % of logins.'),L('+',null,4,'2. Watch 429s for a day.')]}]},
+];
+const TREES=[
+ {id:'rate-limit',label:'.worktrees/rate-limit',short:'rate-limit',path:'~/src/acme-web/.worktrees/rate-limit',branch:'agent/rate-limit',files:FILES,to:'rate limiter'},
+ {id:'main',label:'main checkout',short:'acme-web',path:'~/src/acme-web',branch:'main',files:MAIN_FILES,to:'lead',nested:['rate-limit','flaky-upload']},
+ {id:'flaky-upload',label:'.worktrees/flaky-upload',short:'flaky-upload',path:'~/src/acme-web/.worktrees/flaky-upload',branch:'fix/upload',files:[],to:'flaky test hunt',ahead:3},
+];
+const AGENTS=[
+ {id:'rate limiter',sub:'claude · working',tree:'rate-limit'},
+ {id:'lead',sub:'claude · idle',tree:'main'},
+ {id:'flaky test hunt',sub:'codex · working',tree:'flaky-upload'},
+ {id:'infra cleanup',sub:'codex · idle · ~/src/infra',tree:null},
+];
+let tree=TREES[0], current=0, sel=null, ac=true, to='rate limiter';
+let mode='unified', full=false, wrap=false, cur=-1, filesHidden=false, revealCur=false, lastKey='';
+const expanded=new Set();
+let drafts=[
+ {tree:'rate-limit',file:'src/server/rateLimit.ts',a:54,b:56,side:'new',text:'This window restarts on every request: start is set to now each time. Keep the first hit\'s start and only reset once the window has passed.'},
+ {tree:'rate-limit',file:'src/server/routes/login.ts',a:14,b:14,side:'new',text:'Return 429 with a Retry-After header, not 403.'},
+];
+const list=()=>tree.files;
+const mine=()=>ac?drafts.filter(d=>d.tree===tree.id):[];
+const treeOf=id=>TREES.find(t=>t.id===id);
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const base=p=>p.split('/').pop(), dir=p=>p.includes('/')?p.slice(0,p.lastIndexOf('/')+1):'';
+const num=l=>l.n??l.o, side=l=>l.n==null?'old':'new';
+const totals=fs=>{ const a=fs.reduce((x,f)=>x+f.add,0), d=fs.reduce((x,f)=>x+f.del,0); return fs.length?`<span class="g">+${a}</span> <span class="r">−${d}</span> · ${fs.length} file${fs.length>1?'s':''}`:'clean'; };
+const FORK='<svg class="i"><use href="#fork"/></svg>';
+
+function renderHead(){
+  document.getElementById('wtpath').textContent=tree.path;
+  document.getElementById('wtname').textContent=tree.id==='main'?'main checkout':tree.short;
+  document.getElementById('wtbranch').textContent=tree.branch;
+  document.getElementById('tabname').textContent=tree.short;
+  document.getElementById('toname').textContent='to '+to;
+  let h='<div class="pt">working trees of acme-web</div>';
+  TREES.forEach(t=>{
+    const who=AGENTS.filter(a=>a.tree===t.id).map(a=>a.id).join(', ');
+    h+=`<div class="prow ${t===tree?'on':''}" data-t="${t.id}"><span class="ck">${t===tree?'✓':''}</span>${FORK}<div>${esc(t.label)}<small>${esc(t.branch)}${who?' · '+esc(who):''}</small></div><span class="sp">${totals(t.files)}</span></div>`;
+  });
+  document.getElementById('wtpop').innerHTML=h;
+  const here=AGENTS.filter(a=>a.tree===tree.id), repo=AGENTS.filter(a=>a.tree&&a.tree!==tree.id), other=AGENTS.filter(a=>!a.tree);
+  const row=a=>`<div class="prow ${a.id===to?'on':''}" data-a="${a.id}"><span class="ck">${a.id===to?'✓':''}</span><div>${esc(a.id)}<small>${esc(a.sub)}${a.tree&&a.tree!==tree.id?' · '+esc(treeOf(a.tree).label):''}</small></div></div>`;
+  let p='<div class="pt">in this working tree</div>'+(here.map(row).join('')||'<div class="prow" style="color:var(--fg-dim);cursor:default">no agent here</div>');
+  p+='<div class="pt">elsewhere in acme-web</div>'+repo.map(row).join('');
+  p+='<div class="pt">other agents on prod-web</div>'+other.map(row).join('');
+  p+='<div class="pf"><div class="prow" data-a=""><span class="ck"></span><div>copy the review instead</div></div></div>';
+  document.getElementById('topop').innerHTML=p;
+}
+function renderFiles(){
+  const fs=list(), add=fs.reduce((a,f)=>a+f.add,0), del=fs.reduce((a,f)=>a+f.del,0);
+  let h=`<div class="fh"><span>${fs.length} file${fs.length===1?'':'s'}</span>${fs.length?`<span class="g">+${add}</span><span class="r">−${del}</span>`:''}</div>`;
+  fs.forEach((f,i)=>{
+    const n=mine().filter(d=>d.file===f.path).length;
+    const sub=f.from?`renamed from ${f.from}`:f.note||(f.gen?'generated':f.bin?'binary':'');
+    h+=`<div class="frow ${i===current?'on':''}" data-i="${i}"><span class="st ${f.st}">${f.st==='U'?'?':f.st}</span>
+      <span class="p">${esc(base(f.path))}<small>${esc(dir(f.path)||'./')}${sub?' · '+esc(sub):''}</small></span>
+      ${n?`<span class="badge">${n}</span>`:''}
+      <span class="c">${f.add?`<span class="g">+${f.add}</span>`:''} ${f.del?`<span class="r">−${f.del}</span>`:''}</span>
+      <span class="chk ${f.viewed?'on':''}" data-v="${i}">✓</span></div>`;
+  });
+  if(tree.nested){
+    h+='<div class="fsub">working trees inside this folder</div>';
+    tree.nested.forEach(id=>{ const t=treeOf(id);
+      h+=`<div class="wtrow" data-t="${t.id}">${FORK}<div>${esc(t.label)}<small>${esc(t.branch)}</small></div><span class="sp">${totals(t.files)} ›</span></div>`; });
+  }
+  document.getElementById('files').innerHTML=h;
+  const v=fs.filter(f=>f.viewed).length;
+  document.getElementById('viewed').textContent=fs.length?`${v} of ${fs.length} viewed`:'';
+  const n=mine().length;
+  document.getElementById('draftcount').textContent=n?`${n} draft comment${n>1?'s':''}`:(fs.length?'no comments yet — tap a line':'nothing to review');
+}
+// One file as a run of rows: hunk headers, folded unchanged stretches, lines.
+function items(f,whole,nogaps){
+  const out=[]; let o=0,n=0;
+  const run=(arr,key)=>{ if(!arr||!arr.length) return;
+    const ls=arr.map((t,i)=>L(' ',o+1+i,n+1+i,t)); o+=arr.length; n+=arr.length;
+    if(whole||expanded.has(f.path+key)) ls.forEach(l=>out.push({line:l}));
+    else if(!nogaps) out.push({gap:key,count:arr.length}); };
+  run(f.pre,'#pre');
+  f.hunks.forEach((hk,i)=>{
+    if(!whole) out.push({hunk:hk.h});
+    hk.lines.forEach(l=>{ out.push({line:l}); if(l.o!=null) o=l.o; if(l.n!=null) n=l.n; });
+    if(i<f.hunks.length-1) run((f.gaps||[])[i],'#g'+i);
+  });
+  run(f.post,'#post');
+  return out;
+}
+// A change is an unbroken run of added and removed lines.
+function blocks(its){
+  const bs=[]; let c=null;
+  its.forEach((it,i)=>{ if(it.line&&it.line.k!==' '){ if(c) c.to=i; else bs.push(c={from:i,to:i}); } else c=null; });
+  return bs;
+}
+const allLines=f=>items(f,true).filter(x=>x.line).map(x=>x.line);
+function rowsHTML(f,opt={}){
+  const its=items(f,opt.full,opt.nogaps), bs=blocks(its), cb=opt.cur>=0?bs[opt.cur]:null;
+  const inCur=i=>cb&&i>=cb.from&&i<=cb.to;
+  const isSel=l=>opt.sel&&opt.sel.file===f.path&&side(l)===opt.sel.side&&num(l)>=opt.sel.a&&num(l)<=opt.sel.b;
+  const mark=l=>l.k==='+'?'+':l.k==='-'?'−':'';
+  const cls=(l,i)=>`ln ${l.k==='+'?'add':l.k==='-'?'del':'ctx'} ${isSel(l)?'sel':''} ${inCur(i)?'cur':''}`;
+  const after=l=>{ let h='';
+    (opt.drafts||[]).filter(d=>d.file===f.path&&d.side===side(l)&&d.b===num(l)).forEach(d=>{
+      h+=`<div class="note"><div class="who"><span>you · draft · ${d.a===d.b?'line '+d.a:'lines '+d.a+'–'+d.b}</span>${opt.live?`<span class="x" data-del="${drafts.indexOf(d)}">remove</span>`:''}</div>${esc(d.text)}</div>`;
+    });
+    if(opt.live&&isSel(l)&&num(l)===opt.sel.b){
+      h+=`<div class="comp"><div class="q">${esc(base(f.path))}:${opt.sel.a===opt.sel.b?opt.sel.a:opt.sel.a+'–'+opt.sel.b}${opt.sel.side==='old'?' (removed)':''}</div>
+        <textarea id="ta" placeholder="comment for the agent"></textarea>
+        <div class="bt"><span class="hint">tap another line to extend the range</span><button class="btn q" id="cancel">Cancel</button><button class="btn p" id="add">Add comment</button></div></div>`;
+    }
+    return h; };
+  const hunkRow=t=>`<div class="ln hunk"><span class="no"></span>${opt.compact||opt.split?'':'<span class="no"></span>'}<span class="mk"></span><span class="tx">${esc(opt.compact?t.replace(/@@ (.*?) @@.*/,'@@ $1 @@'):t)}</span></div>`;
+  const gapRow=it=>`<div class="ln gap" data-gap="${it.gap}">⋯ ${it.count} unchanged line${it.count>1?'s':''} · show</div>`;
+  const uni=(l,i)=>`<div class="${cls(l,i)}" data-n="${num(l)}" data-s="${side(l)}">`+
+      (opt.compact?`<span class="no">${num(l)}</span>`:`<span class="no">${l.o??''}</span><span class="no">${l.n??''}</span>`)+
+      `<span class="mk">${mark(l)}</span><span class="tx">${esc(l.t)||' '}</span></div>`;
+  const half=(l,i,which)=>l?`<div class="${cls(l,i)}" data-n="${num(l)}" data-s="${side(l)}"><span class="no">${(which==='old'?l.o:l.n)??''}</span><span class="mk">${mark(l)}</span><span class="tx">${esc(l.t)||' '}</span></div>`:'<div class="ln fill"></div>';
+  let h='', i=0;
+  while(i<its.length){
+    const it=its[i];
+    if(it.hunk!=null){ h+=hunkRow(it.hunk); i++; continue; }
+    if(it.gap){ h+=gapRow(it); i++; continue; }
+    if(!opt.split){ h+=uni(it.line,i)+after(it.line); i++; continue; }
+    if(it.line.k===' '){ h+=`<div class="sx">${half(it.line,i,'old')}${half(it.line,i,'new')}</div>`+after(it.line); i++; continue; }
+    // removed lines pair with the added lines that replace them
+    const dels=[], adds=[]; let j=i;
+    while(j<its.length&&its[j].line&&its[j].line.k==='-') dels.push(j++);
+    while(j<its.length&&its[j].line&&its[j].line.k==='+') adds.push(j++);
+    for(let r=0;r<Math.max(dels.length,adds.length);r++){
+      const d=dels[r], a=adds[r];
+      h+=`<div class="sx">${half(d!=null?its[d].line:null,d,'old')}${half(a!=null?its[a].line:null,a,'new')}</div>`;
+      if(d!=null) h+=after(its[d].line);
+      if(a!=null) h+=after(its[a].line);
+    }
+    i=j;
+  }
+  return h;
+}
+function paneHTML(f,o){
+  const bs=blocks(items(f,o.full)), id=n=>o.live?`id="${n}"`:'';
+  let body;
+  if(f.gen) body=`<div class="collapsed">${esc(f.path)} · <span class="g">+${f.add}</span> <span class="r">−${f.del}</span><br>generated file, collapsed — <span class="ac">show diff</span></div>`;
+  else if(f.bin) body=`<div class="collapsed">binary file · 48 KB → 52 KB — <span class="ac">open image</span>${ac?' · <span class="ac">comment on file</span>':''}</div>`;
+  else body=rowsHTML(f,o);
+  const where=bs.length?(o.cur>=0?`change ${o.cur+1} of ${bs.length}`:`${bs.length} change${bs.length>1?'s':''}`):'no line changes';
+  return `<div class="dh"><span class="glyph" ${id('tf')} title="file list">▤</span><span class="glyph">${f.st==='A'||f.st==='U'?'＋':f.st==='D'?'－':'✎'}</span><span class="path">${esc(f.path)}</span>
+     <span class="g">+${f.add}</span><span class="r">−${f.del}</span>
+     <span class="sp"><span>${o.index+1} of ${o.count}</span><span class="glyph" ${id('prev')}>‹</span><span class="glyph" ${id('next')}>›</span><button class="pill ${f.viewed?'on':''}" ${id('mv')}>${f.viewed?'viewed ✓':'mark viewed'}</button></span></div>
+    <div class="vbar"><div class="seg"><button data-m="unified" class="${o.split?'':'on'}">unified</button><button data-m="split" class="${o.split?'on':''}">side by side</button></div>
+     <div class="seg"><button data-f="0" class="${o.full?'':'on'}">changes</button><button data-f="1" class="${o.full?'on':''}">full file</button></div>
+     ${o.split?'':`<button class="pill ${o.wrap?'on':''}" ${id('wrapb')}>wrap</button>`}
+     <span class="sp" style="position:relative"><span>${where}</span><span class="glyph" ${id('pc')}>↑</span><span class="glyph" ${id('nc')}>↓</span><span class="kbd">k</span><span class="kbd">j</span>${o.live?'':''}</span></div>
+    <div class="rows ${o.wrap||o.split?'wrapx':''}" ${id('rows')}>${body}</div>`;
+}
+function reveal(rows,always){
+  const c=rows.querySelector('.cur'); if(!c) return;
+  const d=c.getBoundingClientRect().top-rows.getBoundingClientRect().top;
+  if(always||d<30||d>rows.clientHeight-110) rows.scrollTop+=d-rows.clientHeight/3;
+}
+function renderDiff(){
+  const f=list()[current], el=document.getElementById('diff');
+  document.querySelector('#ipad .cs').classList.toggle('nofiles',filesHidden);
+  if(!f){
+    el.innerHTML=`<div class="empty" style="position:relative"><span>working tree is clean</span><small>${esc(tree.branch)} is ${tree.ahead} commits ahead of main</small><button class="pill cmpb">compare ${esc(tree.branch)} with <b>main ▾</b></button></div>`;
+    return;
+  }
+  const key=[tree.id,f.path,mode,full].join('|'), was=document.getElementById('rows'), top=was&&key===lastKey?was.scrollTop:0;
+  lastKey=key;
+  const n=blocks(items(f,full)).length; if(cur>=n) cur=n-1;
+  el.innerHTML=paneHTML(f,{live:true,split:mode==='split',full,wrap,cur,sel:ac?sel:null,drafts:mine(),index:current,count:list().length});
+  const rows=document.getElementById('rows'); rows.scrollTop=top;
+  if(revealCur){ revealCur=false; reveal(rows); }
+  const ta=document.getElementById('ta'); if(ta) ta.focus({preventScroll:true});
+}
+// ↑ ↓ and n / p: the next change, running on into the next file.
+function step(d){
+  const f=list()[current]; if(!f) return;
+  const n=blocks(items(f,full)).length, nx=cur<0?(d>0?0:n-1):cur+d;
+  if(!n||nx<0||nx>=n){
+    const ni=current+d; if(ni<0||ni>=list().length) return;
+    current=ni; sel=null;
+    const m=blocks(items(list()[current],full)).length; cur=m?(d>0?0:m-1):-1;
+  } else cur=nx;
+  revealCur=true; all();
+}
+function file(d){ if(!list().length) return; current=(current+d+list().length)%list().length; sel=null; cur=-1; all(); }
+function setMode(m){ mode=m; filesHidden=m==='split'; revealCur=cur>=0; all(); }
+function commentCurrent(){
+  const f=list()[current]; if(!ac||!f||cur<0) return;
+  const its=items(f,full), b=blocks(its)[cur]; if(!b) return;
+  const ls=its.slice(b.from,b.to+1).map(x=>x.line), adds=ls.filter(l=>l.k==='+'), use=adds.length?adds:ls;
+  sel={file:f.path,side:adds.length?'new':'old',a:Math.min(...use.map(num)),b:Math.max(...use.map(num))};
+  all();
+}
+function message(){
+  const fs=list(), ds=drafts.filter(d=>d.tree===tree.id); const ov=document.getElementById('overall').value.trim();
+  let m=`Review of the uncommitted changes in ${tree.path} (branch ${tree.branch}, ${fs.length} file${fs.length===1?'':'s'}).\nPaths below are relative to that folder. ${ds.length} comment${ds.length===1?'':'s'}:\n`;
+  ds.forEach((d,i)=>{
+    const f=fs.find(x=>x.path===d.file);
+    const q=[]; (f?allLines(f):[]).forEach(l=>{ if(side(l)===d.side&&num(l)>=d.a&&num(l)<=d.b) q.push(l.t); });
+    m+=`\n${i+1}. ${d.file}:${d.a===d.b?d.a:d.a+'-'+d.b}${d.side==='old'?' (removed lines)':''}\n`+q.map(t=>'   | '+t).join('\n')+`\n   ${d.text}\n`;
+  });
+  if(ov) m+=`\nOverall: ${ov}\n`;
+  return m;
+}
+function all(){ renderHead(); renderFiles(); renderDiff(); }
+function pick(id){ tree=treeOf(id); current=0; sel=null; cur=-1; to=tree.to; closePops(); all(); }
+const closePops=()=>document.querySelectorAll('#ipad .pop').forEach(p=>p.classList.remove('on'));
+document.getElementById('wtbtn').onclick=e=>{ e.stopPropagation(); const p=document.getElementById('wtpop'), on=p.classList.contains('on'); closePops(); p.classList.toggle('on',!on); };
+document.getElementById('tobtn').onclick=e=>{ e.stopPropagation(); const p=document.getElementById('topop'), on=p.classList.contains('on'); closePops(); p.classList.toggle('on',!on); };
+document.getElementById('wtpop').addEventListener('click',e=>{ const r=e.target.closest('[data-t]'); if(r) pick(r.dataset.t); });
+document.getElementById('topop').addEventListener('click',e=>{ const r=e.target.closest('[data-a]'); if(!r) return; closePops(); if(r.dataset.a===''){ return done('review copied'); } to=r.dataset.a; all(); });
+document.getElementById('ipad').addEventListener('click',e=>{ if(!e.target.closest('.pop')) closePops(); });
+document.getElementById('actoggle').onclick=e=>{ ac=!ac; sel=null; e.target.textContent='Agent Center: '+(ac?'on':'off'); document.getElementById('ipad').classList.toggle('acoff',!ac); all(); };
+document.getElementById('files').addEventListener('click',e=>{
+  const w=e.target.closest('.wtrow'); if(w) return pick(w.dataset.t);
+  const v=e.target.closest('[data-v]'); if(v){ const f=list()[+v.dataset.v]; f.viewed=!f.viewed; all(); return; }
+  const r=e.target.closest('.frow'); if(r){ current=+r.dataset.i; sel=null; cur=-1; all(); }
+});
+document.getElementById('diff').addEventListener('click',e=>{
+  const f=list()[current]; if(!f) return;
+  if(e.target.id==='prev') return file(-1);
+  if(e.target.id==='next') return file(1);
+  if(e.target.id==='mv'){ f.viewed=!f.viewed; return all(); }
+  if(e.target.id==='tf'){ filesHidden=!filesHidden; return all(); }
+  if(e.target.id==='wrapb'){ wrap=!wrap; return all(); }
+  if(e.target.id==='pc') return step(-1);
+  if(e.target.id==='nc') return step(1);
+  const vm=e.target.closest('[data-m]'); if(vm) return setMode(vm.dataset.m);
+  const vf=e.target.closest('[data-f]'); if(vf){ full=vf.dataset.f==='1'; cur=-1; return all(); }
+  const gp=e.target.closest('.ln.gap'); if(gp){ expanded.add(f.path+gp.dataset.gap); return all(); }
+  if(!ac) return;
+  if(e.target.id==='cancel'){ sel=null; return all(); }
+  if(e.target.id==='add'){ const t=document.getElementById('ta').value.trim(); if(t){ drafts.push({tree:tree.id,file:f.path,a:sel.a,b:sel.b,side:sel.side,text:t}); } sel=null; return all(); }
+  const del=e.target.closest('[data-del]'); if(del){ drafts.splice(+del.dataset.del,1); return all(); }
+  if(e.target.closest('.comp')||e.target.closest('.note')) return;
+  const ln=e.target.closest('.ln[data-n]'); if(!ln) return;
+  const n=+ln.dataset.n, s=ln.dataset.s;
+  if(sel&&sel.file===f.path&&sel.side===s&&n!==sel.a) sel={file:f.path,side:s,a:Math.min(sel.a,n),b:Math.max(sel.b,n)};
+  else sel={file:f.path,side:s,a:n,b:n};
+  all();
+});
+const sheet=document.getElementById('sheet'), toast=document.getElementById('toast');
+const show=()=>{ document.getElementById('sheetto').textContent=to; document.getElementById('msg').textContent=message(); sheet.classList.add('on'); };
+document.getElementById('send').onclick=show;
+document.getElementById('overall').oninput=()=>{ document.getElementById('msg').textContent=message(); };
+document.getElementById('sx').onclick=()=>sheet.classList.remove('on');
+function done(t){ sheet.classList.remove('on'); toast.textContent=t; toast.classList.add('on'); setTimeout(()=>toast.classList.remove('on'),2600); }
+document.getElementById('go').onclick=()=>{ drafts=drafts.filter(d=>d.tree!==tree.id); all(); done('queued for '+to+' · sends when its turn ends'); };
+document.getElementById('copy').onclick=()=>done('review copied');
+document.addEventListener('keydown',e=>{
+  if(e.metaKey||e.ctrlKey||e.altKey) return;
+  const t=e.target.tagName;
+  if(t==='TEXTAREA'||t==='INPUT'){ if(e.key==='Escape'&&e.target.id==='ta'){ sel=null; all(); } return; }
+  if(sheet.classList.contains('on')) return;
+  const f=list()[current];
+  switch(e.key){
+    case 'j': step(1); break;
+    case 'k': step(-1); break;
+    case ']': file(1); break;
+    case '[': file(-1); break;
+    case 'u': setMode(mode==='split'?'unified':'split'); break;
+    case 'f': full=!full; cur=-1; all(); break;
+    case 'v': if(f){ f.viewed=!f.viewed; all(); } break;
+    case 'c': commentCurrent(); break;
+    default: return;
+  }
+  e.preventDefault();
+});
+
+// static frames reuse the same renderer
+(function(){
+  let h='';
+  FILES.slice(0,8).forEach(f=>{
+    const n=drafts.filter(d=>d.file===f.path).length;
+    h+=`<div class="frow"><span class="st ${f.st}">${f.st==='U'?'?':f.st}</span><span class="p">${esc(base(f.path))}<small>${esc(dir(f.path)||'./')}${f.gen?' · generated':''}</small></span>${n?`<span class="badge">${n}</span>`:''}<span class="c">${f.add?`<span class="g">+${f.add}</span>`:''} ${f.del?`<span class="r">−${f.del}</span>`:''}</span><span class="chk ${f.viewed?'on':''}">✓</span></div>`;
+  });
+  document.getElementById('pfiles').innerHTML=h;
+  const rl={...FILES[0],hunks:[FILES[0].hunks[1]]};
+  document.getElementById('pdiff').innerHTML=rowsHTML(rl,{compact:true,nogaps:true,sel:{file:rl.path,side:'new',a:54,b:56}});
+  document.getElementById('pdiff2').innerHTML=rowsHTML(FILES[1],{compact:true,nogaps:true,drafts});
+  document.getElementById('adiff').innerHTML=rowsHTML(FILES[0],{compact:true,nogaps:true,drafts});
+  document.getElementById('cdiff').innerHTML=rowsHTML({...FILES[0],hunks:[{h:FILES[0].hunks[1].h,lines:FILES[0].hunks[1].lines.slice(0,7)}]},{compact:true,nogaps:true});
+  const sd=document.getElementById('splitdemo');
+  sd.innerHTML=paneHTML(FILES[0],{split:true,full:true,cur:1,drafts,index:0,count:FILES.length});
+  reveal(sd.querySelector('.rows'),true);
+})();
+all();
+document.getElementById('msgstatic').textContent=message();
+</script>
+<!-- inline answers (same block in every mock page): pick an option, add a note.
+     Served by docs/mockups/answers-server.py the answers save to answers.json
+     beside this page; opened from disk they stay in this browser. -->
+<style>
+  .oq li span.o .opt{cursor:pointer;border-radius:4px;padding:1px 3px;margin:0 -3px;transition:background .12s,color .12s}
+  .oq li span.o .opt:hover{background:rgba(255,159,10,.10);color:#d5d5dc}
+  .oq li span.o .opt.on{background:rgba(255,159,10,.16);color:var(--fg);box-shadow:inset 0 0 0 1px rgba(255,159,10,.6)}
+  .oq li span.o .opt.on b::before{content:"✓ ";color:var(--amber)}
+  .oq .ans{margin-top:7px}
+  .oq .ans textarea{display:block;width:100%;min-height:38px;resize:vertical;box-sizing:border-box;background:rgba(0,0,0,.35);
+    border:1px solid var(--border-strong);border-radius:6px;color:var(--fg);font:11px/1.55 var(--mono);padding:6px 8px}
+  .oq .ans textarea::placeholder{color:var(--fg-dim)}
+  .oq .ans textarea:focus{outline:none;border-color:rgba(255,159,10,.7)}
+  .oq .oqbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,159,10,.2);
+    font:10.5px/1.5 var(--mono);color:var(--fg-dim)}
+  .oq .oqbar button{font:10.5px var(--mono);color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);
+    border-radius:6px;padding:5px 10px;cursor:pointer}
+  .oq .oqbar button:hover{color:var(--fg);border-color:rgba(255,255,255,.3)}
+  .oq .oqbar button.send{color:var(--amber);border-color:rgba(255,159,10,.6)}
+  .oq .oqbar .st{flex:1;min-width:200px}
+  .oq .oqbar .st.ok{color:var(--green)}
+</style>
+<script>
+(() => {
+  const box = document.querySelector('.oq');
+  if (!box) return;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  const page = (/\.html?$/.test(last) ? parts[parts.length - 2] : last) || 'mock';
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  const storeKey = 'mock-answers:' + page;
+  const items = [...box.querySelectorAll('ol > li')];
+  let state = { page, title: document.title, submitted: false, answers: [] };
+
+  const textOf = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const questionOf = (li) => {
+    const copy = li.cloneNode(true);
+    copy.querySelectorAll('.qn, span.o, .ans').forEach((el) => el.remove());
+    return textOf(copy);
+  };
+
+  // Split each "drawn: … or: …" line into options you can pick.
+  const options = items.map((li, i) => {
+    const o = li.querySelector('span.o');
+    if (!o) return [];
+    const nodes = [...o.childNodes];
+    o.textContent = '';
+    const opts = [];
+    let current = null;
+    let ors = 0;
+    for (const node of nodes) {
+      const label = node.nodeType === 1 && node.tagName === 'B' ? textOf(node).replace(/:$/, '').toLowerCase() : '';
+      if (label === 'drawn' || label === 'or') {
+        current = document.createElement('span');
+        current.className = 'opt';
+        current.dataset.key = label === 'drawn' ? 'drawn' : 'or ' + (++ors);
+        current.title = 'pick this answer (click again to clear)';
+        o.appendChild(current);
+        opts.push(current);
+      }
+      (current || o).appendChild(node);
+    }
+    opts.forEach((opt) => opt.addEventListener('click', () => {
+      const a = answer(i);
+      a.choice = a.choice === opt.dataset.key ? null : opt.dataset.key;
+      render();
+      save();
+    }));
+    return opts;
+  });
+
+  const notes = items.map((li, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ans';
+    const area = document.createElement('textarea');
+    area.rows = 2;
+    area.placeholder = 'your answer, or a note on the option you picked…';
+    area.addEventListener('input', () => { answer(i).note = area.value; save(); });
+    wrap.appendChild(area);
+    li.appendChild(wrap);
+    return area;
+  });
+
+  const bar = document.createElement('div');
+  bar.className = 'oqbar';
+  bar.innerHTML = '<span class="st"></span>' +
+    '<button type="button" class="copy">copy as text</button>' +
+    '<button type="button" class="send">' + (served ? 'done — send to Claude' : 'done — copy for Claude') + '</button>';
+  box.appendChild(bar);
+  const status = bar.querySelector('.st');
+
+  function answer(i) {
+    let a = state.answers.find((x) => x.n === i + 1);
+    if (!a) { a = { n: i + 1, question: questionOf(items[i]), choice: null, choiceText: '', note: '' }; state.answers.push(a); }
+    return a;
+  }
+  function refreshTexts() {
+    state.answers.forEach((a) => {
+      const li = items[a.n - 1];
+      if (!li) return;
+      a.question = questionOf(li);
+      const opt = options[a.n - 1].find((x) => x.dataset.key === a.choice);
+      a.choiceText = opt ? textOf(opt).replace(/^(drawn|or)\s*:?\s*/i, '') : '';
+    });
+    state.answers.sort((x, y) => x.n - y.n);
+  }
+  function render() {
+    options.forEach((opts, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      opts.forEach((opt) => opt.classList.toggle('on', !!a && a.choice === opt.dataset.key));
+    });
+    notes.forEach((area, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      if (document.activeElement !== area) area.value = a ? a.note : '';
+    });
+  }
+  function markdown() {
+    refreshTexts();
+    const lines = ['# ' + document.title + ' — answers', ''];
+    items.forEach((li, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      lines.push((i + 1) + '. ' + questionOf(li));
+      if (a && a.choice) lines.push('   - pick: ' + a.choice + ' — ' + a.choiceText);
+      if (a && a.note.trim()) lines.push('   - note: ' + a.note.trim().replace(/\n/g, '\n     '));
+      if (!a || (!a.choice && !a.note.trim())) lines.push('   - (no answer)');
+    });
+    return lines.join('\n') + '\n';
+  }
+  function setStatus(text, ok) { status.textContent = text; status.classList.toggle('ok', !!ok); }
+  function clock() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  let timer = null;
+  function save(immediate) {
+    refreshTexts();
+    state.updated = new Date().toISOString();
+    try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {}
+    if (!served) { setStatus('saved in this browser · ' + clock() + ' — use "copy" to hand them over'); return Promise.resolve(); }
+    clearTimeout(timer);
+    const post = () => fetch('/answers/' + page, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mock-Answers': '1' }, body: JSON.stringify(state)
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      setStatus((state.submitted ? 'sent to Claude' : 'saved to docs/mockups/' + page + '/answers.json') + ' · ' + clock(), true);
+    }).catch(() => setStatus('could not reach the answers server — kept in this browser'));
+    if (immediate) return post();
+    setStatus('saving…');
+    timer = setTimeout(post, 400);
+    return Promise.resolve();
+  }
+  function copy() {
+    const text = markdown();
+    return navigator.clipboard.writeText(text).then(() => true, () => {
+      const area = document.createElement('textarea');
+      area.value = text; document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove(); return ok;
+    });
+  }
+
+  bar.querySelector('.copy').addEventListener('click', () => copy().then((ok) =>
+    setStatus(ok ? 'copied as text · ' + clock() : 'copy failed', ok)));
+  bar.querySelector('.send').addEventListener('click', () => {
+    state.submitted = true;
+    state.submittedAt = new Date().toISOString();
+    if (served) save(true);
+    else copy().then((ok) => setStatus(ok ? 'copied — paste it to Claude' : 'copy failed', ok));
+  });
+
+  const local = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } };
+  const apply = (saved) => { if (saved && Array.isArray(saved.answers)) state = Object.assign(state, saved, { page }); render(); };
+  if (served) {
+    fetch('/answers/' + page, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : local()))
+      .catch(local)
+      .then((saved) => { apply(saved); setStatus((saved && saved.answers ? 'answers loaded · ' : '') + 'click a “drawn” or “or” to pick it, add a note if you like · saves as you type', true); });
+  } else {
+    apply(local());
+    setStatus('click a “drawn” or “or” to pick it, add a note if you like · opened from disk, so answers stay in this browser');
+  }
+})();
+</script>
+</body>
+</html>

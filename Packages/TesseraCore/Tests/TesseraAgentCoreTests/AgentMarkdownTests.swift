@@ -2,6 +2,40 @@ import XCTest
 @testable import TesseraAgentCore
 
 final class AgentMarkdownTests: XCTestCase {
+    func testDocumentSourceRangesAreOptionalAndTranscriptCachesStayUnchanged() throws {
+        let source = "# Heading\r\n\r\nfirst 🙂\r\nsecond"
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        AgentMarkdownDocument.purgeCache()
+        let transcript = AgentMarkdownDocument.parse(source)
+        let bytes = try encoder.encode(transcript)
+        let expected = Data(#"{"blocks":[{"children":[{"children":[],"kind":"text","text":"Heading"}],"kind":"heading","level":1},{"children":[{"children":[],"kind":"text","text":"first 🙂"},{"children":[],"kind":"softBreak"},{"children":[],"kind":"text","text":"second"}],"kind":"paragraph"}],"truncated":false}"#.utf8)
+        XCTAssertEqual(bytes, expected)
+        XCTAssertFalse(String(decoding: bytes, as: UTF8.self).contains("sourceStartLine"))
+        let document = AgentMarkdownDocument.parseDocument(source)
+        XCTAssertEqual(document.blocks.map(\.sourceStartLine), [1, 3])
+        XCTAssertEqual(document.blocks.map(\.sourceEndLine), [1, 4])
+        XCTAssertTrue(document.blocks.flatMap(\.children).allSatisfy { $0.sourceStartLine == nil && $0.sourceEndLine == nil })
+        XCTAssertEqual(try encoder.encode(AgentMarkdownDocument.parse(source)), bytes)
+        AgentMarkdownDocument.purgeCache()
+        XCTAssertEqual(try encoder.encode(AgentMarkdownDocument.parse(source)), bytes)
+        XCTAssertEqual(AgentMarkdownDocument.parseDocument(source), document)
+    }
+
+    func testTranscriptKeepsFileLinksAndOutlastsDocuments() {
+        AgentMarkdownDocument.purgeCache()
+        let source = "[notes](docs/notes.md)"
+        let transcript = AgentMarkdownDocument.parseTranscript(source)
+        XCTAssertEqual(transcript, AgentMarkdownDocument.parseDocument(source), "a transcript keeps links as a document does")
+        XCTAssertEqual(transcript.blocks.first?.children.first?.destination, "docs/notes.md")
+        XCTAssertNil(AgentMarkdownDocument.parse(source).blocks.first?.children.first?.destination)
+        // Documents opened meanwhile must not evict a transcript's rows.
+        for index in 0..<4 { _ = AgentMarkdownDocument.parseDocument("# Document \(index)") }
+        XCTAssertTrue(AgentMarkdownDocument.transcriptCachedForTesting(source))
+        AgentMarkdownDocument.purgeCache()
+        XCTAssertFalse(AgentMarkdownDocument.transcriptCachedForTesting(source))
+    }
+
     func testPlainTextPreservesLiteralPunctuation() {
         let source = "a -- b --- 'c' \"d\""
         XCTAssertEqual(allText(in: AgentMarkdownDocument.parse(source).blocks).joined(), source)
@@ -134,6 +168,29 @@ final class AgentMarkdownTests: XCTestCase {
         XCTAssertEqual(agent?[1].destination, "https://example.com")
     }
 
+    func testAutolinksRespectBoundariesAcrossInlineNodes() {
+        for address in ["www.example.com", "https://example.com"] {
+            let www = address.hasPrefix("www.")
+            let destination = www ? "http://" + address : address
+            for prefix in ["`x`", "[x](https://label.example)", "![x](image.png)", "<b>", "</b>"] {
+                let document = AgentMarkdownDocument.parse(prefix + address + " " + address)
+                // As in cmark-gfm, `www.` needs a boundary the node before it
+                // never leaves, while a scheme only refuses an ASCII letter.
+                // An explicit link in the prefix keeps its own destination.
+                let links = document.blocks.flatMap(\.children).filter { $0.kind == .link }
+                let bare = www ? [destination] : [destination, destination]
+                let expected = (prefix.hasPrefix("[x]") ? ["https://label.example"] : []) + bare
+                XCTAssertEqual(links.compactMap(\.destination), expected, prefix + address)
+                XCTAssertTrue(allText(in: document.blocks).joined().contains(address + " " + address))
+            }
+            for prefix in ["", "*x*", "**x**", "~~x~~", "(", "text\n", "text  \n", "`x` "] {
+                let document = AgentMarkdownDocument.parse(prefix + address)
+                let links = document.blocks.flatMap(\.children).filter { $0.kind == .link }
+                XCTAssertEqual(links.compactMap(\.destination), [destination], prefix + address)
+            }
+        }
+    }
+
     func testAutolinkScanStaysLinearOnHostileRuns() {
         let parens = "https://a.example/" + String(repeating: ")", count: 100_000)
         var started = Date()
@@ -148,6 +205,70 @@ final class AgentMarkdownTests: XCTestCase {
         let rejected = AgentMarkdownDocument.parse(underscores)
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
         XCTAssertEqual(rejected.blocks.first?.children.filter { $0.kind == .link }.map(\.destination), ["http://www.x"])
+    }
+
+    func testBareURLsWithinBudgetKeepEveryLabelAndDestination() {
+        for address in ["www.example.com/" + String(repeating: "a", count: 32),
+                        "https://example.com/" + String(repeating: "b", count: 24)] {
+            let count = 2_600
+            let source = Array(repeating: address, count: count).joined(separator: " ")
+            XCTAssertLessThan(source.utf8.count, 128 * 1024)
+            let destination = address.hasPrefix("www.") ? "http://" + address : address
+            XCTAssertLessThan(count * destination.utf8.count + count - 1, 256 * 1024)
+            for document in [AgentMarkdownDocument.parse(source), AgentMarkdownDocument.parseDocument(source)] {
+                XCTAssertFalse(document.truncated)
+                XCTAssertEqual(allText(in: document.blocks).joined(), source)
+                let links = document.blocks.flatMap(\.children).filter { $0.kind == .link }
+                XCTAssertEqual(links.count, count)
+                XCTAssertTrue(links.allSatisfy { $0.destination == destination && $0.children.first?.text == address })
+            }
+        }
+    }
+
+    func testReferenceLinkExpansionStaysBounded() {
+        let destination = "https://example.com/" + String(repeating: "a", count: 1_000)
+        let source = String(repeating: "[label][r] ", count: 400) + "\n\n[r]: " + destination
+        XCTAssertLessThan(source.utf8.count, 128 * 1024)
+        func outputBytes(_ nodes: [AgentMarkdownNode]) -> Int {
+            nodes.reduce(0) { $0 + ($1.text?.utf8.count ?? 0) + ($1.destination?.utf8.count ?? 0) + outputBytes($1.children) }
+        }
+        for document in [AgentMarkdownDocument.parse(source), AgentMarkdownDocument.parseDocument(source)] {
+            // cmark also caps reference expansion before the mapper runs.
+            XCTAssertEqual(document.blocks.first?.children.first?.destination, destination)
+            XCTAssertLessThanOrEqual(outputBytes(document.blocks), 256 * 1024 + 2)
+        }
+    }
+
+    func testExpandedInvalidInputStillRespectsOutputBudget() {
+        // cmark replaces each one-byte NUL with a three-byte replacement
+        // character, exhausting output before the input limit is reached.
+        let source = String(repeating: "\0", count: 100_000)
+        for document in [AgentMarkdownDocument.parse(source), AgentMarkdownDocument.parseDocument(source)] {
+            XCTAssertTrue(document.truncated)
+            let bytes = allText(in: document.blocks).joined().utf8.count
+            XCTAssertGreaterThanOrEqual(bytes, 256 * 1024)
+            XCTAssertLessThanOrEqual(bytes, 256 * 1024 + 2)
+        }
+    }
+
+    func testAutolinkLabelsStillRejectHiddenControls() {
+        let address = "https://example.com/\u{202e}hidden"
+        for document in [AgentMarkdownDocument.parse(address), AgentMarkdownDocument.parseDocument(address)] {
+            XCTAssertEqual(allText(in: document.blocks).joined(), "https://example.com/hidden")
+            XCTAssertFalse(document.blocks.flatMap(\.children).contains { $0.kind == .link })
+        }
+    }
+
+    func testOversizedBareURLInputStaysCapped() {
+        let address = "www.example.com/" + String(repeating: "a", count: 100)
+        let source = Array(repeating: address, count: 2_000).joined(separator: " ")
+        for document in [AgentMarkdownDocument.parse(source), AgentMarkdownDocument.parseDocument(source)] {
+            XCTAssertTrue(document.truncated)
+            XCTAssertLessThanOrEqual(allText(in: document.blocks).joined().utf8.count, 128 * 1024)
+            let links = document.blocks.flatMap(\.children).filter { $0.kind == .link }
+            let destinations = links.compactMap(\.destination)
+            XCTAssertLessThanOrEqual(destinations.reduce(0) { $0 + $1.utf8.count } + links.count - 1, 256 * 1024)
+        }
     }
 
     func testRawHTMLIsLiteralText() {

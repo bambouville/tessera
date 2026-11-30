@@ -29,6 +29,7 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.ui)
     testImplementation(libs.junit4)
+    testImplementation(libs.kotlinx.coroutines.test)
     // org.json is a stub that throws, so tests of the shared link classifier need the real one.
     testImplementation(libs.json)
     androidTestImplementation(libs.androidx.test.ext.junit)

@@ -15,39 +15,38 @@
     "zh-Hans": "%@ · 原始会话",
     "zh-Hant": "%@ · 原始工作階段"
   },
-  "window %lld": {
+  "Window %lld": {
     "de": "Fenster %lld",
-    "es": "ventana %lld",
-    "fr": "fenêtre %lld",
+    "es": "Ventana %lld",
+    "fr": "Fenêtre %lld",
     "ja": "ウインドウ %lld",
     "zh-Hans": "窗口 %lld",
     "zh-Hant": "視窗 %lld"
   },
-  "window %lld “%@”": {
+  "Window %lld “%@”": {
     "de": "Fenster %1$lld „%2$@“",
-    "es": "ventana %1$lld «%2$@»",
-    "fr": "fenêtre %1$lld « %2$@ »",
+    "es": "Ventana %1$lld «%2$@»",
+    "fr": "Fenêtre %1$lld « %2$@ »",
     "ja": "ウインドウ %1$lld「%2$@」",
     "zh-Hans": "窗口 %1$lld“%2$@”",
     "zh-Hant": "視窗 %1$lld「%2$@」"
   },
-  "on %@": {
-    "de": "auf %@",
-    "es": "en %@",
-    "fr": "sur %@",
+  "On %@": {
+    "de": "Auf %@",
+    "es": "En %@",
+    "fr": "Sur %@",
     "ja": "%@ で",
     "zh-Hans": "在 %@ 上",
     "zh-Hant": "在 %@ 上"
   },
-  "on another %@": {
-    "de": "auf einem anderen %@",
-    "es": "en otro %@",
-    "fr": "sur un autre %@",
+  "On another %@": {
+    "de": "Auf einem anderen %@",
+    "es": "En otro %@",
+    "fr": "Sur un autre %@",
     "ja": "別の %@ で",
     "zh-Hans": "在另一台 %@ 上",
     "zh-Hant": "在另一台 %@ 上"
   },
-
   "Bind failed: %@": {
     "de": "Bind fehlgeschlagen: %@",
     "es": "Error al enlazar: %@",
@@ -72,15 +71,14 @@
     "zh-Hans": "导出失败：%@",
     "zh-Hant": "匯出失敗：%@"
   },
-  "import %lld · replace %lld": {
+  "Import %lld · Replace %lld": {
     "de": "%1$lld importieren · %2$lld ersetzen",
-    "es": "importar %1$lld · reemplazar %2$lld",
-    "fr": "importer %1$lld · remplacer %2$lld",
+    "es": "Importar %1$lld · reemplazar %2$lld",
+    "fr": "Importer %1$lld · remplacer %2$lld",
     "ja": "%1$lld 件をインポート · %2$lld 件を置換",
     "zh-Hans": "导入 %1$lld · 替换 %2$lld",
     "zh-Hant": "匯入 %1$lld · 取代 %2$lld"
   },
-
   "SSH connection did not produce a client.": {
     "de": "Die SSH-Verbindung hat keinen Client geliefert.",
     "es": "La conexión SSH no produjo un cliente.",
@@ -137,7 +135,6 @@
     "zh-Hans": "WSL2 报告的外层 MTU 为 %1$lld，而 tailscale0 使用 %2$lld。较大的 SSH 响应可能会卡住。",
     "zh-Hant": "WSL2 回報的外層 MTU 為 %1$lld，而 tailscale0 使用 %2$lld。較大的 SSH 回應可能會卡住。"
   },
-
   "Could not read the existing tmux session size without changing it.": {
     "de": "Die Größe der bestehenden tmux-Sitzung konnte nicht gelesen werden, ohne sie zu verändern.",
     "es": "No se pudo leer el tamaño de la sesión tmux existente sin modificarla.",
@@ -154,39 +151,38 @@
     "zh-Hans": "现有 tmux 会话报告了无效的尺寸。",
     "zh-Hant": "現有 tmux 工作階段回報了無效的尺寸。"
   },
-  "Could not start mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup.": {
-    "de": "mosh konnte nicht gestartet werden. Auf dem Host ist `mosh-server` möglicherweise nicht installiert oder nicht im PATH, oder er wurde beim Start sofort beendet.",
-    "es": "No se pudo iniciar mosh. Puede que el host no tenga `mosh-server` instalado o en el PATH, o que se cerrara nada más arrancar.",
-    "fr": "Impossible de démarrer mosh. L'hôte n'a peut-être pas `mosh-server` installé ou dans le PATH, ou il s'est arrêté aussitôt au démarrage.",
-    "ja": "mosh を開始できませんでした。リモートホストに `mosh-server` がインストールされていないか PATH にないか、起動直後に終了した可能性があります。",
-    "zh-Hans": "无法启动 mosh。远程主机可能未安装 `mosh-server` 或它不在 PATH 中，也可能在启动时立即退出。",
-    "zh-Hant": "無法啟動 mosh。遠端主機可能未安裝 `mosh-server` 或不在 PATH 中，也可能在啟動時立即結束。"
+  "Could not start Mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup.": {
+    "de": "Mosh konnte nicht gestartet werden. Auf dem Host ist `mosh-server` möglicherweise nicht installiert oder nicht im PATH, oder er wurde beim Start sofort beendet.",
+    "es": "No se pudo iniciar Mosh. Puede que el host no tenga `mosh-server` instalado o en el PATH, o que se cerrara nada más arrancar.",
+    "fr": "Impossible de démarrer Mosh. L'hôte n'a peut-être pas `mosh-server` installé ou dans le PATH, ou il s'est arrêté aussitôt au démarrage.",
+    "ja": "Mosh を開始できませんでした。リモートホストに `mosh-server` がインストールされていないか PATH にないか、起動直後に終了した可能性があります。",
+    "zh-Hans": "无法启动 Mosh。远程主机可能未安装 `mosh-server` 或它不在 PATH 中，也可能在启动时立即退出。",
+    "zh-Hant": "無法啟動 Mosh。遠端主機可能未安裝 `mosh-server` 或不在 PATH 中，也可能在啟動時立即結束。"
   },
-  "mosh is unreachable through the jump chain, but Tessera could not safely stop its remote mosh-server before switching transports. %@ Connect with SSH manually.": {
-    "de": "mosh ist über die Jump-Kette nicht erreichbar, und Tessera konnte den entfernten mosh-server vor dem Transportwechsel nicht sicher beenden. %@ Verbinde dich manuell per SSH.",
-    "es": "mosh no es accesible a través de la cadena de saltos y Tessera no pudo detener con seguridad su mosh-server remoto antes de cambiar de transporte. %@ Conéctate manualmente con SSH.",
-    "fr": "mosh est injoignable via la chaîne de rebonds, et Tessera n'a pas pu arrêter proprement son mosh-server distant avant de changer de transport. %@ Connectez-vous manuellement en SSH.",
-    "ja": "ジャンプチェーン経由で mosh に到達できず、トランスポートを切り替える前にリモートの mosh-server を安全に停止できませんでした。%@ SSH で手動接続してください。",
-    "zh-Hans": "无法通过跳板链连接 mosh，且 Tessera 在切换传输方式前无法安全停止远程的 mosh-server。%@ 请手动使用 SSH 连接。",
-    "zh-Hant": "無法透過跳板鏈連線 mosh，且 Tessera 在切換傳輸方式前無法安全停止遠端的 mosh-server。%@ 請手動使用 SSH 連線。"
+  "Mosh is unreachable through the jump chain, but Tessera could not safely stop its remote mosh-server before switching transports. %@ Connect with SSH manually.": {
+    "de": "Mosh ist über die Jump-Kette nicht erreichbar, und Tessera konnte den entfernten mosh-server vor dem Transportwechsel nicht sicher beenden. %@ Verbinde dich manuell per SSH.",
+    "es": "Mosh no es accesible a través de la cadena de saltos y Tessera no pudo detener con seguridad su mosh-server remoto antes de cambiar de transporte. %@ Conéctate manualmente con SSH.",
+    "fr": "Mosh est injoignable via la chaîne de rebonds, et Tessera n'a pas pu arrêter proprement son mosh-server distant avant de changer de transport. %@ Connectez-vous manuellement en SSH.",
+    "ja": "ジャンプチェーン経由で Mosh に到達できず、トランスポートを切り替える前にリモートの mosh-server を安全に停止できませんでした。%@ SSH で手動接続してください。",
+    "zh-Hans": "无法通过跳板链连接 Mosh，且 Tessera 在切换传输方式前无法安全停止远程的 mosh-server。%@ 请手动使用 SSH 连接。",
+    "zh-Hant": "無法透過跳板鏈連線 Mosh，且 Tessera 在切換傳輸方式前無法安全停止遠端的 mosh-server。%@ 請手動使用 SSH 連線。"
   },
-  "attach to per-host tmux session `%@`.": {
-    "de": "an die Host-eigene tmux-Sitzung `%@` anhängen.",
-    "es": "conectar a la sesión tmux propia del host `%@`.",
-    "fr": "s'attacher à la session tmux propre à l'hôte `%@`.",
+  "Attach to per-host tmux session `%@`.": {
+    "de": "An die Host-eigene tmux-Sitzung `%@` anhängen.",
+    "es": "Conectar a la sesión tmux propia del host `%@`.",
+    "fr": "S'attacher à la session tmux propre à l'hôte `%@`.",
     "ja": "ホストごとの tmux セッション `%@` にアタッチします。",
     "zh-Hans": "附加到该主机专属的 tmux 会话 `%@`。",
     "zh-Hant": "附加到該主機專屬的 tmux 工作階段 `%@`。"
   },
-  "start mosh inside per-host tmux session `%@`.": {
-    "de": "mosh in der Host-eigenen tmux-Sitzung `%@` starten.",
-    "es": "iniciar mosh dentro de la sesión tmux propia del host `%@`.",
-    "fr": "démarrer mosh dans la session tmux propre à l'hôte `%@`.",
-    "ja": "ホストごとの tmux セッション `%@` の中で mosh を開始します。",
-    "zh-Hans": "在该主机专属的 tmux 会话 `%@` 中启动 mosh。",
-    "zh-Hant": "在該主機專屬的 tmux 工作階段 `%@` 中啟動 mosh。"
+  "Start Mosh inside per-host tmux session `%@`.": {
+    "de": "Mosh in der Host-eigenen tmux-Sitzung `%@` starten.",
+    "es": "Iniciar Mosh dentro de la sesión tmux propia del host `%@`.",
+    "fr": "Démarrer Mosh dans la session tmux propre à l'hôte `%@`.",
+    "ja": "ホストごとの tmux セッション `%@` の中で Mosh を開始します。",
+    "zh-Hans": "在该主机专属的 tmux 会话 `%@` 中启动 Mosh。",
+    "zh-Hant": "在該主機專屬的 tmux 工作階段 `%@` 中啟動 Mosh。"
   },
-
   "A newer Tessera manages this host's Agent Center integration.": {
     "de": "Eine neuere Tessera-Version verwaltet die Agent-Center-Integration dieses Hosts.",
     "es": "Una versión más nueva de Tessera gestiona la integración de Agent Center de este host.",
@@ -227,12 +223,12 @@
     "zh-Hans": "无法解析 %@ — 没有可用于相对路径的目录信号。",
     "zh-Hant": "無法解析 %@ — 沒有可用於相對路徑的目錄訊號。"
   },
-  "tessera could not read saved hosts. nothing was changed; try again.": {
-    "de": "tessera konnte die gesicherten Hosts nicht lesen. es wurde nichts geändert; versuche es erneut.",
-    "es": "tessera no pudo leer los hosts guardados. no se cambió nada; inténtalo de nuevo.",
-    "fr": "tessera n'a pas pu lire les hôtes enregistrés. rien n'a été modifié ; réessayez.",
-    "ja": "tessera は保存されたホストを読み取れませんでした。何も変更されていません。もう一度お試しください。",
-    "zh-Hans": "tessera 无法读取已保存的主机。未做任何更改；请重试。",
-    "zh-Hant": "tessera 無法讀取已儲存的主機。未做任何變更；請重試。"
+  "Tessera could not read saved hosts. Nothing was changed; try again.": {
+    "de": "Tessera konnte die gesicherten Hosts nicht lesen. Es wurde nichts geändert; versuche es erneut.",
+    "es": "Tessera no pudo leer los hosts guardados. No se cambió nada; inténtalo de nuevo.",
+    "fr": "Tessera n'a pas pu lire les hôtes enregistrés. Rien n'a été modifié ; réessayez.",
+    "ja": "Tessera は保存されたホストを読み取れませんでした。何も変更されていません。もう一度お試しください。",
+    "zh-Hans": "Tessera 无法读取已保存的主机。未做任何更改；请重试。",
+    "zh-Hant": "Tessera 無法讀取已儲存的主機。未做任何變更；請重試。"
   }
 }

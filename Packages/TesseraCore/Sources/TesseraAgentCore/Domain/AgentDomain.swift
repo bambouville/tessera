@@ -241,6 +241,7 @@ public enum AgentRole: String, Codable, Sendable {
 
 public enum AgentBlock: Equatable, Codable, Sendable {
     case text(String)
+    case shellCommand(command: String, output: String?, exitCode: Int?, outputTruncated: Bool)
     case thinking(String)
     /// `callID` is the provider's tool-use ID, where its transcript has one.
     case toolCall(name: String, preview: String, callID: String? = nil)
@@ -249,6 +250,9 @@ public enum AgentBlock: Equatable, Codable, Sendable {
     case edit(path: String?, diff: String?)
     case permission(title: String)
     case question(title: String)
+    /// The person's answers in the agent's own question dialog. Presentation
+    /// only: the runtime derives it from the provider's records for display.
+    case answeredQuestions([AgentAnsweredQuestion])
     case queuedMessage(String)
     case workflow(String)
     case subagent(agentID: String, agentType: String?)
@@ -264,7 +268,28 @@ public enum AgentBlock: Equatable, Codable, Sendable {
     case subagentGroup([AgentSubagentSummary])
     case unknown(type: String)
 
+    public var isShellCommand: Bool {
+        if case .shellCommand = self { return true }
+        return false
+    }
+
     public static let shortenedPreviewNotice = AgentBlock.systemEvent("Shortened preview · some content is omitted")
+}
+
+/// One question of an agent's dialog and what the person chose. `answer` is
+/// nil when they chose no option and wrote only a note.
+public struct AgentAnsweredQuestion: Equatable, Codable, Sendable {
+    public let header: String?
+    public let question: String
+    public let answer: String?
+    public let note: String?
+
+    public init(header: String? = nil, question: String, answer: String?, note: String? = nil) {
+        self.header = header.map { String(AgentDisplayText.sanitize($0).prefix(256)) }.flatMap { $0.isEmpty ? nil : $0 }
+        self.question = String(AgentDisplayText.sanitize(question).prefix(2_048))
+        self.answer = answer.map { String(AgentDisplayText.sanitize($0).prefix(4_096)) }
+        self.note = note.map { String(AgentDisplayText.sanitize($0).prefix(4_096)) }
+    }
 }
 
 public struct AgentPromptOption: Equatable, Codable, Sendable, Identifiable {
@@ -378,12 +403,15 @@ public struct AgentMessage: Equatable, Codable, Sendable {
     public let role: AgentRole
     public let displayTime: Date?
     public let blocks: [AgentBlock]
+    /// Present only on normalized provider command wrappers.
+    public let slashCommandLine: String?
 
-    public init(recordID: String, role: AgentRole, displayTime: Date?, blocks: [AgentBlock]) {
+    public init(recordID: String, role: AgentRole, displayTime: Date?, blocks: [AgentBlock], slashCommandLine: String? = nil) {
         self.recordID = recordID
         self.role = role
         self.displayTime = displayTime
         self.blocks = blocks
+        self.slashCommandLine = slashCommandLine
     }
 }
 
@@ -433,19 +461,30 @@ public struct AgentEditRecord: Equatable, Codable, Sendable, Identifiable {
     public let additions: Int?
     public let deletions: Int?
     public let diff: String?
+    public let editedAt: Date?
 
-    public init(id: String, path: String? = nil, additions: Int? = nil, deletions: Int? = nil, diff: String? = nil) {
+    public init(id: String, path: String? = nil, additions: Int? = nil, deletions: Int? = nil, diff: String? = nil, editedAt: Date? = nil) {
         self.id = String(id.prefix(512))
         self.path = path.map { String(AgentDisplayText.sanitize($0).prefix(2_048)) }
         self.additions = additions
         self.deletions = deletions
         self.diff = diff.map { String(AgentDisplayText.sanitize($0).prefix(65_536)) }
+        self.editedAt = editedAt
     }
 }
 
 public struct AgentChangeSummary: Equatable, Codable, Sendable {
     public var authoritativeTotals: AgentCostSummary
     public var edits: [AgentEditRecord]
+    /// Every edited path in the retained transcript and edit records, so
+    /// in-process readers need not rescan messages. Not on the ABI wire.
+    public var editedPaths: Set<String>? = nil
+    private enum CodingKeys: String, CodingKey { case authoritativeTotals, edits }
+    /// editedPaths derives from the messages and edits, so equality leaves it
+    /// out as the wire does: a decoded snapshot still equals its source.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.authoritativeTotals == rhs.authoritativeTotals && lhs.edits == rhs.edits
+    }
     public init(authoritativeTotals: AgentCostSummary = .init(), edits: [AgentEditRecord] = []) {
         self.authoritativeTotals = authoritativeTotals
         self.edits = edits
@@ -617,6 +656,9 @@ public struct AgentThreadSnapshot: Equatable, Codable, Sendable {
     /// completion acknowledgement is fenced by it too. Optional only for
     /// decoding older ABI snapshots.
     public let attentionEpoch: UInt64?
+    /// Notification outcome, optional only for older ABI snapshots. Platforms
+    /// treat an absent value as finished, matching legacy completion alerts.
+    public let attentionReason: AgentAttentionReason?
     /// Durable, content-free completion identities for the platform's
     /// metadata store: the completion still unread (nil once read or
     /// superseded) and the newest one the reader acknowledged.
@@ -629,7 +671,7 @@ public struct AgentThreadSnapshot: Equatable, Codable, Sendable {
 
     public init(version: Int = 1, summary: AgentThreadSummary, messages: [AgentMessage], turns: [AgentTurn] = [], activity: [AgentActivityEvent] = [], changes: AgentChangeSummary = .init(), lineage: AgentThreadLineage? = nil, cursor: String?, hasMore: Bool, binding: AgentTerminalBinding?, deliveryGeneration: UInt64 = 0, outgoingMessages: [AgentOutgoingMessage]? = nil, livePreview: AgentLivePreview? = nil, ingestionWindow: AgentIngestionWindowSnapshot? = nil,
                 attentionEpoch: UInt64? = nil, unreadCompletionKey: String? = nil, acknowledgedCompletionKey: String? = nil,
-                conversationEnded: Bool? = nil) {
+                conversationEnded: Bool? = nil, attentionReason: AgentAttentionReason? = nil) {
         self.version = version
         self.summary = summary
         self.messages = messages
@@ -645,6 +687,7 @@ public struct AgentThreadSnapshot: Equatable, Codable, Sendable {
         self.livePreview = livePreview
         self.ingestionWindow = ingestionWindow
         self.attentionEpoch = attentionEpoch
+        self.attentionReason = attentionReason
         self.unreadCompletionKey = unreadCompletionKey
         self.acknowledgedCompletionKey = acknowledgedCompletionKey
         self.conversationEnded = conversationEnded
@@ -754,10 +797,15 @@ public struct AgentListFilter: Equatable, Codable, Sendable {
     }
 }
 
+public enum AgentAttentionReason: String, CaseIterable, Hashable, Codable, Sendable {
+    case input, finished, failed
+}
+
 public struct AgentAttentionEvent: Equatable, Codable, Sendable {
     public let threadID: AgentThreadID
     public let routeToken: AgentRouteToken
     public let attention: AgentAttention
+    public let reason: AgentAttentionReason
     public let deliveryGeneration: UInt64
     /// Identifies this entry into `attention`. A later generation of the same
     /// finish or request (an idle notification, a rebinding) keeps it, so a
@@ -765,12 +813,29 @@ public struct AgentAttentionEvent: Equatable, Codable, Sendable {
     public let attentionEpoch: UInt64
 
     public init(threadID: AgentThreadID, routeToken: AgentRouteToken, attention: AgentAttention, deliveryGeneration: UInt64,
-                attentionEpoch: UInt64 = 0) {
+                attentionEpoch: UInt64 = 0, reason: AgentAttentionReason? = nil) {
         self.threadID = threadID
         self.routeToken = routeToken
         self.attention = attention
+        self.reason = reason ?? (attention == .needsYou ? .input : .finished)
         self.deliveryGeneration = deliveryGeneration
         self.attentionEpoch = attentionEpoch
+    }
+}
+
+extension AgentAttentionEvent {
+    private enum CodingKeys: String, CodingKey {
+        case threadID, routeToken, attention, reason, deliveryGeneration, attentionEpoch
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        threadID = try c.decode(AgentThreadID.self, forKey: .threadID)
+        routeToken = try c.decode(AgentRouteToken.self, forKey: .routeToken)
+        attention = try c.decode(AgentAttention.self, forKey: .attention)
+        // Released payloads had no outcome. Preserve their completion meaning.
+        reason = try c.decodeIfPresent(AgentAttentionReason.self, forKey: .reason) ?? .finished
+        deliveryGeneration = try c.decode(UInt64.self, forKey: .deliveryGeneration)
+        attentionEpoch = try c.decodeIfPresent(UInt64.self, forKey: .attentionEpoch) ?? 0
     }
 }
 

@@ -10,6 +10,39 @@ enum AgentStatus: Int, Codable, CaseIterable, Comparable, Sendable {
     case unavailable = 4
 
     static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+
+    init(core: TesseraCore.AgentStatus) {
+        self = switch core {
+        case .idle: .idle
+        case .working: .working
+        case .waitingForInput: .waitingForInput
+        case .finished: .justFinished
+        case .unavailable: .unavailable
+        }
+    }
+
+    /// The shared core's status vocabulary (`TesseraCore.AgentStatus` raw values),
+    /// for core projections that take the status by name.
+    var coreName: String {
+        switch self {
+        case .waitingForInput: TesseraCore.AgentStatus.waitingForInput.rawValue
+        case .justFinished: TesseraCore.AgentStatus.finished.rawValue
+        case .working: TesseraCore.AgentStatus.working.rawValue
+        case .idle: TesseraCore.AgentStatus.idle.rawValue
+        case .unavailable: TesseraCore.AgentStatus.unavailable.rawValue
+        }
+    }
+}
+
+/// Pane → thread glyph motion. DEBUG harnesses force Reduce Motion with
+/// `TESSERA_PANE_THREAD_REDUCE_MOTION=1`, because SwiftUI's
+/// `accessibilityReduceMotion` environment value is read-only.
+enum PaneThreadMotion {
+    #if DEBUG
+    static let forcedReduce = ProcessInfo.processInfo.environment["TESSERA_PANE_THREAD_REDUCE_MOTION"] == "1"
+    #else
+    static let forcedReduce = false
+    #endif
 }
 
 enum AgentLifecycleIntegrationState: Equatable, Sendable {
@@ -189,12 +222,12 @@ struct AgentIntegrationWarningState: Equatable, Sendable {
             let canApply = decision.primaryAction == .installAndApply
             let insideHookAgent = target.foreground == .agent
                 && target.agentRequiresLifecycleHook != false && target.agentLifecycleDeliverable
-            let actionLabel: LocalizedStringResource = canApply ? "Install and enable" : "Install integration"
+            let actionLabel: LocalizedStringResource = canApply ? "Install and Enable" : "Install Integration"
             return Self(
                 kind: .notInstalled,
                 title: "Agent integration not installed",
                 message: !target.agentLifecycleDeliverable
-                    ? "Installs Tessera's Agent Center helpers on this host. Plain mosh cannot carry agent status; agents in this terminal show without it."
+                    ? "Installs Tessera's Agent Center helpers on this host. Plain Mosh cannot carry agent status; agents in this terminal show without it."
                     : insideHookAgent
                     ? "Installs Tessera's helpers now. If this agent has not loaded the lifecycle hooks, relaunch it to enable status reporting."
                     : target.foreground == .agent
@@ -209,12 +242,12 @@ struct AgentIntegrationWarningState: Equatable, Sendable {
             let canApply = decision.primaryAction == .installAndApply
             let insideHookAgent = target.foreground == .agent
                 && target.agentRequiresLifecycleHook != false && target.agentLifecycleDeliverable
-            let actionLabel: LocalizedStringResource = canApply ? "Update and enable" : "Update integration"
+            let actionLabel: LocalizedStringResource = canApply ? "Update and Enable" : "Update Integration"
             return Self(
                 kind: .outdated,
                 title: "Agent integration needs an update",
                 message: !target.agentLifecycleDeliverable
-                    ? "Updates Tessera's Agent Center helpers on this host. Plain mosh cannot carry agent status; agents in this terminal show without it."
+                    ? "Updates Tessera's Agent Center helpers on this host. Plain Mosh cannot carry agent status; agents in this terminal show without it."
                     : insideHookAgent
                     ? "Updates Tessera's helpers immediately without interrupting this agent. Existing hooks use the new scripts on their next event. If lifecycle status remains unavailable, relaunch the agent to load its hooks."
                     : target.foreground == .agent
@@ -232,9 +265,9 @@ struct AgentIntegrationWarningState: Equatable, Sendable {
                 kind: .inactiveShell,
                 title: "Agent integration inactive here",
                 message: "Loads Tessera's shell marker here. Enable automatically also saves the guarded activation line in this shell's startup file for future windows.",
-                actionLabel: "Enable in this shell",
+                actionLabel: "Enable in This Shell",
                 action: decision.primaryAction?.appleAction,
-                secondaryActionLabel: "Enable automatically",
+                secondaryActionLabel: "Enable Automatically",
                 secondaryAction: decision.secondaryAction?.appleAction
             )
         case .insideAgent:
@@ -282,8 +315,8 @@ struct AgentIntegrationWarningState: Equatable, Sendable {
     static let manualCheckRequired = Self(
         kind: .manualCheckRequired,
         title: "Check agent integration",
-        message: "Plain mosh needs a secondary SSH check; your key may ask to unlock.",
-        actionLabel: "Check now",
+        message: "Plain Mosh needs a secondary SSH check; your key may ask to unlock.",
+        actionLabel: "Check Now",
         action: .check
     )
 
@@ -741,12 +774,12 @@ struct AgentLocation: Hashable, Sendable {
         if let windowID {
             if let windowName, !windowName.isEmpty {
                 parts.append(String(
-                    localized: "window \(windowID) “\(windowName)”",
+                    localized: "Window \(windowID) “\(windowName)”",
                     comment: "Agent location: tmux window number and its name"
                 ))
             } else {
                 parts.append(String(
-                    localized: "window \(windowID)",
+                    localized: "Window \(windowID)",
                     comment: "Agent location: tmux window number"
                 ))
             }
@@ -1086,7 +1119,7 @@ enum AgentPromptParser {
                         summary: observed.signature
                             .split(separator: "\u{1F}")
                             .last
-                            .map(String.init) ?? String(localized: "input requested"),
+                            .map(String.init) ?? String(localized: "Input requested"),
                         options: options
                     ),
                     blockingPromptDetected: true,
@@ -1263,7 +1296,7 @@ enum AgentPromptParser {
         let lines = segment.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        return lines.first ?? String(localized: "input requested")
+        return lines.first ?? String(localized: "Input requested")
     }
 
     /// Provider footers, timers, and redraw hints after the final option are

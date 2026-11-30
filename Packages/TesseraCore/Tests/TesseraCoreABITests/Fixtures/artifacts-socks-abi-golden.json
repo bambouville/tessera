@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "canonicalCaseTrailingDot",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"host\":\"NAS.HOME.ARPA.\",\"operation\":\"canonical\",\"port\":8080}",
+      "responseJSON": "{\"endpoint\":{\"host\":\"nas.home.arpa\",\"port\":8080}}"
+    },
+    {
+      "name": "canonicalIPv6",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"host\":\"[FD00::A]\",\"operation\":\"canonical\",\"port\":443}",
+      "responseJSON": "{\"endpoint\":{\"host\":\"fd00:0:0:0:0:0:0:a\",\"port\":443}}"
+    },
+    {
+      "name": "refusePunycode",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"host\":\"xn--9ca.local\",\"operation\":\"canonical\",\"port\":80}",
+      "responseJSON": "{}"
+    },
+    {
+      "name": "defaultHTTPSPort",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"operation\":\"endpoint\",\"url\":\"https://NAS.HOME.ARPA./x\"}",
+      "responseJSON": "{\"endpoint\":{\"host\":\"nas.home.arpa\",\"port\":443}}"
+    },
+    {
+      "name": "successReply",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"operation\":\"reply\",\"success\":true}",
+      "responseJSON": "{\"output\":[5,0,0,1,0,0,0,0,0,0]}"
+    },
+    {
+      "name": "failedOpenReply",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"operation\":\"reply\",\"success\":false}",
+      "responseJSON": "{\"output\":[5,5,0,1,0,0,0,0,0,0]}"
+    },
+    {
+      "name": "splitGreeting",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[{\"host\":\"nas.home.arpa\",\"port\":8080}],\"nonAllowed\":\"refuse\"},\"input\":[5],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"greeting\"}}",
+      "responseJSON": "{\"close\":false,\"output\":[],\"payload\":[],\"state\":{\"buffered\":[5],\"phase\":\"greeting\"}}"
+    },
+    {
+      "name": "greetingNoAuth",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[{\"host\":\"nas.home.arpa\",\"port\":8080}],\"nonAllowed\":\"refuse\"},\"input\":[5,1,0],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"greeting\"}}",
+      "responseJSON": "{\"close\":false,\"output\":[5,0],\"payload\":[],\"state\":{\"buffered\":[],\"phase\":\"connect\"}}"
+    },
+    {
+      "name": "refuseMethod",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[{\"host\":\"nas.home.arpa\",\"port\":8080}],\"nonAllowed\":\"refuse\"},\"input\":[5,1,2],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"greeting\"}}",
+      "responseJSON": "{\"close\":true,\"output\":[5,255],\"payload\":[],\"state\":{\"buffered\":[],\"phase\":\"closed\"}}"
+    },
+    {
+      "name": "domainConnectWithPayload",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[{\"host\":\"nas.home.arpa\",\"port\":8080}],\"nonAllowed\":\"refuse\"},\"input\":[5,1,0,3,13,110,97,115,46,104,111,109,101,46,97,114,112,97,31,144,71,69,84],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"connect\"}}",
+      "responseJSON": "{\"close\":false,\"destination\":{\"host\":\"nas.home.arpa\",\"port\":8080},\"output\":[],\"payload\":[71,69,84],\"route\":\"throughHost\",\"state\":{\"buffered\":[],\"phase\":\"complete\"}}"
+    },
+    {
+      "name": "denyOtherPort",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[{\"host\":\"nas.home.arpa\",\"port\":8080}],\"nonAllowed\":\"refuse\"},\"input\":[5,1,0,3,13,110,97,115,46,104,111,109,101,46,97,114,112,97,31,145],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"connect\"}}",
+      "responseJSON": "{\"close\":true,\"output\":[5,2,0,1,0,0,0,0,0,0],\"payload\":[],\"state\":{\"buffered\":[],\"phase\":\"closed\"}}"
+    },
+    {
+      "name": "directOtherPort",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[{\"host\":\"nas.home.arpa\",\"port\":8080}],\"nonAllowed\":\"direct\"},\"input\":[5,1,0,3,13,110,97,115,46,104,111,109,101,46,97,114,112,97,31,145],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"connect\"}}",
+      "responseJSON": "{\"close\":false,\"destination\":{\"host\":\"nas.home.arpa\",\"port\":8081},\"output\":[],\"payload\":[],\"route\":\"direct\",\"state\":{\"buffered\":[],\"phase\":\"complete\"}}"
+    },
+    {
+      "name": "authSuccess",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[],\"credentials\":{\"password\":\"p\",\"username\":\"u\"},\"nonAllowed\":\"refuse\"},\"input\":[1,1,117,1,112],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"authentication\"}}",
+      "responseJSON": "{\"close\":false,\"output\":[1,0],\"payload\":[],\"state\":{\"buffered\":[],\"phase\":\"connect\"}}"
+    },
+    {
+      "name": "restoreThroughHostDeviceFirst",
+      "symbol": "tessera_artifacts_decode_state",
+      "requestJSON": "{\"filter\":\"all\",\"selectedID\":\"t1\",\"tabCap\":64,\"tabs\":[{\"currentURL\":\"http://nas.home.arpa:8080/dashboard?q=1\",\"hostID\":\"h1\",\"hostLabel\":\"dev\",\"id\":\"t1\",\"kind\":\"pages\",\"openedAt\":1,\"origin\":\"files\",\"pinned\":false,\"target\":{\"path\":\"http://nas.home.arpa:8080/start\",\"throughHost\":true,\"type\":\"web\"},\"title\":\"nas\",\"unseenChange\":false,\"viewedAt\":2}],\"version\":1}",
+      "responseJSON": "{\"filter\":\"all\",\"selectedID\":\"t1\",\"tabCap\":64,\"tabs\":[{\"currentURL\":\"http://nas.home.arpa:8080/dashboard?q=1\",\"hostID\":\"h1\",\"hostLabel\":\"dev\",\"id\":\"t1\",\"kind\":\"pages\",\"openedAt\":1,\"origin\":\"files\",\"pinned\":false,\"target\":{\"path\":\"http://nas.home.arpa:8080/start\",\"throughHost\":false,\"type\":\"web\"},\"title\":\"nas\",\"unseenChange\":false,\"viewedAt\":2}],\"version\":1}"
+    },
+    {
+      "name": "directPunycodeNeverApproved",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[{\"host\":\"xn--bcher-kva.de\",\"port\":443}],\"nonAllowed\":\"direct\"},\"input\":[5,1,0,3,17,88,78,45,45,66,67,72,69,82,45,75,86,65,46,68,69,46,1,187],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"connect\"}}",
+      "responseJSON": "{\"close\":false,\"destination\":{\"host\":\"xn--bcher-kva.de\",\"port\":443},\"output\":[],\"payload\":[],\"route\":\"direct\",\"state\":{\"buffered\":[],\"phase\":\"complete\"}}"
+    },
+    {
+      "name": "refuseValidPunycodeByPolicy",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[],\"nonAllowed\":\"refuse\"},\"input\":[5,1,0,3,16,120,110,45,45,98,99,104,101,114,45,107,118,97,46,100,101,1,187],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"connect\"}}",
+      "responseJSON": "{\"close\":true,\"output\":[5,2,0,1,0,0,0,0,0,0],\"payload\":[],\"state\":{\"buffered\":[],\"phase\":\"closed\"}}"
+    },
+    {
+      "name": "refuseMalformedDNSOnDirect",
+      "symbol": "tessera_artifacts_socks",
+      "requestJSON": "{\"configuration\":{\"allowed\":[],\"nonAllowed\":\"direct\"},\"input\":[5,1,0,3,7,98,97,100,46,46,100,101,1,187],\"operation\":\"step\",\"state\":{\"buffered\":[],\"phase\":\"connect\"}}",
+      "responseJSON": "{\"close\":true,\"output\":[5,8,0,1,0,0,0,0,0,0],\"payload\":[],\"state\":{\"buffered\":[],\"phase\":\"closed\"}}"
+    }
+  ]
+}

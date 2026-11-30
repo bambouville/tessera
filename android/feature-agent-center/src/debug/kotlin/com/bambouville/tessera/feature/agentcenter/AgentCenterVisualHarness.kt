@@ -1,6 +1,11 @@
 package com.bambouville.tessera.feature.agentcenter
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.BoxWithConstraints
+import com.bambouville.tessera.core.bridge.SharedProgramStatusEntry
+import com.bambouville.tessera.core.bridge.SharedProgramStatusState
+import com.bambouville.tessera.core.bridge.SharedProgramStatusBlockedKind
+import com.bambouville.tessera.core.bridge.SharedProgramStatusTerminal
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -24,10 +29,23 @@ enum class AgentCenterHarnessScene(val slug: String, val label: String) {
     PhoneList("agents-list", "agents list"),
     PhonePrompt("agents-prompt", "agents prompt"),
     Markdown("agents-markdown", "agents markdown"),
+    Prompts("agents-prompts", "agents prompt bar"),
+    PromptsCapped("agents-prompts-capped", "agents prompt bar past the limit"),
     TabletSplit("agents-tablet", "agents tablet"),
     Degraded("agents-degraded", "agents degraded"),
     Spawn("agents-spawn", "agents spawn"),
     Fork("agents-fork", "agents fork"),
+    StatusReady("agents-status-ready", "agent ready"),
+    StatusWorking("agents-status-working", "agent working"),
+    StatusInput("agents-status-input", "agent needs input"),
+    StatusApproval("agents-status-approval", "agent needs approval"),
+    StatusQuestion("agents-status-question", "agent needs an answer"),
+    StatusAuth("agents-status-auth", "agent sign-in needed"),
+    StatusFinished("agents-status-finished", "agent finished"),
+    StatusFailed("agents-status-failed", "agent failed"),
+    StatusHistorical("agents-status-historical", "agent historical fallback"),
+    StatusDisabled("agents-status-disabled", "agent disabled fallback"),
+    StatusUnbound("agents-status-unbound", "agent unbound fallback"),
 }
 
 @Composable
@@ -75,13 +93,27 @@ fun AgentCenterVisualHarness(scene: AgentCenterHarnessScene, modifier: Modifier 
             onStartSpeech = port::voice,
             modifier = modifier,
         )
+        AgentCenterHarnessScene.Prompts,
+        AgentCenterHarnessScene.PromptsCapped -> AgentDetailPane(
+            detail = fixture.promptsDetail,
+            draft = "",
+            onDraftChange = port::draft,
+            onSend = port::send,
+            onInterrupt = port::interrupt,
+            onPromptAnswer = port::answer,
+            onNewestVisible = port::acknowledge,
+            onLoadMore = {},
+            onOpenTerminal = port::openTerminal,
+            onFork = { port.launch(AgentLaunchKind.Fork) },
+            onStartSpeech = port::voice,
+            modifier = modifier,
+            promptIndex = if (scene == AgentCenterHarnessScene.PromptsCapped) fixture.cappedPromptScan else null,
+        )
         AgentCenterHarnessScene.TabletSplit -> Box(modifier.background(LocalTesseraTokens.current.bg)) {
-            // The selected thread is open beside the list, so its row folds its
-            // answers; the other waiting thread shows them on its row.
-            var answerFolds by remember { mutableStateOf(AgentRowAnswerFolds()) }
+            // Waiting rows keep one height; their answers are in each row's long-press menu.
             Row(Modifier.fillMaxSize()) {
                 AgentListPane(fixture.tabletState, port::search, port::select, port::grouping, { port.launch(AgentLaunchKind.Spawn) }, Modifier.width(320.dp).fillMaxHeight(),
-                    detailBeside = true, answerFolds = answerFolds, onToggleAnswers = { key, open -> answerFolds = answerFolds.choosing(key, open) })
+                    expandedStrip = true)
                 TesseraHairline(Modifier.width(1.dp).fillMaxHeight())
                 AgentDetailPane(
                     detail = fixture.actionableDetail, draft = "", onDraftChange = port::draft, onSend = port::send,
@@ -90,8 +122,48 @@ fun AgentCenterVisualHarness(scene: AgentCenterHarnessScene, modifier: Modifier 
                     onOpenTerminal = port::openTerminal, onFork = { port.launch(AgentLaunchKind.Fork) },
                     onStartSpeech = port::voice,
                     modifier = Modifier.weight(1f),
+                    expandedStrip = true,
                 )
             }
+        }
+        AgentCenterHarnessScene.StatusReady,
+        AgentCenterHarnessScene.StatusWorking,
+        AgentCenterHarnessScene.StatusInput,
+        AgentCenterHarnessScene.StatusApproval,
+        AgentCenterHarnessScene.StatusQuestion,
+        AgentCenterHarnessScene.StatusAuth,
+        AgentCenterHarnessScene.StatusFinished,
+        AgentCenterHarnessScene.StatusFailed,
+        AgentCenterHarnessScene.StatusHistorical,
+        AgentCenterHarnessScene.StatusDisabled,
+        AgentCenterHarnessScene.StatusUnbound -> BoxWithConstraints(modifier) {
+            val state = when (scene) {
+                AgentCenterHarnessScene.StatusReady -> SharedProgramStatusState.IDLE
+                AgentCenterHarnessScene.StatusFinished -> SharedProgramStatusState.DONE
+                AgentCenterHarnessScene.StatusFailed -> SharedProgramStatusState.ERROR
+                AgentCenterHarnessScene.StatusWorking, AgentCenterHarnessScene.StatusHistorical -> SharedProgramStatusState.WORKING
+                else -> SharedProgramStatusState.BLOCKED
+            }
+            val kind = when (scene) {
+                AgentCenterHarnessScene.StatusApproval -> SharedProgramStatusBlockedKind.PERMISSION
+                AgentCenterHarnessScene.StatusQuestion -> SharedProgramStatusBlockedKind.QUESTION
+                AgentCenterHarnessScene.StatusAuth -> SharedProgramStatusBlockedKind.AUTH
+                else -> null
+            }
+            val report = SharedProgramStatusEntry(SharedProgramStatusTerminal.Raw, emptyList(), state, kind,
+                if (state in listOf(SharedProgramStatusState.WORKING, SharedProgramStatusState.BLOCKED)) 40 else null,
+                null, null, null, scene == AgentCenterHarnessScene.StatusHistorical, false, 1, null, null)
+            val shown = fixture.actionableDetail.copy(row = fixture.actionableDetail.row.copy(status = "idle", attention = "none"), prompt = null)
+            AgentDetailPane(
+                detail = shown, draft = "", onDraftChange = port::draft, onSend = port::send,
+                onInterrupt = port::interrupt, onPromptAnswer = port::answer, onNewestVisible = port::acknowledge,
+                onLoadMore = {}, onOpenTerminal = port::openTerminal, onFork = { port.launch(AgentLaunchKind.Fork) },
+                onStartSpeech = port::voice, modifier = Modifier.fillMaxSize(),
+                onBack = if (maxWidth < 760.dp) ({}) else null,
+                programStatusForThread = {
+                    report.takeUnless { scene == AgentCenterHarnessScene.StatusDisabled || scene == AgentCenterHarnessScene.StatusUnbound }
+                },
+            )
         }
         AgentCenterHarnessScene.Spawn,
         AgentCenterHarnessScene.Fork -> {
@@ -195,6 +267,38 @@ private class AgentHarnessFixture {
         hasMore = false,
         prompt = null,
     )
+    /** Twelve prompts and their replies, for the prompt bar. */
+    val promptsDetail: AgentThreadDetail = run {
+        val texts = listOf(
+            "Fix the flaky upload resume test",
+            "Add a test that kills the upload mid-chunk and resumes from the token. This is the log from the last failure:\n\n```\n09:12:44 upload chunk 14/40 sent (3.1 MB)\n09:12:44 connection reset by peer\n09:12:46 resume token missing; restarting at byte 0\n```\n\nIt should resume at chunk 15, not restart. Keep the test under two seconds and don't touch the network: fake the reset in the transport.",
+            "Why does the resume token survive a host restart but not a reinstall?",
+            "`/review uploads`",
+            "Run them 50 times on the device sim and tell me the failure rate",
+        )
+        val start = 1_795_560_000_000L
+        val blocks = mutableListOf<AgentBlock>()
+        val prompts = mutableListOf<AgentUserPrompt>()
+        for (index in 0 until 12) {
+            val text = if (index == 11) "Keep the token device-only, but show “Resume unavailable” instead of restarting silently"
+                else texts[index % texts.size]
+            val time = start + index * 420_000L
+            blocks += AgentBlock("", text, kind = "text", recordID = "prompt-$index", role = "user", displayTimeMillis = time)
+            blocks += AgentBlock("", "Reply to prompt ${index + 1}. Checked the change against the other upload paths and the Android client.",
+                kind = "text", recordID = "reply-$index", role = "assistant", displayTimeMillis = time + 60_000L)
+            val command = text.startsWith("`/")
+            val line = if (command) text.trim('`') else text.lineSequence().filter { !it.startsWith("```") }
+                .joinToString(" ").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+            prompts += AgentUserPrompt("prompt-$index", displayTimeMillis = time, line = line,
+                longer = !command && line != text.trim(), isCommand = command)
+        }
+        actionableDetail.copy(row = actionableDetail.row.copy(title = "Fix flaky upload resume", preview = null),
+            live = blocks, prompts = prompts, hasMore = false, prompt = null)
+    }
+    /** A host scan that stopped at the 2,000-prompt limit. */
+    val cappedPromptScan: AgentUserPromptIndex = AgentUserPromptIndex().beginScan().appendScan(
+        (0 until 2_000).map { AgentUserPrompt("early-$it", sequence = (10_000 - it).toString(), line = "Earlier prompt ${2_000 - it}: check upload case ${2_000 - it}") },
+        finished = false)
     val state = AgentCenterUiState(
         loading = false,
         threads = listOf(actionableDetail.row),

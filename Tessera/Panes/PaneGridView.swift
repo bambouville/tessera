@@ -592,6 +592,8 @@ struct PaneHeaderView: View {
     let height: CGFloat
     let chrome: DesignTokens
     let onClose: () -> Void
+    var agent: AgentCenterV2Coordinator.PaneThread? = nil
+    var sessionIsActive = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -604,8 +606,12 @@ struct PaneHeaderView: View {
             }
             .buttonStyle(.plain)
 
+            if let agent {
+                PaneThreadHeaderGlyph(isFocused: isFocused, thread: agent, T: chrome, sessionIsActive: sessionIsActive)
+                    .frame(width: 16, height: min(21, height))
+            }
             Text(verbatim: title)
-                .font(Typography.tesseraMonoFixed(size: max(8, height * 0.52), weight: .medium))
+                .font(Typography.uiFixed(size: max(8, height * 0.52), weight: .medium))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .foregroundStyle(isFocused ? chrome.fg : chrome.fgMuted)
@@ -715,6 +721,9 @@ struct PaneHeaderBarLayer: View {
     let containerSize: CGSize
     let cellWidth: CGFloat
     let onClose: (PaneId) -> Void
+    var sessionID: UUID? = nil
+    var sessionIsActive = false
+    @Environment(AgentCenterV2Coordinator.self) private var agentCenterV2
 
     var body: some View {
         let geometry = PaneHeaderBarGeometry(
@@ -740,7 +749,9 @@ struct PaneHeaderBarLayer: View {
                         isFocused: isFocused,
                         height: frame.headerFrame.height,
                         chrome: chrome,
-                        onClose: { onClose(frame.paneId) }
+                        onClose: { onClose(frame.paneId) },
+                        agent: sessionID.flatMap { agentCenterV2.paneThread(sessionID: $0, paneID: frame.paneId.rawValue) },
+                        sessionIsActive: sessionIsActive
                     )
                     .frame(width: frame.headerFrame.width, height: frame.headerFrame.height)
                     .offset(x: frame.headerFrame.minX, y: frame.headerFrame.minY)
@@ -796,6 +807,8 @@ struct MoshPaneChromeOverlay: View {
     /// Reconstructs the full-session image crop from inside the inset
     /// terminal region (same value the mosh scrollback overlay uses).
     let backdropBleed: EdgeInsets
+    var sessionID: UUID? = nil
+    var sessionIsActive = false
 
     private let dividerThickness: CGFloat = 1
 
@@ -843,7 +856,9 @@ struct MoshPaneChromeOverlay: View {
                     // Non-interactive overlay — close taps are resolved by
                     // the shared terminal's recognizer via
                     // PaneLayoutMath.headerCloseButtonRect.
-                    onClose: { _ in }
+                    onClose: { _ in },
+                    sessionID: sessionID,
+                    sessionIsActive: sessionIsActive
                 )
 
                 ForEach(frames) { frame in
@@ -907,6 +922,8 @@ struct PaneGridView: View {
     let tmux: TmuxController
     let renderDropSummary: RenderDropSummaryReporter
     let sessionCommands: AppleSessionCommandFacade
+    var sessionID: UUID? = nil
+    var sessionIsActive = false
     let cellSize: CGSize
     let chrome: DesignTokens
     let backgroundColor: SwiftUI.Color
@@ -1144,7 +1161,9 @@ struct PaneGridView: View {
                                 _ = sessionCommands.dispatch(
                                     .closeTmuxPane(paneId.description)
                                 )
-                            }
+                            },
+                            sessionID: sessionID,
+                            sessionIsActive: sessionIsActive
                         )
                     }
 
@@ -1538,24 +1557,21 @@ struct PaneGridView: View {
 /// Small transient toast for a failed pane operation (e.g. tmux refusing a
 /// split because a pane would be too small).
 struct PaneCommandToast: View {
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     let message: String
     let T: DesignTokens
 
     var body: some View {
         Text(verbatim: message)
-            .font(Typography.tesseraMono(size: 13, weight: .medium))
+            .font(Typography.ui(size: 13, weight: .medium))
             .foregroundStyle(T.fg)
             .lineLimit(2)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(T.panelBg)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(T.amber.opacity(0.55), lineWidth: 1)
-                    )
-            )
+            .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                           in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(T.amber.opacity(0.55), lineWidth: 1))
             .padding(.horizontal, 24)
     }
 }

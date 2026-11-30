@@ -255,18 +255,18 @@
     "zh-Hans": "注册已取消，接续流已关闭。",
     "zh-Hant": "註冊已取消，接續串流已關閉。"
   },
-  "device (self-reported)": {
+  "Device (Self-Reported)": {
     "de": "Gerät (selbst gemeldet)",
-    "es": "dispositivo (autoinformado)",
-    "fr": "appareil (auto-déclaré)",
+    "es": "Dispositivo (autoinformado)",
+    "fr": "Appareil (auto-déclaré)",
     "ja": "デバイス（自己申告）",
     "zh-Hans": "设备（自行报告）",
     "zh-Hant": "裝置（自行回報）"
   },
-  "current authenticated session": {
-    "de": "aktuelle authentifizierte Sitzung",
-    "es": "sesión autenticada actual",
-    "fr": "session authentifiée en cours",
+  "Current authenticated session": {
+    "de": "Aktuelle authentifizierte Sitzung",
+    "es": "Sesión autenticada actual",
+    "fr": "Session authentifiée en cours",
     "ja": "現在の認証済みセッション",
     "zh-Hans": "当前已认证的会话",
     "zh-Hant": "目前已驗證的工作階段"
@@ -279,10 +279,10 @@
     "zh-Hans": "Secure Enclave（对端报告）",
     "zh-Hant": "Secure Enclave（對端回報）"
   },
-  "software key (peer-reported)": {
+  "Software key (peer-reported)": {
     "de": "Software-Key (vom Peer gemeldet)",
-    "es": "clave por software (informada por el par)",
-    "fr": "clé logicielle (déclarée par le pair)",
+    "es": "Clave por software (informada por el par)",
+    "fr": "Clé logicielle (déclarée par le pair)",
     "ja": "ソフトウェアキー（ピア申告）",
     "zh-Hans": "软件密钥（对端报告）",
     "zh-Hant": "軟體金鑰（對端回報）"
@@ -503,26 +503,26 @@
     "zh-Hans": "密钥安装失败。",
     "zh-Hant": "金鑰安裝失敗。"
   },
-  "authorize this device": {
-    "de": "dieses Gerät autorisieren",
-    "es": "autorizar este dispositivo",
-    "fr": "autoriser cet appareil",
+  "Authorize This Device": {
+    "de": "Dieses Gerät autorisieren",
+    "es": "Autorizar este dispositivo",
+    "fr": "Autoriser cet appareil",
     "ja": "このデバイスを承認",
     "zh-Hans": "授权此设备",
     "zh-Hant": "授權此裝置"
   },
-  "password on first connect": {
+  "Password on First Connect": {
     "de": "Passwort beim ersten Verbinden",
-    "es": "contraseña en la primera conexión",
-    "fr": "mot de passe à la première connexion",
+    "es": "Contraseña en la primera conexión",
+    "fr": "Mot de passe à la première connexion",
     "ja": "初回接続時にパスワード",
     "zh-Hans": "首次连接时输入密码",
     "zh-Hant": "首次連線時輸入密碼"
   },
-  "credential on first connect": {
+  "Credential on First Connect": {
     "de": "Anmeldedaten beim ersten Verbinden",
-    "es": "credencial en la primera conexión",
-    "fr": "identifiants à la première connexion",
+    "es": "Credencial en la primera conexión",
+    "fr": "Identifiants à la première connexion",
     "ja": "初回接続時に認証情報",
     "zh-Hans": "首次连接时提供凭据",
     "zh-Hant": "首次連線時提供憑證"

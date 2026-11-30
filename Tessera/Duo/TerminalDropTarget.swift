@@ -75,9 +75,9 @@ enum TerminalDropPreview: Equatable {
     var message: String {
         switch self {
         case .text(let lines):
-            if let lines { return String(localized: "drop to paste · \(lines) lines") }
-            return String(localized: "drop to paste")
-        case .files: return String(localized: "Upload & paste path")
+            if let lines { return String(localized: "Drop to paste · \(lines) lines") }
+            return String(localized: "Drop to paste")
+        case .files: return String(localized: "Upload & Paste Path")
         }
     }
 }
@@ -328,7 +328,6 @@ extension View {
 
 private struct TerminalDropTargetModifier: ViewModifier {
     @Environment(\.designTokens) private var T
-    @Environment(\.displayScale) private var displayScale
     @State private var preview: TerminalDropPreview?
     @State private var lifetime = TerminalDropLifetime()
 
@@ -345,37 +344,7 @@ private struct TerminalDropTargetModifier: ViewModifier {
             ))
             .overlay(alignment: .top) {
                 if isEnabled, let preview {
-                    if preview == .files {
-                        HStack(spacing: 7) {
-                            Image(systemName: "arrow.up.doc")
-                                .font(.system(size: 12, weight: .light))
-                                .foregroundStyle(T.accent)
-                            Text(verbatim: preview.message)
-                                .font(Typography.tesseraMono(size: 11.5))
-                                .foregroundStyle(T.fg)
-                                .lineLimit(2)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(T.bg.opacity(0.92), in: Capsule())
-                        .overlay(Capsule().stroke(T.accent, lineWidth: 1))
-                        .frame(maxWidth: 420)
-                        .padding(.top, 54)
-                        .allowsHitTesting(false)
-                        .accessibilityIdentifier("terminal-drop-highlight")
-                    } else {
-                        Text(verbatim: preview.message)
-                            .font(Typography.tesseraMono(size: 12, weight: .medium))
-                            .foregroundStyle(T.fg)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(T.panelBg.opacity(0.65))
-                            .background(.regularMaterial)
-                            .overlay { Rectangle().stroke(T.borderStrong, lineWidth: 1 / displayScale) }
-                            .allowsHitTesting(false)
-                            .accessibilityIdentifier("terminal-drop-highlight")
-                            .accessibilityAddTraits(.updatesFrequently)
-                    }
+                    TerminalDropChromePreview(preview: preview, T: T)
                 }
             }
             .onChange(of: preview) { _, value in
@@ -393,7 +362,7 @@ private struct TerminalDropTargetModifier: ViewModifier {
     private func updateLifetime() {
         preview = nil
         if lifetime.update(isEnabled: isEnabled, target: target()) {
-            reportFailure(String(localized: "the pane changed; drop again"))
+            reportFailure(String(localized: "The pane changed; drop again"))
         } else if !isEnabled {
             failureMessage = nil
         }
@@ -444,7 +413,7 @@ private struct TerminalDropTargetModifier: ViewModifier {
                 }
             } catch {
                 guard canDeliver(batch, acceptedTarget: acceptedTarget, files: files) else { return }
-                reportFailure(String(localized: "could not read dropped item"))
+                reportFailure(String(localized: "Could not read dropped item"))
             }
         }
     }
@@ -458,7 +427,7 @@ private struct TerminalDropTargetModifier: ViewModifier {
         case .ready: return true
         case .invalidated: return false
         case .paneChanged:
-            if !files { reportFailure(String(localized: "the pane changed; drop again")) }
+            if !files { reportFailure(String(localized: "The pane changed; drop again")) }
             return false
         }
     }
@@ -510,5 +479,51 @@ private struct TerminalPayloadDropDelegate: DropDelegate {
         guard !providers.isEmpty else { preview = nil; return }
         preview = providers.contains { TerminalDropPayload.isFile(typeIdentifiers: $0.registeredTypeIdentifiers) }
             ? .files : .text(lines: nil)
+    }
+}
+
+/// Presentation only; the drop delegate retains all lifetime and input ownership.
+struct TerminalDropChromePreview: View {
+    let preview: TerminalDropPreview
+    let T: DesignTokens
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        if preview == .files {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.up.doc")
+                    .font(.system(size: 12, weight: .light))
+                    .foregroundStyle(T.accent)
+                Text(verbatim: preview.message)
+                    .font(Typography.ui(size: 11.5))
+                    .foregroundStyle(T.fg)
+                    .lineLimit(2)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg, solidFill: T.chromeSolidBg, in: Capsule())
+            .overlay(Capsule().stroke(T.accent, lineWidth: 1))
+            .frame(maxWidth: 420)
+            .padding(.top, 54)
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("terminal-drop-highlight")
+        } else {
+            Text(verbatim: preview.message)
+                .font(Typography.ui(size: 12, weight: .medium))
+                .foregroundStyle(T.fg)
+                .padding(12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg,
+                               solidFill: T.chromeSolidBg,
+                               in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .chromeBorder((appearance?.chromeMaterial ?? .highestSupported), color: T.borderStrong,
+                              lineWidth: 1 / displayScale,
+                              in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(6)
+                .allowsHitTesting(false)
+                .accessibilityIdentifier("terminal-drop-highlight")
+                .accessibilityAddTraits(.updatesFrequently)
+        }
     }
 }

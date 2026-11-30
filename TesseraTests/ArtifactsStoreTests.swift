@@ -780,7 +780,96 @@ final class ArtifactsStoreTests: XCTestCase {
         store.noteVisible(nil)
     }
 
-    func testHTMLServesLiveAndFallsBackToCachedSourceOffline() async throws {
+    func testRestoredOfflineHTMLUsesACachedPageWhileMarkdownAndTextStayDocuments() async throws {
+        let root = artifactTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = ArtifactsStateFile(directory: root)
+        let loader = ArtifactContentLoader(cacheDirectory: file.cacheDirectory)
+        let hostID = UUID()
+        var tabs: [ArtifactTab] = []
+        try ArtifactsStateFile.prepareDirectory(root)
+        let source = root.appendingPathComponent("snapshot")
+        try Data("<h1>cached</h1>".utf8).write(to: source)
+        for path in ["/docs/index.html", "/docs/readme.md", "/docs/notes.txt"] {
+            var tab = artifactTestTab(path: path, hostID: hostID)
+            let adopted = try loader.adopt(source, for: tab)
+            tab.cache = .init(fetchedAt: 1, remoteMTime: nil, size: adopted.size)
+            tabs.append(tab)
+        }
+        let missing = artifactTestTab(path: "/docs/missing.html", hostID: hostID)
+        tabs.append(missing)
+        file.schedule(.init(tabs: tabs, selectedID: tabs[0].id)); file.flush()
+        let store = ArtifactsStore(stateFile: ArtifactsStateFile(directory: root), loader: loader)
+        store.syncHosts([ArtifactsHostDirectoryEntry(id: hostID, label: "host")])
+        guard case let .servedPage(url, registration) = store.content(for: tabs[0].id) else { return XCTFail("restored HTML page") }
+        let handler = try XCTUnwrap(registration.handler as? ArtifactSchemeHandler)
+        XCTAssertTrue(handler.isCachedCopy)
+        XCTAssertEqual(url.scheme, ArtifactSchemeHandler.scheme)
+        let response = await handler.response(for: URLRequest(url: url))
+        XCTAssertEqual(response.data, Data("<h1>cached</h1>".utf8))
+        for tab in tabs.dropFirst().dropLast() {
+            guard case .document = store.content(for: tab.id) else { return XCTFail("non-HTML must stay a document") }
+        }
+        guard case .unavailable(.offline) = store.content(for: missing.id) else { return XCTFail("uncached HTML must stay offline") }
+        store.close(tabs[0].id)
+        let closed = await handler.response(for: URLRequest(url: url))
+        XCTAssertEqual(closed.statusCode, 404, "closing invalidates even an already held offline handler")
+    }
+
+    /// A link within an HTML file's folder gives the next page its own review;
+    /// Back returns to the first page's (peer H-06). The page reached isn't
+    /// persisted: the file tab reopens on its own file.
+    func testServedHTMLPagesEachKeepTheirOwnReview() async throws {
+        let root = artifactTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bridge = ArtifactTestBridge()
+        bridge.files["/srv/page.html"] = Data("<p>first</p>".utf8)
+        bridge.files["/srv/second.html"] = Data("<p>second</p>".utf8)
+        let store = ArtifactsStore(stateFile: ArtifactsStateFile(directory: root), bridgeProvider: { [bridge] })
+        store.syncHosts([ArtifactsHostDirectoryEntry(id: bridge.hostID, label: "host")])
+        store.updateSessions([artifactStoreLiveSession(hostID: bridge.hostID)])
+        let target = ArtifactsTarget.file(path: "/srv/page.html")
+        let id = try XCTUnwrap(store.open(ArtifactOpenRequest(hostID: bridge.hostID, target: .file(path: "/srv/page.html"), origin: .files)))
+        await artifactEventually { store.tab(id)?.cache != nil }
+        guard case let .servedPage(url, _) = store.content(for: id) else { return XCTFail("live HTML should use the scheme reader") }
+        let first = try XCTUnwrap(store.documentReview(id))
+        XCTAssertEqual(first.resource.path, ReviewBytes("/srv/page.html"))
+        let second = url.deletingLastPathComponent().appendingPathComponent("second.html")
+        store.webNavigationCommitted(id, url: second, target: target)
+        let next = try XCTUnwrap(store.documentReview(id))
+        XCTAssertFalse(next === first)
+        XCTAssertEqual(next.resource.path, ReviewBytes("/srv/second.html"))
+        XCTAssertNil(store.tab(id)?.currentURL, "a file tab's page isn't persisted")
+        store.webNavigationCommitted(id, url: url, target: target)
+        XCTAssertTrue(store.documentReview(id) === first)
+        // Another origin never moves the review.
+        store.webNavigationCommitted(id, url: URL(string: "tessera-artifact://other/srv/second.html")!, target: target)
+        XCTAssertTrue(store.documentReview(id) === first)
+        // A fragment, or an app's own history route, stays on the page served.
+        store.webNavigationCommitted(id, url: try XCTUnwrap(URL(string: url.absoluteString + "#rules")), target: target, sameDocument: true)
+        store.webNavigationCommitted(id, url: url.deletingLastPathComponent().appendingPathComponent("about"), target: target, sameDocument: true)
+        XCTAssertTrue(store.documentReview(id) === first)
+        store.webNavigationCommitted(id, url: try XCTUnwrap(URL(string: second.absoluteString + "#top")), target: target)
+        XCTAssertTrue(store.documentReview(id) === next, "a committed link with a fragment reaches that page's review")
+        // A linked Markdown file keeps its review with its own tab and kind.
+        store.webNavigationCommitted(id, url: url.deletingLastPathComponent().appendingPathComponent("README.md"), target: target)
+        XCTAssertNil(store.documentReview(id))
+        store.webNavigationCommitted(id, url: url, target: target)
+        XCTAssertTrue(store.documentReview(id) === first)
+        // Closing a tab frees its reviews (saved; showing one again loads it)
+        // and leaves another tab's alone.
+        let other = try XCTUnwrap(store.open(ArtifactOpenRequest(hostID: bridge.hostID, target: .file(path: "/srv/second.html"), origin: .files)))
+        await artifactEventually { store.tab(other)?.cache != nil }
+        let kept = try XCTUnwrap(store.documentReview(other))
+        XCTAssertTrue(kept === next, "a tab on second.html shares that page's review")
+        store.close(id)
+        XCTAssertTrue(store.documentReview(other) === kept)
+        let reopened = try XCTUnwrap(store.open(ArtifactOpenRequest(hostID: bridge.hostID, target: .file(path: "/srv/page.html"), origin: .files)))
+        await artifactEventually { store.tab(reopened)?.cache != nil }
+        XCTAssertFalse(try XCTUnwrap(store.documentReview(reopened)) === first, "the closed tab's review left memory")
+    }
+
+    func testHTMLServesLiveAndReplacesItsHandlerForOfflineAndReconnect() async throws {
         let root = artifactTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let bridge = ArtifactTestBridge()
@@ -796,12 +885,42 @@ final class ArtifactsStoreTests: XCTestCase {
             XCTAssertEqual(url.lastPathComponent, "index.html")
             XCTAssertEqual(registration.scheme, "tessera-artifact")
         } else { XCTFail("live HTML should use the scheme reader") }
+        let liveIdentity = ArtifactPageSession.pageIdentity(for: store.tab(id), store: store)
         bridge.state = .dropped
-        if case let .document(url, _, _, prepareImages) = store.content(for: id) {
-            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "<h1>built</h1>")
-            XCTAssertNil(prepareImages)
-        } else { XCTFail("offline HTML should be readable as cached source") }
+        store.updateSessions([artifactStoreLiveSession(hostID: bridge.hostID)])
+        let offlineIdentity = ArtifactPageSession.pageIdentity(for: store.tab(id), store: store)
+        XCTAssertEqual(liveIdentity?.url, offlineIdentity?.url)
+        XCTAssertNotEqual(liveIdentity?.handlerID, offlineIdentity?.handlerID)
+        if case let .servedPage(url, registration) = store.content(for: id) {
+            let handler = try XCTUnwrap(registration.handler as? ArtifactSchemeHandler)
+            XCTAssertTrue(handler.isCachedCopy)
+            let response = await handler.response(for: URLRequest(url: url))
+            XCTAssertEqual(response.data, Data("<h1>built</h1>".utf8))
+            let sibling = await handler.response(for: URLRequest(url: url.deletingLastPathComponent().appendingPathComponent("style.css")))
+            XCTAssertEqual(sibling.statusCode, 503)
+        } else { XCTFail("offline HTML must remain a page") }
         XCTAssertEqual(store.presentation(for: id).state, .cached)
+        let offlineTab = try XCTUnwrap(store.tab(id))
+        store.browserReading.show(offlineTab, store: store, visible: true)
+        let offlineModel = try XCTUnwrap(store.browserReading.page(for: id)?.session?.model)
+        offlineModel.restoreReadingOffset(CGPoint(x: 3, y: 1200))
+        store.browserReading.show(offlineTab, store: store, visible: true)
+        XCTAssertTrue(store.browserReading.page(for: id)?.session?.model === offlineModel)
+        bridge.state = .connected
+        store.updateSessions([artifactStoreLiveSession(hostID: bridge.hostID)])
+        let reconnectedIdentity = ArtifactPageSession.pageIdentity(for: store.tab(id), store: store)
+        XCTAssertEqual(offlineIdentity?.url, reconnectedIdentity?.url)
+        XCTAssertNotEqual(offlineIdentity?.handlerID, reconnectedIdentity?.handlerID)
+        if case let .servedPage(_, registration) = store.content(for: id) {
+            XCTAssertFalse(try XCTUnwrap(registration.handler as? ArtifactSchemeHandler).isCachedCopy)
+        } else { XCTFail("reconnected HTML must serve live") }
+        store.browserReading.show(store.tab(id), store: store, visible: true)
+        let liveModel = try XCTUnwrap(store.browserReading.page(for: id)?.session?.model)
+        XCTAssertFalse(liveModel === offlineModel)
+        XCTAssertTrue(offlineModel.discarded)
+        XCTAssertEqual(liveModel.readingOffset, CGPoint(x: 3, y: 1200))
+        store.browserReading.page(for: id)?.end()
+        XCTAssertEqual(bridge.connectCalls, 0)
     }
 
     func testStartupReapsAbandonedPartialAndEvictsItsDirectory() async throws {
@@ -1955,7 +2074,8 @@ final class ArtifactsStoreTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        window.rootViewController = UIHostingController(rootView: ArtifactsBrowserView(store: store).environment(lock))
+        window.rootViewController = UIHostingController(rootView: ArtifactsBrowserView(store: store)
+            .environment(lock).environment(AppearancePreferences())) // a document tab's review bar reads it
         window.makeKeyAndVisible()
         settleBrowser()
         return window
@@ -2296,10 +2416,12 @@ final class ArtifactsStoreTests: XCTestCase {
         await artifactEventually { await clock.pendingCount == 0 }
         XCTAssertEqual(store.presentation(for: fileID).state, .cached)
         XCTAssertFalse(store.presentation(for: fileID).canRefresh)
-        if case let .document(url, _, _, prepareImages) = store.content(for: fileID) {
-            XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "<h1>cached</h1>")
-            XCTAssertNil(prepareImages)
-        } else { XCTFail("HTML must fall back to its cached source") }
+        if case let .servedPage(url, registration) = store.content(for: fileID) {
+            let handler = try XCTUnwrap(registration.handler as? ArtifactSchemeHandler)
+            XCTAssertTrue(handler.isCachedCopy)
+            let response = await handler.response(for: URLRequest(url: url))
+            XCTAssertEqual(response.data, Data("<h1>cached</h1>".utf8))
+        } else { XCTFail("HTML must serve its cached page") }
         if case .unavailable(.offline) = store.content(for: pageID) { } else { XCTFail("the page must become offline") }
         XCTAssertEqual(store.presentation(for: pageID).state, .offline)
         let reads = bridge.listings.count
@@ -2732,8 +2854,8 @@ final class ArtifactsStoreTests: XCTestCase {
         XCTAssertEqual(pages.tabsSharingForward(with: "laptop"), ["root", "laptop"], "no second forward for the port")
     }
 
-    /// An automatic open still focuses what is open: the exact page, or the
-    /// port's most recent tab, which navigates there.
+    /// An automatic open focuses only the current document; exact matches
+    /// preserve its navigation counter and fragment changes move in place.
     func testAutomaticOpensStillFocusTheOpenTab() throws {
         let root = artifactTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2742,13 +2864,132 @@ final class ArtifactsStoreTests: XCTestCase {
         store.syncHosts([ArtifactsHostDirectoryEntry(id: hostID, label: "devbox")])
         let page = ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 8001, path: "/"), origin: .terminalLink)
         let first = try XCTUnwrap(store.open(page))
+        let navigation = store.pageNavigation(for: first)
         XCTAssertEqual(store.open(page), first)
+        XCTAssertEqual(store.pageNavigation(for: first), navigation)
+        let second = try XCTUnwrap(store.open(ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 8001, path: "/b"), origin: .terminalLink)))
+        XCTAssertNotEqual(first, second)
+        XCTAssertEqual(store.open(page), first)
+        XCTAssertEqual(store.pageNavigation(for: first), navigation)
+        XCTAssertEqual(store.open(ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 8001, path: "/#two"), origin: .terminalLink)), first)
+        XCTAssertEqual(store.pageNavigation(for: first), navigation + 1)
         let file = ArtifactOpenRequest(hostID: hostID, target: .file(path: "/srv/a.md"), origin: .files)
         let doc = try XCTUnwrap(store.open(file))
         XCTAssertEqual(store.open(file), doc)
         XCTAssertEqual(store.open(ArtifactOpenRequest(hostID: hostID, target: .file(path: "/srv/a.md"), origin: .terminalSelection)), doc)
         XCTAssertNotEqual(store.open(file, placement: .newTab), doc, "a tab the user asks for is always new")
-        XCTAssertEqual(store.state.tabs.count, 3)
+        XCTAssertEqual(store.state.tabs.count, 4)
+    }
+
+    func testNativeDocumentLinksReplaceTheirTabEvenWhenTheDestinationIsOpen() throws {
+        let root = artifactTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hostID = UUID(), otherHost = UUID()
+        let store = ArtifactsStore(stateFile: ArtifactsStateFile(directory: root), sessionState: { _ in .connected })
+        store.syncHosts([ArtifactsHostDirectoryEntry(id: hostID, label: "devbox"), ArtifactsHostDirectoryEntry(id: otherHost, label: "other")])
+        func request(_ path: String, host: UUID? = nil) -> ArtifactOpenRequest {
+            ArtifactOpenRequest(hostID: host ?? hostID, target: .file(path: path), origin: .documentLink)
+        }
+        let source = try XCTUnwrap(store.open(request("/docs/guide.md")))
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let staged = root.appendingPathComponent("setup.md")
+        try Data("# Setup\n".utf8).write(to: staged)
+        var stagedRequest = request("/docs/setup.md")
+        stagedRequest.stagedLocalURL = staged
+        let destination = try XCTUnwrap(store.open(stagedRequest))
+        let original = try XCTUnwrap(store.tab(source))
+        store.select(source)
+        XCTAssertTrue(store.openDocumentLink(request("/docs/setup.md"), from: original))
+        XCTAssertEqual(store.state.selectedID, source, "a viewer link must not focus the destination's existing tab")
+        XCTAssertEqual(store.state.tabs.count, 2)
+        XCTAssertEqual(store.tab(source)?.target, .file(path: "/docs/setup.md"))
+        XCTAssertEqual(store.tab(source)?.title, "setup.md")
+        XCTAssertEqual(ArtifactsBrowserPresentation.editableAddress(try XCTUnwrap(store.tab(source))), "devbox:/docs/setup.md")
+        XCTAssertEqual(store.tab(destination)?.target, .file(path: "/docs/setup.md"))
+        guard case let .document(url, _, _, _) = store.content(for: source) else { return XCTFail("the replacement must show the cached linked document") }
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "# Setup\n")
+        XCTAssertFalse(store.openDocumentLink(request("/docs/stale.md"), from: original), "a stale view cannot replace the new document")
+        let current = try XCTUnwrap(store.tab(source))
+        XCTAssertTrue(store.openDocumentLink(request("/docs/setup.md", host: otherHost), from: current))
+        XCTAssertNotEqual(store.state.selectedID, source)
+        XCTAssertEqual(store.selectedTab?.hostID, otherHost.uuidString)
+        XCTAssertTrue(store.openDocumentLink(ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 3000, path: "/"), origin: .documentLink), from: current))
+        XCTAssertNotEqual(store.state.selectedID, source, "a web route still opens separately")
+        XCTAssertEqual(store.tab(source)?.target, .file(path: "/docs/setup.md"))
+        XCTAssertTrue(store.openDocumentLink(request("/docs/notes.txt"), from: current))
+        XCTAssertEqual(store.state.selectedID, source)
+        XCTAssertEqual(store.state.tabs.count, 4, "a linked document without an open tab also replaces the source")
+        XCTAssertEqual(store.tab(source)?.title, "notes.txt")
+        let appOpen = try XCTUnwrap(store.open(request("/docs/guide.md")))
+        XCTAssertNotEqual(appOpen, source, "app-level opens keep their automatic placement")
+        XCTAssertEqual(store.tab(source)?.target, .file(path: "/docs/notes.txt"))
+    }
+
+    func testCommittedPageOpensUseRemoteIdentityAndKeepTheReaderAndSharedForward() async throws {
+        let root = artifactTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let hostID = UUID()
+        let live = artifactStoreLiveSession(hostID: hostID, ssh: true)
+        guard case let .ssh(session) = live.session else { return XCTFail("expected SSH") }
+        let manager = session.portForwarderManager
+        let source = ArtifactSSHSource(sessionID: live.id, hostID: hostID.uuidString, manager: manager)
+        let pages = ArtifactPageForwarder()
+        let store = ArtifactsStore(stateFile: ArtifactsStateFile(directory: root), pageForwarder: pages, sessionState: { _ in .connected })
+        store.syncHosts([ArtifactsHostDirectoryEntry(id: hostID, label: "devbox")])
+        let a = try XCTUnwrap(store.open(ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 8001, path: "/a"), origin: .terminalLink)))
+        let forwarder = PortForwarder(rule: .localForward(localPort: 18001, remotePort: 8001))
+        forwarder.harnessForceState(.listening)
+        manager.harnessInsert(forwarder, ephemeral: true)
+        pages.harnessInsert(try XCTUnwrap(store.tab(a)), source: source, forwarder: forwarder, ephemeral: true)
+        let target = try XCTUnwrap(store.tab(a)).target
+        store.webNavigationCommitted(a, url: URL(string: "http://127.0.0.1:18001/b?q#one")!, target: target)
+        XCTAssertEqual(store.tab(a)?.currentURL, "http://localhost:8001/b?q#one")
+        let navigation = store.pageNavigation(for: a)
+        XCTAssertEqual(store.open(ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 8001, path: "/b?q#one"), origin: .terminalLink)), a)
+        XCTAssertEqual(store.pageNavigation(for: a), navigation)
+        XCTAssertEqual(store.tab(a)?.target, target)
+        _ = store.open(ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 8001, path: "/b?q#two"), origin: .terminalLink))
+        XCTAssertEqual(store.state.selectedID, a)
+        XCTAssertEqual(store.pageNavigation(for: a), navigation + 1)
+        XCTAssertEqual(forwarder.state, .listening)
+        let b = try XCTUnwrap(store.open(ArtifactOpenRequest(hostID: hostID, target: .page(scheme: "http", port: 8001, path: "/a"), origin: .terminalLink)))
+        XCTAssertNotEqual(a, b)
+        try await pages.open(try XCTUnwrap(store.tab(b)), rules: [], sources: [source])
+        XCTAssertEqual(pages.tabsSharingForward(with: a), [a, b])
+        // A foreign-origin viewer link keeps the old explicit external-tab route,
+        // even when another tab already shows the destination.
+        let external = URL(string: "https://example.org/c")!
+        store.openExternal(external, from: try XCTUnwrap(store.tab(a)))
+        let firstExternal = store.state.selectedID
+        store.openExternal(external, from: try XCTUnwrap(store.tab(a)))
+        XCTAssertEqual(store.state.tabs.count, 4)
+        XCTAssertNotEqual(store.state.selectedID, firstExternal)
+        XCTAssertEqual(store.selectedTab?.target, .web(url: external.absoluteString, throughHost: false))
+        store.close(a)
+        XCTAssertEqual(forwarder.state, .listening)
+        store.close(b)
+        await artifactEventually { forwarder.state == .idle }
+    }
+
+    func testPageCommitAndRestorationRebaseOnlyTheServingOrigin() throws {
+        let tab = ArtifactTab(id: "a", hostID: "h", hostLabel: "dev", target: .page(scheme: "https", port: 8001, path: "/a"), title: "page", openedAt: 1, viewedAt: 1,
+                              currentURL: "https://localhost:8001/b?q=%2F#two")
+        let local = URL(string: "https://127.0.0.1:45555/a")!
+        let current = URL(string: "https://127.0.0.1:45555/b?q=%2F#two")!
+        XCTAssertEqual(ArtifactPageForwarder.committedURL(current, for: tab, loadedURL: local)?.absoluteString, tab.currentURL)
+        XCTAssertEqual(ArtifactPageForwarder.readingURL(for: tab, loadedURL: local), current)
+        for address in ["https://127.0.0.1:45556/b", "http://127.0.0.1:45555/b", "https://example.com:45555/b"] {
+            XCTAssertNil(ArtifactPageForwarder.committedURL(URL(string: address)!, for: tab, loadedURL: local))
+        }
+        var foreign = tab
+        foreign.currentURL = "https://example.com:8001/b"
+        XCTAssertNil(ArtifactPageForwarder.readingURL(for: foreign, loadedURL: local))
+        let through = ArtifactTab(id: "w", hostID: "h", hostLabel: "dev", target: .web(url: "http://box.internal/a", throughHost: true), title: "page", openedAt: 1, viewedAt: 1)
+        var fragment = through
+        fragment.target = .web(url: "http://box.internal/a#two", throughHost: true)
+        XCTAssertTrue(ArtifactsStore.sharesForward(through, fragment))
+        fragment.target = .web(url: "http://other.internal/a", throughHost: true)
+        XCTAssertFalse(ArtifactsStore.sharesForward(through, fragment))
     }
 
     func testAnEditedAddressNavigatesItsTabInPlaceAndKeepsItsForward() async throws {
@@ -2878,7 +3119,7 @@ final class ArtifactsStoreTests: XCTestCase {
         let id = try XCTUnwrap(store.open(ArtifactOpenRequest(
             hostID: bridge.hostID, target: .file(path: "/srv/Quarterly Report.pdf"), origin: .files)))
         await artifactEventually { await gate.pendingCount == 1 }
-        XCTAssertEqual(store.shareableFile(for: id), .unavailable(String(localized: "this file is still downloading")),
+        XCTAssertEqual(store.shareableFile(for: id), .unavailable(String(localized: "This file is still downloading")),
                        "a download in flight is never shared")
         bridge.downloadGate = nil
         await gate.tick()
@@ -2899,7 +3140,7 @@ final class ArtifactsStoreTests: XCTestCase {
         bridge.state = .idle
         let offline = try XCTUnwrap(store.open(ArtifactOpenRequest(hostID: bridge.hostID, target: .file(path: "/srv/never.md"),
                                                                    origin: .files)))
-        XCTAssertEqual(store.shareableFile(for: offline), .unavailable(String(localized: "this file has not been downloaded yet")))
+        XCTAssertEqual(store.shareableFile(for: offline), .unavailable(String(localized: "This file has not been downloaded yet")))
         store.noteVisible(nil)
     }
 
@@ -2959,7 +3200,7 @@ final class ArtifactsStoreTests: XCTestCase {
         store.syncHosts([ArtifactsHostDirectoryEntry(id: bridge.hostID, label: "host")])
 
         let outcome = await store.quickOpen("/tmp/x/plan.md", currentHostID: bridge.hostID.uuidString, placement: .newTab)
-        XCTAssertEqual(outcome, .failed(String(localized: "this host is offline")))
+        XCTAssertEqual(outcome, .failed(String(localized: "This host is offline")))
         XCTAssertEqual(bridge.connectCalls, 0)
         XCTAssertTrue(bridge.realPaths.isEmpty)
         XCTAssertTrue(store.state.tabs.isEmpty)

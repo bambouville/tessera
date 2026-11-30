@@ -16,12 +16,46 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArtifactSftpInterceptorTest {
     private val paths = ArtifactSftpPaths("tab-1", "/srv/build/report/index.html")
     private val origin = "https://tab-1.artifact.tessera.invalid"
+
+    /** A backslash is valid in a host path but reads as a slash in a URL:
+     *  such a page is not served, and asking must not throw (restore asks). */
+    @Test fun aPagePathWithABackslashIsNotServedAndAskingDoesNotThrow() {
+        assertTrue(ArtifactSftpPaths.serves("/reports/final/index.html"))
+        for (path in listOf("/reports/Q4\\final/index.html", "/reports/a\u0007b.html", "relative.html", "/dir/", "/dir/..")) {
+            assertFalse(path, ArtifactSftpPaths.serves(path))
+            assertThrows(IllegalArgumentException::class.java) { ArtifactSftpPaths("tab", path) }
+        }
+    }
+    @Test fun offlineReaderReadsExactlyOneBoundedCachedRootAndNeverASibling() = runBlocking {
+        val directory = java.nio.file.Files.createTempDirectory("artifact-cached-page").toFile()
+        val reads = ArtifactSftpReads()
+        try {
+            val file = java.io.File(directory, "index.html").apply { writeText("<h1>cached</h1>") }
+            java.io.File(directory, "style.css").writeText("private sibling")
+            val reader = ArtifactCachedPageReader("/srv/build/report/index.html", file)
+            assertEquals("<h1>cached</h1>", reader.read(paths.root, "/srv/build/report/index.html", 64).decodeToString())
+            for (path in listOf("/srv/build/report/style.css", "/srv/build/report/../index.html", "/private/secret", file.path)) {
+                val result = artifactSftpRead(reads.currentGeneration(), 1_000) { reader.read(paths.root, path, 64) }
+                assertEquals(ArtifactSftpReadResult.Failure(404, "Not Found"), result)
+            }
+            val tooLarge = artifactSftpRead(reads.currentGeneration(), 1_000) {
+                reader.read(paths.root, "/srv/build/report/index.html", 4)
+            }
+            assertEquals(ArtifactSftpReadResult.Failure(413, "Content Too Large"), tooLarge)
+            assertTrue(file.delete())
+            val missing = artifactSftpRead(reads.currentGeneration(), 1_000) {
+                reader.read(paths.root, "/srv/build/report/index.html", 64)
+            }
+            assertEquals(ArtifactSftpReadResult.Failure(404, "Not Found"), missing)
+        } finally { reads.close(); directory.deleteRecursively() }
+    }
 
     @Test fun aReplacementTimesOutWith504WhileFourCancelledBlockingReadsHoldEveryPermit() = runBlocking {
         val permits = Semaphore(4)

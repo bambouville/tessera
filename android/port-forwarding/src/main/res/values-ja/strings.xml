@@ -5,7 +5,7 @@
     <string name="forwarding_add">追加</string>
     <string name="forwarding_no_rules">転送ルールはありません。</string>
     <string name="forwarding_enabled">有効</string>
-    <string name="forwarding_open">↗ 開く</string>
+    <string name="forwarding_open">開く</string>
     <string name="forwarding_edit">編集</string>
     <string name="forwarding_delete">削除</string>
     <string name="forwarding_stop">停止</string>
@@ -70,4 +70,7 @@
     <plurals name="forwarding_chrome_active_tunnels_serving">
         <item quantity="other">アクティブなトンネル %1$d、応答あり %2$d</item>
     </plurals>
+    <string name="forwarding_delete_body">この転送ルールを削除しますか？保存済みの設定が削除されます。</string>
+
+    <string name="forwarding_rule_actions">%1$s の操作</string>
 </resources>

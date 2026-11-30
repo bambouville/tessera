@@ -19,7 +19,7 @@ final class TesseraMigrationTests: XCTestCase {
     }
 
     func test_migrationPlan_startsAtV1Baseline() {
-        XCTAssertEqual(TesseraMigrationPlan.schemas.count, 2)
+        XCTAssertEqual(TesseraMigrationPlan.schemas.count, 3)
         XCTAssertTrue(
             ObjectIdentifier(TesseraMigrationPlan.schemas[0])
                 == ObjectIdentifier(TesseraSchemaV1.self),
@@ -38,7 +38,7 @@ final class TesseraMigrationTests: XCTestCase {
         // because a stage was added, double-check the matching
         // VersionedSchema was appended to `schemas` too — a stage without
         // its schema is a no-op.
-        XCTAssertEqual(TesseraMigrationPlan.stages.count, 1)
+        XCTAssertEqual(TesseraMigrationPlan.stages.count, 2)
     }
 
     func test_v2_versionIdentifier_isTwoZeroZero() {
@@ -367,5 +367,104 @@ final class TesseraMigrationTests: XCTestCase {
             migrationPlan: TesseraMigrationPlan.self,
             configurations: configuration
         )
+    }
+}
+
+extension TesseraMigrationTests {
+    func testV2UpgradeDefaultsForwardingOffAndPreservesTags() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tessera-agent-migration-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("default.store")
+        let hostID = UUID()
+        do {
+            let schema = Schema(versionedSchema: TesseraSchemaV2.self)
+            let container = try ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
+            let context = ModelContext(container)
+            let host = PersistedHost(id: hostID, name: "fixture", address: "example.invalid")
+            host.tags = ["array", "preserved"]
+            context.insert(host)
+            let key = StoredKey(name: "old-inert-flag", agentForwarding: true)
+            context.insert(key)
+            try context.save()
+        }
+        let schema = TesseraModelContainer.currentSchema
+        let container = try ModelContainer(for: schema, migrationPlan: TesseraMigrationPlan.self,
+            configurations: ModelConfiguration(schema: schema, url: url))
+        let context = ModelContext(container)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<PersistedHost>()).first?.tags, ["array", "preserved"])
+        XCTAssertFalse(try XCTUnwrap(context.fetch(FetchDescriptor<StoredKey>()).first).agentForwarding)
+        XCTAssertFalse(HostAgentForwardingSettings.enabled(for: hostID, in: context))
+        try HostAgentForwardingSettings.setEnabled(true, for: hostID, in: context)
+        try context.save()
+        XCTAssertTrue(HostAgentForwardingSettings.enabled(for: hostID, in: context))
+        XCTAssertFalse(HostAgentForwardingSettings.enabled(for: UUID(), in: context))
+    }
+}
+
+extension TesseraMigrationTests {
+    func testDeletedHostPermissionCannotOptReimportedHostIn() throws {
+        let container = try TesseraModelContainer.make(inMemory: true)
+        let context = ModelContext(container)
+        let host = PersistedHost(name: "fixture", address: "example.invalid")
+        let id = host.id
+        context.insert(host)
+        try HostAgentForwardingSettings.setEnabled(true, for: id, in: context)
+        try context.save()
+        try HostAgentForwardingSettings.remove(for: id, in: context)
+        context.delete(host)
+        try context.save()
+        context.insert(PersistedHost(id: id, name: "reimported", address: "example.invalid"))
+        try context.save()
+        XCTAssertFalse(HostAgentForwardingSettings.enabled(for: id, in: context))
+    }
+}
+
+
+extension TesseraMigrationTests {
+    func testForwardingDraftSaveFailureRetainsEditAndRetryCommitsBeforeConnect() throws {
+        enum Failure: Error { case save }
+        let container = try TesseraModelContainer.make(inMemory: true)
+        let context = ModelContext(container)
+        let host = PersistedHost(name: "fixture", address: "original.invalid")
+        context.insert(host)
+        try context.save()
+        let id = host.id
+        for enabled in [true, false] {
+            var draft = HostAgentForwardingDraft(enabled: !enabled)
+            draft.edit(enabled)
+            let previous = host.address
+            XCTAssertThrowsError(try draft.save(host: host, in: context, persist: { _ in throw Failure.save }) {
+                host.address = "unsaved.invalid"
+            })
+            XCTAssertEqual(draft.enabled, enabled)
+            XCTAssertEqual(draft.editedValue, enabled)
+            try context.save() // Even a later autosave must preserve the previous permission.
+            XCTAssertEqual(HostAgentForwardingSettings.enabled(for: id, in: ModelContext(container)), !enabled)
+            XCTAssertEqual(try ModelContext(container).fetch(FetchDescriptor<PersistedHost>()).first?.address, previous)
+            try draft.save(host: host, in: context) { host.address = "saved.invalid" }
+            XCTAssertEqual(HostAgentForwardingSettings.enabled(for: id, in: ModelContext(container)), enabled)
+            XCTAssertNil(draft.editedValue, "Further saves from the same editor must preserve another window's change")
+        }
+    }
+
+    func testUneditedStaleHostDraftCannotRestoreRevokedPermission() throws {
+        let container = try TesseraModelContainer.make(inMemory: true)
+        let original = ModelContext(container)
+        let host = PersistedHost(name: "fixture", address: "example.invalid")
+        original.insert(host)
+        try HostAgentForwardingSettings.setEnabled(true, for: host.id, in: original)
+        try original.save()
+        var draft = HostAgentForwardingDraft(enabled: true)
+        let otherEditor = ModelContext(container)
+        var disabling = HostAgentForwardingDraft(enabled: true)
+        disabling.edit(false)
+        let otherHost = try XCTUnwrap(otherEditor.fetch(FetchDescriptor<PersistedHost>()).first)
+        try disabling.save(host: otherHost, in: otherEditor)
+        host.name = "unrelated edit"
+        try draft.save(host: host, in: original)
+        let fresh = ModelContext(container)
+        XCTAssertFalse(HostAgentForwardingSettings.enabled(for: host.id, in: fresh))
+        XCTAssertEqual(try fresh.fetch(FetchDescriptor<PersistedHost>()).first?.name, "unrelated edit")
     }
 }

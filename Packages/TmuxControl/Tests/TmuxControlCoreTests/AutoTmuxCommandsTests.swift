@@ -195,7 +195,7 @@ final class AutoTmuxCommandsTests: XCTestCase {
         XCTAssertFalse(command.contains("new-session"))
         // The exec channel is not a login shell, so the same PATH repair the
         // inline control command uses has to apply here.
-        XCTAssertTrue(command.hasPrefix("if command -v tmux >/dev/null 2>&1; then "))
+        XCTAssertTrue(command.hasPrefix("if command -v tmux >/dev/null 2>&1; then\n"))
     }
 
     func testMoshControlChannelSuppressesRedundantOutputOnlyWithSupportedClientFlags() {
@@ -228,7 +228,7 @@ final class AutoTmuxCommandsTests: XCTestCase {
     func testControlModeAttachParticipatesInSizingByDefault() {
         let command = AutoTmuxCommands.controlModeSessionCommand(sessionTarget: "tessera-abc12345")
 
-        XCTAssertTrue(command.contains("exec tmux -CC new-session -A -s 'tessera-abc12345'"))
+        XCTAssertTrue(command.contains(AutoTmuxCommands.singleQuoted("new-session -A -s 'tessera-abc12345'")))
         XCTAssertFalse(command.contains("ignore-size"))
     }
 
@@ -240,16 +240,52 @@ final class AutoTmuxCommandsTests: XCTestCase {
     func testControlModeFallsBackToALoginShellOnlyWhenTmuxDoesNotResolve() {
         let command = AutoTmuxCommands.controlModeSessionCommand(sessionTarget: "tessera-abc12345")
 
-        XCTAssertTrue(command.hasPrefix("if command -v tmux >/dev/null 2>&1; then "))
+        XCTAssertTrue(command.hasPrefix("if command -v tmux >/dev/null 2>&1; then\n"))
         XCTAssertTrue(command.contains("else exec \"${SHELL:-/bin/sh}\" -l -c "))
         // The direct branch is first and unwrapped: hosts that work today must
         // not start paying for an extra shell.
-        let directRange = command.range(of: "then exec tmux -CC")
+        let directRange = command.range(of: "exec tmux -CC")
         let fallbackRange = command.range(of: "else exec \"${SHELL")
         XCTAssertNotNil(directRange)
         XCTAssertNotNil(fallbackRange)
         if let directRange, let fallbackRange {
             XCTAssertTrue(directRange.lowerBound < fallbackRange.lowerBound)
+        }
+    }
+
+    /// The probe runs in whatever login shell the host gives us, including one
+    /// with errexit set. expr exits 1 for a `.0` minor or an unparsable
+    /// version, and `tmux -V` can fail; none of these may end the shell.
+    func testVersionProbeSurvivesErrexitForEveryVersionShape() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tessera-fake-tmux-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tmux = dir.appendingPathComponent("tmux")
+        try "#!/bin/sh\n[ -n \"$FAKE_TMUX_V\" ] || exit 1\nprintf '%s\\n' \"$FAKE_TMUX_V\"\n"
+            .write(to: tmux, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmux.path)
+        let cases: [(String, String)] = [
+            ("tmux 3.0", "IS=0 DU=off"), ("tmux 3.0a", "IS=0 DU=off"), ("tmux 3.2a", "IS=1 DU=off"),
+            ("tmux 3.4", "IS=1 DU=keep-last"), ("tmux 4.0", "IS=1 DU=keep-last"),
+            ("tmux next-3.4", "IS=0 DU=off"), ("tmux openbsd-7.6", "IS=0 DU=off"), ("", "IS=0 DU=off"),
+        ]
+        let script = "set -e\n" + AutoTmuxCommands.versionGatedLaunchWords(ignoresSize: true)
+            + "\nprintf 'IS=%s DU=%s\\n' \"$tessera_tmux_ignore_size\" \"$tessera_tmux_du\"\n"
+        for shell in ["/bin/sh", "/bin/bash", "/bin/zsh"] where FileManager.default.isExecutableFile(atPath: shell) {
+            for (version, expected) in cases {
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: shell)
+                process.arguments = ["-c", script]
+                process.environment = ["PATH": dir.path + ":/usr/bin:/bin", "FAKE_TMUX_V": version]
+                let output = Pipe()
+                process.standardOutput = output
+                process.standardError = output
+                try process.run()
+                let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                process.waitUntilExit()
+                XCTAssertEqual(process.terminationStatus, 0, "\(shell) \(version): \(text)")
+                XCTAssertEqual(text, expected + "\n", "\(shell) \(version)")
+            }
         }
     }
 
@@ -262,7 +298,7 @@ final class AutoTmuxCommandsTests: XCTestCase {
             preserveInitialGeometry: true
         )
 
-        XCTAssertTrue(command.hasPrefix("if command -v tmux >/dev/null 2>&1; then "))
+        XCTAssertTrue(command.hasPrefix("if command -v tmux >/dev/null 2>&1; then\n"))
         XCTAssertTrue(command.contains("else exec \"${SHELL:-/bin/sh}\" -l -c "))
         XCTAssertTrue(command.contains("tessera_tmux_v=$(tmux -V"))
     }
@@ -274,11 +310,11 @@ final class AutoTmuxCommandsTests: XCTestCase {
         )
 
         XCTAssertTrue(command.contains("tmux has-session -t 'tessera-abc12345'"))
-        XCTAssertTrue(command.contains("attach-session -f ignore-size -t 'tessera-abc12345'"))
+        XCTAssertTrue(command.contains(AutoTmuxCommands.singleQuoted("attach -f ignore-size -t 'tessera-abc12345'")))
         // Creating the session leaves nothing to preserve, so that client sizes
         // normally.
         XCTAssertTrue(command.contains("else exec tmux -CC new-session -s 'tessera-abc12345'"))
-        XCTAssertTrue(command.contains("else exec tmux -CC new-session -A -s 'tessera-abc12345'"))
+        XCTAssertTrue(command.contains(AutoTmuxCommands.singleQuoted("new-session -A -s 'tessera-abc12345'")))
     }
 
     func testSessionTargetCannotBreakOutOfItsShellWord() {
@@ -286,19 +322,10 @@ final class AutoTmuxCommandsTests: XCTestCase {
             sessionTarget: "evil'; rm -rf /; echo '"
         )
 
-        // Quoted twice on the fallback branch — once for the inner command,
-        // once to carry that command as a single `-c` argument. Verified in a
-        // real shell: the target arrives as one argv entry on both branches and
-        // nothing inside it executes.
-        XCTAssertTrue(
-            command.contains("then exec tmux -CC new-session -A -s 'evil'\\''; rm -rf /; echo '\\'''")
-        )
-        XCTAssertTrue(
-            command.contains(
-                "else exec \"${SHELL:-/bin/sh}\" -l -c "
-                    + "'exec tmux -CC new-session -A -s '\\''evil'\\''\\'\\'''\\''; "
-                    + "rm -rf /; echo '\\''\\'\\'''\\'''\\''"
-            )
-        )
+        // The name is one tmux argument inside one shell word, even when
+        // the whole launch is quoted again for the fallback login shell.
+        let ordinary = AutoTmuxCommands.singleQuoted("new-session -A -s 'evil'\\''; rm -rf /; echo '\\'''")
+        XCTAssertTrue(command.contains(ordinary))
+        XCTAssertTrue(command.contains(AutoTmuxCommands.singleQuoted(ordinary).dropFirst().dropLast()))
     }
 }

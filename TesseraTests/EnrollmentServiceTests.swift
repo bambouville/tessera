@@ -944,7 +944,7 @@ final class EnrollmentServiceTests: XCTestCase {
 
     private func makeGrantInstallRequest(
         for request: EnrollmentRequest,
-        hostLabel: String = "this host"
+        hostLabel: String = "This host"
     ) -> SyncDeviceAccessGrantEngine.InstallRequest {
         SyncDeviceAccessGrantEngine.InstallRequest(
             host: Host(

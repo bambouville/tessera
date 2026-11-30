@@ -1,14 +1,26 @@
 package com.bambouville.tessera.feature.agentcenter
 
+import androidx.core.net.toUri
 import androidx.compose.foundation.text.contextmenu.builder.TextContextMenuBuilderScope
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.modifier.appendTextContextMenuComponents
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.text.selection.SelectionState
 import androidx.compose.foundation.text.selection.rememberSelectionState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import android.content.Context
+import android.content.Intent
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import com.bambouville.tessera.core.bridge.SharedArtifacts
@@ -16,9 +28,36 @@ import com.bambouville.tessera.core.bridge.SharedArtifactsLinkClass
 import com.bambouville.tessera.design.ArtifactOpenOrigin
 import com.bambouville.tessera.design.ArtifactOpenRequest
 import com.bambouville.tessera.design.ArtifactOpener
+import com.bambouville.tessera.markdown.LocalMarkdownLinkContextMenu
 import com.bambouville.tessera.files.RemoteSelectionPathResolver
 import com.bambouville.tessera.files.SelectedArtifactLinkRoute
 import com.bambouville.tessera.files.SelectedArtifactLinks
+
+/** A Markdown destination is a path unless it names another URL scheme.
+ * Strip raw URL components/editor locations, then decode once, preserving +.
+ */
+internal fun agentTranscriptLinkPath(destination: String): String? {
+    var path = destination.trim()
+    if (path.isEmpty() || path.length > 4_096 || path.startsWith('#') || path.startsWith('?')) return null
+    if (path.substringBefore(':').lowercase() in setOf("mailto", "tel")) return null
+    if (path.startsWith("file:", ignoreCase = true)) {
+        val uri = runCatching { java.net.URI(path) }.getOrNull() ?: return null
+        if (!uri.host.isNullOrEmpty() && !uri.host.equals("localhost", ignoreCase = true)) return null
+        if (uri.rawUserInfo != null || uri.port != -1) return null
+        path = uri.rawPath ?: return null
+        if (!path.startsWith('/')) return null
+    } else {
+        path = path.substringBefore('?').substringBefore('#')
+    }
+    // Encoded delimiters are filename characters, never editor locations.
+    path = AGENT_EDITOR_LOCATION.replace(path, "")
+    if (AGENT_LINK_SCHEME.containsMatchIn(path)) return null
+    path = runCatching { java.net.URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrNull() ?: return null
+    return path.takeIf { it.isNotEmpty() && it.none(Char::isISOControl) }
+}
+
+private val AGENT_EDITOR_LOCATION = Regex(":\\d+(?::\\d+)?$")
+private val AGENT_LINK_SCHEME = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
 
 /** A transcript path action, carried out by the thread's bound session. */
 enum class AgentSelectionPathAction { OpenInArtifacts, RevealInFiles }
@@ -37,7 +76,7 @@ internal data class AgentSelectionContext(
 internal sealed interface AgentSelectionMenu {
     data object None : AgentSelectionMenu
     /** A port on the thread host's own loopback: Open in Artifacts, never Reveal. */
-    data class Link(val request: ArtifactOpenRequest.Page) : AgentSelectionMenu
+    data class Link(val request: ArtifactOpenRequest, val browser: Boolean = true) : AgentSelectionMenu
     /** A plausible remote path, read with the terminal's own candidate logic. */
     data class Path(val open: Boolean, val reveal: Boolean) : AgentSelectionMenu
 }
@@ -55,6 +94,7 @@ internal fun agentSelectionMenu(
     context: AgentSelectionContext,
     classifyLink: (String) -> SharedArtifactsLinkClass = SharedArtifacts::classifyLink,
     isPlausiblePath: (String) -> Boolean = RemoteSelectionPathResolver::isPlausiblePath,
+    webPolicy: (String) -> com.bambouville.tessera.core.bridge.SharedArtifactsWebPolicy = SharedArtifacts::webPolicy,
 ): AgentSelectionMenu {
     val trimmed = selection.trim()
     // A paragraph never reaches the native classifier: no link or path is this long.
@@ -65,10 +105,14 @@ internal fun agentSelectionMenu(
     val link = runCatching { classifyLink(trimmed) }.getOrNull() ?: return AgentSelectionMenu.None
     when (link) {
         is SharedArtifactsLinkClass.RemoteLoopback -> {
-            val route = SelectedArtifactLinks.route(trimmed, context.hostId, context.liveSessionId, context.openerAvailable) { link }
-            return if (route is SelectedArtifactLinkRoute.Page) AgentSelectionMenu.Link(route.request) else AgentSelectionMenu.None
+            val route = SelectedArtifactLinks.route(trimmed, context.hostId, context.liveSessionId, context.openerAvailable, webPolicy = webPolicy) { link }
+            return if (route is SelectedArtifactLinkRoute.Page) AgentSelectionMenu.Link(route.request, browser = false) else AgentSelectionMenu.None
         }
-        SharedArtifactsLinkClass.External, SharedArtifactsLinkClass.Refused -> return AgentSelectionMenu.None
+        SharedArtifactsLinkClass.External -> {
+            val route = SelectedArtifactLinks.route(trimmed, context.hostId, context.liveSessionId, context.openerAvailable, webPolicy = webPolicy) { link }
+            return if (route is SelectedArtifactLinkRoute.Web) AgentSelectionMenu.Link(route.request) else AgentSelectionMenu.None
+        }
+        SharedArtifactsLinkClass.Refused -> return AgentSelectionMenu.None
         SharedArtifactsLinkClass.Unsupported -> Unit
     }
     if (!isPlausiblePath(selection)) return AgentSelectionMenu.None
@@ -93,8 +137,8 @@ internal fun agentHostLevelPathOpen(selection: String, hostId: String, sessionHi
 }
 
 /**
- * App wiring for transcript selections. Both lambdas run when a menu opens or
- * an item is chosen, never during composition, so they read current state.
+ * App wiring for transcript selections. Menu construction and item actions
+ * read current thread and connection state.
  */
 internal class AgentTranscriptSelectionActions(
     /** The thread's bound live session is connected right now. */
@@ -111,6 +155,8 @@ internal class AgentTranscriptSelectionScope(
     private val actions: AgentTranscriptSelectionActions,
     private val detail: () -> AgentThreadDetail,
     private val opener: ArtifactOpener?,
+    /** Authoritative thread directory, read at the time a link is opened. */
+    private val directory: () -> String? = { detail().provenDirectories.singleOrNull() },
     /** Leaves the composer before another screen comes up, as an edit card's "open as a tab" does. */
     private val beforeLeaving: () -> Unit,
 ) {
@@ -124,7 +170,47 @@ internal class AgentTranscriptSelectionScope(
         ))
     }
 
-    fun openLink(request: ArtifactOpenRequest.Page) {
+    /** Link menus classify the destination, rather than the displayed label. */
+    fun linkMenu(destination: String): AgentSelectionMenu {
+        if (agentTranscriptLinkPath(destination) == null) return menu(destination)
+        val thread = detail()
+        val reveal = thread.liveSessionID() != null && actions.isSessionConnected(thread)
+        return if (opener != null || reveal) AgentSelectionMenu.Path(opener != null, reveal) else AgentSelectionMenu.None
+    }
+
+    /** True when this destination was a path, including an ordinary miss. */
+    fun openLinkPath(destination: String): Boolean {
+        val path = agentTranscriptLinkPath(destination) ?: return false
+        val selection = if (path.startsWith('/') || path.startsWith('~')) path else {
+            RemoteSelectionPathResolver.expandExactPath(path, homePath = null, currentDirectory = directory()) ?: run {
+                actions.onMiss(RemoteSelectionPathResolver.noDirectoryMessage(path))
+                return true
+            }
+        }
+        openExactPath(selection)
+        return true
+    }
+
+    /** Preserve structured destinations through the existing session callback. */
+    private fun openExactPath(path: String) {
+        val thread = detail()
+        if (thread.liveSessionID() != null && actions.isSessionConnected(thread)) {
+            beforeLeaving()
+            actions.onPathAction(thread, AgentSelectionPathAction.OpenInArtifacts,
+                RemoteSelectionPathResolver.exactPathAction(path))
+            return
+        }
+        val opener = opener ?: return
+        val absolute = RemoteSelectionPathResolver.expandExactPath(path, homePath = null, currentDirectory = null)
+        if (absolute == null) {
+            actions.onMiss(RemoteSelectionPathResolver.noDirectoryMessage(path))
+            return
+        }
+        beforeLeaving()
+        opener.open(ArtifactOpenRequest.File(thread.row.hostID, absolute, ArtifactOpenOrigin.TerminalSelection, thread.liveSessionID()))
+    }
+
+    fun openLink(request: ArtifactOpenRequest) {
         val opener = opener ?: return
         beforeLeaving()
         opener.open(request)
@@ -164,6 +250,7 @@ internal val LocalAgentTranscriptSelection = compositionLocalOf<AgentTranscriptS
 internal fun SelectionState.joinedSelectedText(): String = selectedTexts.joinToString("\n") { it.text }
 
 private object AgentSelectionOpenKey
+private object AgentSelectionBrowserKey
 private object AgentSelectionRevealKey
 
 private fun TextContextMenuBuilderScope.agentSelectionItems(
@@ -171,12 +258,15 @@ private fun TextContextMenuBuilderScope.agentSelectionItems(
     selection: String,
     openLabel: String,
     revealLabel: String,
+    browserLabel: String,
+    openBrowser: (String) -> Unit,
 ) {
     when (val menu = scope.menu(selection)) {
         AgentSelectionMenu.None -> Unit
         is AgentSelectionMenu.Link -> {
             separator()
             item(AgentSelectionOpenKey, openLabel) { close(); scope.openLink(menu.request) }
+            if (menu.browser) item(AgentSelectionBrowserKey, browserLabel) { close(); openBrowser(selection.trim()) }
         }
         is AgentSelectionMenu.Path -> {
             separator()
@@ -198,14 +288,61 @@ internal fun AgentTranscriptSelectionContainer(content: @Composable () -> Unit) 
     val state = rememberSelectionState()
     val openLabel = stringResource(R.string.agent_selection_open_in_artifacts)
     val revealLabel = stringResource(R.string.agent_selection_reveal_in_files)
-    val modifier = remember(scope, state, openLabel, revealLabel) {
+    val browserLabel = stringResource(R.string.agent_open_in_browser)
+    val context = LocalContext.current
+    val modifier = remember(scope, state, openLabel, revealLabel, browserLabel, context) {
         if (scope == null) Modifier
         else Modifier.appendTextContextMenuComponents {
-            agentSelectionItems(scope, state.joinedSelectedText(), openLabel, revealLabel)
+            agentSelectionItems(scope, state.joinedSelectedText(), openLabel, revealLabel, browserLabel) { agentOpenSystemLink(context, it) }
         }
     }
-    SelectionContainer(state, modifier, content)
+    var contextLink by remember { mutableStateOf<String?>(null) }
+    // Foundation's LinkAnnotation overlay handles taps but prevents the parent
+    // selection long press. Markdown keeps that accessible link and asks this
+    // same transcript scope for actions on touch-hold or mouse right-click.
+    Box {
+        CompositionLocalProvider(LocalMarkdownLinkContextMenu provides
+            if (scope == null) null else { link: String -> contextLink = link }) {
+            SelectionContainer(state, modifier, content)
+        }
+        val link = contextLink
+        DropdownMenu(expanded = link != null, onDismissRequest = { contextLink = null }) {
+            if (link != null && scope != null) {
+                val menu = scope.linkMenu(link)
+                if (menu is AgentSelectionMenu.Link) {
+                    DropdownMenuItem(text = { Text(openLabel) }, onClick = {
+                        contextLink = null
+                        scope.openLink(menu.request)
+                    })
+                    if (menu.browser) DropdownMenuItem(text = { Text(browserLabel) }, onClick = {
+                        contextLink = null
+                        agentOpenSystemLink(context, link)
+                    })
+                }
+                if (menu is AgentSelectionMenu.Path && menu.open) {
+                    DropdownMenuItem(text = { Text(openLabel) }, onClick = {
+                        contextLink = null
+                        scope.openLinkPath(link)
+                    })
+                }
+                DropdownMenuItem(text = { Text(stringResource(android.R.string.copy)) }, onClick = {
+                    contextLink = null
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", link))
+                })
+            }
+        }
+    }
 }
 
 /** Longer than any path the terminal's gate accepts or any link worth opening. */
 private const val MAX_ACTIONABLE_SELECTION = 8_192
+
+
+internal fun agentOpenSystemLink(context: Context, address: String) {
+    val scheme = address.toUri().scheme?.lowercase()
+    if (scheme in setOf("http", "https")) { if (SharedArtifacts.webPolicy(address).let { !it.valid || it.loopback }) return }
+    else if (scheme !in setOf("mailto", "tel")) return
+    try { context.startActivity(Intent(Intent.ACTION_VIEW, address.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    catch (_: android.content.ActivityNotFoundException) {} catch (_: SecurityException) {}
+}

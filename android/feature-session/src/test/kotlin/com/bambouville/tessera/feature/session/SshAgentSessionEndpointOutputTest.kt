@@ -2,6 +2,7 @@ package com.bambouville.tessera.feature.session
 
 import com.bambouville.tessera.agent.platform.AgentEndpointTransport
 import com.bambouville.tessera.agent.platform.AgentEndpointResult
+import com.bambouville.tessera.agent.platform.AgentExecRequest
 import com.bambouville.tessera.agent.platform.AgentSessionKey
 import com.bambouville.tessera.agent.platform.AgentTmuxControlAck
 import com.bambouville.tessera.networking.SshRouteOwner
@@ -22,6 +23,38 @@ import kotlinx.coroutines.CompletableDeferred
 import com.bambouville.tessera.core.bridge.SharedTerminalScreenEvidence
 
 class SshAgentSessionEndpointOutputTest {
+    @Test fun splitPlacementUsesTheVerifiedSessionAndWindowEnvironment() = runBlocking {
+        val route = unusedRouteOwner()
+        val commands = mutableListOf<String>()
+        val port = TmuxAgentControlPort(directResponder = { command ->
+            commands += command
+            AgentTmuxControlAck(true, listOf("__tessera_agent_placement__\t@9\t%16"))
+        })
+        val endpoint = SshAgentSessionEndpoint(AgentSessionKey("split-environment", 1), "host",
+            AgentEndpointTransport.SSH_TMUX, route = route, tmuxSession = "fixture", tmuxControl = port)
+        try {
+            endpoint.updateActiveTmuxTarget(7, 12, sessionID = 4)
+            endpoint.noteTmuxOutput(9, 15, byteArrayOf())
+            val placement = com.bambouville.tessera.agent.platform.AgentTmuxPlacement.Split("%15", true)
+            assertTrue(endpoint.placeTmux(endpoint.binding.value, placement) is AgentEndpointResult.Success)
+            assertEquals("split-window -v -P -F '__tessera_agent_placement__\t#{window_id}\t#{pane_id}' -t '\$4:@9.%15'", commands.single())
+            commands.clear()
+            assertEquals(AgentEndpointResult.StaleBinding,
+                endpoint.placeTmux(endpoint.binding.value,
+                    com.bambouville.tessera.agent.platform.AgentTmuxPlacement.Split("%99", false)))
+            assertTrue(commands.isEmpty())
+            val source = endpoint.binding.value
+            val window = com.bambouville.tessera.agent.platform.AgentTmuxPlacement.NewWindow()
+            assertTrue(endpoint.placeTmux(source, window) is AgentEndpointResult.Success)
+            assertTrue(commands.single().contains("-t '\$4:{end}'"))
+            commands.clear()
+            endpoint.updateActiveTmuxTarget(7, 12, sessionID = 5)
+            assertEquals(AgentEndpointResult.StaleBinding, endpoint.placeTmux(source, window))
+            assertEquals(AgentEndpointResult.StaleBinding, endpoint.placeTmux(endpoint.binding.value, placement))
+            assertTrue(commands.isEmpty())
+        } finally { endpoint.close(); route.close() }
+    }
+
     @Test fun leavingDuringWindowFocusPreventsTheLaterPaneSelection() = runBlocking {
         val route = unusedRouteOwner()
         val windowAck = CompletableDeferred<CompletableDeferred<AgentTmuxControlAck>>()
@@ -260,6 +293,22 @@ class SshAgentSessionEndpointOutputTest {
                 assertEquals(expected, observed.currentCursorLine)
             } finally { endpoint.close(); route.close() }
         }
+    }
+
+    @Test fun speculativeHostExecOnDisconnectedPlainMoshNeverRenewsOrWritesTerminalInput() = kotlinx.coroutines.test.runTest {
+        val route = unusedRouteOwner()
+        var renewals = 0
+        var writes = 0
+        val endpoint = SshAgentSessionEndpoint(AgentSessionKey("warm", 1), "fixture", AgentEndpointTransport.MOSH,
+            route = route, rawWriter = { writes++ }, renewAuxiliaryRoute = { renewals++; error("unexpected renewal") })
+        try {
+            repeat(4) {
+                val result = endpoint.execute(endpoint.ingestionBinding, AgentExecRequest("tessera-agent-host", existingCarrierOnly = true))
+                assertTrue(result is AgentEndpointResult.Failed)
+            }
+            assertEquals(0, renewals)
+            assertEquals(0, writes)
+        } finally { endpoint.close(); route.close() }
     }
 
     @Test(timeout = 5_000)

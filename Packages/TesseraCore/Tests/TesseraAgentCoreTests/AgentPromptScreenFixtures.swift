@@ -5,6 +5,114 @@
 // phone-sized pane, `capture-pane -e -N`: styles kept, a taller dialog kept whole.
 
 enum AgentPromptScreenFixtures {
+    // Claude Code 2.1.302, tmux capture-pane -p, 164 × 51, synthetic billing review.
+    static let claudePermissionDiffSidebar = Fixture(cursorRow: 46, cursorVisible: true, text: #"""
+      40 +    expect(daysLeft(periodEnd, c)).toBe(14);                                     │                                                                      ✕
+      41 +    expect(prorate(team, periodEnd, c)).toBe(1820);                              │2 files changed +14 -2                                source: Current ▾
+      42 +    expect(graceEndsAt(c)).toBe(Date.UTC(2026, 3, 2));                           │
+      43 +  });                                                                            │src/routes/billing.ts                                             +2 -2
+      44    it("charges ten months for a year", () => {                                    │1 test/generated (show)
+      45      expect(annualCents(team)).toBe(39000);                                       │
+      46    });                                                                            │───────────────────────────────────────────────────────────────────────
+                                                                                           │src/routes/billing.ts                                           [ ask ]
+  Ran 1 shell command                                                                      │───────────────────────────────────────────────────────────────────────
+                                                                                           │  8  }
+● billing.test.ts failed around midnight UTC because two functions ignored the clock they  │  9
+  were given. The full suite now passes: 14 files, 189 tests.                              │ 10  export function daysLeft(periodEnd: number, c: Clock = systemClock
+                                                                                           │     ): number {
+  Cause: in src/routes/billing.ts, daysLeft and graceEndsAt took a Clock argument but read │ 11 -  const now = Date.now();
+  Date.now() directly. The tests' fixedClock was never used, so results depended on the    │ 11 +  const now = c.now();
+  real time. Near midnight UTC the real clock crosses a day boundary, so the day count and │ 12    return Math.max(0, Math.ceil((periodEnd - now) / DAY));
+  grace end shift by one day and the assertions fail.                                      │ 13  }
+                                                                                           │ 14
+  Fix: both functions now use c.now(). This also covers prorate, which calls daysLeft. The │ 17  }
+  one non-test caller, src/routes/index.ts:16, passes no clock, so it still uses the system│ 18
+  clock.                                                                                   │ 19  export function graceEndsAt(c: Clock = systemClock): number {
+                                                                                           │ 20 -  const end = startOfDay(Date.now()) + DAY;
+  Tests added in src/routes/billing.test.ts:                                               │ 20 +  const end = startOfDay(c.now()) + DAY;
+  - 23:59:59 UTC: 15 days left, a prorated charge of 1950 cents, and grace ending at the   │ 21    return end;
+    next midnight.                                                                         │ 22  }
+  - 00:00:00 UTC: 14 days left, 1820 cents, and grace ending the following midnight.       │ 23
+                                                                                           │
+  I didn't commit anything.                                                                │
+                                                                                           │
+✻ Baked for 14s · done 10:14 PM                                                            │
+                                                                                           │
+❯ Review comments:                                                                         │
+  "/tmp/tessera-review-501/changeset-1795922265-3F04355A-2FBF-47C0-8464-9AE258910E64.json" │
+  (tessera.changeset-review v1).                                                           │
+                                                                                           │
+  Reading                                                                                  │
+  /tmp/tessera-review-501/changeset-1795922265-3F04355A-2FBF-47C0-8464-9AE258910E64.json   │
+  ⎿  /tmp/tessera-review-501/changeset-1795922265-3F04355A-2FBF-47C0-8464-9AE258910E64.json│
+                                                                                           │
+───────────────────────────────────────────────────────────────────────────────────────────│
+ Read file                                                                                 │
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
+ Read(/tmp/tessera-review-501/changeset-1795922265-3F04355A-2FBF-47C0-8464-9AE258910E64.js │
+ on)                                                                                       │
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌│
+ Do you want to proceed?                                                                   │
+ ❯ 1. Yes                                                                                  │
+   2. Yes, allow reading from /tmp/tessera-review-501 during this session                  │
+   3. No                                                                                   │
+                                                                                           │
+ Esc to cancel · Tab to amend                                                              │
+"""#)
+    static let claudeIdleDiffSidebar = Fixture(cursorRow: 48, cursorVisible: true, text: #"""
+      2 +import { clock } from "../clock";                                                 │                                                                      ✕
+      3  import { prorate } from "./billing";                                              │3 files changed +22 -3                                source: Current ▾
+      4                                                                                    │
+      5  const plans = { starter: 1200, team: 3900, business: 9900 } as const;             │src/routes/billing.ts                                             +2 -2
+                                                                                           │src/routes/index.ts                                               +2 -1
+● Update(src/routes/index.ts)                                                              │1 test/generated (show)
+  ⎿  Added 1 line, removed 1 line                                                          │
+      14      const plan = url.searchParams.get("plan") as keyof typeof plans;             │───────────────────────────────────────────────────────────────────────
+      15      const end = Number(url.searchParams.get("end"));                             │src/routes/billing.ts                                           [ ask ]
+      16      res.setHeader("content-type", "application/json");                           │───────────────────────────────────────────────────────────────────────
+      17 -    res.end(JSON.stringify({ cents: prorate({ id: plan, monthlyCents: plan       │  8  }
+         -s[plan], seats: 1 }, end) }));                                                   │  9
+      17 +    res.end(JSON.stringify({ cents: prorate({ id: plan, monthlyCents: plan       │ 10  export function daysLeft(periodEnd: number, c: Clock = systemClock
+         +s[plan], seats: 1 }, end, clock) }));                                            │     ): number {
+      18      return;                                                                      │ 11 -  const now = Date.now();
+      19    }                                                                              │ 11 +  const now = c.now();
+      20    res.statusCode = 404;                                                          │ 12    return Math.max(0, Math.ceil((periodEnd - now) / DAY));
+                                                                                           │ 13  }
+● Update(src/routes/billing.test.ts)                                                       │ 14
+  ⎿  Added 6 lines                                                                         │ 17  }
+      35      expect(prorate(team, periodEnd, c)).toBe(1950);                              │ 18
+      36      expect(graceEndsAt(c)).toBe(Date.UTC(2026, 3, 1));                           │ 19  export function graceEndsAt(c: Clock = systemClock): number {
+      37    });                                                                            │ 20 -  const end = startOfDay(Date.now()) + DAY;
+      38 +  it("prorates at 23:59:59.999 UTC", () => {                                     │ 20 +  const end = startOfDay(c.now()) + DAY;
+      39 +    const c = fixedClock(Date.UTC(2026, 2, 31, 23, 59, 59, 999));                │ 21    return end;
+      40 +    expect(daysLeft(periodEnd, c)).toBe(15);                                     │ 22  }
+      41 +    expect(prorate(team, periodEnd, c)).toBe(1950);                              │ 23
+      42 +    expect(graceEndsAt(c)).toBe(Date.UTC(2026, 3, 1));                           │ 24
+      43 +  });                                                                            │
+      44    it("prorates at 00:00:00 UTC", () => {                                         │───────────────────────────────────────────────────────────────────────
+      45      const c = fixedClock(Date.UTC(2026, 3, 1, 0, 0, 0));                         │src/routes/index.ts                                             [ ask ]
+      46      expect(daysLeft(periodEnd, c)).toBe(14);                                     │───────────────────────────────────────────────────────────────────────
+                                                                                           │ 1  import type { IncomingMessage, ServerResponse } from "node:http";
+  Ran 1 shell command                                                                      │ 2 +import { clock } from "../clock";
+                                                                                           │ 3  import { prorate } from "./billing";
+● I made both changes from the review. The full suite passes with 190 tests, and tsc       │ 4
+  --noEmit reports no errors.                                                              │ 5  const plans = { starter: 1200, team: 3900, business: 9900 } as cons
+                                                                                           │    t;
+  - src/routes/index.ts:16: the route now passes the shared clock to prorate, so production│ 14      const plan = url.searchParams.get("plan") as keyof typeof plan
+    and the tests read the same clock.                                                     │     s;
+  - src/routes/billing.test.ts: I added a 23:59:59.999 UTC test. It expects 15 days left,  │ 15      const end = Number(url.searchParams.get("end"));
+    1950 cents, and grace ending at the next midnight.                                     │ 16      res.setHeader("content-type", "application/json");
+                                                                                           │ 16 -    res.end(JSON.stringify({ cents: prorate({ id: plan, monthlyCen
+  I haven't committed anything.                                                            │    -ts: plans[plan], seats: 1 }, end) }));
+                                                                                           │ 17 +    res.end(JSON.stringify({ cents: prorate({ id: plan, monthlyCen
+✻ Worked for 11s · done 10:24 PM                                                           │    +ts: plans[plan], seats: 1 }, end, clock) }));
+                                                                                           │
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)
+"""#)
+
     static let claudeAskSingle = Fixture(cursorRow: 15, cursorVisible: false, text: #"""
      · Which features should ship first? → Search, Sharing
      · Should I open a pull request when done? → No
@@ -1691,6 +1799,8 @@ report the issue.
         ("claudeReviewScrolledShort", claudeReviewScrolledShort),
         ("kimiReviewTallPhone", kimiReviewTallPhone),
         ("kimiReviewScrolledPhone", kimiReviewScrolledPhone),
+        ("claudePermissionDiffSidebar", claudePermissionDiffSidebar),
+        ("claudeIdleDiffSidebar", claudeIdleDiffSidebar),
         ("claudeAskSingle", claudeAskSingle),
         ("claudeAskSingleTypeFocused", claudeAskSingleTypeFocused),
         ("claudeAskSingleTyped", claudeAskSingleTyped),

@@ -26,5 +26,6 @@ struct Object {
 std::string displayText(std::string_view value, size_t maximum = 16384);
 std::string array(const std::vector<std::string>& values);
 std::string transcriptPath(std::string_view reference);
+std::string decodeReference(std::string_view reference);
 std::string openCodeSessionLocator(std::string_view reference);
 }

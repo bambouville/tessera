@@ -5,17 +5,23 @@ import SwiftUI
 import TesseraArtifactsCore
 
 /// TESSERA_ARTIFACTS_BROWSER_HARNESS=1, optionally with
-/// TESSERA_ARTIFACTS_BROWSER_SCENE=live|cached|stale|offline|diff|served|
+/// TESSERA_ARTIFACTS_BROWSER_SCENE=live|cached|cached-html|stale|offline|diff|served|
 /// forwarded|laptop|laptop-overview|file|loading|missing|too-large|
-/// no-forwarding|failed|empty|quick-open|switcher|links. The default is the grouped
+/// no-forwarding|failed|empty|quick-open|switcher|links|external|external-http|many-tabs. The default is the grouped
 /// overview. `laptop` opens web-2's localhost:8001 page, whose fake handler
 /// serves any path; `laptop-overview` selects it but starts on the overview.
 /// TESSERA_ARTIFACTS_BROWSER_FOLD=laptop lays a compact browser out as a
 /// partially folded Duo would, with the fold at the middle of its height:
 /// with no tab shown (the default, `empty` or `laptop-overview`), the title
 /// and its open field stand above the fold.
+/// TESSERA_ARTIFACTS_BROWSER_SIDEBAR=hidden lays the browser out as the iPad
+/// shell does beside its sidebar (the same SidebarUnderlay and 0.24 s
+/// animation), starting hidden; the browser's own Show and Hide Sidebar
+/// buttons toggle it. `many-tabs` adds thirteen tabs and selects the twelfth.
 @MainActor
 struct ArtifactsBrowserHarnessView: View {
+    @State private var artifactOpener = StableOpenArtifactAction()
+    @State private var sidebarShown = false
     @State private var store: ArtifactsBrowserPreviewStore
     private let scene: String
 
@@ -33,8 +39,25 @@ struct ArtifactsBrowserHarnessView: View {
     var body: some View {
         // A container, as ArtifactsRootView is: the identifier the app puts
         // on the harness must not replace its controls' own identifiers.
-        content.accessibilityElement(children: .contain)
-            .environment(\.openArtifact, OpenArtifactAction { [store] in store.open($0) })
+        withSidebar(content).accessibilityElement(children: .contain)
+            .preferredColorScheme(ProcessInfo.processInfo.environment["TESSERA_ARTIFACTS_BROWSER_APPEARANCE"] == "dark" ? .dark : nil)
+            .environment(\.openArtifact, artifactOpener.update { [store] in store.open($0) })
+    }
+
+    @ViewBuilder
+    private func withSidebar(_ content: some View) -> some View {
+        if ProcessInfo.processInfo.environment["TESSERA_ARTIFACTS_BROWSER_SIDEBAR"] == "hidden" {
+            content
+                .environment(\.artifactsRevealSidebar, sidebarShown ? nil : DuoSwitcherAction {
+                    withAnimation(.easeInOut(duration: 0.24)) { sidebarShown = true }
+                })
+                .environment(\.artifactsHideSidebar, sidebarShown ? DuoSwitcherAction {
+                    withAnimation(.easeInOut(duration: 0.24)) { sidebarShown = false }
+                } : nil)
+                .modifier(SidebarUnderlay(width: sidebarShown ? SessionSidebar.width : 0, glass: true))
+        } else {
+            content
+        }
     }
 
     @ViewBuilder
@@ -56,10 +79,33 @@ struct ArtifactsBrowserHarnessView: View {
 /// and an in-memory SFTP reader. It never constructs a bridge or listener.
 @MainActor @Observable
 final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
+    let browserReading = ArtifactBrowserReadingStore()
+
     private(set) var state = ArtifactsState()
     private(set) var visibleTabID: String?
     var showsBrowserOverview = false
     private var contents: [String: ArtifactContent] = [:]
+    private var documentModels: [String: DocumentReviewModel] = [:]
+    func documentReview(_ tabID: String) -> DocumentReviewModel? { documentModels[tabID] }
+    func seedDocument(_ model: DocumentReviewModel, content: ArtifactContent, title: String, tabID: String = "document-review-fixture") {
+        let id = tabID
+        let target: ArtifactsTarget = model.resource.path.map { .file(path: $0.text) } ?? .page(scheme: "http", port: 5173, path: "/settings")
+        apply(.open(.init(id: id, hostID: model.hostID, hostLabel: "docs-box", target: target, title: title,
+            origin: "files", newTab: false), nowMillis: now))
+        documentModels[id] = model; contents[id] = content; showsBrowserOverview = false
+        browserReading.setCommentMode(id, model.commentMode)
+    }
+    private var reviewModels: [String: ChangesetReviewModel] = [:]
+    func changesetReview(_ tabID: String) -> ChangesetReviewModel? { reviewModels[tabID] }
+    func seedChangeset(_ model: ChangesetReviewModel) {
+        let id = "changeset-" + model.key
+        apply(.open(.init(id: id, hostID: model.hostID, hostLabel: "fixture-box",
+            target: .changeset(host: model.hostID, directory: model.directory), title: (model.directory.text as NSString).lastPathComponent,
+            origin: "files", newTab: false), nowMillis: now))
+        reviewModels[id] = model
+        contents[id] = .change(path: model.directory.text, diff: "")
+        showsBrowserOverview = false
+    }
     private var registrations: [String: ArtifactWebSchemeRegistration] = [:]
     /// Served HTML's own file, as a cached root would be.
     private var servedFiles: [String: URL] = [:]
@@ -98,13 +144,22 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
 
     init(scene: String = "overview") {
         seed()
+        if scene == "cached-html" { seedCachedHTML() }
+        if scene == "external" || scene == "external-http" {
+            let address = scene == "external-http" ? "http://example.test/article" : "https://example.test/article"
+            state.tabs.append(.init(id: "external-page", hostID: "fixture-web", hostLabel: "web-2",
+                target: .web(url: address, throughHost: false), title: "external page", openedAt: now, viewedAt: now))
+            contents["external-page"] = .externalPage(url: URL(string: address)!)
+        }
         let tabID: String?
         switch scene {
         case "live", "quick-open", "switcher": tabID = "plan"
         case "cached": tabID = "cached"
+        case "cached-html": tabID = "cached-html"
         case "stale": tabID = "stale"
         case "offline": tabID = "offline"
         case "diff": tabID = "change"
+        case "external", "external-http": tabID = "external-page"
         case "served": tabID = "report"
         case "forwarded": tabID = "dev-page"
         case "laptop": tabID = "laptop-page"
@@ -113,6 +168,7 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
         case "loading", "missing", "too-large", "no-forwarding", "failed": tabID = scene
         case "retry": seedRetryFixtures(); tabID = "failed-page"
         case "links": seedDocumentLinks(); tabID = "links-guide"
+        case "many-tabs": seedManyTabs(); tabID = "many-12"
         case "empty": state = ArtifactsState(); tabID = nil
         default: tabID = nil
         }
@@ -131,7 +187,7 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
                                       title: "missing", openedAt: now, viewedAt: now)
             return ArtifactsCachePolicy.presentation(missing, liveConnection: false, nowMillis: now)
         }
-        var presentation = ArtifactsCachePolicy.presentation(tab, liveConnection: isLive(hostID: tab.hostID), nowMillis: now)
+        var presentation = ArtifactsCachePolicy.presentation(tab, liveConnection: tabID != "cached-html" && isLive(hostID: tab.hostID), nowMillis: now)
         // As in `ArtifactsStore`, only a forwarded page refreshes.
         if case .page = tab.target {
             if case .forwardedPage? = contents[tabID] {} else { presentation.canRefresh = false }
@@ -141,6 +197,13 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
     func select(_ tabID: String) {
         showsBrowserOverview = false
         apply(.select(tabID: tabID, nowMillis: now))
+    }
+    func moveTab(_ tabID: String, before destinationID: String) {
+        guard let source = state.tabs.firstIndex(where: { $0.id == tabID }), tabID != destinationID,
+              state.tabs.contains(where: { $0.id == destinationID }) else { return }
+        let tab = state.tabs.remove(at: source)
+        guard let destination = state.tabs.firstIndex(where: { $0.id == destinationID }) else { return }
+        state.tabs.insert(tab, at: destination)
     }
     func close(_ tabID: String) {
         if let tab = tab(tabID) { closedTabs.push(.init(tab: tab, content: contents[tabID], registration: registrations[tabID],
@@ -163,12 +226,30 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
     func refresh(_ tabID: String) {
         NSLog("artifacts-harness refresh %@", tabID)
         refreshedTabIDs.append(tabID)
-        guard let tab = tab(tabID), isLive(hostID: tab.hostID), let cache = tab.cache else { return }
+        guard let tab = tab(tabID), isLive(hostID: tab.hostID) else { return }
+        if ReadingPlaceShellFixture.isEnabled, case .some(.servedPage) = contents[tabID] {
+            // Real served refresh fetches a new snapshot/handler, even for the
+            // same address. The host-free probe must exercise that path too.
+            replacePageForReadingProbe(tabID)
+            return
+        }
+        guard let cache = tab.cache else { return }
         apply(.fetched(tabID: tabID, cache: cache, nowMillis: now))
         if case let .some(.document(url, title, token, prepare)) = contents[tabID] {
             contents[tabID] = .document(localURL: url, title: title, reloadToken: token + 1, prepareImages: prepare)
         }
     }
+    func setContentForReadingProbe(_ tabID: String, _ content: ArtifactContent) {
+        contents[tabID] = content
+        browserReading.reconcile(store: self)
+    }
+
+    func replacePageForReadingProbe(_ tabID: String) {
+        guard let tab = tab(tabID) else { return }
+        seedPage(id: tabID, path: tab.target.path, title: tab.title, forwarded: false)
+        browserReading.reconcile(store: self)
+    }
+
     func noteVisible(_ tabID: String?) {
         visibleTabID = tabID
         if let index = state.tabs.firstIndex(where: { $0.id == tabID }), state.tabs[index].unseenChange {
@@ -202,7 +283,7 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
                 return .failed(String(localized: "this path is not in the host-free fixture"))
             }
             let id = place(.init(id: UUID().uuidString, hostID: hostID, hostLabel: seeded.hostLabel,
-                                 target: .file(path: path), title: seeded.title, newTab: true), placement: placement)
+                                 target: .file(path: path), title: seeded.title, newTab: placement != .automatic), placement: placement)
             contents[id] = contents[seeded.id]
             registrations[id] = registrations[seeded.id]
             servedFiles[id] = servedFiles[seeded.id]
@@ -215,9 +296,11 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
             }), let registration = registrations[seeded.id] else {
                 return .failed(String(localized: "this port is not in the host-free fixture"))
             }
+            let previousNavigations = pageNavigations
             let id = place(.init(id: UUID().uuidString, hostID: hostID, hostLabel: seeded.hostLabel,
-                                 target: .page(scheme: scheme, port: port, path: path), title: ":\(port)", newTab: true),
+                                 target: .page(scheme: scheme, port: port, path: path), title: ":\(port)", newTab: placement != .automatic),
                            placement: placement)
+            if placement == .automatic, previousNavigations[id] == pageNavigations[id], contents[id] != nil { return .opened(tabID: id) }
             registrations[id] = registration
             if let handler = registration.handler as? ArtifactSchemeHandler,
                var components = URLComponents(url: handler.pageURL, resolvingAgainstBaseURL: false),
@@ -244,7 +327,12 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
                   : [])
     }
 
-    private func apply(_ action: ArtifactsAction) { state = ArtifactsReducer.reduce(state, action).state }
+    private func apply(_ action: ArtifactsAction) {
+        let reduction = ArtifactsReducer.reduce(state, action)
+        if reduction.navigatedPath != nil, let id = reduction.focusedTabID { pageNavigations[id, default: 0] &+= 1 }
+        state = reduction.state
+        browserReading.reconcile(store: self)
+    }
 
     /// The real reducer's placement: a new tab, or the edited tab itself
     /// when the address is on its host.
@@ -253,11 +341,10 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
         if case let .navigate(tabID) = placement, let tab = tab(tabID), ArtifactsReducer.canNavigateInPlace(tab),
            tab.hostID == request.hostID {
             apply(.navigate(tabID: tabID, target: request.target, title: request.title, nowMillis: now))
-            if case .page = request.target { pageNavigations[tabID, default: 0] &+= 1 }
             return tabID
         }
         apply(.open(request, nowMillis: now))
-        return request.id
+        return state.selectedID ?? request.id
     }
 
     var canReopenClosedTab: Bool { !closedTabs.tabs.isEmpty }
@@ -295,6 +382,9 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
         let target: ArtifactsTarget
         let title: String
         switch request.target {
+        case let .web(url): target = .web(url: url, throughHost: false); title = URL(string: url)?.host ?? url
+        case let .changes(directory, _, _):
+            target = .changeset(host: hostID, directory: directory); title = (directory.text as NSString).lastPathComponent
         case let .file(path): target = .file(path: path); title = (path as NSString).lastPathComponent
         case let .page(scheme, port, path):
             guard let port = UInt16(exactly: port) else { return }
@@ -307,10 +397,45 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
                           origin: request.origin.rawValue), nowMillis: now))
     }
 
+    func openDocumentLink(_ request: ArtifactOpenRequest, from source: ArtifactTab) -> Bool {
+        guard let current = tab(source.id), current.target == source.target, case .file = current.target else { return false }
+        guard case let .file(path) = request.target, request.hostID.uuidString == current.hostID else {
+            open(request)
+            return true
+        }
+        guard let seeded = state.tabs.first(where: { $0.hostID == current.hostID && $0.target == .file(path: path) }),
+              let content = contents[seeded.id] else { return false }
+        apply(.navigate(tabID: current.id, target: .file(path: path), title: (path as NSString).lastPathComponent, nowMillis: now))
+        contents[current.id] = content
+        showsBrowserOverview = false
+        return true
+    }
+
     /// A saved host's ID is a UUID, which the app's open action needs, so the
     /// links scene's host has one. Its guide links to a sibling, its parent's
     /// README, a dev server, an anchor and a script.
     static let linksHostID = "D0C5A11E-0000-4000-8000-00000000D0C5"
+
+    /// Thirteen short documents, enough to scroll the tab strip at its
+    /// minimum segment width on any iPad.
+    private func seedManyTabs() {
+        let timestamp = now
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("tessera-artifacts-many-" + UUID().uuidString,
+                                                                                    isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for number in 1...13 {
+            let id = String(format: "many-%02d", number)
+            let title = String(format: "QA tab %02d.md", number)
+            let text = "# QA tab \(number)\n\nContent for the tab strip.\n"
+            state.tabs.append(.init(id: id, hostID: "fixture-api", hostLabel: "api-01", target: .file(path: "/srv/qa/" + title),
+                                    title: title, origin: "files", openedAt: timestamp, viewedAt: timestamp - Int64(number) * 60_000,
+                                    cache: .init(fetchedAt: timestamp, size: Int64(text.utf8.count))))
+            let url = directory.appendingPathComponent(id + ".md")
+            contents[id] = (try? Data(text.utf8).write(to: url, options: .atomic)) == nil
+                ? .unavailable(.failed("the fixture could not be written"))
+                : .document(localURL: url, title: title, reloadToken: 0, prepareImages: nil)
+        }
+    }
 
     private func seedDocumentLinks() {
         let timestamp = now
@@ -408,12 +533,18 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
                                                                                     isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let docs = [
+            var docs = [
                 "plan": "# Session restore — plan\n\nthree phases, each independently testable\n\n## Phase 1 — verdict cache\n\nPersist the last verdict per session, then replay on wake.\n\n## Phase 2 — wake window\n\nRestore gets its own clock, `RestoreClock`, seeded when the app goes to the background.\n\n## Phase 3 — teardown\n\nRelease the transports marked stale, oldest first.\n",
                 "cached": "# Session restore\n\nThis document is cached on this device. Its host has no live session.\n\n## Charged window\n\nA saved tab stays available after its session ends.\n",
                 "stale": "# Mosh scrollback\n\nThe host has a newer version of this copy.\n\n## Side channel\n\nHistory comes from `capture-pane`, stitched above the live screen.\n",
                 "source": "-- fixture for restore tests\nCREATE TABLE sessions (\n  id TEXT PRIMARY KEY,\n  host TEXT NOT NULL,\n  verdict TEXT\n);\n",
             ]
+            if ReadingPlaceShellFixture.isEnabled {
+                docs["plan"] = (0..<180).map { String(format: "READING_MARKDOWN_%03d", $0) + "\n\n" }.joined()
+                docs["source"] = (0..<240).map { String(format: "READING_TEXT_%03d", $0) + " retained review line\n" }.joined()
+                contents["change"] = .change(path: "/review.diff", diff: "@@ -1,0 +1,180 @@\n" +
+                    (0..<180).map { "+" + String(format: "READING_DIFF_%03d", $0) }.joined(separator: "\n"))
+            }
             for (id, text) in docs {
                 let title = tab(id)?.title ?? id
                 let url = directory.appendingPathComponent(title)
@@ -430,6 +561,30 @@ final class ArtifactsBrowserPreviewStore: ArtifactsBrowserStore {
         if (try? Data("<!doctype html><title>Test Summary</title>".utf8).write(to: report, options: .atomic)) != nil {
             servedFiles["report"] = report
         }
+    }
+
+    func filesReconnect(for tabID: String) -> ArtifactFilesReconnect? {
+        tabID == "cached-html" ? .available : nil
+    }
+
+    private func seedCachedHTML() {
+        let id = "cached-html"
+        let path = "/reports/cached.html"
+        do {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let file = directory.appendingPathComponent("cached.html")
+            let html = "<!doctype html><meta name='viewport' content='width=device-width'><title>cached report</title><h1>cached page rendered</h1><p id='script'></p><script>document.getElementById('script').textContent='inline script ran'</script>"
+            try Data(html.utf8).write(to: file)
+            state.tabs.append(.init(id: id, hostID: "fixture-build", hostLabel: "build-box", target: .file(path: path),
+                title: "cached report", openedAt: now, viewedAt: now, cache: .init(fetchedAt: now, size: Int64(html.utf8.count))))
+            let reader = ArtifactFileBridgeReader(offlinePagePath: path, cachedRoot: { file })
+            let handler = try ArtifactSchemeHandler(tabID: id, pagePath: path, reader: reader, isCachedCopy: true)
+            let registration = ArtifactWebSchemeRegistration(scheme: ArtifactSchemeHandler.scheme, handler: handler)
+            registrations[id] = registration
+            servedFiles[id] = file
+            contents[id] = .servedPage(url: handler.pageURL, registration: registration)
+        } catch { contents[id] = .unavailable(.failed(error.localizedDescription)) }
     }
 
     private func seedPage(id: String, path: String, title: String, forwarded: Bool) {
@@ -463,11 +618,24 @@ private struct ArtifactsPreviewReader: ArtifactRemoteReader {
         <tr><td>session</td><td>85</td></tr><tr><td>terminal</td><td>64</td></tr><tr><td>files</td><td>58</td></tr></table>
         <p><a href="\(next ? "index.html" : "next.html")">\(next ? "back to summary" : "view details")</a></p>
         <p><label>filter <input placeholder="keyboard safe area"></label></p>
+        \(ReadingPlaceShellFixture.isEnabled ? (0..<180).map { "<p>review line \($0): a page retained across the real shell.</p>" }.joined() : "")
         </body></html>
         """
         let data = Data(html.utf8)
         guard data.count <= maxBytes else { throw ArtifactRemoteReadError.fileTooLarge(maxBytes: maxBytes) }
         return data
+    }
+}
+
+/// Both fixtures enter ContentView's real section mounts; no host is seeded.
+@MainActor
+final class ReadingPlaceShellFixture {
+    nonisolated static var isEnabled: Bool { ProcessInfo.processInfo.environment["TESSERA_READING_PLACE_HARNESS"] == "1" }
+    let agents: AgentCenterV2PresentationModel
+    lazy var artifacts = ArtifactsBrowserPreviewStore(scene: "served")
+
+    init() {
+        agents = Self.isEnabled ? AgentCenterV2Fixture.makeModel(scene: .history) : AgentCenterV2PresentationModel()
     }
 }
 #endif

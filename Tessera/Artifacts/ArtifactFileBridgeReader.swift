@@ -5,6 +5,7 @@ import Foundation
 struct ArtifactFileBridgeReader: ArtifactRemoteReader {
     private let bridge: @MainActor @Sendable () -> (any FileBridging)?
     private let cachedRoot: (@MainActor @Sendable () async throws -> URL)?
+    private let offlinePagePath: String?
     private let readLocalFile: @Sendable (URL, Int) throws -> Data
 
     init(
@@ -12,9 +13,19 @@ struct ArtifactFileBridgeReader: ArtifactRemoteReader {
         readLocalFile: @escaping @Sendable (URL, Int) throws -> Data = { try Self.readFile($0, $1) },
         bridge: @escaping @MainActor @Sendable () -> (any FileBridging)?
     ) {
+        self.offlinePagePath = nil
         self.bridge = bridge
         self.cachedRoot = cachedRoot
         self.readLocalFile = readLocalFile
+    }
+
+    /// An offline page can read only its accepted root snapshot. In particular,
+    /// a nil allowedRoot alone is not authority to read a different file.
+    init(offlinePagePath: String, cachedRoot: @escaping @MainActor @Sendable () async throws -> URL) {
+        self.offlinePagePath = offlinePagePath
+        self.cachedRoot = cachedRoot
+        self.bridge = { nil }
+        self.readLocalFile = { try Self.readFile($0, $1) }
     }
 
     func read(absolutePath: String, allowedRoot: String?, maxBytes: Int) async throws -> Data {
@@ -25,6 +36,14 @@ struct ArtifactFileBridgeReader: ArtifactRemoteReader {
     private func readOnMain(absolutePath: String, allowedRoot: String?, maxBytes: Int) async throws -> Data {
         guard maxBytes > 0, maxBytes < Int.max else { throw ArtifactRemoteReadError.fileTooLarge(maxBytes: maxBytes) }
         try Task.checkCancellation()
+        if let offlinePagePath {
+            guard allowedRoot == nil, absolutePath.utf8.elementsEqual(offlinePagePath.utf8), let cachedRoot else {
+                throw FileBridgeError.notConnected
+            }
+            let url = try await cachedRoot()
+            try Task.checkCancellation()
+            return try await readLocal(url, maxBytes: maxBytes)
+        }
         guard let bridge = bridge(), bridge.state == .connected else { throw FileBridgeError.notConnected }
         // Only the handler's exact root document has a nil allowedRoot. Its
         // accepted cache snapshot shares the loader's single bounded fetch.

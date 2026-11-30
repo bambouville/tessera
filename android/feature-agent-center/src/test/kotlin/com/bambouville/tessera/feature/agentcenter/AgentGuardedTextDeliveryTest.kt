@@ -25,6 +25,27 @@ import org.junit.Assert.fail
 import org.junit.Test
 
 class AgentGuardedTextDeliveryTest {
+    @Test fun inconclusiveDeparturePreservesOnlyAnAcknowledgedKeyForCore() = runBlocking {
+        val acknowledged = AgentEndpointResult.Success(Unit)
+        val writeFailed = AgentEndpointResult.Failed("verificationFailed")
+        var checks = 0
+        assertSame(writeFailed, agentVerifySubmissionDeparture(writeFailed) { checks++; false })
+        assertEquals(0, checks)
+        assertSame(acknowledged, agentVerifySubmissionDeparture(acknowledged) { checks++; true })
+        assertEquals(1, checks)
+
+        val result = agentVerifySubmissionDeparture(acknowledged) { checks++; false } as AgentEndpointResult.Failed
+        assertEquals(2, checks)
+        assertFalse(result.inputNotAdmitted)
+        for (action in listOf("send", "queue")) {
+            val outcome = agentActionResultOutcome(action, result.code)!!
+            assertEquals("submissionAcknowledged", outcome.getString("status"))
+            assertFalse(outcome.has("verification"))
+        }
+        assertEquals("failed", agentActionResultOutcome("interrupt", result.code)!!.getString("status"))
+        assertNull(agentActionResultNotice(result.code))
+    }
+
     @Test fun claudeSubmissionNeedsRecognizedAbsenceAfterTheMarkersLeave() = runBlocking {
         for (transport in AgentEndpointTransport.entries) {
             val binding = AgentEndpointBinding(AgentSessionKey("carrier", 1), "host", transport, paneID = "%4")

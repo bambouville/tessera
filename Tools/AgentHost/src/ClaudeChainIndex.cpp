@@ -8,6 +8,32 @@
 #include <stdexcept>
 
 namespace tessera {
+namespace {
+bool batchContext(const ClaudeChainIndex::Entry& value) {
+    return value.node && !value.message && !value.sidechain && !value.boundary;
+}
+bool batchContext(const ClaudeChainIndex::Entry& child, const ClaudeChainIndex::Entry& parent) {
+    return batchContext(child) && parent.node && !parent.sidechain && !parent.boundary &&
+        child.parent == parent.id && parent.start < child.start;
+}
+bool batchAssistant(const ClaudeChainIndex::Entry& child, const ClaudeChainIndex::Entry& parent, const std::string& messageID) {
+    return child.main && (parent.main || batchContext(parent)) && !child.messageID.empty() && child.messageID == messageID &&
+        child.parent == parent.id && parent.start < child.start;
+}
+bool batchResult(const ClaudeChainIndex::Entry& child, const ClaudeChainIndex::Entry& parent) {
+    if (!child.main || !parent.main || parent.messageID.empty() || child.toolResults.empty() ||
+        child.parent != parent.id || parent.start >= child.start) return false;
+    for (const auto& id : child.toolResults)
+        if (std::find(parent.toolUses.begin(), parent.toolUses.end(), id) == parent.toolUses.end()) return false;
+    return true;
+}
+size_t entryBytes(const ClaudeChainIndex::Entry& value) {
+    size_t result = value.id.capacity() + value.parent.capacity() + value.logicalParent.capacity() + value.messageID.capacity() +
+        (value.toolUses.capacity() + value.toolResults.capacity()) * sizeof(std::string);
+    for (const auto* ids : {&value.toolUses, &value.toolResults}) for (const auto& id : *ids) result += id.capacity();
+    return result;
+}
+}
 std::vector<size_t> ClaudeChainIndex::chain(const std::vector<Entry>& entries, const std::function<bool()>& cancelled,
         bool includeTrailingContext) {
     std::map<std::string, size_t> latest;
@@ -86,18 +112,65 @@ std::vector<size_t> ClaudeChainIndex::chain(const std::vector<Entry>& entries, c
         }
         return std::nullopt;
     };
+    // Leaf choice is unchanged; display ancestry closes a proven API batch.
+    // Only exact parent-linked fragments and answers to their own tool IDs
+    // join it. Prompt siblings, retries and sidechains cannot supply proof.
+    const auto none = entries.size();
+    std::vector<size_t> group(entries.size(), none), previous(entries.size(), none), last(entries.size(), none);
+    std::vector<bool> tools(entries.size(), false);
+    size_t active = none;
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& value = entries[i];
+        if (!value.node || latest.at(value.id) != i) continue;
+        const auto parent = latest.find(value.parent);
+        size_t root = none;
+        if (parent != latest.end() && parent->second < i && group[parent->second] != none && group[parent->second] == active) {
+            const auto p = parent->second, g = group[p];
+            if (batchAssistant(value, entries[p], entries[g].messageID) || batchResult(value, entries[p]) || batchContext(value, entries[p])) root = g;
+        }
+        if (root == none && value.main && !value.messageID.empty()) root = i;
+        if (root != none) {
+            group[i] = root; previous[i] = root == i ? none : last[root]; last[root] = i;
+            tools[root] = tools[root] || !value.toolUses.empty();
+        }
+        if (value.main || value.boundary) active = value.boundary ? none : root;
+    }
+    auto batchEnd = [&](size_t root) {
+        auto at = last[root];
+        while (!tools[root] && at != none && batchContext(entries[at])) at = previous[at];
+        return at;
+    };
+    bool inBatch = false;
     std::optional<size_t> current = leaf;
     std::set<std::string> visited;
     uint64_t minimum = UINT64_MAX;
     bool crossed = false;
     while (current) {
+        if (!inBatch && group[*current] != none && tools[group[*current]]) {
+            // A raw assistant edge keeps its cutoff, but enters the ordered
+            // batch now. Raw-walking b -> result -> tail(b) would revisit b.
+            // A later parent on a fragment forks before its results and
+            // follows raw ancestry at that fragment cutoff.
+            if (!entries[*current].messageID.empty()) {
+                if (*current == *leaf) current = batchEnd(group[*current]);
+                inBatch = true;
+            } else if (!entries[*current].toolResults.empty() || (batchContext(entries[*current]) && tools[group[*current]])) {
+                current = batchEnd(group[*current]); inBatch = true;
+            }
+        }
         if ((++work % 64) == 0 && cancelled && cancelled()) throw std::runtime_error("cancelled");
         if (!visited.insert(entries[*current].id).second) throw std::runtime_error("claudeIndexUnproven");
         result.push_back(*current);
         const auto& node = entries[*current];
         minimum = std::min(minimum, node.start);
         crossed = crossed || (node.boundary && node.parent.empty());
-        const auto next = effectiveParent(*current);
+        auto next = effectiveParent(*current);
+        if (inBatch) {
+            auto before = previous[*current];
+            while (!tools[group[*current]] && before != none && batchContext(entries[before])) before = previous[before];
+            if (before != none) next = before;
+            else inBatch = false;
+        }
         if (crossed && next && entries[*next].start >= minimum) break;
         current = next;
     }
@@ -110,18 +183,29 @@ constexpr uint16_t nodeFlag = 1, messageFlag = 2, mainFlag = 4, latestFlag = 8,
     parentedFlag = 16, resolvedFlag = 32, visitingFlag = 64,
     // Persistent record facts for Claude compaction. logicalFlag is derived:
     // the boundary's stored parent came from its logicalParentUuid.
-    sidechainFlag = 128, boundaryFlag = 256, logicalFlag = 512,
-    persistentFlags = nodeFlag | messageFlag | mainFlag | sidechainFlag | boundaryFlag;
+    sidechainFlag = 128, boundaryFlag = 256, logicalFlag = 512, batchFlag = 1024, assistantFlag = 2048, contextFlag = 4096, toolFlag = 8192, toolBatchFlag = 16384,
+    persistentFlags = nodeFlag | messageFlag | mainFlag | sidechainFlag | boundaryFlag | batchFlag | assistantFlag | contextFlag | toolFlag;
 constexpr uint64_t absent = UINT64_MAX, unresolvedLink = UINT64_MAX - 1;
 uint16_t recordFlags(const ClaudeChainIndex::Entry& entry) {
     return static_cast<uint16_t>((entry.node ? nodeFlag : 0) | (entry.message ? messageFlag : 0) | (entry.main ? mainFlag : 0) |
-        (entry.sidechain ? sidechainFlag : 0) | (entry.boundary ? boundaryFlag : 0));
+        (entry.sidechain ? sidechainFlag : 0) | (entry.boundary ? boundaryFlag : 0) |
+        (!entry.messageID.empty() || !entry.toolResults.empty() ? batchFlag : 0) | (!entry.messageID.empty() ? assistantFlag : 0) |
+        (batchContext(entry) ? contextFlag : 0) | (!entry.toolUses.empty() ? toolFlag : 0));
 }
 // Includes retained metadata and link hints, both old/new selections, the
 // retained identity and dangling-parent tables, ancestry/nearest scratch, and
 // vector-capacity rounding. Payloads stay in the reader's separately bounded
 // 100-record page, never in this index.
-constexpr size_t recordCost = 160;
+constexpr size_t recordCost = 192;
+class RecordWork {
+public:
+    RecordWork(JsonlReader& reader, uint64_t& total) : reader_(reader), total_(total), before_(reader.recordReads()) {}
+    ~RecordWork() { total_ += reader_.recordReads() - before_; }
+private:
+    JsonlReader& reader_;
+    uint64_t& total_;
+    uint64_t before_;
+};
 // The index decodes only chain fields: display normalization of every record
 // dominated a cold index and each ancestry walk of a long transcript. The
 // kind lets a continuation remember these results as it does the default's,
@@ -168,7 +252,7 @@ bool bloomBits(std::vector<uint64_t>& bloom, const std::string& id, bool insert)
     }
     return present;
 }
-// Words in each UUID filter: together at most an eighth of the budget.
+// Each UUID/parent filter uses at most a sixteenth, with an 8-word floor.
 size_t idWords(size_t budget) {
     const auto wordLimit = std::max<size_t>(8, budget / (16 * sizeof(uint64_t)));
     size_t words = 8; while (words <= wordLimit / 2) words *= 2;
@@ -199,15 +283,37 @@ size_t ClaudeChainIndex::bytes() const {
         window_.capacity() * sizeof(CachedEntry) + identities_.capacity() * sizeof(Identity) + identity_.capacity() +
         generation_.capacity() + lookup_.id.capacity() + sizeof(*this) + dangling_.capacity() * sizeof(uint64_t) +
         linearBuild_.bloom.capacity() * sizeof(uint64_t) + checkpoints_.capacity() * sizeof(CachedEntry) +
-        (seenIds_.capacity() + repeatedIds_.capacity()) * sizeof(uint64_t) + copies_.capacity() * sizeof(copies_[0]) +
+        (seenIds_.capacity() + repeatedIds_.capacity() + parentIds_.capacity()) * sizeof(uint64_t) + copies_.capacity() * sizeof(copies_[0]) +
         (lateMax_.capacity() + build_.late.capacity()) * sizeof(uint64_t);
     for (const auto& value : recent_) result += value.id.capacity();
     for (const auto& [_, value] : lazyCheckpoints_)
-        result += sizeof(value) + 64 + (value.node ? value.node->id.capacity() + value.node->parent.capacity() + value.node->logicalParent.capacity() : 0);
+        result += sizeof(value) + 64 + (value.node ? entryBytes(*value.node) : 0);
     for (const auto* value : {&tail_, &cursor_.node, &build_.candidate, &build_.leaf, &build_.child,
             &build_.bestLeaf, &build_.bestTerminal, &build_.current, &build_.oldTail, &maximumCurrent_, &linearBuild_.previous,
             &linearBuild_.candidate, &boundaryLookup_.candidate})
-        if (*value) result += (*value)->id.capacity() + (*value)->parent.capacity() + (*value)->logicalParent.capacity();
+        if (*value) result += entryBytes(**value);
+    for (const auto* state : {&batchLookup_, &batchTailLookup_})
+        for (const auto* value : {&state->current, &state->root, &state->candidate, &state->last, &state->before, &state->linkParent, &state->authored, &state->beforeAuthored})
+            if (*value) result += entryBytes(**value);
+    for (const auto* members : {&batchProof_.members, &previousBatchProof_.members, &overflowProof_.members, &batchLookup_.members, &batchTailLookup_.members})
+        result += members->capacity() * sizeof(BatchMember);
+    for (const auto* identities : {&batchProof_.identities, &previousBatchProof_.identities, &overflowProof_.identities, &batchLookup_.identities, &batchTailLookup_.identities}) {
+        result += identities->capacity() * sizeof(BatchIdentity);
+        for (const auto& value : *identities) result += value.id.capacity();
+    }
+    for (const auto* proof : {&batchProof_, &previousBatchProof_, &overflowProof_}) result += proof->messageID.capacity();
+    for (const auto* dependencies : {&batchProof_.dependencies, &previousBatchProof_.dependencies, &overflowProof_.dependencies,
+            &batchLookup_.dependencies, &batchTailLookup_.dependencies}) if (*dependencies) {
+        result += sizeof(BatchDependencies) + (*dependencies)->bloom.capacity() * sizeof(uint64_t) +
+            (*dependencies)->ids.capacity() * sizeof(std::string);
+        for (const auto& id : (*dependencies)->ids) result += id.capacity();
+    }
+    if (rawBatches_) {
+        result += sizeof(*rawBatches_);
+        for (const auto& range : *rawBatches_) result += range.dependencies.capacity() * sizeof(uint64_t);
+    }
+    if (batchParentLookup_.parent) result += entryBytes(*batchParentLookup_.parent);
+    if (parentNames_) result += parentNames_->bytes();
     return result;
 }
 
@@ -220,6 +326,7 @@ ClaudeChainIndex::Entry ClaudeChainIndex::decode(const PositionedRecord& record,
     Entry result{record.start, record.end, value.chainID, value.chainParentID,
         value.chainEntry, value.chainMessage, value.chainMain,
         boundary ? value.chainLogicalParentID : std::string(), boundary, !pi_ && value.chainSidechain};
+    if (!pi_) { result.messageID = value.chainMessageID; result.toolUses = value.chainToolUses; result.toolResults = value.chainToolResults; }
     if (pi_ && value.sourceType != "session") {
         if (piVersion_ == 1) {
             result.id = "v1:" + std::to_string(record.start);
@@ -230,13 +337,27 @@ ClaudeChainIndex::Entry ClaudeChainIndex::decode(const PositionedRecord& record,
     return result;
 }
 
-ClaudeChainIndex::Entry ClaudeChainIndex::readEntry(JsonlReader& reader, uint64_t start, uint64_t end) const {
-    uint64_t previous = absent;
-    if (pi_ && piVersion_ == 1 && start) {
-        const auto before = reader.page(start, false, 1);
-        if (!before.records.empty() && before.records.front().value.sourceType != "session") previous = before.records.front().start;
-    }
-    return decode(reader.readRecord(start, end), previous);
+ClaudeChainIndex::Entry ClaudeChainIndex::readEntry(JsonlReader& reader, uint64_t start, uint64_t end, PositionedRecord* display) const {
+    auto read = [&] {
+        uint64_t previous = absent;
+        if (pi_ && piVersion_ == 1 && start) {
+            const auto before = reader.page(start, false, 1);
+            if (!before.records.empty() && before.records.front().value.sourceType != "session") previous = before.records.front().start;
+        }
+        if (!display) return decode(reader.readRecord(start, end), previous);
+        *display = reader.readRecord(start, end);
+        return decode(*display, previous);
+    };
+    if (!display) return read();
+    // Pi v1's predecessor also feeds the page cache; metadata there would
+    // decode it again for display. Restore the projection on every exit.
+    auto normalizer = reader.normalizer(); auto kind = reader.normalizerKind();
+    reader.setNormalizer({});
+    try {
+        auto result = read();
+        reader.setNormalizer(std::move(normalizer), std::move(kind));
+        return result;
+    } catch (...) { reader.setNormalizer(std::move(normalizer), std::move(kind)); throw; }
 }
 
 std::optional<ClaudeChainIndex::Entry> ClaudeChainIndex::latest(JsonlReader& reader, const std::string& id,
@@ -247,6 +368,20 @@ std::optional<ClaudeChainIndex::Entry> ClaudeChainIndex::latest(JsonlReader& rea
         const auto page = reader.page(start, true, 1);
         if (page.records.empty() || page.records.front().start != start) throw std::runtime_error("piChainUnproven");
         return readEntry(reader, page.records.front().start, page.records.front().end);
+    }
+    // Explicit hints ask for the current global revision. Unhinted calls
+    // also prove prefix-local absence and must keep their scoped lookup.
+    if (!pi_ && hint != absent && idsEnd_ >= position_ && parentNames_ && parentNames_->end() == position_) {
+        if (const auto at = parentNames_->position(id)) {
+            lookup_.active = false;
+            if (*at == absent) return std::nullopt;
+            checkCancelled(cancelled);
+            const auto page = reader.page(*at, true, 1);
+            if (page.records.empty() || page.records.front().start != *at) throw std::runtime_error("claudeIndexUnproven");
+            const auto value = decode(page.records.front());
+            if (!value.node || value.id != id) throw std::runtime_error("claudeIndexUnproven");
+            return value;
+        }
     }
     if (!lookup_.active || lookup_.id != id) {
         // A lone copy is current wherever it lies: search back from the
@@ -298,12 +433,39 @@ bool ClaudeChainIndex::unrepeated(const std::string& id) {
     return idsEnd_ >= position_ && !repeatedIds_.empty() && !bloomBits(repeatedIds_, id, false);
 }
 
+void ClaudeChainIndex::observeIdentity(JsonlReader& reader, const Entry& value, const std::function<bool()>& cancelled) {
+    if (!parentNames_ || !parentNames_->available()) return;
+    std::string previousParent;
+    if (value.node) if (const auto previous = parentNames_->position(value.id)) if (*previous != absent && *previous < value.start) {
+        // Read the one actual revision before mutating the tree. Cancellation
+        // leaves coverage and current child counts at the preceding row.
+        checkCancelled(cancelled);
+        const auto page = reader.page(*previous, true, 1);
+        if (page.records.empty() || page.records.front().start != *previous) throw std::runtime_error("claudeIndexUnproven");
+        const auto old = decode(page.records.front());
+        if (!old.node || old.id != value.id) throw std::runtime_error("claudeIndexUnproven");
+        previousParent = old.parent;
+    }
+    parentNames_->record(value.node ? value.id : "", value.node ? value.parent : "", previousParent, value.start, value.end);
+}
+
+bool ClaudeChainIndex::hasParentName(const std::string& id) {
+    // Exact negative evidence costs eight bytes: absent lengths cannot name
+    // an old forward child. Bucket long names together; positives still need
+    // the existing exact scan. This stays useful when name hashes saturate.
+    if (!(parentLengths_ & (uint64_t(1) << std::min<size_t>(63, id.size()))) || !bloomBits(parentIds_, id, false)) return false;
+    // Current UUID child counts survive saturation and remove obsolete
+    // revision edges, without assuming children follow their parents.
+    if (parentNames_ && parentNames_->end() == idsEnd_) if (const auto present = parentNames_->contains(id)) return *present;
+    return true;
+}
+
 bool ClaudeChainIndex::copiesKnown() const {
     return idsEnd_ >= position_ && !seenIds_.empty() && !copiesDropped_;
 }
 
 size_t ClaudeChainIndex::spareBytes(size_t budget) {
-    // An eighth of the budget, as the filters, and in a small budget half of
+    // An eighth of the budget, and in a small budget half of
     // what the window (half the rest), filters and checkpoints leave.
     const auto self = sizeof(ClaudeChainIndex), spare = 5 * budget / 16 > self / 2 ? 5 * budget / 16 - self / 2 : 0;
     return std::min(budget / 8, spare / 2);
@@ -323,7 +485,8 @@ void ClaudeChainIndex::keepCopy(const std::string& id, uint64_t start) {
 }
 
 void ClaudeChainIndex::dropIds() {
-    std::vector<uint64_t>().swap(seenIds_); std::vector<uint64_t>().swap(repeatedIds_); idsEnd_ = 0;
+    parentNames_.reset();
+    std::vector<uint64_t>().swap(seenIds_); std::vector<uint64_t>().swap(repeatedIds_); std::vector<uint64_t>().swap(parentIds_); idsEnd_ = 0; parentLengths_ = 0;
     std::vector<std::pair<uint64_t, uint64_t>>().swap(copies_); copiesDropped_ = false; copiesSorted_ = true;
 }
 
@@ -381,15 +544,364 @@ std::optional<ClaudeChainIndex::Entry> ClaudeChainIndex::effectiveParent(JsonlRe
     }
 }
 
+void ClaudeChainIndex::invalidateBatches(const std::string& id) {
+    // Root ancestry, absent parent names, floor/closing records and member
+    // identities all protect a proof. Exact dependencies avoid a second
+    // Bloom false positive rebuilding an ordinary batch. On overflow the
+    // complete 512-byte filter still supplies safe negative evidence.
+    auto affected = [&](auto& proof) {
+        if (!proof.dependencies) return true;
+        auto& dependencies = *proof.dependencies;
+        return dependencies.complete ? std::binary_search(dependencies.ids.begin(), dependencies.ids.end(), id) :
+            dependencies.bloom.empty() || bloomBits(dependencies.bloom, id, false);
+    };
+    for (auto* proof : {&batchProof_, &previousBatchProof_, &overflowProof_})
+        if (proof->root != absent && affected(*proof)) *proof = {};
+    for (size_t i = 0; i < rawBatchCount_;) {
+        if ((*rawBatches_)[i].dependencies.empty() || bloomBits((*rawBatches_)[i].dependencies, id, false)) {
+            (*rawBatches_)[i] = std::move((*rawBatches_)[--rawBatchCount_]); (*rawBatches_)[rawBatchCount_] = {};
+        } else ++i;
+    }
+}
+
+void ClaudeChainIndex::rememberRawBatch(uint64_t begin, uint64_t end, const std::vector<uint64_t>& dependencies) {
+    if (!rawBatches_) rawBatches_ = std::make_unique<std::array<RawBatchRange, rawBatchLimit>>();
+    for (size_t i = 0; i < rawBatchCount_; ++i) if ((*rawBatches_)[i].begin == begin) {
+        (*rawBatches_)[i].end = end; (*rawBatches_)[i].dependencies = dependencies; return;
+    }
+    if (rawBatchCount_ == rawBatchLimit) {
+        // Keep bounded exact intervals, then use the source's proven raw
+        // ancestry for this exceptional snapshot rather than evict/re-prove.
+        rawBatchSource_ = true; appendPathStable_ = false; throw std::runtime_error("claudeBatchFallback");
+    }
+    (*rawBatches_)[rawBatchCount_++] = {begin, end, dependencies};
+}
+
+size_t ClaudeChainIndex::batchMemberLimit() const {
+    // Tiny budgets already pay the fixed index cost; retain a 32-member
+    // floor for normal batches (4096 members at the default 128 MiB). Account every allocated byte in bytes().
+    return std::min<size_t>(4096, std::max<size_t>(32, budget_ / 8 / (sizeof(BatchMember) + sizeof(BatchIdentity) + 288)));
+}
+
+ClaudeChainIndex::BatchPosition ClaudeChainIndex::batchPosition(JsonlReader& reader, const Entry& node,
+        const std::function<bool()>& cancelled, bool tail) {
+    if (rawBatchSource_) return {};
+    if (pi_ || (!batchContext(node) && (!node.main || (node.messageID.empty() && node.toolResults.empty())))) return {};
+    auto read = [&](uint64_t start, uint64_t end) { ++batchWork_.records; return readEntry(reader, start, end); };
+    auto cached = [&](const BatchProof& proof) -> BatchPosition {
+        // Without tools, only raw ancestry proves which context belongs.
+        if (!proof.tools) return {};
+        const auto& members = proof.members;
+        const auto found = std::lower_bound(members.begin(), members.end(), node.start,
+            [](const BatchMember& value, uint64_t start) { return value.start < start; });
+        if (found == members.end() || found->start != node.start || (!proof.tools && found->context)) return {};
+        auto last = members.end(); do { --last; } while (!proof.tools && last->context);
+        std::optional<Entry> before;
+        auto previous = found;
+        while (previous != members.begin()) {
+            --previous;
+            if (proof.tools || !previous->context) { before = read(previous->start, previous->end); break; }
+        }
+        return {read(last->start, last->end), before};
+    };
+    // An oversized batch uses raw ancestry until its closing record. Scan
+    // only newly appended rows; repeated lookups inside it do no proof work.
+    if (overflowProof_.root != absent && overflowProof_.end < position_) {
+        while (!overflowProof_.closed && overflowProof_.end < position_) {
+            ++batchWork_.records;
+            const auto page = reader.page(overflowProof_.end, true, 1);
+            if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
+            const auto value = decode(page.records.front());
+            const bool closes = value.boundary || (value.main && ((value.messageID.empty() && value.toolResults.empty()) ||
+                (!value.messageID.empty() && value.messageID != overflowProof_.messageID)));
+            if (closes) {
+                if (!overflowProof_.dependencies) overflowProof_.dependencies = std::make_unique<BatchDependencies>();
+                if (overflowProof_.dependencies->bloom.empty()) overflowProof_.dependencies->bloom.assign(64, 0);
+                bloomBits(overflowProof_.dependencies->bloom, value.id, true);
+                overflowProof_.dependencies->complete = false; std::vector<std::string>().swap(overflowProof_.dependencies->ids);
+                const auto current = latest(reader, value.id, cancelled, value.end);
+                if (!current || current->start != value.start) { overflowProof_.end = value.end; continue; }
+            }
+            if (value.boundary || (value.main && ((value.messageID.empty() && value.toolResults.empty()) ||
+                (!value.messageID.empty() && value.messageID != overflowProof_.messageID)))) {
+                overflowProof_.stop = value.start; overflowProof_.closed = true;
+            }
+            overflowProof_.end = value.end;
+        }
+        if (!overflowProof_.closed) overflowProof_.stop = position_;
+        overflowProof_.end = position_;
+        rememberRawBatch(overflowProof_.root, overflowProof_.stop, overflowProof_.dependencies->bloom);
+    }
+    for (size_t i = 0; i < rawBatchCount_; ++i) if (node.start >= (*rawBatches_)[i].begin && node.start < (*rawBatches_)[i].end) return {};
+    for (const auto* proof : {&batchProof_, &previousBatchProof_}) if (proof->end == position_) {
+        const auto found = std::lower_bound(proof->members.begin(), proof->members.end(), node.start,
+            [](const BatchMember& value, uint64_t start) { return value.start < start; });
+        if (found != proof->members.end() && found->start == node.start) return cached(*proof);
+    }
+    auto& state = tail ? batchTailLookup_ : batchLookup_;
+    auto depend = [&](const std::string& id) {
+        if (id.empty()) return;
+        if (!state.dependencies) state.dependencies = std::make_unique<BatchDependencies>();
+        auto& dependencies = *state.dependencies;
+        if (dependencies.bloom.empty()) dependencies.bloom.assign(64, 0);
+        bloomBits(dependencies.bloom, id, true);
+        if (!dependencies.complete) return;
+        const auto at = std::lower_bound(dependencies.ids.begin(), dependencies.ids.end(), id);
+        if (at != dependencies.ids.end() && *at == id) return;
+        // Bound exact names to the members plus a 64-node ancestry/floor
+        // allowance. Longer chains retain the complete fixed-size filter.
+        const auto limit = batchMemberLimit() + 64;
+        if (id.size() > 256 || dependencies.ids.size() >= limit) {
+            std::vector<std::string>().swap(dependencies.ids); dependencies.complete = false; return;
+        }
+        if (dependencies.ids.size() == dependencies.ids.capacity())
+            dependencies.ids.reserve(std::min(limit, std::max<size_t>(8, dependencies.ids.size() * 2)));
+        // reserve may invalidate the insertion iterator.
+        const auto next = std::lower_bound(dependencies.ids.begin(), dependencies.ids.end(), id);
+        dependencies.ids.insert(next, id);
+    };
+    if (state.target != node.start) {
+        state = {}; state.target = node.start; state.current = node; state.phase = 1;
+        for (auto* proof : {&batchProof_, &previousBatchProof_}) if (proof->root != absent && !proof->members.empty() && !proof->closed && proof->end < position_ && node.start >= proof->root) {
+            state.rootFloor = proof->floor; state.tools = proof->tools; state.scan = proof->end;
+            state.members = std::move(proof->members); state.identities = std::move(proof->identities); state.dependencies = std::move(proof->dependencies);
+            proof->root = absent; state.phase = 8; break;
+        }
+    }
+    auto keep = [&](const Entry& value) {
+        if (state.overflow) return;
+        const auto limit = batchMemberLimit();
+        if (state.members.size() >= limit) {
+            state.overflow = true; std::vector<BatchMember>().swap(state.members); std::vector<BatchIdentity>().swap(state.identities); return;
+        }
+        if (state.members.size() == state.members.capacity()) state.members.reserve(std::min(limit, std::max<size_t>(8, state.members.size() * 2)));
+        const auto index = state.members.size();
+        if (state.identities.size() == state.identities.capacity()) state.identities.reserve(std::min(limit, std::max<size_t>(8, state.identities.size() * 2)));
+        const auto at = std::lower_bound(state.identities.begin(), state.identities.end(), value.id,
+            [](const BatchIdentity& identity, const std::string& id) { return identity.id < id; });
+        state.identities.insert(at, {value.id, index});
+        state.members.push_back({value.start, value.end, batchContext(value)});
+    };
+    while (state.phase != 4) {
+        checkCancelled(cancelled);
+        if (state.phase == 8) {
+            // Own the transferred buffers before any cancellable read.
+            state.root = read(state.members.front().start, state.members.front().end);
+            state.last = read(state.members.back().start, state.members.back().end);
+            for (auto it = state.members.rbegin(); it != state.members.rend(); ++it) if (!it->context) { state.authored = read(it->start, it->end); break; }
+            state.phase = 2;
+        } else if (state.phase == 1 || state.phase == 5) {
+            const auto value = *state.current;
+            depend(value.id); depend(value.parent);
+            ++batchWork_.parents;
+            auto p = parent(reader, value, cancelled);
+            if (p) state.dependencies->parent = BatchParentPosition{p->start, p->end};
+            else state.dependencies->parent.reset();
+            if (p && p->start >= state.floor) {
+                if (batchAssistant(value, *p, p->messageID) || batchResult(value, *p) || batchContext(value, *p)) { state.current = std::move(p); continue; }
+                if (!value.messageID.empty() && (!p->toolResults.empty() || batchContext(*p)) && p->start < value.start) {
+                    // A streaming fragment can parent to an early result.
+                    // Keep that edge while its exact tool parent/API proof
+                    // yields; accepting any result would merge API retries.
+                    state.linkParent = std::move(p); state.returnPhase = state.phase; state.phase = 6; continue;
+                }
+            }
+            state.returnPhase = state.phase; state.phase = 7;
+        } else if (state.phase == 6) {
+            depend(state.linkParent->id); depend(state.linkParent->parent);
+            ++batchWork_.parents;
+            const auto p = parent(reader, *state.linkParent, cancelled);
+            const bool result = p && batchResult(*state.linkParent, *p);
+            const bool context = p && batchContext(*state.linkParent, *p);
+            if (p && p->start >= state.floor && (result || context)) {
+                if (!p->messageID.empty() && state.current->messageID == p->messageID) {
+                    state.current = p; state.phase = state.returnPhase;
+                } else if (context && (batchContext(*p) || !p->toolResults.empty())) {
+                    state.linkParent = p; continue;
+                } else state.phase = 7;
+            } else state.phase = 7;
+            state.linkParent.reset();
+        } else if (state.phase == 7) {
+            const auto& value = *state.current;
+            const bool member = !value.messageID.empty();
+            if (state.returnPhase == 1 || state.returnPhase == 5) {
+                if (!member) { state.phase = 4; break; }
+                state.root = value; state.rootFloor = state.floor; state.last = value; state.authored = value; state.tools = !value.toolUses.empty();
+                state.members.clear(); state.identities.clear(); state.overflow = false; state.closed = false; keep(value);
+                state.scan = value.end; state.phase = 2;
+            }
+        } else if (state.phase == 3) {
+            // After one root walk, each candidate resolves its exact UUID
+            // parent in the proven set: O(N) parent/record resolutions and
+            // O(N log M) identity comparisons, M <= batchMemberLimit().
+            // Stable appends transfer this set and scan only their new rows.
+            const auto& value = *state.candidate;
+            depend(value.parent);
+            const auto found = std::lower_bound(state.identities.begin(), state.identities.end(), value.parent,
+                [](const BatchIdentity& identity, const std::string& id) { return identity.id < id; });
+            bool member = false;
+            if (found != state.identities.end() && found->id == value.parent) {
+                const auto& location = state.members[found->index];
+                ++batchWork_.parents;
+                const auto p = read(location.start, location.end);
+                member = p.id == value.parent && (batchAssistant(value, p, state.root->messageID) || batchResult(value, p) || batchContext(value, p));
+            }
+            if (!member) {
+                if (batchContext(value)) { state.scan = value.end; state.phase = 2; continue; }
+                state.floor = value.start; state.stop = value.start; state.closed = true; state.phase = 4; continue;
+            }
+            if (value.start == node.start) { state.before = state.last; state.beforeAuthored = state.authored; }
+            if (!state.tools && !value.toolUses.empty() && state.root->start < publishedEnd_) appendPathStable_ = false;
+            state.last = value; if (value.message) state.authored = value;
+            state.tools = state.tools || !value.toolUses.empty(); keep(value);
+            state.scan = value.end; state.phase = 2;
+        } else if (state.phase == 2) {
+            if (state.scan >= position_) { state.stop = position_; state.phase = 4; break; }
+            ++batchWork_.records;
+            const auto page = reader.page(state.scan, true, 1);
+            if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
+            auto candidate = decode(page.records.front());
+            // An excluded context cannot close this batch. Prove exclusion
+            // before latest(): its exact parent is not a member, and a future
+            // parent/revision is physically later than this child, so cannot
+            // admit this old row. Its revision is considered at its new row.
+            // Tracking these unrelated names would saturate dependencies and
+            // resolving their revisions would cause one EOF search per row.
+            if (batchContext(candidate)) {
+                const auto found = std::lower_bound(state.identities.begin(), state.identities.end(), candidate.parent,
+                    [](const BatchIdentity& identity, const std::string& id) { return identity.id < id; });
+                if (state.overflow || found == state.identities.end() || found->id != candidate.parent) {
+                    state.scan = candidate.end; continue;
+                }
+            }
+            if (candidate.main || batchContext(candidate) || candidate.boundary) { depend(candidate.id); depend(candidate.parent); }
+            const bool closes = candidate.boundary || (candidate.main && ((candidate.messageID.empty() && candidate.toolResults.empty()) ||
+                (!candidate.messageID.empty() && candidate.messageID != state.root->messageID)));
+            if (closes || (!state.overflow && (candidate.main || batchContext(candidate)))) {
+                depend(candidate.id);
+                const auto newest = latest(reader, candidate.id, cancelled, candidate.end);
+                if (!newest || newest->start != candidate.start) { state.scan = candidate.end; continue; }
+            }
+            if (candidate.boundary) { state.floor = candidate.end; state.stop = candidate.start; state.closed = true; state.phase = 4; break; }
+            if (!candidate.main && !batchContext(candidate)) { state.scan = candidate.end; continue; }
+            // Batches finish before the next authored prompt/API message.
+            // Metadata and sidechains never become members or end a batch.
+            if (candidate.main && ((candidate.messageID.empty() && candidate.toolResults.empty()) ||
+                (!candidate.messageID.empty() && candidate.messageID != state.root->messageID))) { state.floor = candidate.start; state.stop = candidate.start; state.closed = true; state.phase = 4; break; }
+            if (state.overflow) { state.scan = candidate.end; continue; }
+            state.candidate = candidate; state.current = std::move(candidate); state.phase = 3;
+        }
+    }
+    if (state.root && state.overflow) {
+        rememberRawBatch(state.root->start, state.stop, state.dependencies->bloom);
+        if (!state.closed || overflowProof_.root == state.root->start) {
+            overflowProof_ = {}; overflowProof_.root = state.root->start; overflowProof_.end = position_;
+            overflowProof_.stop = state.stop; overflowProof_.closed = state.closed; overflowProof_.messageID = state.root->messageID;
+            overflowProof_.dependencies = std::make_unique<BatchDependencies>(*state.dependencies);
+            overflowProof_.dependencies->complete = false; std::vector<std::string>().swap(overflowProof_.dependencies->ids);
+        }
+        if (node.start < state.stop) { state = {}; return {}; }
+    }
+    if (state.last && state.last->start < node.start) {
+        if (state.root && !state.overflow && !state.members.empty()) {
+            previousBatchProof_.end = position_; previousBatchProof_.root = state.root->start; previousBatchProof_.floor = state.rootFloor;
+            previousBatchProof_.stop = state.stop; previousBatchProof_.closed = state.closed; previousBatchProof_.tools = state.tools;
+            previousBatchProof_.messageID = state.root->messageID;
+            previousBatchProof_.members = std::move(state.members); previousBatchProof_.identities = std::move(state.identities);
+            previousBatchProof_.dependencies = std::make_unique<BatchDependencies>(*state.dependencies);
+        }
+        // A closing row split the same-ID ancestry. Re-prove the first
+        // fragment AFTER it, not just the queried member: that new batch
+        // may already contain sibling results of its own.
+        state.current = node; state.root.reset(); state.last.reset(); state.before.reset(); state.authored.reset(); state.beforeAuthored.reset(); state.members.clear(); state.identities.clear(); state.overflow = false; state.closed = false; state.phase = 5;
+        return batchPosition(reader, node, cancelled, tail);
+    }
+    if (state.root && !state.overflow && !state.members.empty()) {
+        if (batchProof_.root != absent && batchProof_.root != state.root->start) previousBatchProof_ = std::move(batchProof_);
+        batchProof_.end = position_; batchProof_.floor = state.rootFloor; batchProof_.tools = state.tools;
+        batchProof_.root = state.root->start; batchProof_.stop = state.stop; batchProof_.closed = state.closed; batchProof_.messageID = state.root->messageID;
+        batchProof_.members = std::move(state.members); batchProof_.identities = std::move(state.identities);
+        batchProof_.dependencies = std::move(state.dependencies);
+        state = {};
+        return cached(batchProof_);
+    }
+    if (!state.tools) return {};
+    return {state.last, state.before};
+}
+
+std::optional<ClaudeChainIndex::Entry> ClaudeChainIndex::batchTail(JsonlReader& reader, const std::optional<Entry>& node,
+        const std::function<bool()>& cancelled, bool force) {
+    if (!node) return node;
+    if (!force && !node->messageID.empty()) {
+        // A later record parented on a fragment forks before its results.
+        auto result = node; result->batchExpanded = true; return result;
+    }
+    if (!force && node->toolResults.empty() && !batchContext(*node)) return node;
+    const auto batch = batchPosition(reader, *node, cancelled, true);
+    auto result = batch.last ? batch.last : node;
+    if (batch.last) result->batchExpanded = true;
+    return result;
+}
+
 std::optional<ClaudeChainIndex::Entry> ClaudeChainIndex::displayParent(JsonlReader& reader, const Entry& node,
         const std::function<bool()>& cancelled) {
     if (!pi_ && node.start == cutStart_) return std::nullopt;
-    return effectiveParent(reader, node, cancelled);
+    return batchParent(reader, node, cancelled);
+}
+
+std::optional<ClaudeChainIndex::Entry> ClaudeChainIndex::batchParent(JsonlReader& reader, const Entry& node,
+        const std::function<bool()>& cancelled, bool* revised) {
+    auto& state = batchParentLookup_;
+    if (state.target != node.start || state.expanded != node.batchExpanded)
+        state = {node.start, 1, node.batchExpanded, std::nullopt};
+    if (state.phase == 1) {
+        if (node.batchExpanded) {
+            auto batch = batchPosition(reader, node, cancelled);
+            if (batch.before) { batch.before->batchExpanded = true; state.parent = std::move(batch.before); state.phase = 4; }
+        }
+        if (state.phase == 1) state.phase = 2;
+    }
+    if (state.phase == 2) {
+        // Resolving the raw parent again after batchTail yields would replace
+        // its shared UUID lookup cursor, preventing a distant parent proof
+        // from ever completing in a small read slice.
+        bool proven = false;
+        if (!node.boundary) for (const auto* proof : {&batchProof_, &previousBatchProof_}) if (proof->end == position_) {
+            // Root discovery already proved this exact raw parent (or its
+            // absence). Its UUID is a dependency, so an unrelated append must
+            // not trigger a transcript-wide search for that same ancestor.
+            if (node.start == proof->root && proof->dependencies) {
+                const auto& known = proof->dependencies->parent;
+                ++batchWork_.parents;
+                if (known) {
+                    ++batchWork_.records; state.parent = readEntry(reader, known->start, known->end);
+                    if (state.parent->id != node.parent) { contradicted_ = true; throw std::runtime_error("claudeIndexUnproven"); }
+                } else state.parent.reset();
+                proven = true; break;
+            }
+            const auto found = std::lower_bound(proof->identities.begin(), proof->identities.end(), node.parent,
+                [](const BatchIdentity& identity, const std::string& id) { return identity.id < id; });
+            if (found == proof->identities.end() || found->id != node.parent) continue;
+            const auto& location = proof->members[found->index];
+            ++batchWork_.parents; ++batchWork_.records;
+            state.parent = readEntry(reader, location.start, location.end); proven = true; break;
+        }
+        if (!proven) state.parent = effectiveParent(reader, node, cancelled, revised);
+        state.phase = 3;
+    }
+    if (state.phase == 3) { state.parent = batchTail(reader, state.parent, cancelled); state.phase = 4; }
+    return state.parent;
 }
 
 void ClaudeChainIndex::refresh(JsonlReader& reader, const std::function<bool()>& cancelled, size_t budget, bool pi,
-        const std::string& expectedSessionID) {
+        const std::string& expectedSessionID, const std::function<void(const std::string&)>& confirmPi) {
+    JsonlContinuation::IndexTimer timer;
+    const bool warm = JsonlContinuation::warmContext();
+    if (warm && (lazy_ || entries_.capacity() > compactCapacity(budget))) return;
+    RecordWork work(reader, batchWork_.reads);
     MetadataReads metadata(reader, pi);
+    if (pi || budget < 65536) parentNames_.reset();
+    else if (parentNames_) parentNames_->setAllowance(budget);
     if (budget < budget_) {
         if (!lazy_ && entries_.capacity() > compactCapacity(budget)) { demote(); dirty_ = true; }
         if (linearBuild_.bloom.capacity() * sizeof(uint64_t) > std::max<size_t>(64, budget / 2) ||
@@ -398,7 +910,7 @@ void ClaudeChainIndex::refresh(JsonlReader& reader, const std::function<bool()>&
             linear_ = false; dirty_ = true;
         }
         // The build, its UUID filters and walk checkpoints stay, shrunk to fit.
-        foldBloom(seenIds_, idWords(budget)); foldBloom(repeatedIds_, idWords(budget));
+        foldBloom(seenIds_, idWords(budget)); foldBloom(repeatedIds_, idWords(budget)); foldBloom(parentIds_, idWords(budget));
         if (copies_.capacity() > copyLimit(budget)) {
             if (copies_.size() > copyLimit(budget)) { copiesDropped_ = true; std::vector<std::pair<uint64_t, uint64_t>>().swap(copies_); }
             else copies_.shrink_to_fit();
@@ -409,6 +921,22 @@ void ClaudeChainIndex::refresh(JsonlReader& reader, const std::function<bool()>&
         if (copyBytes + build_.late.capacity() * sizeof(uint64_t) > spareBytes(budget)) { std::vector<uint64_t>().swap(build_.late); build_.lateDropped = true; }
         thinCheckpoints(checkpointLimit(budget));
         std::vector<CachedEntry>().swap(window_); buildingWindow_ = false;
+    }
+    const auto newMemberLimit = std::min<size_t>(4096, std::max<size_t>(32,
+        budget / 8 / (sizeof(BatchMember) + sizeof(BatchIdentity) + 288)));
+    bool dependenciesTooLarge = false;
+    for (const auto* dependencies : {&batchProof_.dependencies, &previousBatchProof_.dependencies, &overflowProof_.dependencies,
+            &batchLookup_.dependencies, &batchTailLookup_.dependencies})
+        dependenciesTooLarge = dependenciesTooLarge || (*dependencies && (*dependencies)->ids.capacity() > newMemberLimit + 64);
+    if (budget < budget_ && (dependenciesTooLarge || batchProof_.members.capacity() > newMemberLimit || previousBatchProof_.members.capacity() > newMemberLimit ||
+        batchLookup_.members.capacity() > newMemberLimit || batchTailLookup_.members.capacity() > newMemberLimit)) {
+        batchProof_ = {}; previousBatchProof_ = {}; overflowProof_ = {}; rawBatchCount_ = 0; rawBatchSource_ = false;
+        batchLookup_ = {}; batchTailLookup_ = {}; batchParentLookup_ = {};
+        build_ = {}; lookup_ = {}; dirty_ = true;
+    }
+    if (budget != budget_ && rawBatchCount_) {
+        batchProof_ = {}; previousBatchProof_ = {}; overflowProof_ = {}; rawBatchCount_ = 0; rawBatchSource_ = false;
+        batchLookup_ = {}; batchTailLookup_ = {}; batchParentLookup_ = {}; build_ = {}; lookup_ = {}; dirty_ = true;
     }
     budget_ = budget;
     auto validation = reader.validatePrefix(validation_, position_);
@@ -421,6 +949,7 @@ void ClaudeChainIndex::refresh(JsonlReader& reader, const std::function<bool()>&
         simdjson::dom::parser parser;
         const auto version = json::integer(parser.parse(header->value.json).value(), "sessionVersion");
         if (version < 1 || version > 3) throw std::runtime_error("piFormatUnsupported");
+        if (confirmPi) confirmPi(header->value.providerID);
         headerVersion = static_cast<unsigned>(version); headerWitness = reader.anchor(header->end);
     }
     if (validatedRevision_ != validation.revision || identity_ != reader.identity() || position_ > reader.size() ||
@@ -443,6 +972,15 @@ void ClaudeChainIndex::refresh(JsonlReader& reader, const std::function<bool()>&
     if (position_ == boundary && !dirty_) return;
     dirty_ = true;
     if (position_ < boundary) {
+        batchLookup_ = {}; batchTailLookup_ = {}; batchParentLookup_ = {};
+        // A failed/interrupted build may have indexed an unpublished revision.
+        // Its UUID fill does not prove the old published ancestry unchanged.
+        appendStable_ = position_ == publishedEnd_ && idsEnd_ >= publishedEnd_ && publishedEnd_ != 0; appendPathStable_ = appendStable_; rawForkRetried_ = false;
+        // An unpublished proof has no revision-checked published interval.
+        if (!appendStable_) {
+            batchProof_ = {}; previousBatchProof_ = {}; overflowProof_ = {};
+            rawBatchCount_ = 0; rawBatchSource_ = false;
+        }
         // A running build restarts to include the append. A complete compact
         // build keeps its prefix: rebuildCompact resumes after builtCount_.
         compactPhase_ = 0; compactCursor_ = 0;
@@ -450,9 +988,10 @@ void ClaudeChainIndex::refresh(JsonlReader& reader, const std::function<bool()>&
     }
     while (position_ < boundary) {
         checkCancelled(cancelled);
-        const auto page = reader.page(position_, true, 100);
+        const auto page = reader.page(position_, true, warm ? 8 : 100);
         if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
         const auto count = entries_.size();
+        if (warm && count + page.records.size() > compactCapacity(budget)) return;
         const auto committedPosition = position_, committedPhysical = physicalCount_, committedMetadata = metadataCount_;
         const auto committedParentFields = parentFields_;
         try {
@@ -493,11 +1032,19 @@ void ClaudeChainIndex::refresh(JsonlReader& reader, const std::function<bool()>&
             parentFields_ = committedParentFields; throw;
         }
     }
+    if (warm) return; // A demand read validates the prefix and publishes the canonical chain.
     if (lazy_) {
-        if (!build_.phase && proveLinear(reader, cancelled)) { dirty_ = false; publishedEnd_ = position_; return; }
-        rebuildLazy(reader, cancelled);
+        if (!build_.phase && (!appendStable_ || linear_ || !selectedCount_) && proveLinear(reader, cancelled)) { dirty_ = false; publishedEnd_ = position_; publishedMetadataCount_ = metadataCount_; return; }
+        for (;;) {
+            try { rebuildLazy(reader, cancelled); break; }
+            catch (const std::runtime_error& error) {
+                if (std::string(error.what()) != "claudeBatchFallback" && std::string(error.what()) != "claudeBatchSelectionRetry") throw;
+                build_ = {}; lookup_ = {}; batchLookup_ = {}; batchTailLookup_ = {}; batchParentLookup_ = {};
+                batchProof_ = {}; previousBatchProof_ = {}; overflowProof_ = {};
+            }
+        }
     } else rebuildCompact(reader, cancelled);
-    dirty_ = false; publishedEnd_ = position_;
+    dirty_ = false; publishedEnd_ = position_; publishedMetadataCount_ = metadataCount_;
 }
 
 void ClaudeChainIndex::rebuildCompact(JsonlReader& reader, const std::function<bool()>& cancelled) {
@@ -517,11 +1064,27 @@ void ClaudeChainIndex::rebuildCompact(JsonlReader& reader, const std::function<b
         for (auto i = from; i < entries_.size(); ++i) {
             entries_[i].flags &= persistentFlags;
             entries_[i].parent = absent;
+            entries_[i].batch = entries_[i].batchPrevious = entries_[i].batchTail = absent;
             if (entries_[i].flags & nodeFlag) identities.push_back({entries_[i].hash, i});
         }
         auto order = [](const auto& a, const auto& b) { return a.hash < b.hash || (a.hash == b.hash && a.index < b.index); };
         std::sort(identities.begin() + static_cast<std::ptrdiff_t>(previous), identities.end(), order);
         std::inplace_merge(identities.begin(), identities.begin() + static_cast<std::ptrdiff_t>(previous), identities.end(), order);
+        // A yielded phase 2 may have extended roots in the committed prefix.
+        // Another append restarts its suffix, so restore their published tails
+        // before rebuilding it. This touches metadata only, never source I/O.
+        compactBatch_ = absent;
+        for (uint64_t i = 0; i < from; ++i) entries_[i].flags &= ~toolBatchFlag;
+        for (uint64_t i = 0; i < from; ++i) {
+            // Keep this eligibility identical to phase 2: obsolete revisions
+            // cannot restore a tail, tool flag or open-batch frontier.
+            if (!(entries_[i].flags & latestFlag)) continue;
+            if (entries_[i].batch != absent) {
+                auto& root = entries_[entries_[i].batch]; root.batchTail = i;
+                if (entries_[i].flags & toolFlag) root.flags |= toolBatchFlag;
+            }
+            if (entries_[i].flags & (mainFlag | boundaryFlag)) compactBatch_ = (entries_[i].flags & boundaryFlag) ? absent : entries_[i].batch;
+        }
         compactFrom_ = from; compactPhase_ = 1; compactCursor_ = from;
     };
     if (!compactPhase_) begin(builtCount_ <= entries_.size() ? builtCount_ : 0);
@@ -612,6 +1175,27 @@ void ClaudeChainIndex::rebuildCompact(JsonlReader& reader, const std::function<b
                     else if (!value.parent.empty()) dangling_.push_back(identityHash(value.parent));
                 }
             }
+            if (!pi_ && (current.flags & (batchFlag | contextFlag))) {
+                const auto value = readEntry(reader, current.start, current.end);
+                uint64_t root = absent;
+                if (current.parent != absent && current.parent < i && entries_[current.parent].batch != absent && entries_[current.parent].batch == compactBatch_) {
+                    const auto& parentEntry = entries_[current.parent];
+                    const auto parentValue = readEntry(reader, parentEntry.start, parentEntry.end);
+                    const auto group = parentEntry.batch;
+                    if (batchAssistant(value, parentValue, parentValue.messageID.empty() ?
+                        readEntry(reader, entries_[group].start, entries_[group].end).messageID : parentValue.messageID) || batchResult(value, parentValue) || batchContext(value, parentValue)) root = group;
+                }
+                if (root == absent && !value.messageID.empty()) root = i;
+                // Mutate only after all dependent reads succeeded: a yielded
+                // phase resumes without linking a member to itself.
+                if (root != absent) {
+                    current.batch = root;
+                    current.batchPrevious = root == i ? absent : entries_[root].batchTail;
+                    entries_[root].batchTail = i;
+                    if (current.flags & toolFlag) entries_[root].flags |= toolBatchFlag;
+                }
+            }
+            if (current.flags & (mainFlag | boundaryFlag)) compactBatch_ = boundary ? absent : current.batch;
             if ((current.flags & (nodeFlag | sidechainFlag)) == nodeFlag) compactMainNode_ = i;
             ++compactCursor_;
         }
@@ -648,23 +1232,45 @@ void ClaudeChainIndex::rebuildCompact(JsonlReader& reader, const std::function<b
         terminal = mainLeaf != absent ? mainTerminal : anyTerminal;
         if (terminal == absent && authored) throw std::runtime_error("claudeIndexUnproven");
     }
+    auto batchEnd = [&](uint64_t root) {
+        auto at = entries_[root].batchTail;
+        while (!(entries_[root].flags & toolBatchFlag) && at != absent && (entries_[at].flags & contextFlag)) at = entries_[at].batchPrevious;
+        return at;
+    };
+    if (!pi_ && terminal != absent && entries_[terminal].batch != absent &&
+        (entries_[entries_[terminal].batch].flags & toolBatchFlag)) terminal = batchEnd(entries_[terminal].batch);
     std::vector<uint64_t> path;
     path.reserve(entries_.size());
     // chain()'s stop rule; indices are in physical order.
     uint64_t minimum = absent, cut = absent;
     bool crossed = false;
+    bool inBatch = false;
     for (auto current = terminal; current != absent;) {
+        // Text-only groups keep actual parent ancestry, including its context.
+        if (!pi_ && !inBatch && entries_[current].batch != absent &&
+            (entries_[entries_[current].batch].flags & toolBatchFlag)) {
+            if (entries_[current].flags & assistantFlag) inBatch = true;
+            else if (!(entries_[current].flags & contextFlag) || (entries_[entries_[current].batch].flags & toolBatchFlag)) {
+                current = batchEnd(entries_[current].batch); inBatch = true;
+            }
+        }
         if ((path.size() % 64) == 0) checkCancelled(cancelled);
         if (entries_[current].flags & visitingFlag) throw std::runtime_error("claudeIndexUnproven");
         entries_[current].flags |= visitingFlag; path.push_back(current);
         minimum = std::min<uint64_t>(minimum, current);
         crossed = crossed || (entries_[current].flags & boundaryFlag);
-        const auto next = entries_[current].parent;
+        auto next = entries_[current].parent;
+        if (inBatch) {
+            auto before = entries_[current].batchPrevious;
+            while (!(entries_[entries_[current].batch].flags & toolBatchFlag) && before != absent && (entries_[before].flags & contextFlag)) before = entries_[before].batchPrevious;
+            if (before != absent) next = before;
+            else inBatch = false;
+        }
         if (crossed && next != absent && next >= minimum) { cut = current; break; }
         current = next;
     }
-    cutStart_ = cut == absent ? absent : entries_[cut].start;
-    pathEnd_ = path.empty() ? absent : entries_[path.back()].start;
+    const auto cutStart = cut == absent ? absent : entries_[cut].start;
+    const auto pathEnd = path.empty() ? absent : entries_[path.back()].start;
     std::reverse(path.begin(), path.end());
     std::vector<uint64_t> selected; selected.reserve(entries_.size());
     if (pi_) { if (!entries_.empty()) selected.push_back(0); selected.insert(selected.end(), path.begin(), path.end()); }
@@ -678,20 +1284,50 @@ void ClaudeChainIndex::rebuildCompact(JsonlReader& reader, const std::function<b
     }
     bool prefix = selected.size() >= selected_.size();
     for (size_t i = 0; prefix && i < selected_.size(); ++i) prefix = selected[i] == selected_[i];
-    if (!prefix) generation_ = std::string(pi_ ? "pi-chain:" : "claude-chain:") + randomID();
-    selected_ = std::move(selected); selectedCount_ = selected_.size();
-    tail_ = terminal == absent ? std::optional<Entry>() : readEntry(reader, entries_[terminal].start, entries_[terminal].end);
+    // Finish every cancellable read before publishing a snapshot. Demotion
+    // must never pair a staged selection/digest with the previous tail.
+    auto tail = terminal == absent ? std::optional<Entry>() : readEntry(reader, entries_[terminal].start, entries_[terminal].end);
+    auto generation = prefix ? std::string() : std::string(pi_ ? "pi-chain:" : "claude-chain:") + randomID();
     std::sort(dangling_.begin(), dangling_.end()); dangling_.erase(std::unique(dangling_.begin(), dangling_.end()), dangling_.end());
+    if (!prefix) generation_ = std::move(generation);
+    selected_ = std::move(selected); selectedCount_ = selected_.size();
+    tail_ = std::move(tail); cutStart_ = cutStart; pathEnd_ = pathEnd;
     builtCount_ = entries_.size(); builtMainNode_ = compactMainNode_; builtDangling_ = dangling_.size();
     compactPhase_ = 0; compactCursor_ = 0;
 }
 
+void ClaudeChainIndex::PathDigest::append(uint64_t start) {
+    constexpr uint64_t base = 0x9e3779b185ebca87ULL;
+    auto mixed = start + 0x9e3779b97f4a7c15ULL;
+    mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111ebULL;
+    first = first * base + start + 1; second = second * base + (mixed ^ (mixed >> 31));
+}
+
+void ClaudeChainIndex::PathDigest::prepend(uint64_t start, uint64_t& power) {
+    PathDigest head; head.append(start);
+    first += head.first * power; second += head.second * power; power *= 0x9e3779b185ebca87ULL;
+}
+
+void ClaudeChainIndex::PathDigest::append(const PathDigest& suffix, uint64_t length) {
+    // At most 64 steps, independent of source length, without another
+    // retained power in every saved prefix and resumable walk.
+    uint64_t power = 1, base = 0x9e3779b185ebca87ULL;
+    for (; length; length >>= 1, base *= base) if (length & 1) power *= base;
+    first = first * power + suffix.first; second = second * power + suffix.second;
+}
+
 void ClaudeChainIndex::demote() {
+    if (!pi_) {
+        publishedPath_ = {};
+        for (auto it = selected_.rbegin(); it != selected_.rend(); ++it)
+            if (entries_[*it].flags & nodeFlag) publishedPath_.append(entries_[*it].start);
+    }
     lazy_ = true; compactPhase_ = 0; compactCursor_ = 0;
     std::vector<Compact>().swap(entries_); std::vector<uint64_t>().swap(selected_);
     std::vector<Identity>().swap(identities_); std::vector<uint64_t>().swap(dangling_);
     builtCount_ = 0; builtMainNode_ = absent; builtDangling_ = 0; compactFrom_ = 0; recent_ = {}; recentNext_ = 0;
-    linearBuild_ = {}; build_ = {}; lookup_ = {}; boundaryLookup_ = {}; dropIds();
+    linearBuild_ = {}; build_ = {}; lookup_ = {}; boundaryLookup_ = {}; batchLookup_ = {}; batchTailLookup_ = {}; batchParentLookup_ = {}; batchProof_ = {}; previousBatchProof_ = {}; overflowProof_ = {}; rawBatchCount_ = 0; rawBatchSource_ = false; dropIds();
 }
 
 bool ClaudeChainIndex::selectedLinear(const Entry& entry) const {
@@ -735,7 +1371,6 @@ bool ClaudeChainIndex::proveLinear(JsonlReader& reader, const std::function<bool
                 // only if the final segment's latest message is main;
                 // otherwise the exact lazy evaluator must choose.
                 if (state.boundaries && state.authored && !state.segmentMain) { state.phase = 5; break; }
-                linearAuthored_ = state.authored;
                 state.phase = 3; state.position = 0; state.physical = 0; state.selected = 0;
                 const auto capacity = std::max<size_t>(1, std::min<size_t>(4096, budget_ / (4 * sizeof(CachedEntry))));
                 state.stride = std::max<uint64_t>(1, (physicalCount_ + capacity - 1) / capacity);
@@ -781,7 +1416,10 @@ bool ClaudeChainIndex::proveLinear(JsonlReader& reader, const std::function<bool
             if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
             for (const auto& record : page.records) {
                 if (state.physical % state.stride == 0) checkpoints_.push_back({state.selected, record.start, record.end});
-                if (selectedLinear(decode(record))) ++state.selected;
+                const auto value = decode(record);
+                if (pi_ || (!value.node && !value.message) || (state.authored && (!value.message || value.main))) {
+                    ++state.selected; if (!pi_ && value.node) state.digest.prepend(record.start, state.digestPower);
+                }
                 ++state.physical; state.position = record.end;
             }
         }
@@ -791,16 +1429,18 @@ bool ClaudeChainIndex::proveLinear(JsonlReader& reader, const std::function<bool
     // forward link or revision, which also makes the file non-linear.
     if (selectedCount_ && ((!tail_ && state.authored) || state.reordered || cutStart_ != absent))
         generation_ = std::string(pi_ ? "pi-chain:" : "claude-chain:") + randomID();
+    linearAuthored_ = state.authored;
     selectedCount_ = state.selected; tail_ = (pi_ || state.authored) ? state.previous : std::nullopt;
     cutStart_ = absent; pathEnd_ = tail_ ? state.root : absent;
+    if (!pi_) publishedPath_ = state.digest;
     linear_ = true; state = {}; lookup_ = {}; boundaryLookup_ = {}; buildingWindow_ = false;
     std::vector<CachedEntry>().swap(window_);
     return true;
 }
 
 ClaudeChainIndex::Entry ClaudeChainIndex::linearEntry(JsonlReader& reader, size_t ordinal,
-        const std::function<bool()>& cancelled) {
-    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end);
+        const std::function<bool()>& cancelled, PositionedRecord* display) {
+    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end, display);
     const auto capacity = std::max<size_t>(1, std::min<size_t>(300, budget_ / (4 * sizeof(CachedEntry))));
     const auto begin = ordinal / capacity * capacity, end = std::min<size_t>(selectedCount_, begin + capacity);
     if (!buildingWindow_ || windowBegin_ != begin || windowEnd_ != end) {
@@ -811,9 +1451,8 @@ ClaudeChainIndex::Entry ClaudeChainIndex::linearEntry(JsonlReader& reader, size_
         window_.clear(); window_.reserve(capacity); windowBegin_ = begin; windowEnd_ = end; buildingWindow_ = true;
     }
     {
-        // The walk reads chain fields only; the entry it finds is read by
-        // default, which the page's content read then reuses.
-        MetadataReads metadata(reader, pi_);
+        // Only the walk needs complete proof IDs; display reads release them.
+        JsonlContinuation::IndexTimer timer;
         while (linearPageOrdinal_ < end && linearPagePosition_ < position_) {
             checkCancelled(cancelled);
             const auto page = reader.page(linearPagePosition_, true, 100);
@@ -829,7 +1468,7 @@ ClaudeChainIndex::Entry ClaudeChainIndex::linearEntry(JsonlReader& reader, size_
         }
     }
     buildingWindow_ = false;
-    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end);
+    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end, display);
     throw std::runtime_error("claudeIndexUnproven");
 }
 
@@ -837,6 +1476,21 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
     // Each state owns its loop cursor before any cancellable source lookup.
     // A worker read slice therefore resumes graph proof rather than replaying
     // an ever-growing prefix until its deadline expires.
+    // Tiny forced-lazy budgets retain the existing conservative fallback.
+    // Growing an allowance backfills the exact set before it may answer;
+    // cancellation resumes at its own end, never certifies an empty prefix.
+    if (!pi_ && budget_ >= 65536 && !parentNames_) parentNames_ = std::make_unique<ParentNameIndex>("", budget_);
+    while (parentNames_ && parentNames_->available() && parentNames_->end() < idsEnd_) {
+        checkCancelled(cancelled);
+        const auto page = reader.page(parentNames_->end(), true, 100);
+        if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
+        for (const auto& record : page.records) {
+            if (record.start >= idsEnd_) break;
+            checkCancelled(cancelled);
+            const auto value = decode(record);
+            observeIdentity(reader, value, cancelled);
+        }
+    }
     auto& state = build_;
     if (!state.phase) {
         state = {}; state.phase = idsEnd_ < position_ ? 12 : 1; state.scan = position_; state.oldTail = tail_;
@@ -845,23 +1499,123 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
     while (state.phase != 10) {
         checkCancelled(cancelled);
         if (state.phase == 12) {
-            // First, the UUIDs any lookup below may meet: those appended
-            // since the last build, or all after a demotion.
-            if (idsEnd_ >= position_) { state.phase = 1; continue; }
-            if (!idsEnd_) { seenIds_.assign(idWords(budget_), 0); repeatedIds_.assign(idWords(budget_), 0); }
+            // Current UUID proof precedes cache reuse. A Bloom positive is
+            // only a lookup hint: exact prefix identity decides revision.
+            if (idsEnd_ >= position_) {
+                for (auto* proof : {&batchProof_, &previousBatchProof_, &overflowProof_})
+                    if (proof->closed) proof->end = position_;
+                state.phase = 1; continue;
+            }
+            if (!idsEnd_) { seenIds_.assign(idWords(budget_), 0); repeatedIds_.assign(idWords(budget_), 0); parentIds_.assign(idWords(budget_), 0); mainMaximum_ = 0; parentLengths_ = 0; }
             const auto page = reader.page(idsEnd_, true, 100);
             if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
             for (const auto& record : page.records) {
                 if (record.start >= position_) break;
+                checkCancelled(cancelled);
                 const auto value = decode(record);
+                if (value.main) mainMaximum_ = std::max(mainMaximum_, value.start);
+                // A newly supplied dangling/forward parent can change old
+                // ancestry without revising a UUID. Negative evidence alone
+                // permits prefix reuse; positives keep the exact old walk.
+                const auto exact = value.node && parentNames_ && parentNames_->end() == idsEnd_ ? parentNames_->position(value.id) : std::optional<uint64_t>{};
+                const bool seen = value.node && (exact ? *exact != absent : bloomBits(seenIds_, value.id, false));
+                const bool parentName = value.node && hasParentName(value.id);
+                if (parentName) appendPathStable_ = false;
+                // Query both OLD filters before inserting this parent. A fresh,
+                // unreferenced UUID cannot affect any completed proof, even
+                // when its bounded dependency filter is saturated.
+                if (parentName || (seen && !appendStable_)) invalidateBatches(value.id);
+                if (value.node && !value.parent.empty()) {
+                    bloomBits(parentIds_, value.parent, true);
+                    parentLengths_ |= uint64_t(1) << std::min<size_t>(63, value.parent.size());
+                }
+                if (parentNames_) observeIdentity(reader, value, cancelled);
+                if (value.node && appendStable_ && seen && exact) {
+                    appendStable_ = false; appendPathStable_ = false; rawBatchSource_ = false;
+                    invalidateBatches(value.id);
+                    batchLookup_ = {}; batchTailLookup_ = {}; batchParentLookup_ = {};
+                }
+                if (value.node && appendStable_ && seen) {
+                    state.child = value; state.revisionPosition = value.start; state.revisionRecords = 0; state.revisionCopy = 0; state.phase = 13; break;
+                }
                 if (value.node && bloomBits(seenIds_, value.id, true)) { bloomBits(repeatedIds_, value.id, true); keepCopy(value.id, record.start); }
                 idsEnd_ = record.end;
             }
+        } else if (state.phase == 13) {
+            // Check at most 64 preceding records: recent revisions stay cheap,
+            // and a saturated filter adds constant work to the raw HEAD walk.
+            // An exhausted proof means possibly revised, never proven absent.
+            bool revised = false;
+            if (!copiesDropped_ && bloomBits(repeatedIds_, state.child->id, false)) {
+                if (!copiesSorted_) { std::sort(copies_.begin(), copies_.end()); copiesSorted_ = true; }
+                const auto hash = identityHash(state.child->id);
+                const auto first = std::lower_bound(copies_.begin(), copies_.end(), std::make_pair(hash, uint64_t(0)));
+                const auto last = std::upper_bound(first, copies_.end(), std::make_pair(hash, UINT64_MAX));
+                while (state.revisionCopy < size_t(last - first) && state.revisionRecords < 64) {
+                    checkCancelled(cancelled);
+                    const auto page = reader.page((last - 1 - state.revisionCopy)->second, true, 1);
+                    if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
+                    ++batchWork_.records; ++batchWork_.revisionRecords; ++state.revisionRecords; ++state.revisionCopy;
+                    const auto candidate = decode(page.records.front());
+                    if (candidate.node && candidate.id == state.child->id) { revised = true; break; }
+                }
+            }
+            while (!revised && state.revisionPosition && state.revisionRecords < 64) {
+                checkCancelled(cancelled);
+                const auto page = reader.page(state.revisionPosition, false, 1);
+                if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
+                ++batchWork_.records; ++batchWork_.revisionRecords; ++state.revisionRecords;
+                const auto candidate = decode(page.records.front());
+                state.revisionPosition = candidate.start;
+                if (candidate.node && candidate.id == state.child->id) { revised = true; break; }
+            }
+            if (revised || state.revisionPosition) {
+                appendStable_ = false; appendPathStable_ = false; rawBatchSource_ = false;
+                // Only a confirmed/possible revision needs dependency checks;
+                // an exact absence proof leaves every completed batch intact.
+                invalidateBatches(state.child->id);
+                batchLookup_ = {}; batchTailLookup_ = {}; batchParentLookup_ = {};
+            }
+            const auto& value = *state.child;
+            if (bloomBits(seenIds_, value.id, true)) { bloomBits(repeatedIds_, value.id, true); keepCopy(value.id, value.start); }
+            // A shrink can discard the set while this probe is suspended.
+            // Re-observe its row after backfill before certifying coverage;
+            // otherwise the next row could advance end past a missing name.
+            if (parentNames_ && parentNames_->end() < value.end) observeIdentity(reader, value, cancelled);
+            idsEnd_ = value.end; state.child.reset(); state.phase = 12;
+        } else if (state.phase == 14) {
+            // Start at the physical main upper bound when it has no children.
+            // This also avoids walking every unrelated trailing context to
+            // rediscover a root's terminal during a cold lazy build.
+            const auto page = reader.page(mainMaximum_, true, 1);
+            if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
+            state.candidate = decode(page.records.front()); state.maximumTried = true;
+            state.phase = state.candidate->main ? 15 : 1;
+        } else if (state.phase == 15) {
+            const auto current = latest(reader, state.candidate->id, cancelled, state.candidate->end);
+            if (current && current->start == state.candidate->start) {
+                if (!parentIds_.empty() && idsEnd_ >= position_ && !hasParentName(state.candidate->id)) {
+                    state.bestLeaf = state.candidate; state.bestTerminal = state.candidate; state.authored = true; state.scan = 0;
+                } else {
+                    // A filter positive needs one exact child scan, not a
+                    // dangling-parent ancestry walk for every unrelated row.
+                    // A current child rejects this shortcut in phase 5.
+                    state.leaf = state.candidate; state.authored = true; state.childScan = 0; state.maximumChildScan = true; state.phase = 4; continue;
+                }
+            }
+            state.candidate.reset(); state.phase = 1;
         } else if (state.phase == 1) {
+            if (!pi_ && !state.maximumTried && position_) { state.phase = 14; continue; }
+            // No current main leaf can be newer than the newest physical main
+            // record (even obsolete revisions only raise that upper bound).
+            // Older terminals cannot win its tie, so stop leaf selection here
+            // without assuming the already-published ancestry is unchanged.
+            if (!pi_ && state.bestLeaf && state.bestLeaf->main && state.bestLeaf->start == mainMaximum_) state.scan = 0;
+            if (appendPathStable_ && state.scan <= publishedEnd_ && state.bestLeaf && state.bestLeaf->main && state.bestLeaf->start >= publishedEnd_)
+                state.scan = 0;
             if (!state.scan) {
                 if (!pi_ && !state.bestTerminal && state.authored) throw std::runtime_error("claudeIndexUnproven");
-                state.current = state.bestTerminal; state.count = pi_ ? (physicalCount_ ? 1 : 0) : metadataCount_;
-                state.steps = 0; state.phase = 8; continue;
+                state.phase = 7; continue;
             }
             const auto page = reader.page(state.scan, false, 1);
             if (page.records.empty()) throw std::runtime_error("claudeIndexNoProgress");
@@ -870,6 +1624,10 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
             if (!state.candidate->node) { state.scan = record.start; continue; }
             state.leaf = state.candidate; state.steps = 0;
             state.phase = pi_ ? 3 : 2;
+        } else if (state.phase == 7) {
+            state.bestTerminal = batchTail(reader, state.bestTerminal, cancelled, true);
+            state.current = state.bestTerminal; state.count = pi_ ? (physicalCount_ ? 1 : 0) : metadataCount_;
+            state.steps = 0; state.phase = 8;
         } else if (state.phase == 2) {
             if (state.leaf && !state.leaf->message) {
                 if (state.steps >= physicalCount_) { state.leaf.reset(); continue; }
@@ -894,9 +1652,16 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
             }
             if (newest && state.candidate->message) state.authored = true;
             if (!newest || !state.leaf) { state.scan = state.candidate->start; state.phase = 1; continue; }
+            // A negative after the complete UUID fill proves no physical child;
+            // obsolete edges only cause positives and retain the exact scan.
+            if (idsEnd_ >= position_ && !parentIds_.empty() && !hasParentName(state.candidate->id)) {
+                state.bestLeaf = state.leaf; state.bestTerminal = state.candidate;
+                state.scan = state.candidate->start; state.phase = 1; continue;
+            }
             state.childScan = 0; state.phase = 4;
         } else if (state.phase == 4) {
             if (state.childScan >= position_) {
+                state.maximumChildScan = false;
                 state.bestLeaf = state.leaf; state.bestTerminal = state.candidate;
                 state.scan = state.candidate->start; state.phase = 1; continue;
             }
@@ -914,7 +1679,10 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
         } else if (state.phase == 5) {
             const auto child = latest(reader, state.child->id, cancelled, state.child->end);
             if (child && child->start == state.child->start) {
-                state.scan = state.candidate->start; state.phase = 1;
+                // The upper-bound probe did not visit later terminals. A real
+                // child must restart their ordinary SDK selection, not skip it.
+                state.scan = state.maximumChildScan ? position_ : state.candidate->start;
+                state.maximumChildScan = false; state.phase = 1;
             } else { state.childScan = state.child->end; state.phase = 4; }
         } else if (state.phase == 6) {
             // Pi's immutable-entry schema requires every persisted parent to
@@ -935,12 +1703,29 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
             }
             if (state.steps >= physicalCount_) throw std::runtime_error(pi_ ? "piChainUnproven" : "claudeIndexUnproven");
             const auto& current = *state.current;
-            if (state.oldTail && current.start == state.oldTail->start) state.oldTailFound = true;
-            else if (!state.oldTailFound && state.oldTail && current.start < publishedEnd_) {
+            if (!pi_ && appendPathStable_ && monotonePath_ && state.monotone && state.oldTail &&
+                current.start == state.oldTail->start && current.batchExpanded == state.oldTail->batchExpanded) {
+                // Exact append UUID proof leaves this already-published prefix
+                // unchanged. Count it once instead of walking its ancestry.
+                state.oldTailFound = true; state.count += state.oldCount - publishedMetadataCount_;
+                state.digest.append(publishedPath_, state.oldCount - publishedMetadataCount_);
+                state.maximum = std::max(state.maximum, pathMaximum_); state.last = pathEnd_; state.cut = cutStart_;
+                state.current.reset(); continue;
+            }
+            if (state.oldTail && current.start == state.oldTail->start) {
+                state.oldTailFound = true;
+                if (state.oldTailBeforeCount == absent) state.oldTailBeforeCount = state.count;
+            } else if (!state.oldTailFound && state.oldTail && current.start < publishedEnd_) {
                 if (!pi_ && current.start > state.oldTail->start) state.deferred = std::min(state.deferred, current.start);
                 else state.prefix = false;
             } else if (!pi_ && !state.oldTail && current.start < publishedEnd_) state.deferred = std::min(state.deferred, current.start);
-            if (pi_ || !current.message || current.main) ++state.count;
+            if (pi_ || !current.message || current.main) {
+                ++state.count;
+                if (!pi_) {
+                    state.digest.append(current.start);
+                    if (state.oldTailBeforeCount != absent) state.oldPrefix.append(current.start);
+                }
+            }
             state.maximum = std::max(state.maximum, current.start);
             state.minimum = std::min(state.minimum, current.start); state.last = current.start;
             if (state.oldTailFound && state.oldTail && current.start >= publishedEnd_) state.prefix = false;
@@ -950,8 +1735,7 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
             // under chain()'s stop rule.
             const auto& current = *state.current;
             // Only a boundary on the published path can change it unseen.
-            auto next = effectiveParent(reader, current, cancelled,
-                state.oldTail && state.oldTailFound ? &state.revised : nullptr);
+            auto next = batchParent(reader, current, cancelled, state.oldTail && state.oldTailFound ? &state.revised : nullptr);
             state.crossed = state.crossed || (!pi_ && current.boundary && current.parent.empty());
             if (state.crossed && next && next->start >= state.minimum) { next.reset(); state.cut = current.start; }
             if (next && next->start >= current.start) {
@@ -981,11 +1765,23 @@ void ClaudeChainIndex::rebuildLazy(JsonlReader& reader, const std::function<bool
             }
         }
     }
-    // Below the old tail, the stop rule and revisions change the path only by
-    // where it ends, or by a published boundary's choice.
+    if (rawBatchSource_ && state.oldCount && !state.oldTailFound && !rawForkRetried_) {
+        // The selected branch may have abandoned every oversized batch. A
+        // fresh index would not inherit this source fallback; re-prove the
+        // new branch once, allowing it to choose bounded closure again.
+        rawForkRetried_ = true; rawBatchSource_ = false; rawBatchCount_ = 0;
+        throw std::runtime_error("claudeBatchSelectionRetry");
+    }
+    // Closure can insert old context below an unchanged tail/root. Compare
+    // that whole old prefix, not just its endpoints. Metadata cancels in the
+    // subtraction; deferred rows above the tail keep their existing proof.
+    if (!pi_ && state.oldCount && state.oldTailBeforeCount != absent &&
+        (state.count - state.oldTailBeforeCount + publishedMetadataCount_ != state.oldCount ||
+         !(state.oldPrefix == publishedPath_))) state.prefix = false;
     if (!pi_ && state.oldTail && (state.revised || state.last != pathEnd_)) state.prefix = false;
     if (state.oldCount && (!state.prefix || !state.oldTailFound || state.count < state.oldCount))
         generation_ = std::string(pi_ ? "pi-chain:" : "claude-chain:") + randomID();
+    if (!pi_) publishedPath_ = state.digest;
     tail_ = state.bestTerminal; selectedCount_ = state.count; monotonePath_ = state.monotone; linear_ = false;
     lateKnown_ = !state.monotone && !state.lateDropped; lateMax_ = lateKnown_ ? std::move(state.late) : std::vector<uint64_t>();
     for (size_t i = lateMax_.size(); i > 1; --i) lateMax_[i - 2] = std::max(lateMax_[i - 2], lateMax_[i - 1]);
@@ -1091,25 +1887,36 @@ std::optional<ClaudeChainIndex::CachedEntry> ClaudeChainIndex::nextLazy(JsonlRea
 }
 
 ClaudeChainIndex::Entry ClaudeChainIndex::entry(JsonlReader& reader, size_t ordinal,
-        const std::function<bool()>& cancelled) {
+        const std::function<bool()>& cancelled, PositionedRecord* display) {
+    RecordWork work(reader, batchWork_.reads);
+    // Traversal needs complete proof fields; the final page read instead
+    // shares display normalization with fixed-size validation facts.
+    MetadataReads metadata(reader, pi_);
     if (ordinal >= selectedCount_ || dirty_) throw std::out_of_range("claudeIndexOrdinal");
-    if (linear_) return linearEntry(reader, ordinal, cancelled);
+    if (linear_) return linearEntry(reader, ordinal, cancelled, display);
     if (!lazy_) {
         const auto& value = entries_.at(selected_.at(ordinal));
-        auto result = readEntry(reader, value.start, value.end);
+        auto result = readEntry(reader, value.start, value.end, display);
+        auto flags = recordFlags(result);
+        if (display) {
+            const auto& facts = display->value;
+            if (facts.chainHasMessageID || facts.chainHasToolResults) flags |= batchFlag;
+            if (facts.chainHasMessageID) flags |= assistantFlag;
+            if (facts.chainHasToolUses) flags |= toolFlag;
+        }
         // A boundary stores its effective parent. Validate the logical link
         // when that chose it; a positional fallback has no stored identity to
         // compare, but identity and all record flags are still checked.
         const bool boundary = value.flags & boundaryFlag;
         const auto& storedParent = boundary ? result.logicalParent : result.parent;
-        if (identityHash(result.id) != value.hash || recordFlags(result) != (value.flags & persistentFlags) ||
+        if (identityHash(result.id) != value.hash || flags != (value.flags & persistentFlags) ||
             (value.parent != absent && (!boundary || (value.flags & logicalFlag)) &&
              identityHash(storedParent) != entries_[value.parent].hash)) {
             contradicted_ = true; throw std::runtime_error("sourceChanged");
         }
         return result;
     }
-    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end);
+    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end, display);
     // A page of offsets is cached, never its message bodies or identity strings.
     // Neighbouring older pages continue the same ancestry walk.
     const auto capacity = std::max<size_t>(1, std::min<size_t>(300, budget_ > sizeof(*this) ? (budget_ - sizeof(*this)) / (2 * sizeof(CachedEntry)) : 1));
@@ -1120,8 +1927,8 @@ ClaudeChainIndex::Entry ClaudeChainIndex::entry(JsonlReader& reader, size_t ordi
         windowBegin_ = begin; windowEnd_ = end; buildingWindow_ = true;
     }
     {
-        // The walk reads chain fields only; the entry it finds is read by
-        // default, which the page's content read then reuses.
+        // Only the walk needs complete proof IDs; display reads release them.
+        JsonlContinuation::IndexTimer timer;
         MetadataReads metadata(reader, pi_);
         while (cursor_.remaining > begin) {
             const auto value = nextLazy(reader, cancelled);
@@ -1132,7 +1939,7 @@ ClaudeChainIndex::Entry ClaudeChainIndex::entry(JsonlReader& reader, size_t ordi
         }
     }
     buildingWindow_ = false;
-    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end);
+    for (const auto& value : window_) if (value.ordinal == ordinal) return readEntry(reader, value.start, value.end, display);
     throw std::runtime_error("claudeIndexUnproven");
 }
 
@@ -1148,9 +1955,17 @@ size_t ClaudeChainCache::usedBytes() const {
     return result;
 }
 
-ClaudeChainIndex& ClaudeChainCache::get(const std::string& key) {
+void ClaudeChainCache::finishWarm(const std::string& key, uint64_t token, bool keep) {
+    const auto found = indexes_.find(key);
+    if (!token || found == indexes_.end() || found->second.warmToken != token) return;
+    if (budget_->adopt(&found->second.index)) found->second.touched = ++clock_;
+    if (!keep) indexes_.erase(found);
+}
+
+ClaudeChainIndex& ClaudeChainCache::get(const std::string& key, bool* wasWarm) {
     auto found = indexes_.find(key);
     if (found == indexes_.end()) {
+        if (indexes_.size() >= 24 && budget_) budget_->discardWarm();
         if (indexes_.size() >= 24) {
             auto victim = indexes_.end();
             for (auto candidate = indexes_.begin(); candidate != indexes_.end(); ++candidate)
@@ -1158,6 +1973,11 @@ ClaudeChainIndex& ClaudeChainCache::get(const std::string& key) {
             if (victim != indexes_.end()) indexes_.erase(victim);
         }
         found = indexes_.try_emplace(key).first;
+    }
+    if (wasWarm) *wasWarm = found->second.warmToken != 0;
+    if (found->second.warmToken) {
+        budget_->adopt(&found->second.index);
+        found->second.warmToken = 0;
     }
     // A yielded cold scan owns its admitted prefix until the worker records
     // its pending pins. Other clients must not silently evict that progress.
@@ -1170,6 +1990,7 @@ void ClaudeChainCache::enforce(const std::string& key) {
     while (true) {
         const auto allowance = budget_ ? budget_->allowance(this, HistoryMetadataBudget::totalLimit) : HistoryMetadataBudget::totalLimit;
         if (usedBytes() <= allowance) return;
+        if (budget_ && budget_->discardWarm()) continue;
         auto victim = indexes_.end();
         for (auto candidate = indexes_.begin(); candidate != indexes_.end(); ++candidate)
             if (candidate->first != key && !retained(candidate->first) &&
@@ -1182,6 +2003,7 @@ void ClaudeChainCache::enforce(const std::string& key) {
 }
 
 size_t ClaudeChainCache::budgetFor(const std::string& key) {
+    if (budget_) budget_->reclaimFor(indexes_, key);
     while (true) {
         const auto found = indexes_.find(key);
         const auto otherBytes = usedBytes() - (found == indexes_.end() ? 0 : found->second.index.bytes());

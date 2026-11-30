@@ -1,20 +1,34 @@
 package com.bambouville.tessera.feature.agentcenter
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.bambouville.tessera.core.bridge.SharedAgentValue
@@ -108,6 +122,55 @@ class AgentPromptCardComposeTest {
         pending = true
         show(deferred())
         compose.onNodeWithTag("agent-answer-control-open").performScrollTo().assertIsNotEnabled()
+    }
+
+    @Test fun wrappedApprovalDetailOffersDisclosureBelowTheOldThresholds() {
+        val command = List(8) { "github-cmd --arg=one-more-argument" }.joinToString("\n")
+        val shown = detail(permission().copy(detail = command))
+        compose.activityRule.scenario.onActivity { activity -> activity.installFixture {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                TesseraTheme {
+                    Box(Modifier.width(260.dp)) {
+                        AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, Modifier.fillMaxSize())
+                    }
+                }
+            }
+        } }
+        compose.onNodeWithText("More").performScrollTo().performClick()
+        compose.onNodeWithText("Less").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun promptListKeepsItsHeightWhenTheFilterLeavesOneRow() {
+        val pointer = """Review comments: "/tmp/fixture  unique result.json" (tessera.changeset-review v1)."""
+        val folded = pointer.replace("  ", " ")
+        val label = compose.activity.getString(R.string.agent_center_review_comments)
+        val prompts = (1..30).map { index ->
+            if (index == 30) AgentUserPrompt("p$index", line = folded, longer = true)
+            else AgentUserPrompt("p$index", line = "fixture prompt $index")
+        }
+        compose.activityRule.scenario.onActivity { activity -> activity.installFixture {
+            TesseraTheme {
+                AgentPromptBar("thread", agentPromptList(prompts, null, false), 29, false,
+                    fullText = { AgentPromptText(if (it.recordID == "p30") pointer else it.line, true) },
+                    onOpen = { _, _ -> }, onListOpened = {})
+            }
+        } }
+        val spokenCount = java.text.NumberFormat.getIntegerInstance().format(30)
+        compose.onNodeWithTag("agent-prompt-bar").assertContentDescriptionEquals(
+            compose.activity.getString(R.string.agent_prompt_bar_spoken, spokenCount, spokenCount, label),
+        )
+        compose.onNodeWithTag("agent-prompt-bar-list").performClick()
+        val filter = compose.onNodeWithTag("agent-prompt-list-filter")
+        filter.performTextInput("fixture")
+        val pane = compose.onNodeWithTag("agent-prompt-list")
+        val height = pane.getUnclippedBoundsInRoot().height
+        filter.performTextReplacement("unique")
+        val inPromptList = hasAnyAncestor(hasTestTag("agent-prompt-list"))
+        compose.onNode(inPromptList and hasText(label), useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(height, pane.getUnclippedBoundsInRoot().height)
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.agent_prompt_show_whole)).performClick()
+        compose.onNode(inPromptList and hasText(pointer), useUnmergedTree = true).assertIsDisplayed()
     }
 
     private fun capture(name: String) {

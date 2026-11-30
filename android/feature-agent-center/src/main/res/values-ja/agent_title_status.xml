@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_title_status_needs_input">入力待ち</string>
+    <string name="agent_title_status_needs_approval">承認待ち</string>
+    <string name="agent_title_status_needs_answer">回答待ち</string>
+    <string name="agent_title_status_sign_in_needed">サインインが必要</string>
+    <string name="agent_title_status_failed">失敗</string>
+    <string name="agent_title_status_finished">完了</string>
+    <string name="agent_title_status_working">実行中</string>
+    <string name="agent_title_status_ready">準備完了</string>
+</resources>

@@ -1,5 +1,6 @@
 package com.bambouville.tessera.terminal
 
+import androidx.core.net.toUri
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -304,6 +305,7 @@ interface TerminalSurface {
         behavior: SharedModifierBehavior = SharedModifierBehavior.OneShot,
     )
     fun requestSoftwareKeyboard()
+    fun withdrawSoftwareKeyboardRequest()
     fun toggleSoftwareKeyboard()
 
     /**
@@ -400,6 +402,8 @@ class TermuxTerminalSurface(
 
     override var onInput: ((ByteArray) -> Unit)? = null
     override var onResize: ((Int, Int) -> Unit)? = null
+    var onOpenLink: ((String) -> Unit)? = null
+    var linkPanes: List<TerminalLinkPane> = emptyList()
     override var onSelectionChanged: ((TerminalSelection?) -> Unit)? = null
     override var isRemotePathSelection: ((String) -> Boolean)? = null
     override var onSelectionPathAction: ((TerminalSelectionPathAction, String) -> Unit)? = null
@@ -416,6 +420,9 @@ class TermuxTerminalSurface(
     private var lastColumns = 0
     private var lastRows = 0
     private var closed = false
+    private var keyboardRequestGeneration = 0L
+    internal var softwareKeyboardShowCount = 0
+        private set
     private var arming = SharedModifierArming()
 
     /**
@@ -585,6 +592,18 @@ class TermuxTerminalSurface(
             return false
         }
         override fun onLongPress(event: MotionEvent): Boolean = false
+        override fun onOpenLinkInBrowser(link: String) {
+            val target = TerminalLinkDetector.validate(link)?.target ?: return
+            if (closed || com.bambouville.tessera.core.bridge.SharedArtifacts.webPolicy(target).loopback) return
+            try { view.context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, target.toUri()).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            catch (_: android.content.ActivityNotFoundException) {} catch (_: SecurityException) {}
+        }
+        override fun onOpenLink(link: String) {
+            val validated = TerminalLinkDetector.validate(link) ?: return
+            if (!closed) this@TermuxTerminalSurface.onOpenLink?.invoke(validated.target)
+        }
+        override fun linkAt(row: Int, column: Int): TerminalLinkDetector.Link? =
+            view.mEmulator?.let { terminalLinkAt(it, row, column, linkPanes) }
         // Ownership of software-modifier application is split by delivery
         // path. KeyEvent-driven keys (hardware/Bluetooth keyboards, IMEs that
         // send real key events) MUST go through the upstream view's own
@@ -655,6 +674,10 @@ class TermuxTerminalSurface(
                     it.transportGeneration != owner.transportGeneration
             } == true
         ) view.cancelHistoryScroll()
+        // A selection names rows of the old owner's content, which this bind
+        // replaces: after a window switch it would sit over unrelated rows,
+        // with its handles and menu still up.
+        view.endTextSelectionForReplacedContent()
         pendingOutput.clear()
         pendingOutputBytes = 0
         session.clearScrollback()
@@ -872,13 +895,21 @@ class TermuxTerminalSurface(
     override fun requestSoftwareKeyboard() {
         requireMainThread()
         if (closed) return
+        val generation = ++keyboardRequestGeneration
         view.requestFocus()
+        // Detached views retain this until reattachment; withdrawal must survive that wait.
         view.post {
-            if (closed || !view.isAttachedToWindow) return@post
+            if (closed || generation != keyboardRequestGeneration || !view.isAttachedToWindow) return@post
+            softwareKeyboardShowCount += 1
             view.requestFocus()
             view.windowInsetsController?.show(WindowInsets.Type.ime())
             view.context.getSystemService(InputMethodManager::class.java)?.showSoftInput(view, 0)
         }
+    }
+
+    override fun withdrawSoftwareKeyboardRequest() {
+        requireMainThread()
+        keyboardRequestGeneration += 1
     }
 
     override fun focusForInput() {

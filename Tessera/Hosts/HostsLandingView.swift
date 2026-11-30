@@ -21,7 +21,6 @@ private enum HostsLandingQueries {
 }
 
 struct HostsLandingView: View {
-    @Environment(AppearancePreferences.self) private var appearance
     @Query(sort: \PersistedHost.sortOrder) private var hosts: [PersistedHost]
     @Query(HostsLandingQueries.anyKey) private var anyKey: [StoredKey]
 
@@ -72,7 +71,7 @@ struct HostsLandingView: View {
         let token = "user@host"
         var hint = AttributedString(
             String(
-                localized: "or type \(token) in the search bar above to connect right away",
+                localized: "Or type \(token) in the search bar above to connect right away",
                 comment: "Empty-state hint. The argument is the literal text user@host, shown as-is."
             )
         )
@@ -84,11 +83,11 @@ struct HostsLandingView: View {
 
     private var searchPlaceholder: LocalizedStringKey {
         guard isPhone else {
-            return "search hosts, or type user@host to quick-connect"
+            return "Search hosts, or type user@host to quick-connect"
         }
         return hosts.isEmpty
-            ? "search hosts or add new ones below"
-            : "search hosts or user@host"
+            ? "Search hosts or add new ones below"
+            : "Search hosts or user@host"
     }
 
     var body: some View {
@@ -136,20 +135,20 @@ struct HostsLandingView: View {
             if searchFocused { onSearchFocusChange?(false) }
         }
         .confirmationDialog(
-            pendingRemovalHost.map { "remove \($0.name.isEmpty ? $0.address : $0.name)?" }
-                ?? "remove host?",
+            pendingRemovalHost.map { "Remove \($0.name.isEmpty ? $0.address : $0.name)?" }
+                ?? "Remove Host?",
             isPresented: Binding(
                 get: { pendingRemovalHost != nil },
                 set: { if !$0 { pendingRemovalHost = nil } }
             ),
             titleVisibility: .visible
         ) {
-            Button("remove host", role: .destructive) {
+            Button("Remove Host", role: .destructive) {
                 guard let host = pendingRemovalHost else { return }
                 onDelete(host)
                 pendingRemovalHost = nil
             }
-            Button("cancel", role: .cancel) {
+            Button("Cancel", role: .cancel) {
                 pendingRemovalHost = nil
             }
         } message: {
@@ -162,8 +161,8 @@ struct HostsLandingView: View {
             TesseraLogo(size: 60)
                 .padding(.bottom, 22)
 
-            Text("no hosts yet")
-                .font(Typography.tesseraMono(size: 19, weight: .medium))
+            Text("No hosts yet")
+                .font(Typography.ui(size: 19, weight: .medium))
                 .foregroundStyle(T.fg)
                 .padding(.bottom, 10)
 
@@ -177,26 +176,20 @@ struct HostsLandingView: View {
                 .padding(.bottom, 24)
 
             emptyStateActionsLayout {
+                // ⌘N shows in the ⌘-hold shortcut overlay, not on the button.
                 Btn(style: .primary, action: onNewHost) {
-                    HStack(spacing: 8) {
-                        Text("add your first host")
-                        if !isPhone {
-                            Text(Chord.cmd("n").rendered(appearance.modifierNotation))
-                                .font(Typography.tesseraMono(size: 11))
-                                .foregroundStyle((T.isLight ? Color.white : Color.black).opacity(0.55))
-                        }
-                    }
+                    Text("Add Your First Host")
                 }
                 .onboardingAnchor(.addHost)
 
                 switch HostsEmptyKeyAction(hasKeys: !anyKey.isEmpty) {
                 case .generate:
                     Btn(style: .default, action: onGenerateKey) {
-                        Text("generate a key")
+                        Text("Generate a Key")
                     }
                 case .view:
                     Btn(style: .default, action: onOpenKeys) {
-                        Text("view your keys")
+                        Text("View Your Keys")
                     }
                 }
             }
@@ -204,7 +197,7 @@ struct HostsLandingView: View {
             Group {
                 Text(quickConnectHint)
             }
-            .font(Typography.tesseraMono(size: 12))
+            .font(Typography.ui(size: 12))
             .foregroundStyle(T.fgDim)
             .multilineTextAlignment(.center)
             .padding(.top, 18)
@@ -252,7 +245,7 @@ struct HostsLandingView: View {
         VStack(spacing: 0) {
             HStack(alignment: .center, spacing: 12) {
                 DuoTitleSwitcher(identifier: "hosts-title-switcher") {
-                    Text("hosts")
+                    Text("Hosts")
                         .font(Typography.heroTitle)
                         .foregroundStyle(T.fg)
                         .lineLimit(isNarrowColumn ? 1 : nil)
@@ -261,17 +254,14 @@ struct HostsLandingView: View {
 
                 Spacer()
 
+                // ⌘N shows in the ⌘-hold shortcut overlay, not on the button.
                 Btn(style: .default, compact: true, action: onNewHost) {
                     HStack(spacing: 8) {
                         Image(systemName: "plus")
-                        Text("new host")
-                        if !isPhone {
-                            Text(Chord.cmd("n").rendered(appearance.modifierNotation))
-                                .font(Typography.tesseraMono(size: 11))
-                                .foregroundStyle(T.fgDim)
-                        }
+                        Text("New Host")
                     }
                 }
+                .accessibilityIdentifier("hosts-new-host")
                 // Spotlight target for the replay walkthrough's step ①, where the
                 // host list is populated so the empty-state CTA isn't rendered.
                 .onboardingAnchor(.addHost, if: !hosts.isEmpty)
@@ -294,7 +284,7 @@ struct HostsLandingView: View {
 
             TextField(searchPlaceholder, text: searchBinding)
                 .focused($searchFocused)
-                .font(Typography.tesseraMono(size: 13))
+                .font(Typography.ui(size: 13))
                 .foregroundStyle(T.fg)
                 .textFieldStyle(.plain)
                 .frame(minWidth: isNarrowColumn ? 0 : nil, maxWidth: isNarrowColumn ? .infinity : nil)
@@ -323,7 +313,7 @@ struct HostsLandingView: View {
 
     private var allHostsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("all hosts · \(filteredHosts.count)")
+            sectionHeader("All Hosts · \(filteredHosts.count)")
                 .padding(.bottom, 12)
 
             if isPhone {
@@ -359,7 +349,7 @@ struct HostsLandingView: View {
 
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("recent")
+            sectionHeader("Recent")
 
             LazyVGrid(columns: recentColumns, spacing: 12) {
                 ForEach(recentHosts) { host in
@@ -393,16 +383,16 @@ struct HostsLandingView: View {
         HStack(spacing: 0) {
             Text(verbatim: "")
                 .frame(width: 24, alignment: .leading)
-            headerCell("name")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            headerCell("address")
-                .frame(maxWidth: .infinity, alignment: .leading)
-            headerCell("port")
-                .frame(width: 80, alignment: .leading)
-            headerCell("identity")
-                .frame(width: 120, alignment: .leading)
-            headerCell("last seen")
-                .frame(width: 100, alignment: .leading)
+            headerCell("Name")
+                .hostTableCell()
+            headerCell("Address")
+                .hostTableCell()
+            headerCell("Port")
+                .hostTableCell(width: HostTableColumns.port)
+            headerCell("Identity")
+                .hostTableCell(width: HostTableColumns.identity)
+            headerCell("Last Seen")
+                .frame(width: HostTableColumns.lastSeen, alignment: .leading)
             Text(verbatim: "")
                 .frame(width: 28, alignment: .leading)
         }
@@ -416,21 +406,38 @@ struct HostsLandingView: View {
     }
 
     private func sectionHeader(_ text: LocalizedStringKey) -> some View {
-        // One case treatment for every header on this page — "RECENT" was
-        // uppercased at its call site while "all hosts · N" stayed lowercase.
+        // Section labels retain the caller's case.
         Text(text)
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.ui(size: 11))
             .foregroundStyle(T.fgMuted)
             .kerning(0.4)
-            .textCase(.uppercase)
     }
 
     private func headerCell(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(Typography.tesseraMono(size: 10))
+            .font(Typography.ui(size: 10))
             .foregroundStyle(T.fgMuted)
             .kerning(0.4)
             .lineLimit(1)
+    }
+}
+
+/// The iPad host table's column widths, shared by its header and rows.
+private enum HostTableColumns {
+    static let port: CGFloat = 80
+    static let identity: CGFloat = 136
+    static let lastSeen: CGFloat = 100
+    /// Space a cell keeps clear before the next column, so a truncated
+    /// value never runs into its neighbour.
+    static let gutter: CGFloat = 16
+}
+
+private extension View {
+    /// One table cell: its content truncates inside the column, a gutter
+    /// short of the next one. `nil` width is a flexible column.
+    func hostTableCell(width: CGFloat? = nil) -> some View {
+        padding(.trailing, HostTableColumns.gutter)
+            .frame(minWidth: width, maxWidth: width ?? .infinity, alignment: .leading)
     }
 }
 
@@ -465,25 +472,25 @@ private struct CompactHostRow: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         Text(host.name)
-                            .font(Typography.tesseraMono(size: 13, weight: .medium))
+                            .font(Typography.ui(size: 13, weight: .medium))
                             .foregroundStyle(T.fg)
                             .lineLimit(1)
 
                         Text(verbatim: endpoint)
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.code(size: 11))
                             .foregroundStyle(T.fgMuted)
                             .lineLimit(1)
                             .truncationMode(.middle)
 
                         HStack(spacing: 4) {
-                            Text("last seen")
+                            Text("Last Seen")
                             if let date = connectionActivity.lastConnectedAt(for: host.id) {
-                                Text(date, style: .relative)
+                                RelativeAgeText(date: date)
                             } else {
-                                Text("not recorded")
+                                Text("Not recorded")
                             }
                         }
-                        .font(Typography.tesseraMono(size: 10))
+                        .font(Typography.ui(size: 10))
                         .foregroundStyle(T.fgDim)
                     }
                     .frame(minWidth: fitsNarrowColumn ? 0 : nil,
@@ -493,11 +500,11 @@ private struct CompactHostRow: View {
 
                     VStack(alignment: .trailing, spacing: 3) {
                         Text(String(host.port))
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.code(size: 11))
                             .foregroundStyle(T.fgDim)
                         // Protocol names, identical in every language.
                         Text(verbatim: host.transport == .mosh ? "mosh" : "ssh")
-                            .font(Typography.tesseraMono(size: 10))
+                            .font(Typography.ui(size: 10))
                             .foregroundStyle(T.fgDim)
                     }
                 }
@@ -517,17 +524,17 @@ private struct CompactHostRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("edit \(host.name)")
+            .accessibilityLabel("Edit \(host.name)")
         }
         .frame(minHeight: 58)
         .contextMenu {
-            Button("connect", systemImage: "terminal") {
+            Button("Connect", systemImage: "terminal") {
                 onConnect(host)
             }
-            Button("edit…", systemImage: "pencil") {
+            Button("Edit…", systemImage: "pencil") {
                 onEdit(host)
             }
-            Button("remove…", systemImage: "trash", role: .destructive) {
+            Button("Remove…", systemImage: "trash", role: .destructive) {
                 onDelete(host)
             }
         }
@@ -566,32 +573,32 @@ private struct HostRow: View {
                     .frame(width: 24, alignment: .leading)
 
                 Text(host.name)
-                    .font(Typography.tesseraMono(size: 12, weight: .medium))
+                    .font(Typography.ui(size: 12, weight: .medium))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .hostTableCell()
 
-                rowText(host.address, color: T.fgMuted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                rowText(host.address, color: T.fgMuted, mono: true)
+                    .hostTableCell()
 
-                rowText(String(host.port), color: T.fgDim)
-                    .frame(width: 80, alignment: .leading)
+                rowText(String(host.port), color: T.fgDim, mono: true)
+                    .hostTableCell(width: HostTableColumns.port)
 
                 rowText(host.identity?.name ?? "—", color: T.fgDim)
-                    .frame(width: 120, alignment: .leading)
+                    .hostTableCell(width: HostTableColumns.identity)
 
                 Group {
                     if let date = connectionActivity.lastConnectedAt(for: host.id) {
-                        Text(date, style: .relative)
+                        RelativeAgeText(date: date)
                     } else {
-                        Text("not recorded")
+                        Text("Not recorded")
                     }
                 }
-                .font(Typography.tesseraMono(size: 12))
+                .font(Typography.ui(size: 12))
                 .foregroundStyle(T.fgDim)
                 .lineLimit(1)
-                .frame(width: 100, alignment: .leading)
+                .frame(width: HostTableColumns.lastSeen, alignment: .leading)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -624,9 +631,9 @@ private struct HostRow: View {
         T.isLight ? Color.black.opacity(0.03) : Color.white.opacity(0.03)
     }
 
-    private func rowText(_ text: String, color: Color) -> some View {
+    private func rowText(_ text: String, color: Color, mono: Bool = false) -> some View {
         Text(verbatim: text)
-            .font(Typography.tesseraMono(size: 12))
+            .font(mono ? Typography.code(size: 12) : Typography.ui(size: 12))
             .foregroundStyle(color)
             .lineLimit(1)
             .truncationMode(.tail)

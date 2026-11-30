@@ -13,6 +13,7 @@ MOCK = '''#!/usr/bin/env python3
 import json, os, sys
 assert os.environ.get('CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED') == '1'
 if '--version' in sys.argv:
+    if os.environ.get('MOCK_MODE') == 'nativeVersion': raise SystemExit(3)
     print('codex-cli 0.154.0'); raise SystemExit(0)
 ready = False
 for raw in sys.stdin:
@@ -91,7 +92,12 @@ class CodexServerTests(unittest.TestCase):
             executable = root / 'codex'
             mock = root / 'mock.py'; mock.write_text(MOCK)
             launcher = root / 'launcher.c'
-            launcher.write_text('#include <unistd.h>\nint main(int argc,char**argv){char*args[32]={' + json.dumps(sys.executable) + ',' + json.dumps(str(mock)) + '};for(int i=1;i<argc&&i<30;i++)args[i+1]=argv[i];execv(args[0],args);return 127;}')
+            # Python startup competes with the production one-second version
+            # gate under parallel ctest load. Only app-server behavior needs it.
+            launcher.write_text('#include <unistd.h>\n#include <string.h>\nint main(int argc,char**argv){'
+                'if(argc==2&&!strcmp(argv[1],"--version")){const char*v="codex-cli 0.154.0\\n";return write(1,v,strlen(v))==(ssize_t)strlen(v)?0:1;}'
+                'char*args[32]={' + json.dumps(sys.executable) + ',' + json.dumps(str(mock)) +
+                '};for(int i=1;i<argc&&i<30;i++)args[i+1]=argv[i];execv(args[0],args);return 127;}')
             subprocess.run(['cc',str(launcher),'-o',str(executable)],check=True,capture_output=True)
             executable.chmod(0o700)
             log = root / 'methods'
@@ -99,6 +105,7 @@ class CodexServerTests(unittest.TestCase):
             result = subprocess.run([BINARY, 'codex-probe'], capture_output=True, timeout=12, env=environment)
             self.assertEqual(result.stderr, b'')
             self.assertNotIn(b'private synthetic', result.stdout)
+            self.assertTrue(log.is_file(), f'probe exited before initialize: code={result.returncode}, stdout={result.stdout!r}')
             methods = log.read_text().splitlines()
             self.assertEqual(methods, ['initialize', 'initialized', 'thread/list', 'thread/items/list'])
             return result.returncode, json.loads(result.stdout)
@@ -109,6 +116,11 @@ class CodexServerTests(unittest.TestCase):
         self.assertEqual(result['itemTypes'], {'agentMessage': 1})
         self.assertTrue(result['hasOlder'])
         self.assertTrue(result['hasLiveAnchor'])
+
+    def test_fixture_version_probe_does_not_launch_python(self):
+        code, result = self.probe('nativeVersion')
+        self.assertEqual(code, 0)
+        self.assertEqual(result['itemTypes'], {'agentMessage': 1})
 
     def test_unsupported_pagination_is_explicit(self):
         code, result = self.probe('unsupported')

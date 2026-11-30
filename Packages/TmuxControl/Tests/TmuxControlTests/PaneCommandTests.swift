@@ -125,7 +125,7 @@ final class PaneCommandTests: XCTestCase {
 
         controller.splitActivePane(.horizontal)
 
-        expectSent(sent, "split-window -h -t %5 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -h -t '$0:@1.%5' -e COLORTERM=truecolor\n")
     }
 
     func test_splitNotificationBatchPreservesLayout() async {
@@ -232,7 +232,7 @@ final class PaneCommandTests: XCTestCase {
 
         controller.splitActivePane(.vertical)
 
-        expectSent(sent, "split-window -v -t %5 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -v -t '$0:@1.%5' -e COLORTERM=truecolor\n")
     }
 
     func test_splitExplicitPaneSendsTargetedCommand() {
@@ -241,7 +241,7 @@ final class PaneCommandTests: XCTestCase {
 
         controller.splitPane(PaneId(6), axis: .horizontal)
 
-        expectSent(sent, "split-window -h -t %6 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -h -t '$0:@1.%6' -e COLORTERM=truecolor\n")
     }
 
     func test_splitExplicitPaneBeforeSendsHorizontalPlacementFlag() {
@@ -250,7 +250,7 @@ final class PaneCommandTests: XCTestCase {
 
         controller.splitPane(PaneId(6), axis: .horizontal, before: true)
 
-        expectSent(sent, "split-window -h -b -t %6 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -h -b -t '$0:@1.%6' -e COLORTERM=truecolor\n")
     }
 
     func test_splitExplicitPaneBeforeSendsVerticalPlacementFlag() {
@@ -259,7 +259,7 @@ final class PaneCommandTests: XCTestCase {
 
         controller.splitPane(PaneId(6), axis: .vertical, before: true)
 
-        expectSent(sent, "split-window -v -b -t %6 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -v -b -t '$0:@1.%6' -e COLORTERM=truecolor\n")
     }
 
     /// `-b` is the whole difference between "Split Right" and "Split Left", so
@@ -271,7 +271,7 @@ final class PaneCommandTests: XCTestCase {
 
         controller.splitPane(PaneId(6), axis: .vertical, before: false)
 
-        expectSent(sent, "split-window -v -t %6 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -v -t '$0:@1.%6' -e COLORTERM=truecolor\n")
     }
 
     /// The tab palette exists to split a window the user is *not* looking at.
@@ -291,7 +291,7 @@ final class PaneCommandTests: XCTestCase {
 
         controller.splitPane(PaneId(7), axis: .vertical, before: true)
 
-        expectSent(sent, "split-window -v -b -t %7 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -v -b -t '$0:@2.%7' -e COLORTERM=truecolor\n")
     }
 
     /// A session change keeps the old tabs on screen while marking the list
@@ -696,7 +696,7 @@ final class PaneCommandTests: XCTestCase {
         controller.splitActivePane(.horizontal)
         controller.ingest(errorFrame(1, body: ["create pane failed: pane too small"]))
 
-        expectSent(sent, "split-window -h -t %5 -e COLORTERM=truecolor\n")
+        expectSent(sent, "split-window -h -t '$0:@1.%5' -e COLORTERM=truecolor\n")
         XCTAssertEqual(received, "create pane failed: pane too small")
     }
 }

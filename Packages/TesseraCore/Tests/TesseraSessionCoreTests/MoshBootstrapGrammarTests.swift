@@ -723,7 +723,10 @@ final class SensitiveDataRedactionTests: XCTestCase {
             let elapsed = clock.measure {
                 _ = SensitiveDataRedaction.redact(input, patterns: [.endpointIdentifier])
             }
-            XCTAssertLessThan(elapsed, .seconds(2), String(input.prefix(16)))
+            // Quadratic takes minutes here and linear well under a second, so
+            // the bound leaves room for a loaded machine running a Debug build
+            // (2 s failed at 2.8 s with parallel builds) without hiding a regression.
+            XCTAssertLessThan(elapsed, .seconds(15), String(input.prefix(16)))
         }
     }
 

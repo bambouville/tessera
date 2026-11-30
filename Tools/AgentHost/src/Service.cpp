@@ -73,7 +73,7 @@ struct Peer {
         Clock::time_point ackDeadline = Clock::time_point::max();
         Clock::time_point previewExpiry = Clock::time_point::max();
     };
-    struct Pending { std::string thread, generation; bool automatic = false; };
+    struct Pending { std::string thread, generation; bool automatic = false, control = false; };
     int fd;
     uint64_t token = 0;
     bool hook;
@@ -92,6 +92,11 @@ struct Peer {
     std::map<std::string, Subscription> subscriptions;
     std::string lastScheduled;
     std::map<std::string, Pending> reads;
+    bool canSubmit(bool control = false) const {
+        if (reads.size() < 2) return true;
+        if (reads.size() >= 4) return false;
+        return control || std::count_if(reads.begin(), reads.end(), [](const auto& entry) { return !entry.second.control; }) < 2;
+    }
     struct WindowPending { std::string transaction; bool hasNewer; Clock::time_point deadline; };
     std::map<std::string, WindowPending> windows;
     void enqueue(const std::string& json) {
@@ -164,6 +169,29 @@ void hookMessage(simdjson::dom::element object, std::vector<Peer>& peers, const 
     }
 }
 
+bool recordWarm(simdjson::dom::element request, uint64_t client, ReadWorker& worker) {
+    simdjson::dom::array targets; int64_t recent;
+    if (request["targets"].get_array().get(targets) || targets.size() > 2 ||
+        request["recent"].get_int64().get(recent) || (recent != 0 && recent != 1)) return false;
+    std::vector<ReadWorker::WarmTarget> hints;
+    for (const auto target : targets) {
+        std::string_view provider, ref, session;
+        if (target["provider"].get_string().get(provider) || provider.empty() || provider.size() > 64 ||
+            target["transcriptRef"].get_string().get(ref) || ref.empty() || ref.size() > 4096) return false;
+        const auto expected = target["sessionID"];
+        if (expected.error() != simdjson::NO_SUCH_FIELD &&
+            (expected.get_string().get(session) || session.empty() || session.size() > 256 || session.find('\0') != session.npos)) return false;
+        std::string kind(provider);
+        if (!Catalog::supportsWarm(kind)) continue;
+        std::string path;
+        try { path = json::decodeReference(ref); } catch (const std::runtime_error&) { return false; }
+        if (path.size() > 2048 || path.find('\0') != path.npos || !simdjson::validate_utf8(path)) return false;
+        if (Catalog::plainAbsolutePath(path)) hints.push_back({std::move(kind), std::move(path), std::string(session)});
+    }
+    worker.warm(client, std::move(hints), recent == 1);
+    return true;
+}
+
 void request(simdjson::dom::element object, Peer& peer, const std::string& serviceEpoch, const std::string& contextScope, int leaseMs, ReadWorker& worker) {
     const auto kind = stringField(object, "kind");
     const auto id = stringField(object, "id");
@@ -177,11 +205,13 @@ void request(simdjson::dom::element object, Peer& peer, const std::string& servi
         }
         peer.hello = true;
         peer.expires = Clock::now() + std::chrono::milliseconds(leaseMs);
-        peer.enqueue(prefix + "\"kind\":\"hello\",\"v\":3,\"experimental\":true,\"capabilities\":[\"claude.hookPreview\",\"jsonl.pages\",\"jsonl.subscriptions\",\"bounded.windows\",\"window.partitions\",\"pi.sessions.v1-v3\",\"opencode.sqlite.v1-v2\",\"kimi.wire.v1.4-v1.5\",\"read.progress.v1\",\"read.status.v1\",\"receipt.frontier.v1\",\"window.capacity.v1\",\"window.seek.v1\",\"search.v1\"],"
+        peer.enqueue(prefix + "\"kind\":\"hello\",\"v\":3,\"experimental\":true,\"capabilities\":[\"claude.hookPreview\",\"jsonl.pages\",\"jsonl.subscriptions\",\"bounded.windows\",\"window.partitions\",\"pi.sessions.v1-v3\",\"opencode.sqlite.v1-v2\",\"kimi.wire.v1.4-v1.5\",\"read.progress.v1\",\"read.status.v1\",\"receipt.frontier.v1\",\"window.capacity.v1\",\"window.seek.v1\",\"search.v1\",\"prompts.v1\",\"warm.v1\",\"read.timing.v1\"],"
             "\"maxFrameBytes\":65536,\"maxWindowSegments\":" + std::to_string(PageWindow::maximumViewportSegments) +
             ",\"maxRetainedBytes\":" + std::to_string(PageWindow::serviceGrowthLimit) +
             ",\"servicePID\":" + std::to_string(::getpid()) +
             ",\"contextScope\":\"" + contextScope + "\",\"leaseMs\":" + std::to_string(leaseMs) + "}");
+    } else if (kind == "warm") {
+        peer.enqueue(prefix + (recordWarm(object, peer.token, worker) ? "\"kind\":\"ack\"}" : "\"kind\":\"error\",\"code\":\"invalidRequest\"}"));
     } else if (kind == "heartbeat") {
         peer.expires = Clock::now() + std::chrono::milliseconds(leaseMs);
         peer.enqueue(prefix + "\"kind\":\"ack\"}");
@@ -255,10 +285,11 @@ void request(simdjson::dom::element object, Peer& peer, const std::string& servi
             // the last ACK, never an invisible automatic staging transaction.
             json::Object cancel; cancel.string("kind", "window.cancel"); cancel.string("id", id);
             cancel.string("thread", thread); cancel.string("transaction", subscription->second.waiting);
-            if (peer.reads.size() >= 4 || !worker.submit({peer.token, cancel.finish(), false, true})) {
+            if (peer.reads.count(id)) { peer.closed = true; return; }
+            if (!peer.canSubmit(true) || !worker.submit({peer.token, cancel.finish(), false, true})) {
                 peer.enqueue(prefix + "\"kind\":\"error\",\"code\":\"busy\"}"); return;
             }
-            peer.reads[id] = {};
+            peer.reads[id] = {"", "", false, true};
             peer.subscriptions.erase(subscription);
             return;
         }
@@ -281,17 +312,20 @@ void request(simdjson::dom::element object, Peer& peer, const std::string& servi
                kind == "window.read" || kind == "window.ack" || kind == "window.cancel" || kind == "window.release" || kind == "receipt.frontier") {
         if (peer.reads.count(id)) { peer.closed = true; return; }
         const bool control = kind == "window.ack" || kind == "window.cancel" || kind == "window.release" || kind == "receipt.frontier";
-        if (peer.reads.size() >= (control ? 4 : 2) || !worker.submit({peer.token, simdjson::minify(object), false, control,
-            kind == "window.ack" || kind == "receipt.frontier"})) {
+        if (!peer.canSubmit(control)) { peer.enqueue(prefix + "\"kind\":\"error\",\"code\":\"busy\"}"); return; }
+        ReadJob job{peer.token, simdjson::minify(object), false, control, kind == "window.ack" || kind == "receipt.frontier"};
+        if ((kind == "window.read" || kind == "bootstrap" || kind == "history") && json::boolean(object, "readTiming"))
+            job.timing.emplace();
+        if (!worker.submit(std::move(job))) {
             peer.enqueue(prefix + "\"kind\":\"error\",\"code\":\"busy\"}"); return;
         }
-        peer.reads[id] = {stringField(object, "thread"), "", false};
+        peer.reads[id] = {stringField(object, "thread"), "", false, control};
     } else if (kind == "bye") peer.closed = true;
     else peer.enqueue(prefix + "\"kind\":\"error\",\"code\":\"unsupported\"}");
 }
 }
 
-int runService(const std::string& runtime, int idleMs, int leaseMs, const VersionPin* version) {
+int runService(const std::string& runtime, int idleMs, int leaseMs, const VersionPin* version, int windowAckMs) {
     const auto contextScope = providerScopeToken(runtime);
     ::umask(0077);
     if (!ownedDirectory(runtime, true)) return 77;
@@ -343,9 +377,10 @@ int runService(const std::string& runtime, int idleMs, int leaseMs, const Versio
             due(peer.expires); due(peer.drainDeadline);
             if (peer.dirty) due(peer.nextSlow);
             for (const auto& [thread, waiting] : peer.windows) due(waiting.deadline);
+            const bool canSchedule = !peer.subscriptions.empty() && peer.canSubmit();
             for (const auto& [thread, subscription] : peer.subscriptions) {
                 due(subscription.ackDeadline); due(subscription.previewExpiry);
-                if (peer.reads.size() < 2 && subscription.waiting.empty() && !peer.windows.count(thread)) due(subscription.next);
+                if (canSchedule && subscription.waiting.empty() && !peer.windows.count(thread)) due(subscription.next);
             }
             descriptors.push_back({peer.fd, static_cast<short>((peer.readEnded ? 0 : POLLIN) | (peer.output.empty() ? 0 : POLLOUT)), 0});
             if (peer.input.size() >= 4) {
@@ -456,7 +491,7 @@ int runService(const std::string& runtime, int idleMs, int leaseMs, const Versio
             }
             if (result.requiresWindowAck && !result.failed) {
                 if (peer.windows.size() >= 16 && !peer.windows.count(result.thread)) { peer.closed = true; continue; }
-                peer.windows[result.thread] = {result.id, result.hasNewer, now + std::chrono::seconds(30)};
+                peer.windows[result.thread] = {result.id, result.hasNewer, now + std::chrono::milliseconds(windowAckMs)};
             }
             for (const auto& frame : result.frames) peer.enqueue(frame);
         }
@@ -469,8 +504,8 @@ int runService(const std::string& runtime, int idleMs, int leaseMs, const Versio
                 json::Object cancel; const auto id = "expire_" + randomID();
                 cancel.string("kind", "window.cancel"); cancel.string("id", id);
                 cancel.string("thread", waiting->first); cancel.string("transaction", waiting->second.transaction);
-                if (peer.reads.size() >= 4 || !worker.submit({peer.token, cancel.finish(), false, true})) { ++waiting; continue; }
-                peer.reads[id] = {}; peer.subscriptions.erase(waiting->first);
+                if (!peer.canSubmit(true) || !worker.submit({peer.token, cancel.finish(), false, true})) { ++waiting; continue; }
+                peer.reads[id] = {"", "", false, true}; peer.subscriptions.erase(waiting->first);
                 json::Object reset; reset.string("kind", "resyncRequired"); reset.string("thread", waiting->first);
                 reset.string("serviceEpoch", serviceEpoch); reset.string("reason", "windowAckExpired"); peer.enqueue(reset.finish());
                 waiting = peer.windows.erase(waiting);
@@ -537,7 +572,7 @@ int runService(const std::string& runtime, int idleMs, int leaseMs, const Versio
                     // Timeout cleanup above is thread-scoped. If its control
                     // queue is full, suppress this thread and retry next tick.
                     if (now >= subscription.ackDeadline) continue;
-                    if (peer.reads.size() >= 2 || now < subscription.next || !subscription.waiting.empty() || peer.windows.count(thread)) continue;
+                    if (now < subscription.next || !subscription.waiting.empty() || peer.windows.count(thread) || !peer.canSubmit()) continue;
                     const auto id = "watch_" + randomID();
                     json::Object read; read.string("kind", subscription.fast ? (subscription.windowed ? "window.read" : "updates") : "summary"); read.string("id", id);
                     read.string("thread", thread);

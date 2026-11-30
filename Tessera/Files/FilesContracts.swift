@@ -216,12 +216,12 @@ extension FileBridging {
         let parent = (path as NSString).deletingLastPathComponent
         let name = (path as NSString).lastPathComponent
         guard let entry = try await listDirectory(parent.isEmpty ? "/" : parent).first(where: { $0.name == name }) else {
-            throw FileBridgeError.remoteStatus(code: 2, message: String(localized: "this artifact file was not found"))
+            throw FileBridgeError.remoteStatus(code: 2, message: String(localized: "This artifact file was not found"))
         }
         guard entry.kind == .symlink else { return entry }
         let resolved = try await realPath(path)
         guard resolved != path else {
-            throw FileBridgeError.remoteOperationFailed(String(localized: "this symbolic link could not be resolved"))
+            throw FileBridgeError.remoteOperationFailed(String(localized: "This symbolic link could not be resolved"))
         }
         if resolved == "/" {
             return RemoteFileEntry(name: entry.name, path: path, kind: .directory, size: nil, modified: nil, permissions: nil)
@@ -230,7 +230,7 @@ extension FileBridging {
         let targetName = (resolved as NSString).lastPathComponent
         guard let target = try await listDirectory(targetParent.isEmpty ? "/" : targetParent)
             .first(where: { $0.name == targetName }) else {
-            throw FileBridgeError.remoteStatus(code: 2, message: String(localized: "this artifact file was not found"))
+            throw FileBridgeError.remoteStatus(code: 2, message: String(localized: "This artifact file was not found"))
         }
         return RemoteFileEntry(name: entry.name, path: path, kind: target.kind, size: target.size,
                                modified: target.modified, permissions: target.permissions)

@@ -155,18 +155,18 @@ final class ForwardedServiceStateTests: XCTestCase {
 
         XCTAssertEqual(forwarder.service, .unknown)
         XCTAssertFalse(forwarder.isServing)
-        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "listening · checking…"))
+        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "Listening · checking…"))
 
         forwarder.probeServiceIfDue(now: .now)
         try await waitUntil { forwarder.service == .serving }
         XCTAssertTrue(forwarder.isServing)
-        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "serving · 0 active"))
+        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "Serving · 0 active"))
 
         forwarder.probeServiceIfDue(now: .now, force: true)
         try await waitUntil { forwarder.service == .notServing }
         XCTAssertFalse(forwarder.isServing)
         // Ungrouped: a port interpolated as a number reads "3,000".
-        XCTAssertEqual(forwarder.listeningStatusText, "listening · nothing serving on remote port 3000")
+        XCTAssertEqual(forwarder.listeningStatusText, "Listening · nothing serving on remote port 3000")
 
         forwarder.probeServiceIfDue(now: .now, force: true)
         try await waitUntil { forwarder.service == .serving }
@@ -227,7 +227,7 @@ final class ForwardedServiceStateTests: XCTestCase {
             forwarder.probeServiceIfDue(now: .now, force: true)
             try await waitUntil { forwarder.service == .unknown }
             XCTAssertFalse(forwarder.isServing)
-            XCTAssertEqual(forwarder.listeningStatusText, String(localized: "listening · checking…"))
+            XCTAssertEqual(forwarder.listeningStatusText, String(localized: "Listening · checking…"))
         }
     }
 
@@ -302,7 +302,7 @@ final class ForwardedServiceStateTests: XCTestCase {
         XCTAssertEqual(script.calls, 0)
         XCTAssertFalse(forwarder.probesServiceActively)
         XCTAssertFalse(forwarder.watchesService)
-        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "listening · 0 active"))
+        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "Listening · 0 active"))
 
         // Serving only while a connection is in flight.
         forwarder.harnessForceState(.active(connectionCount: 1))
@@ -407,7 +407,7 @@ final class ForwardedServiceStateTests: XCTestCase {
 
         XCTAssertEqual(forwarder.service, .unknown)
         XCTAssertFalse(forwarder.isServing)
-        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "listening · 0 active"))
+        XCTAssertEqual(forwarder.listeningStatusText, String(localized: "Listening · 0 active"))
     }
 
     // MARK: - Manager

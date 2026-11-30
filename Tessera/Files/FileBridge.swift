@@ -395,6 +395,15 @@ final class FileBridge: FileBridging {
         }
     }
 
+    func executeChangesetCommand(_ command: String, maximumBytes: Int, stdin: Data? = nil) async throws -> ChangesetExecOutput {
+        let generation = connectionGeneration
+        let output = try await withSSHOperation { client in
+            try await ChangesetRawExec.run(client: client, command: command, maximumBytes: maximumBytes, stdin: stdin)
+        }
+        guard state == .connected, connectionGeneration == generation else { throw FileBridgeError.notConnected }
+        return output
+    }
+
     func executeAgentInstallationCommand(_ command: String) async throws -> String {
         try await withSSHOperation { client in
             try await AppleAgentInstallationExec.run(client: client, command: command)

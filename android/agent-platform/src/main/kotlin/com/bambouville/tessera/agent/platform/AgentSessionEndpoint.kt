@@ -27,6 +27,13 @@ data class AgentSessionKey(
     }
 }
 
+/** Equality-gated chrome projection, never a transcript or a routing lease. */
+data class AgentPaneThread(
+    val threadKey: String, val paneId: Int?, val windowId: Int?, val title: String,
+    val provider: String, val status: String, val attention: String,
+    val lifecycleEvents: List<String> = emptyList(),
+)
+
 enum class AgentEndpointTransport { SSH, SSH_TMUX, MOSH, MOSH_TMUX }
 
 /**
@@ -104,11 +111,14 @@ data class AgentExecRequest(
     val stdin: ByteArray = ByteArray(0),
     val maxStdoutBytes: Int = DEFAULT_MAX_STDOUT_BYTES,
     val maxStderrBytes: Int = DEFAULT_MAX_STDERR_BYTES,
+    /** A speculative relay may use only a free channel on the current route. */
+    val existingCarrierOnly: Boolean = false,
 ) {
     init {
         require(executable.length in 1..256 && executable.first().isLetterOrDigit())
         require(executable.all { it.isLetterOrDigit() || it in "._-" })
         require(executable in setOf("tessera-agent-project", "tessera-agent-launch", "tessera-agent-prove", "tessera-agent-host"))
+        require(!existingCarrierOnly || executable == "tessera-agent-host")
         require(stdin.size <= MAX_STDIN_BYTES)
         require(maxStdoutBytes in 1..MAX_TOTAL_BYTES)
         require(maxStderrBytes in 1..MAX_TOTAL_BYTES)

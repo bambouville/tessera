@@ -165,7 +165,7 @@ private fun RemoteFileTextPreview(
                     Text(
                         limitNotice,
                         modifier = Modifier.padding(top = 16.dp),
-                        style = TesseraType.code,
+                        style = TesseraType.bodySmall,
                         color = tokens.fg,
                     )
                 }
@@ -188,7 +188,7 @@ private fun RemoteFileTextPreview(
                         .ifEmpty { stringResource(R.string.files_preview_empty) }
                 },
                 modifier = contentModifier,
-                style = TesseraType.code,
+                style = if (result == null || failure != null) TesseraType.bodySmall else TesseraType.code,
                 color = tokens.fg,
             )
         }

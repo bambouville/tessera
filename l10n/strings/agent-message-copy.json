@@ -1,0 +1,18 @@
+{
+  "Copy Message": {
+    "de": "Nachricht kopieren",
+    "es": "Copiar mensaje",
+    "fr": "Copier le message",
+    "ja": "メッセージをコピー",
+    "zh-Hans": "复制消息",
+    "zh-Hant": "複製訊息"
+  },
+  "Copied": {
+    "de": "Kopiert",
+    "es": "Copiado",
+    "fr": "Copié",
+    "ja": "コピーしました",
+    "zh-Hans": "已复制",
+    "zh-Hant": "已複製"
+  }
+}

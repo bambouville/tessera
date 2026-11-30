@@ -18,7 +18,7 @@ struct BridgeSetupView: View {
                         TextField("This Mac", text: $model.displayName)
                     }
                     fieldRow("SSH user") {
-                        TextField("username", text: $model.user)
+                        TextField("Username", text: $model.user)
                     }
                     fieldRow("Reachable address") {
                         TextField("mac-name.local", text: $model.address)
@@ -68,7 +68,7 @@ struct BridgeSetupView: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Continue on this Mac")
+                    Text("Continue on This Mac")
                         .font(.headline)
                     HStack(spacing: 10) {
                         ProgressView()

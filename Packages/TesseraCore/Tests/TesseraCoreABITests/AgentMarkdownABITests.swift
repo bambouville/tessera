@@ -3,6 +3,68 @@ import XCTest
 @testable import TesseraCoreABI
 
 final class AgentMarkdownABITests: XCTestCase {
+    private func parseMarkdown(_ source: String, document: Bool) throws -> Data {
+        let input = Array(source.utf8)
+        let entry = document ? tesseraAgentMarkdownParseDocument : tesseraAgentMarkdownParse
+        let required = input.withUnsafeBytes { entry($0.bindMemory(to: UInt8.self).baseAddress, input.count, nil, 0) }
+        XCTAssertGreaterThan(required, 0)
+        guard required > 0 else { throw NSError(domain: "markdown-abi", code: 1) }
+        var output = [UInt8](repeating: 0, count: Int(required))
+        let capacity = output.count
+        let written = input.withUnsafeBytes { raw in output.withUnsafeMutableBytes {
+            entry(raw.bindMemory(to: UInt8.self).baseAddress, input.count, $0.bindMemory(to: UInt8.self).baseAddress, capacity)
+        } }
+        XCTAssertEqual(written, required)
+        return Data(output)
+    }
+
+    func testDocumentSourcePositionsMatchSharedAndroidVectors() throws {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: "markdown-source-positions-v1", withExtension: "json", subdirectory: "Fixtures")
+            ?? Bundle.module.url(forResource: "markdown-source-positions-v1", withExtension: "json"))
+        let vectors = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: Any]])
+        let blockKinds: Set<String> = ["paragraph", "heading", "quote", "unorderedList", "orderedList", "listItem",
+            "codeBlock", "thematicBreak", "table", "tableRow", "tableCell"]
+        for vector in vectors {
+            let source = try XCTUnwrap(vector["source"] as? String)
+            let document = try XCTUnwrap(JSONSerialization.jsonObject(with: parseMarkdown(source, document: true)) as? [String: Any])
+            var ranges: [[String: Any]] = []
+            var destinations: [String] = []
+            func collect(_ nodes: [[String: Any]]) {
+                for node in nodes {
+                    let kind = node["kind"] as? String ?? ""
+                    if blockKinds.contains(kind) {
+                        ranges.append(["kind": kind,
+                            "sourceStartLine": node["sourceStartLine"] ?? NSNull(),
+                            "sourceEndLine": node["sourceEndLine"] ?? NSNull()])
+                    } else {
+                        XCTAssertNil(node["sourceStartLine"])
+                        XCTAssertNil(node["sourceEndLine"])
+                    }
+                    if kind == "link", let destination = node["destination"] as? String { destinations.append(destination) }
+                    collect(node["children"] as? [[String: Any]] ?? [])
+                }
+            }
+            collect(document["blocks"] as? [[String: Any]] ?? [])
+            XCTAssertEqual(ranges as NSArray, vector["ranges"] as? NSArray, vector["name"] as? String ?? "vector")
+            if let expected = vector["destinations"] as? [String] { XCTAssertEqual(destinations, expected) }
+        }
+    }
+
+    func testTranscriptJSONRemainsByteIdenticalAcrossDocumentCacheUse() throws {
+        let source = "# Heading\n\nplain"
+        let expected = Data(#"{"blocks":[{"children":[{"children":[],"kind":"text","text":"Heading"}],"kind":"heading","level":1},{"children":[{"children":[],"kind":"text","text":"plain"}],"kind":"paragraph"}],"truncated":false}"#.utf8)
+        // The existing ABI encoder does not sort dictionary keys. Canonicalize
+        // solely in this assertion; preserve its production encoding unchanged.
+        func canonical(_ document: Bool) throws -> Data {
+            try JSONSerialization.data(withJSONObject: JSONSerialization.jsonObject(with: parseMarkdown(source, document: document)), options: [.sortedKeys])
+        }
+        XCTAssertEqual(try canonical(false), expected)
+        let documentBytes = try canonical(true)
+        XCTAssertNotEqual(documentBytes, expected)
+        XCTAssertEqual(try canonical(false), expected)
+        XCTAssertEqual(try canonical(true), documentBytes)
+    }
+
     func testMarkdownABIProducesCanonicalBoundedJSONWithRequiredSizeConvention() throws {
         let input = Array("# Heading\n\n[link](https://example.com)".utf8)
         let required = input.withUnsafeBytes { raw in

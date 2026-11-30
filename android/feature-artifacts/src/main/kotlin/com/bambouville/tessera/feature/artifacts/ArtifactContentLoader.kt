@@ -6,8 +6,10 @@ import com.bambouville.tessera.core.bridge.SharedArtifactsCacheEntry
 import com.bambouville.tessera.core.bridge.SharedArtifactsCacheMetadata
 import com.bambouville.tessera.core.bridge.SharedArtifactsTarget
 import com.bambouville.tessera.core.bridge.SharedArtifactsViewer
+import com.bambouville.tessera.feature.artifacts.viewers.ArtifactCachedPageReader
 import com.bambouville.tessera.feature.artifacts.viewers.ArtifactRemoteReader
 import com.bambouville.tessera.feature.artifacts.viewers.ArtifactSftpInterceptor
+import com.bambouville.tessera.feature.artifacts.viewers.ArtifactSftpPaths
 import com.bambouville.tessera.files.ArtifactLiveFiles
 import com.bambouville.tessera.files.ArtifactRemoteStat
 import com.bambouville.tessera.files.ArtifactSizeLimitExceeded
@@ -176,7 +178,7 @@ internal class ArtifactContentLoader(
         recover()
         when (val target = tab.target) {
             is SharedArtifactsTarget.Change -> return@withContext ArtifactLoadResult(ArtifactContent.Change(target.path, target.diff))
-            is SharedArtifactsTarget.Page -> return@withContext ArtifactLoadResult(ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding))
+            is SharedArtifactsTarget.Web, is SharedArtifactsTarget.Page -> return@withContext ArtifactLoadResult(ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding))
             is SharedArtifactsTarget.File -> Unit
         }
         val live = files(tab.hostId)?.takeIf { it.hasLiveArtifactChannel }
@@ -264,15 +266,14 @@ internal class ArtifactContentLoader(
                     imagesFellShort = stagingResult.hadTransientFailure
                 }
                 val document = checkNotNull(cachedDocument(tab, reloadToken))
-                if (fileViewer == SharedArtifactsViewer.Html && live != null) {
-                    val interceptor = ArtifactSftpInterceptor(tab.id, tab.target.path, ArtifactRemoteReader { root, path, maximum ->
-                        val output = ByteArrayOutputStream()
-                        files(tab.hostId)?.readArtifactPageOnLiveChannel(root, path, output, maximum.toLong())
-                            ?: throw ArtifactOfflineException()
-                        output.toByteArray()
-                    })
-                    ArtifactLoadResult(ArtifactContent.ServedPage(interceptor.pageUrl, interceptor), fetched)
-                } else ArtifactLoadResult(document, fetched, forcedImagesComplete, imagesFellShort)
+                val interceptor = if (fileViewer == SharedArtifactsViewer.Html && live != null) servedPage(tab) { ArtifactRemoteReader { root, path, maximum ->
+                    val output = ByteArrayOutputStream()
+                    files(tab.hostId)?.readArtifactPageOnLiveChannel(root, path, output, maximum.toLong())
+                        ?: throw ArtifactOfflineException()
+                    output.toByteArray()
+                } } else null
+                if (interceptor != null) ArtifactLoadResult(ArtifactContent.ServedPage(interceptor.pageUrl, interceptor), fetched)
+                else ArtifactLoadResult(cachedContent(tab, document), fetched, forcedImagesComplete, imagesFellShort)
             } catch (cancelled: CancellationException) { throw cancelled
             } catch (tooLarge: ArtifactSizeLimitExceeded) {
                 ArtifactLoadResult(ArtifactContent.Unavailable(ArtifactUnavailable.TooLarge(tooLarge.bytes)))
@@ -342,8 +343,21 @@ internal class ArtifactContentLoader(
     private fun isEvictionTombstone(directory: File): Boolean = directory.name.matches(Regex("\\.evicting-[a-f0-9]{64}-[a-f0-9-]{36}"))
     private fun directoryBytes(directory: File): Long = directory.walkTopDown().filter(File::isFile).sumOf(File::length)
     private fun offline(tab: SharedArtifactTab, token: Long) = ArtifactLoadResult(
-        cachedDocument(tab, token) ?: ArtifactContent.Unavailable(ArtifactUnavailable.Offline),
+        cachedDocument(tab, token)?.let { cachedContent(tab, it) } ?: ArtifactContent.Unavailable(ArtifactUnavailable.Offline),
     )
+    /** Pure descriptor construction; cache existence is checked by the indexing/load lanes. */
+    fun cachedContent(tab: SharedArtifactTab, document: ArtifactContent.Document): ArtifactContent {
+        if (viewer(tab.target.path) != SharedArtifactsViewer.Html) return document
+        val interceptor = servedPage(tab) { ArtifactCachedPageReader(tab.target.path, document.file) } ?: return document
+        return ArtifactContent.ServedPage(interceptor.pageUrl, interceptor)
+    }
+
+    /** A page the interceptor can't address (a backslash in its path is
+     *  valid on the host, but a URL reads it as a slash) shows as its source
+     *  text instead. Restore indexes cached pages: a throw here stopped launch. */
+    private fun servedPage(tab: SharedArtifactTab, reader: () -> ArtifactRemoteReader): ArtifactSftpInterceptor? =
+        if (ArtifactSftpPaths.serves(tab.target.path)) ArtifactSftpInterceptor(tab.id, tab.target.path, reader()) else null
+
     private fun payloadIdentity(directory: File): String? {
         val identity = File(directory, "images/.artifact-content")
         return runCatching { if (identity.isFile && identity.length() <= 1_024) identity.readText() else null }.getOrNull()

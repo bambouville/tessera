@@ -1,23 +1,43 @@
 package com.bambouville.tessera.feature.agentcenter
 
 import android.annotation.SuppressLint
+import android.content.ClipboardManager
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.WindowInsets
+import androidx.compose.ui.test.then
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertCountEquals
@@ -27,26 +47,52 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.bambouville.tessera.agent.platform.AndroidAgentSessionCoordinator
+import com.bambouville.tessera.agent.platform.AgentSessionIntegrationCoordinator
+import com.bambouville.tessera.agent.platform.LiveAgentSessionRegistry
 import com.bambouville.tessera.core.bridge.SharedAgentValue
 import com.bambouville.tessera.core.bridge.SharedAgentMarkdown
 import com.bambouville.tessera.core.bridge.SharedAgentReadStatus
+import com.bambouville.tessera.data.AndroidAgentCenterViewPreferences
+import com.bambouville.tessera.data.AndroidAgentMetadataRepository
 import com.bambouville.tessera.design.LocalTesseraTokens
 import com.bambouville.tessera.design.TesseraTheme
 import com.bambouville.tessera.design.TesseraTokens
 import com.bambouville.tessera.markdown.TesseraMarkdownText
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -60,8 +106,149 @@ import kotlin.math.abs
 class AgentCenterComposeTest {
     @get:Rule val compose = createAndroidComposeRule<AgentFixtureActivity>()
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test fun candidateOnlyListAcceptsArrowKeysWithoutSelectingAThread() {
+        val candidate = AgentTerminalCandidate("candidate", "host", "claude", "Claude Code", "Claude Code terminal",
+            "Host", "working", "", "", binding = null)
+        val state = AgentCenterUiState(loading = false, candidates = listOf(candidate))
+        var inputModes: InputModeManager? = null
+        setFixtureContent { TesseraTheme {
+            inputModes = LocalInputModeManager.current
+            AgentListPane(state, {}, { error("Selected thread $it from a candidate-only list") }, {}, {},
+                Modifier.fillMaxSize())
+        } }
+        // Arrow keys come from a hardware keyboard. Buttons are not focusable in touch mode.
+        compose.runOnIdle { assertTrue(checkNotNull(inputModes).requestInputMode(InputMode.Keyboard)) }
+        val open = compose.onNodeWithText(compose.activity.getString(R.string.agent_center_open_terminal))
+        for (key in listOf(Key.DirectionUp, Key.DirectionDown)) {
+            open.performSemanticsAction(SemanticsActions.RequestFocus) { assertTrue(it()) }
+            open.performKeyInput { pressKey(key) }
+        }
+        open.assertIsDisplayed()
+    }
+
+    @Test fun shellComposerIndicatorPreservesPhoneFieldGeometryAndProviderScope() {
+        var draft by mutableStateOf("ls")
+        var provider by mutableStateOf("claude")
+        setFixtureContent { TesseraTheme {
+            Composer(draft, { draft = it }, {}, {}, {}, enabled = true, onAttach = {}, onQueue = null,
+                sending = false, uploading = false, provider = provider)
+        } }
+        compose.onNodeWithTag("agent-composer-shell-indicator").assertDoesNotExist()
+        val initial = compose.onNodeWithTag("agent-composer").fetchSemanticsNode().boundsInRoot
+        for (value in listOf("!ls", "! ls", "  !ls")) {
+            compose.runOnIdle { draft = value }
+            compose.onNodeWithTag("agent-composer-shell-indicator").assertIsDisplayed()
+            assertEquals(initial, compose.onNodeWithTag("agent-composer").fetchSemanticsNode().boundsInRoot)
+        }
+        compose.runOnIdle { provider = "codex" }
+        compose.onNodeWithTag("agent-composer-shell-indicator").assertIsDisplayed()
+        compose.runOnIdle { provider = "pi" }
+        compose.onNodeWithTag("agent-composer-shell-indicator").assertDoesNotExist()
+        compose.runOnIdle { provider = "claude"; draft = "explain !ls" }
+        compose.onNodeWithTag("agent-composer-shell-indicator").assertDoesNotExist()
+    }
+
     private fun setFixtureContent(content: @Composable () -> Unit) {
         compose.activityRule.scenario.onActivity { it.installFixture(content) }
+    }
+
+    @Test fun copyTargetsStayBelowTimedAndUntimedReplies() {
+        val messages = listOf(
+            AgentBlock("user", "Can the work begin?", kind = "text", recordID = "copy-prompt",
+                displayTimeMillis = 1_704_111_980_000L, role = "user"),
+            AgentBlock("assistant", "The plan is set. ".repeat(14) + "Work can begin.", kind = "text",
+                recordID = "copy-timed", displayTimeMillis = 1_704_112_040_000L),
+            AgentBlock("assistant", "The reply ends with plain prose.", kind = "text", recordID = "copy-untimed"),
+            AgentBlock("assistant", "Here is the next row.", kind = "text", recordID = "copy-next"),
+        )
+        val shown = detail("8", true).copy(live = messages, prompt = null, hasMore = false)
+        setFixtureContent { TesseraTheme {
+            // Leave room for System UI's clipboard preview beneath the transcript.
+            AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding().padding(bottom = 112.dp))
+        } }
+
+        val clipboard = checkNotNull(compose.activity.getSystemService(ClipboardManager::class.java))
+        var clipboardWrites = 0
+        val listener = ClipboardManager.OnPrimaryClipChangedListener { clipboardWrites += 1 }
+        val root = compose.onRoot()
+        val transcript = compose.onNodeWithTag("agent-transcript-list")
+        fun tap(point: Offset) {
+            assertTrue("The tap must be visible in the transcript", transcript.fetchSemanticsNode().boundsInRoot.contains(point))
+            root.performTouchInput { click(point) }
+        }
+        fun copyButton(message: AgentBlock) = compose.onNodeWithTag("agent-message-copy-${message.recordID}")
+        fun hasFeedback(copy: SemanticsNodeInteraction) =
+            copy.fetchSemanticsNode().config.contains(SemanticsProperties.StateDescription)
+
+        compose.runOnIdle { clipboard.addPrimaryClipChangedListener(listener) }
+        try {
+            for ((message, nextMessage) in messages.zipWithNext()) {
+                val text = compose.onNodeWithText(message.body, useUnmergedTree = true)
+                val nextText = compose.onNodeWithText(nextMessage.body, useUnmergedTree = true)
+                val copy = copyButton(message).assertHasClickAction()
+                val nextCopy = copyButton(nextMessage)
+                val prose = text.fetchSemanticsNode().boundsInRoot
+                val nextProse = nextText.fetchSemanticsNode().boundsInRoot
+                val target = copy.fetchSemanticsNode().touchBoundsInRoot
+                val glyphX = target.center.x
+                val rowPadding = with(compose.density) { 4.dp.roundToPx() }
+                val inset = with(compose.density) { 2.dp.toPx() }
+                val nextRowTop = nextProse.top - rowPadding
+                val footerTop = prose.bottom + rowPadding
+                val footerBottom = nextRowTop - rowPadding
+
+                fun assertNoCopy(point: Offset, position: String) {
+                    val before = compose.runOnIdle { clipboardWrites }
+                    tap(point)
+                    assertFalse("${message.recordID} $position triggered copy feedback", hasFeedback(copy) || hasFeedback(nextCopy))
+                    InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                    compose.runOnIdle {
+                        assertEquals("${message.recordID} $position wrote to the clipboard", before, clipboardWrites)
+                    }
+                }
+
+                if (message.role != "user") {
+                    // The old target covered a band at the bottom of a reply.
+                    val above = with(compose.density) { 3.dp.toPx() }
+                    assertNoCopy(Offset(glyphX, prose.bottom - above), "reply prose")
+                }
+                assertFalse("The copy target must clear its message's prose", target.overlaps(prose))
+
+                val lines = mutableListOf<TextLayoutResult>()
+                nextText.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(lines) }
+                val firstLine = lines.single()
+                val nextX = glyphX.coerceIn(nextProse.left + firstLine.getLineLeft(0) + inset,
+                    nextProse.left + firstLine.getLineRight(0) - inset)
+                assertTrue("The next prose tap must be in the target's horizontal span",
+                    nextX > target.left && nextX < target.right)
+                assertNoCopy(Offset(nextX, nextRowTop + 1f), "one pixel into next row")
+                for (depth in listOf(0.5.dp, 1.5.dp, 3.dp)) {
+                    val y = nextProse.top + with(compose.density) { depth.toPx() }
+                    assertNoCopy(Offset(nextX, y), "next row prose at $depth")
+                }
+                assertTrue("The copy touch bounds must end at or before the next row", target.bottom <= nextRowTop)
+                assertFalse("The copy target must clear the next row's prose", target.overlaps(nextProse))
+
+                // Anchor the taps to the visible row geometry. A clipped target's
+                // reported bounds would otherwise move the test taps inward.
+                for ((position, y) in listOf("glyph" to (footerTop + footerBottom) / 2, "lower extension" to nextRowTop - inset)) {
+                    val before = compose.runOnIdle { clipboardWrites }
+                    tap(Offset(glyphX, y))
+                    compose.waitUntil("${message.recordID} $position clipboard write", 5_000) {
+                        compose.runOnUiThread { clipboardWrites > before }
+                    }
+                    compose.runOnIdle {
+                        val clip = clipboard.primaryClip
+                        assertTrue("${message.recordID} $position copied the wrong payload",
+                            clip?.itemCount == 1 && clip.getItemAt(0).text?.toString() == message.body)
+                    }
+                }
+            }
+        } finally {
+            compose.runOnIdle { clipboard.removePrimaryClipChangedListener(listener) }
+        }
     }
 
     @Test fun followingLatestNeverPinsAnOldViewportRecord() {
@@ -92,10 +279,10 @@ class AgentCenterComposeTest {
             assertEquals(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,
                 it.window.attributes.softInputMode and android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
         }
-        compose.onNodeWithText("loading conversation…").assertIsDisplayed()
-        compose.onAllNodesWithText("live projection is unavailable").assertCountEquals(0)
+        compose.onNodeWithText("Loading conversation…").assertIsDisplayed()
+        compose.onAllNodesWithText("Live projection is unavailable").assertCountEquals(0)
         compose.runOnIdle { loading = false }
-        compose.onNodeWithText("live projection is unavailable").assertIsDisplayed()
+        compose.onNodeWithText("Live projection is unavailable").assertIsDisplayed()
     }
 
     @Test fun readProgressAndFailureKeepContentAndExposeRetry() {
@@ -123,7 +310,7 @@ class AgentCenterComposeTest {
             bitmap.recycle()
         }
         compose.onNodeWithTag("agent-read-status").assertTextContains("Preparing conversation", substring = true)
-        compose.onAllNodesWithText("live projection is unavailable").assertCountEquals(0)
+        compose.onAllNodesWithText("Live projection is unavailable").assertCountEquals(0)
         compose.onAllNodesWithText("Retry").assertCountEquals(0)
         capture("read-preparing")
         compose.runOnIdle {
@@ -375,9 +562,18 @@ class AgentCenterComposeTest {
             AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, Modifier.safeDrawingPadding())
         } }
         compose.onNodeWithTag("agent-transcript-list").performTouchInput { swipeDown(durationMillis = 600) }
-        compose.onNodeWithText("3 tool calls").performScrollTo().assertIsDisplayed()
+        // Three calls collapse into one row, their count and the latest call
+        // (device report 2026-11-24: three identical rows had replaced it);
+        // expanded, each call has its own quiet row.
+        compose.onNodeWithTag("agent-tool-run-call-1#0").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("3 tool calls").assertIsDisplayed()
+        compose.onNodeWithText("\u00B7 exec", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithText("exec").assertCountEquals(0)
+        for (id in listOf("call-1", "call-2", "call-3")) compose.onNodeWithTag("agent-block-expand-$id").assertDoesNotExist()
         compose.onNodeWithTag("agent-tool-run-call-1#0").performClick()
-        compose.onAllNodesWithText("TOOL CALL · EXEC").assertCountEquals(3)
+        compose.onNodeWithText("3 tool calls").assertExists()
+        compose.onAllNodesWithText("exec").assertCountEquals(3)
+        for (id in listOf("call-1", "call-2", "call-3")) compose.onNodeWithTag("agent-block-expand-$id").assertExists()
         captureTranscriptFixture("expanded")
         compose.onNodeWithTag("agent-tool-run-call-1#0").performScrollTo().performClick()
         captureTranscriptFixture("collapsed")
@@ -409,21 +605,69 @@ class AgentCenterComposeTest {
                 AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, Modifier)
             }
         }
-        compose.onNodeWithText("1 tool call").assertIsDisplayed()
-        compose.onNodeWithText("latest: Bash · pwd").assertIsDisplayed()
-        compose.onNodeWithText("TOOL CALL · BASH").assertDoesNotExist()
-        compose.onNodeWithText("details").performClick()
-        compose.onNodeWithText("TOOL CALL · BASH").assertExists()
+        // Collapsed: one quiet row naming the call, with no count and no arguments.
+        compose.onNodeWithText("Bash").assertIsDisplayed()
+        compose.onNodeWithText("1 tool call").assertDoesNotExist()
+        compose.onNodeWithText("pwd").assertDoesNotExist()
+        compose.onNodeWithTag("agent-block-expand-call").assertDoesNotExist()
+        compose.onNodeWithTag("agent-tool-run-call#0").performClick()
+        // Expanded, a single call keeps its own row (as on iOS); no count appears.
+        compose.onNodeWithText("1 tool call").assertDoesNotExist()
+        compose.onNodeWithTag("agent-block-expand-call").assertExists()
+        compose.onNodeWithTag("agent-block-expand-result").assertExists()
+        // Each call opens to its own arguments.
+        compose.onNodeWithTag("agent-block-expand-call").performClick()
+        compose.onNodeWithText("pwd").assertExists()
         compose.runOnIdle {
             shown = shown.copy(
                 live = listOf(AgentBlock("Read", "older", "toolCall", "older")) + blocks,
                 toolRuns = listOf(descriptor.copy(key = "older#0", entryIDs = listOf("older#0") + descriptor.entryIDs, summaryTitle = "2 tool calls")),
             )
         }
-        compose.onNodeWithText("TOOL CALL · BASH").assertExists()
-        compose.onNodeWithText("TOOL CALL · READ").assertExists()
-        compose.onNodeWithText("collapse").performScrollTo().performClick()
-        compose.onNodeWithText("TOOL CALL · BASH").assertDoesNotExist()
+        compose.onNodeWithTag("agent-block-expand-call").assertExists()
+        compose.onNodeWithText("Read older").assertExists()
+        // The run keeps the row key it had before the older call merged in.
+        compose.onNodeWithTag("agent-tool-run-call#0").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-block-expand-call").assertDoesNotExist()
+        // Collapsed, the run of two reads as its count and its latest call.
+        compose.onNodeWithText("2 tool calls").assertIsDisplayed()
+        compose.onNodeWithText("Read older").assertDoesNotExist()
+    }
+
+    @Test fun toolRunStacksItsLatestCallUnderTheCountAtTheLargestFontScales() {
+        val blocks = listOf(
+            AgentBlock("Read", "a.txt", "toolCall", "r1"),
+            AgentBlock("Read", "b.txt", "toolCall", "r2"),
+        )
+        val descriptor = AgentToolRunDescriptor("r1#0", listOf("r1#0", "r2#0"), "2 tool calls", null)
+        var fontScale by mutableStateOf(1f)
+        val shown = detail(capabilities = "8", actions = true).copy(live = blocks, prompt = null, toolRuns = listOf(descriptor))
+        setFixtureContent {
+            TesseraTheme {
+                val base = androidx.compose.ui.platform.LocalDensity.current
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(base.density, fontScale)
+                ) {
+                    AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, Modifier.width(320.dp))
+                }
+            }
+        }
+        // The clickable row merges its texts; read each text's own node.
+        fun bounds(text: String) = compose.onNodeWithText(text, substring = true, useUnmergedTree = true).assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        // Default scale: the latest call follows the count on its line.
+        compose.onNodeWithTag("agent-tool-run-r1#0").performScrollTo()
+        val countAt1 = bounds("2 tool calls")
+        val latestAt1 = bounds("Read b.txt")
+        assertTrue("two texts, not one merged row: $countAt1 / $latestAt1", latestAt1.left > countAt1.right - 1f)
+        assertTrue("same line at 1x", latestAt1.top < countAt1.bottom)
+        // Largest scales: it moves under the count instead of being squeezed.
+        compose.runOnIdle { fontScale = 2f }
+        compose.onNodeWithTag("agent-tool-run-r1#0").performScrollTo()
+        val count = bounds("2 tool calls")
+        val latest = bounds("Read b.txt")
+        assertTrue("stacked at 2x: $count / $latest", latest.top >= count.bottom - 1f)
+        assertTrue("the latest call keeps most of the row at 2x: $latest", latest.width > count.width / 2)
     }
 
     @Test fun compactionSummaryStartsAsOneCollapsedRowAndExpandsAsMarkdown() {
@@ -437,14 +681,14 @@ class AgentCenterComposeTest {
                     "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, Modifier)
             }
         }
-        compose.onNodeWithText("CONTEXT COMPACTED").assertIsDisplayed()
+        compose.onNodeWithText("Context compacted").assertIsDisplayed()
         compose.onNodeWithText("This session is being continued", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Shortened preview", substring = true).assertDoesNotExist()
         compose.onNodeWithTag("agent-block-expand-compact").performClick()
         compose.onNodeWithText("This session is being continued", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Primary Request", substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("**Primary Request**", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("collapse").performScrollTo().performClick()
+        compose.onNodeWithTag("agent-block-expand-compact").performScrollTo().performClick()
         compose.onNodeWithText("This session is being continued", substring = true).assertDoesNotExist()
     }
 
@@ -646,18 +890,49 @@ class AgentCenterComposeTest {
             }
         }
 
-        compose.onNodeWithTag("agent-grouping").assertIsDisplayed()
-        // The host is also shown on each clickable thread row.
+        // Grouped by host, the host heads its section; rows keep one height
+        // with no meter or host line of their own.
         compose.onNode(hasText("fixture-host") and !hasClickAction()).assertIsDisplayed()
-        // Context takes the place of line changes; cost stays supplementary.
-        compose.onNodeWithText("62% context · $1.20").assertIsDisplayed()
-        compose.onNodeWithText("changes", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("62% context · $1.20").assertDoesNotExist()
+        compose.onNodeWithText("Changes", substring = true).assertDoesNotExist()
         compose.onNodeWithText("project").assertDoesNotExist()
-        compose.onNodeWithText("attention").performClick()
+        // Grouping is a menu in the app bar.
+        compose.onNodeWithTag("agent-grouping").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("agent-grouping-host").assertIsSelected()
+        compose.onNodeWithTag("agent-grouping-attention").performClick()
         compose.runOnIdle { assertEquals("attention", grouping) }
     }
 
-    @Test fun statusDotsUseIOSTonesAndOnlyWorkingGlows() {
+    @Test fun headerActionsShareOnePlainGlyphStyle() {
+        val row = detail(capabilities = "8", actions = true).row
+        lateinit var tokens: TesseraTokens
+        setFixtureContent { TesseraTheme {
+            tokens = LocalTesseraTokens.current
+            AgentListPane(AgentCenterUiState(loading = false, grouping = "attention", threads = listOf(row)), {}, {}, {}, {}, Modifier.safeDrawingPadding())
+        } }
+        compose.waitForIdle()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        // The status legend sits in the overflow, the bar's third action.
+        val help = compose.onNodeWithTag("agent-list-more").fetchSemanticsNode().boundsInRoot
+        val spawn = compose.onNode(hasContentDescription(context.getString(R.string.agent_center_spawn_agent)))
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(spawn.width, help.width, 1f)
+        assertEquals(spawn.height, help.height, 1f)
+        assertEquals("both actions share one row", spawn.center.y, help.center.y, 1f)
+        // No fill or border behind either glyph: the strip above the icon is the page background.
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val inset = with(compose.density) { 4.dp.toPx() }
+        for ((name, bounds) in listOf("help" to help, "spawn" to spawn)) {
+            for (x in listOf(bounds.left + inset, bounds.center.x, bounds.right - inset)) {
+                val actual = pixels[x.toInt(), (bounds.top + inset).toInt()]
+                assertTrue("$name button paints $actual behind its glyph", abs(actual.red - tokens.bg.red) < 0.02f &&
+                    abs(actual.green - tokens.bg.green) < 0.02f && abs(actual.blue - tokens.bg.blue) < 0.02f)
+            }
+        }
+        captureTranscriptFixture("list-header")
+    }
+
+    @Test fun statusDotsUseIOSTonesWithoutHalosWhileMoving() {
         val row = detail(capabilities = "8", actions = true).row
         val rows = listOf(
             row.copy(key = "needs", title = "Needs you row", status = "idle", attention = "needsYou"),
@@ -685,12 +960,14 @@ class AgentCenterComposeTest {
             val actual = pixels[centre.x.toInt(), centre.y.toInt()]
             assertTrue("$key dot is $actual, expected $expected", near(actual, expected))
         }
-        // The halo reaches past the dot's own bounds; a quiet dot leaves the row background there.
+        // With motion, working dots blink instead of glowing: no dot leaves a
+        // halo past its own bounds. Reduced motion's static working halo is
+        // AgentThreadDotComposeTest's.
         val outside = with(compose.density) { 2.dp.toPx() }
-        val working = dot("working")
-        val idle = dot("idle")
-        assertFalse("working dot has no halo", near(pixels[(working.left - outside).toInt(), working.center.y.toInt()], tokens.bg))
-        assertTrue("idle dot glows", near(pixels[(idle.left - outside).toInt(), idle.center.y.toInt()], tokens.bg))
+        for (key in listOf("working", "idle")) {
+            val bounds = dot(key)
+            assertTrue("$key dot glows", near(pixels[(bounds.left - outside).toInt(), bounds.center.y.toInt()], tokens.bg))
+        }
         captureTranscriptFixture("list-status-dots")
     }
 
@@ -708,7 +985,7 @@ class AgentCenterComposeTest {
         compose.onNode(hasText("windows") and !hasClickAction()).performScrollTo().assertIsDisplayed()
         compose.onAllNodes(hasText("windows") and !hasClickAction()).assertCountEquals(1)
         compose.onNodeWithText("Windows second").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("unlabeled host").assertDoesNotExist()
+        compose.onNodeWithText("Unlabeled host").assertDoesNotExist()
     }
 
     @Test fun compactListKeepsUrgentAnswersAtZeroDepthWithTerminalFallback() {
@@ -724,8 +1001,13 @@ class AgentCenterComposeTest {
             }
         }
 
-        compose.onNodeWithText("Open terminal to answer").assertIsDisplayed()
-        compose.onNodeWithText("open terminal").assertIsDisplayed()
+        // A waiting row keeps one height and answers from its touch-and-hold
+        // menu, as on iOS; without the answer capability the menu offers the
+        // terminal instead (AgentRowAnswersComposeTest covers the answer order).
+        compose.onNodeWithText("Open terminal to answer").assertDoesNotExist()
+        compose.onNodeWithTag("agent-thread-${detail.row.key}").performTouchInput { longClick() }
+        compose.onNodeWithTag("agent-row-terminal-${detail.row.key}").assertIsDisplayed()
+            .assertTextEquals("Open terminal to answer")
     }
 
     @Test fun candidateKeepsItsLiveTailAndOnlyOpensTheExistingTerminal() {
@@ -747,7 +1029,7 @@ class AgentCenterComposeTest {
 
         compose.onNodeWithText("Transcript identity unavailable; review in terminal.").assertIsDisplayed()
         compose.onNodeWithText("approval requested").assertIsDisplayed()
-        compose.onNodeWithText("open terminal").performClick()
+        compose.onNodeWithText("Open terminal").performClick()
         compose.runOnIdle { assertEquals(candidate.key, opened?.key) }
     }
 
@@ -803,7 +1085,7 @@ class AgentCenterComposeTest {
         compose.onNodeWithTag("agent-launch-name").assertIsDisplayed()
         compose.onNodeWithTag("agent-launch-directory").assertIsDisplayed()
         compose.onNodeWithTag("agent-launch-directory-choice").assertIsDisplayed()
-        compose.onNodeWithText("spawn").assertIsNotEnabled()
+        compose.onNodeWithText("Spawn").assertIsNotEnabled()
     }
 
     @Test fun spawnSheetOnlyAcceptsAJustProvenDirectory() {
@@ -815,9 +1097,9 @@ class AgentCenterComposeTest {
 
         compose.onNodeWithTag("agent-launch-task").performTextReplacement("Review the fixture")
         compose.onNodeWithTag("agent-launch-directory").performTextReplacement("/not-proven")
-        compose.onNodeWithText("spawn").assertIsNotEnabled()
+        compose.onNodeWithText("Spawn").assertIsNotEnabled()
         compose.onNodeWithTag("agent-launch-directory-choice").performClick()
-        compose.onNodeWithText("spawn").assertIsEnabled()
+        compose.onNodeWithText("Spawn").assertIsEnabled()
     }
 
     @Test fun compactSpawnSheetUsesExplicitCancelAndCanLaunchAnyRouteCapableProvider() {
@@ -836,9 +1118,12 @@ class AgentCenterComposeTest {
 
         compose.onNodeWithTag("agent-launch-task").performTextReplacement("Review the fixture")
         // The selected transcript is Claude, but launch is a property of its
-        // live route, so Codex remains a deliberate spawn target.
-        compose.onNodeWithText("Codex").performClick()
-        compose.onNodeWithText("spawn").performClick()
+        // live route, so Codex remains a deliberate spawn target. With the
+        // task field focused the keyboard can scroll the picker out of the
+        // sheet, so reach it as a person would; it must then be the choice.
+        compose.onNodeWithText("Codex").performScrollTo().performClick()
+        compose.onNodeWithText("Codex").assertIsSelected()
+        compose.onNodeWithText("Spawn").performClick()
         compose.runOnIdle {
             assertEquals("codex", request?.providerID)
             assertEquals(true, dismissed)
@@ -853,8 +1138,99 @@ class AgentCenterComposeTest {
             }
         }
 
-        compose.onNodeWithText("cancel").performClick()
+        compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle { assertEquals(true, dismissed) }
+    }
+
+    @Test fun expandedHeadersShareTitleStyleAndActionCenterline() =
+        verifyExpandedHeaders(DpSize(840.dp, 600.dp))
+
+    @Test fun landscapePhoneSplitHeadersKeepMainHeightWithSideCutout() =
+        verifyExpandedHeaders(DpSize(915.dp, 411.dp), leftCutoutPx = 48)
+
+    private fun verifyExpandedHeaders(size: DpSize, leftCutoutPx: Int = 0) {
+        val context = compose.activity.applicationContext
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val registry = LiveAgentSessionRegistry()
+        val coordinator = AndroidAgentSessionCoordinator(registry)
+        val integration = AgentSessionIntegrationCoordinator(coordinator.directory, scope, coordinator)
+        val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
+            AndroidAgentCenterViewPreferences(context), scope, integration)
+        val endpoint = AgentBackNavigationEndpoint()
+        val registration = registry.register(endpoint)
+        try {
+            compose.runOnIdle { presenter.setEnabled(true) }
+            runBlocking { endpoint.publish() }
+            compose.waitUntil(15_000) { presenter.state.value.threads.any { it.key == endpoint.threadKey } }
+            val cutoutType = WindowInsetsCompat.Type.displayCutout()
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(cutoutType, Insets.of(leftCutoutPx, 0, 0, 0))
+                .setVisible(cutoutType, leftCutoutPx > 0)
+                .build()
+            setFixtureContent {
+                Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+                    DeviceConfigurationOverride(
+                        DeviceConfigurationOverride.WindowInsets(insets) then DeviceConfigurationOverride.ForcedSize(size),
+                    ) {
+                        TesseraTheme {
+                            // Mirror the app shell: Scaffold owns system and cutout insets.
+                            Scaffold(
+                                modifier = Modifier.fillMaxSize().testTag("agent-test-scaffold"),
+                                bottomBar = { NavigationBar {} },
+                            ) { padding ->
+                                AgentCenterScreen(presenter, onOpenTerminal = {},
+                                    modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                                    captureProtectionEnabled = false)
+                            }
+                        }
+                    }
+                }
+            }
+            compose.onNodeWithTag("agent-thread-${endpoint.threadKey}").assertIsDisplayed().performClick()
+            val listTitle = compose.onNodeWithText(context.getString(R.string.agent_center_title), useUnmergedTree = true)
+            val threadTitle = compose.onNodeWithTag("agent-thread-title-text", useUnmergedTree = true)
+
+            fun SemanticsNodeInteraction.textLayout(): TextLayoutResult {
+                val layouts = mutableListOf<TextLayoutResult>()
+                performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+                return layouts.single()
+            }
+
+            val listLayout = listTitle.textLayout().layoutInput
+            val listStyle = listLayout.style
+            val threadStyle = threadTitle.textLayout().layoutInput.style
+            assertEquals("Both app bars must render the same title size", listStyle.fontSize, threadStyle.fontSize)
+            assertEquals(17.sp, listStyle.fontSize)
+            assertEquals(FontWeight.Bold, listStyle.fontWeight)
+            assertEquals(listStyle.fontWeight, threadStyle.fontWeight)
+            assertEquals(listStyle.fontFamily, threadStyle.fontFamily)
+
+            val tolerance = with(listLayout.density) { 1.dp.toPx() }
+            val mainHeight = with(listLayout.density) { 64.dp.roundToPx() }
+            val listBar = compose.onNodeWithTag("agent-list-top-bar").fetchSemanticsNode()
+            val detailBar = compose.onNodeWithTag("agent-thread-top-bar").fetchSemanticsNode()
+            assertEquals("List app bar height", mainHeight, listBar.size.height)
+            assertEquals("Thread app bar height", mainHeight, detailBar.size.height)
+            val shell = compose.onNodeWithTag("agent-test-scaffold").fetchSemanticsNode().boundsInRoot
+            val stripLeft = minOf(listBar.boundsInRoot.left, detailBar.boundsInRoot.left)
+            assertEquals("Cutout padding is applied once", leftCutoutPx.toFloat(), stripLeft - shell.left, tolerance)
+            assertEquals("List bar starts at the top", shell.top, listBar.boundsInRoot.top, tolerance)
+            assertEquals("Thread bar starts at the top", shell.top, detailBar.boundsInRoot.top, tolerance)
+
+            val centerY = listTitle.fetchSemanticsNode().boundsInRoot.center.y
+            assertEquals("Thread title center Y", centerY, threadTitle.fetchSemanticsNode().boundsInRoot.center.y, tolerance)
+            for (tag in listOf("agent-grouping", "agent-spawn", "agent-list-more", "agent-open-terminal", "agent-more")) {
+                val action = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertEquals("$tag center Y", centerY, action.center.y, tolerance)
+            }
+        } finally {
+            setFixtureContent {}
+            compose.runOnIdle { presenter.close() }
+            registration.close()
+            integration.close()
+            coordinator.close()
+            scope.cancel()
+        }
     }
 
     @Test fun detailRendersBoundedSharedMetadata() {
@@ -868,8 +1244,13 @@ class AgentCenterComposeTest {
             }
         }
 
-        compose.onNodeWithText("host fixture-host · sshTmux · session main · window @1 · pane %2").assertIsDisplayed()
-        compose.onNodeWithText("mode plan · 62% context · $1.20").assertIsDisplayed()
+        // The metadata lives behind ⋯ → info, not above the transcript.
+        compose.onNodeWithText("Host fixture-host · sshTmux · Session main · Pane %2").assertDoesNotExist()
+        compose.onNodeWithTag("agent-more").performClick()
+        compose.onNodeWithTag("agent-info").performClick()
+        // tmux's window ID is no window number, so only the pane shows.
+        compose.onNodeWithText("Host fixture-host · sshTmux · Session main · Pane %2").assertIsDisplayed()
+        compose.onNodeWithText("Mode plan · 62% context · $1.20").assertIsDisplayed()
     }
 
     @Test fun forkSheetDefaultsToTheSameExactTargetFields() {
@@ -879,9 +1260,208 @@ class AgentCenterComposeTest {
             }
         }
 
-        compose.onNodeWithText("fork agent").assertIsDisplayed()
-        compose.onNodeWithText("Window @1 · pane %2").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("fork").assertIsNotEnabled()
+        compose.onNodeWithText("Fork agent").assertIsDisplayed()
+        compose.onNodeWithText("Window @1 · Pane %2").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Fork").assertIsNotEnabled()
+    }
+
+    @Test fun typingInAnOlderTranscriptDoesNotEnableFollow() {
+        val shown = detail("8", true).copy(prompt = null, live = historyBlocks(1..100))
+        val readers = AgentReaderPresentation()
+        val reader = readers.thread(shown.row.key, false)
+        var draft by mutableStateOf("")
+        setFixtureContent { TesseraTheme {
+            AgentDetailPane(shown, draft, { draft = it }, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding(), readers = readers)
+        } }
+        compose.runOnIdle { assertFalse(reader.followingLatest) }
+        compose.onNodeWithTag("agent-composer").performTextInput("an unsent review")
+        compose.runOnIdle {
+            assertEquals("an unsent review", draft)
+            assertFalse(reader.followingLatest)
+        }
+    }
+
+    @Test fun switchingDetailDuringTheAnchorDebounceFlushesTheOutgoingRecord() {
+        val a = detail("8", true).copy(prompt = null, hasMore = false, live = historyBlocks(1..100))
+        val b = a.copy(row = a.row.copy(key = "host:claude:other"), live = historyBlocks(201..300))
+        val readers = AgentReaderPresentation()
+        val reader = readers.thread(a.row.key, false)
+        val anchors = mutableMapOf<String, String?>()
+        var shown by mutableStateOf(a)
+        setFixtureContent { TesseraTheme {
+            val mounted = shown
+            AgentDetailPane(mounted, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding(), readers = readers,
+                onViewportAnchor = { anchors[mounted.row.key] = it })
+        } }
+        compose.runOnIdle { reader.list.requestScrollToItem(20) }
+        compose.waitUntil(5_000) { anchors[a.row.key] == "history21" }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { reader.list.requestScrollToItem(40) }
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle {
+                assertEquals(40, reader.list.firstVisibleItemIndex)
+                assertEquals("history21", anchors[a.row.key])
+                shown = b
+            }
+            compose.mainClock.advanceTimeByFrame()
+            compose.runOnIdle {
+                assertEquals("history41", anchors[a.row.key])
+                assertEquals("history41#0", reader.visibleKey)
+                assertFalse(anchors[b.row.key] == "history41")
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+    }
+
+    @Test fun replacingTheSplitDetailSavesTheOutgoingLayoutsKey() {
+        val a = detail("8", true).copy(prompt = null, live = historyBlocks(1..100))
+        val b = a.copy(row = a.row.copy(key = "host:claude:other"),
+            live = a.live.map { it.copy(recordID = "other-" + it.recordID) })
+        val readers = AgentReaderPresentation()
+        val reader = readers.thread(a.row.key, false)
+        var shown by mutableStateOf(a)
+        setFixtureContent { TesseraTheme {
+            AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding(), readers = readers)
+        } }
+        compose.runOnIdle { reader.list.requestScrollToItem(12, 7) }
+        compose.waitForIdle()
+        var key = ""
+        compose.runOnIdle {
+            key = reader.list.layoutInfo.visibleItemsInfo.first { it.index == reader.list.firstVisibleItemIndex }.key as String
+            shown = b
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(key, reader.visibleKey) }
+    }
+
+    @Test fun collapsingABlockRemovesItsRetainedDisclosureEntry() {
+        val shown = detail("8", true).copy(prompt = null,
+            live = listOf(AgentBlock("Thought", "A bounded review thought.", kind = "thinking", recordID = "thought")))
+        val readers = AgentReaderPresentation()
+        val reader = readers.thread(shown.row.key, false)
+        setFixtureContent { TesseraTheme {
+            AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding(), readers = readers)
+        } }
+        compose.onNodeWithTag("agent-block-expand-thought").performClick()
+        compose.runOnIdle { assertTrue(reader.expandedBlocks.values.any { it }) }
+        compose.onNodeWithTag("agent-block-expand-thought").performClick()
+        compose.runOnIdle { assertTrue(reader.expandedBlocks.isEmpty()) }
+    }
+
+    @Test fun aShorterRestoredRowUsesItsFractionAndReportsItsAnchor() {
+        val shown = detail("8", true).copy(prompt = null, live = historyBlocks(1..100))
+        val readers = AgentReaderPresentation()
+        val reader = readers.thread(shown.row.key, false).apply {
+            visibleKey = "history47#0"; visibleOffset = 5000; visibleFraction = 0.35f
+        }
+        var anchor: String? = null
+        setFixtureContent { TesseraTheme {
+            AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding(), readers = readers, onViewportAnchor = { anchor = it })
+        } }
+        compose.waitUntil(5_000) { anchor == "history47" }
+        compose.runOnIdle {
+            val row = reader.list.layoutInfo.visibleItemsInfo.first { it.key == "history47#0" }
+            assertEquals(46, reader.list.firstVisibleItemIndex)
+            assertEquals(agentRestoredRowOffset(0.35f, row.size), reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test fun firstWidthTransitionRestoresFractionCapturedByTheOutgoingPane() {
+        val prose = (1..450).joinToString(" ") { "wrapping review word$it" }
+        val shown = detail("8", true).copy(prompt = null,
+            live = (1..12).map { AgentBlock("assistant", prose, recordID = "tall$it") })
+        val readers = AgentReaderPresentation()
+        val reader = readers.thread(shown.row.key, false)
+        var wide by mutableStateOf(false)
+        var anchor: String? = null
+        setFixtureContent { TesseraTheme {
+            androidx.compose.runtime.key(wide) {
+                AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                    Modifier.width(if (wide) 560.dp else 260.dp).fillMaxSize().safeDrawingPadding(),
+                    readers = readers, onViewportAnchor = { anchor = it })
+            }
+        } }
+        compose.waitUntil(5_000) { reader.list.layoutInfo.visibleItemsInfo.isNotEmpty() }
+        compose.runOnIdle { reader.list.requestScrollToItem(4, 0) }
+        compose.waitForIdle()
+        var oldSize = 0
+        compose.runOnIdle {
+            oldSize = reader.list.layoutInfo.visibleItemsInfo.first { it.index == 4 }.size
+            reader.list.requestScrollToItem(4, (oldSize * 0.35f).toInt())
+        }
+        compose.waitForIdle()
+        // The live pane records its settled place; nothing in this test seeds one.
+        compose.waitUntil(5_000) { reader.visibleKey == "tall5#0" }
+        var fraction = 0f
+        compose.runOnIdle {
+            val row = reader.list.layoutInfo.visibleItemsInfo.first { it.index == reader.list.firstVisibleItemIndex }
+            assertEquals("tall5#0", row.key)
+            assertTrue(reader.list.firstVisibleItemScrollOffset > 0)
+            fraction = reader.list.firstVisibleItemScrollOffset.toFloat() / row.size
+            assertEquals(fraction, reader.visibleFraction, 0.0001f)
+            anchor = null
+            wide = true
+        }
+        compose.waitUntil(5_000) { anchor != null && reader.visibleKey == "tall5#0" }
+        compose.runOnIdle {
+            val row = reader.list.layoutInfo.visibleItemsInfo.first { it.key == "tall5#0" }
+            assertTrue("width must change the measured row height", row.size < oldSize)
+            assertEquals(4, reader.list.firstVisibleItemIndex)
+            assertEquals(agentRestoredRowOffset(fraction, row.size), reader.list.firstVisibleItemScrollOffset)
+        }
+    }
+
+    @Test fun aMissingRestoredRowEventuallyReenablesAnchorReporting() {
+        val shown = detail("8", true).copy(prompt = null, live = historyBlocks(1..100))
+        val readers = AgentReaderPresentation()
+        readers.thread(shown.row.key, false).visibleKey = "removed-row#0"
+        var anchor: String? = null
+        setFixtureContent { TesseraTheme {
+            AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding(), readers = readers, onViewportAnchor = { anchor = it })
+        } }
+        compose.waitUntil(5_000) { anchor != null }
+        compose.runOnIdle { assertTrue(anchor!!.startsWith("history")) }
+    }
+
+    @Test fun aUserScrollInterruptingRestoreStillReportsViewportAnchors() {
+        var shown by mutableStateOf(detail("8", true).copy(prompt = null, live = historyBlocks(1..40)))
+        val readers = AgentReaderPresentation()
+        val reader = readers.thread(shown.row.key, false).apply { visibleKey = "history73#0"; visibleFraction = 0.37f }
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        lateinit var scope: kotlinx.coroutines.CoroutineScope
+        var anchor: String? = null
+        setFixtureContent { TesseraTheme {
+            scope = rememberCoroutineScope()
+            AgentDetailPane(shown, "", {}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {},
+                Modifier.fillMaxSize().safeDrawingPadding(), readers = readers, onViewportAnchor = { anchor = it })
+        } }
+        try {
+            compose.runOnIdle { scope.launch {
+                reader.list.scroll(androidx.compose.foundation.MutatePriority.UserInput) {
+                    scrollBy(17f)
+                    entered.complete(Unit)
+                    release.await()
+                }
+            } }
+            compose.waitUntil(1_000) { entered.isCompleted }
+            compose.runOnIdle { shown = shown.copy(live = historyBlocks(1..100)) }
+            compose.waitUntil(1_500) { anchor != null }
+            compose.runOnIdle {
+                assertTrue("the user mutation still owns scrolling", reader.list.isScrollInProgress)
+                assertTrue("interrupted restoration must re-enable anchors", anchor!!.startsWith("history"))
+            }
+            release.complete(Unit)
+            compose.waitForIdle()
+            compose.runOnIdle { reader.list.requestScrollToItem(9) }
+            compose.waitUntil(5_000) { anchor == "history10" }
+        } finally { release.complete(Unit) }
     }
 
     private fun detail(capabilities: String, actions: Boolean): AgentThreadDetail {

@@ -1,0 +1,1569 @@
+{
+  "initial": [
+    {
+      "sequence": 0,
+      "recordID": "fixture@0",
+      "record": {
+        "provider": "claude",
+        "type": "session-owner",
+        "truncated": false
+      },
+      "sourceOffset": 0,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 0
+    },
+    {
+      "sequence": 1,
+      "recordID": "fixture@25",
+      "record": {
+        "provider": "claude",
+        "type": "atis-latch",
+        "truncated": false
+      },
+      "sourceOffset": 25,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 25
+    },
+    {
+      "sequence": 2,
+      "recordID": "fixture@47",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:14:13.293Z",
+        "truncated": false
+      },
+      "sourceOffset": 47,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 47
+    },
+    {
+      "sequence": 3,
+      "recordID": "47042886-c7ff-4ea1-84b9-7a9e50a0f42c",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "text": "fixture reasoning",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:17.292Z",
+        "turnID": "47042886-c7ff-4ea1-84b9-7a9e50a0f42c",
+        "truncated": false
+      },
+      "sourceOffset": 109,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 109
+    },
+    {
+      "sequence": 4,
+      "recordID": "46003f11-ddb2-42e2-9aac-93151ab841bd",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "fixture assistant",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:17.295Z",
+        "turnID": "46003f11-ddb2-42e2-9aac-93151ab841bd",
+        "truncated": false
+      },
+      "sourceOffset": 347,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 347
+    },
+    {
+      "sequence": 5,
+      "recordID": "5196469f-d21c-4891-9d3b-6c6da2510e8a",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "tool_call",
+            "name": "Read",
+            "toolCallID": "fixture-tool",
+            "preview": "{}",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:21.600Z",
+        "turnID": "5196469f-d21c-4891-9d3b-6c6da2510e8a",
+        "truncated": false
+      },
+      "sourceOffset": 611,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 611
+    },
+    {
+      "sequence": 6,
+      "recordID": "7354b372-2fa7-4151-97de-6907e10f76e1",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "toolCallID": "fixture-tool",
+            "preview": "fixture result",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:15.905Z",
+        "turnID": "7354b372-2fa7-4151-97de-6907e10f76e1",
+        "truncated": false
+      },
+      "sourceOffset": 897,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 897
+    },
+    {
+      "sequence": 7,
+      "recordID": "fixture@1187",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:15:16.206Z",
+        "truncated": false
+      },
+      "sourceOffset": 1187,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1187
+    },
+    {
+      "sequence": 8,
+      "recordID": "fixture@1249",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:16.893Z",
+        "truncated": false
+      },
+      "sourceOffset": 1249,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1249
+    },
+    {
+      "sequence": 9,
+      "recordID": "fixture@1473",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:18.084Z",
+        "truncated": false
+      },
+      "sourceOffset": 1473,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1473
+    },
+    {
+      "sequence": 10,
+      "recordID": "fixture@1697",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:19.192Z",
+        "truncated": false
+      },
+      "sourceOffset": 1697,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1697
+    }
+  ],
+  "sourceEnd": 1844,
+  "received": [
+    {
+      "sequence": 0,
+      "recordID": "fixture@0",
+      "record": {
+        "provider": "claude",
+        "type": "session-owner",
+        "truncated": false
+      },
+      "sourceOffset": 0,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 0
+    },
+    {
+      "sequence": 1,
+      "recordID": "fixture@25",
+      "record": {
+        "provider": "claude",
+        "type": "atis-latch",
+        "truncated": false
+      },
+      "sourceOffset": 25,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 25
+    },
+    {
+      "sequence": 2,
+      "recordID": "fixture@47",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:14:13.293Z",
+        "truncated": false
+      },
+      "sourceOffset": 47,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 47
+    },
+    {
+      "sequence": 3,
+      "recordID": "47042886-c7ff-4ea1-84b9-7a9e50a0f42c",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "text": "fixture reasoning",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:17.292Z",
+        "turnID": "47042886-c7ff-4ea1-84b9-7a9e50a0f42c",
+        "truncated": false
+      },
+      "sourceOffset": 109,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 109
+    },
+    {
+      "sequence": 4,
+      "recordID": "46003f11-ddb2-42e2-9aac-93151ab841bd",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "fixture assistant",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:17.295Z",
+        "turnID": "46003f11-ddb2-42e2-9aac-93151ab841bd",
+        "truncated": false
+      },
+      "sourceOffset": 347,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 347
+    },
+    {
+      "sequence": 5,
+      "recordID": "5196469f-d21c-4891-9d3b-6c6da2510e8a",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "tool_call",
+            "name": "Read",
+            "toolCallID": "fixture-tool",
+            "preview": "{}",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:21.600Z",
+        "turnID": "5196469f-d21c-4891-9d3b-6c6da2510e8a",
+        "truncated": false
+      },
+      "sourceOffset": 611,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 611
+    },
+    {
+      "sequence": 6,
+      "recordID": "7354b372-2fa7-4151-97de-6907e10f76e1",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "toolCallID": "fixture-tool",
+            "preview": "fixture result",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:15.905Z",
+        "turnID": "7354b372-2fa7-4151-97de-6907e10f76e1",
+        "truncated": false
+      },
+      "sourceOffset": 897,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 897
+    },
+    {
+      "sequence": 7,
+      "recordID": "fixture@1187",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:15:16.206Z",
+        "truncated": false
+      },
+      "sourceOffset": 1187,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1187
+    },
+    {
+      "sequence": 8,
+      "recordID": "fixture@1249",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:16.893Z",
+        "truncated": false
+      },
+      "sourceOffset": 1249,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1249
+    },
+    {
+      "sequence": 9,
+      "recordID": "fixture@1473",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:18.084Z",
+        "truncated": false
+      },
+      "sourceOffset": 1473,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1473
+    },
+    {
+      "sequence": 10,
+      "recordID": "fixture@1697",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:19.192Z",
+        "truncated": false
+      },
+      "sourceOffset": 1697,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1697
+    },
+    {
+      "sequence": 11,
+      "recordID": "25e53b7f-ded2-4fa3-be53-fa74496dfda2",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "text": "fixture reasoning",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:32.589Z",
+        "turnID": "25e53b7f-ded2-4fa3-be53-fa74496dfda2",
+        "truncated": false
+      },
+      "sourceOffset": 1844,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1844
+    },
+    {
+      "sequence": 12,
+      "recordID": "a67b1a1b-f882-4ca5-a17b-bfdf82f7b7f4",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "tool_call",
+            "name": "Read",
+            "toolCallID": "fixture-tool",
+            "preview": "{}",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:36.666Z",
+        "turnID": "a67b1a1b-f882-4ca5-a17b-bfdf82f7b7f4",
+        "truncated": false
+      },
+      "sourceOffset": 2116,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 2116
+    },
+    {
+      "sequence": 13,
+      "recordID": "63e8db05-49fd-4738-a8e2-1be866eb3939",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "toolCallID": "fixture-tool",
+            "preview": "fixture result",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:37.621Z",
+        "turnID": "63e8db05-49fd-4738-a8e2-1be866eb3939",
+        "truncated": false
+      },
+      "sourceOffset": 2402,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 2402
+    },
+    {
+      "sequence": 14,
+      "recordID": "fixture@2692",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:38.095Z",
+        "truncated": false
+      },
+      "sourceOffset": 2692,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 2692
+    },
+    {
+      "sequence": 15,
+      "recordID": "fixture@3049",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:38.095Z",
+        "truncated": false
+      },
+      "sourceOffset": 3049,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 3049
+    },
+    {
+      "sequence": 16,
+      "recordID": "fixture@3406",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:38.095Z",
+        "truncated": false
+      },
+      "sourceOffset": 3406,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 3406
+    },
+    {
+      "sequence": 17,
+      "recordID": "558c147f-d89a-46ac-a7c7-e8bcc02fdc60",
+      "record": {
+        "provider": "claude",
+        "type": "system",
+        "text": "Provider context: queued_command",
+        "timestamp": "2026-11-13T19:15:16.893Z",
+        "turnID": "558c147f-d89a-46ac-a7c7-e8bcc02fdc60",
+        "truncated": false
+      },
+      "sourceOffset": 3686,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 3686
+    },
+    {
+      "sequence": 18,
+      "recordID": "33dc1821-5424-4093-8493-7f65a1c19ac6",
+      "record": {
+        "provider": "claude",
+        "type": "system",
+        "text": "Provider context: queued_command",
+        "timestamp": "2026-11-13T19:15:18.084Z",
+        "turnID": "33dc1821-5424-4093-8493-7f65a1c19ac6",
+        "truncated": false
+      },
+      "sourceOffset": 4320,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 4320
+    },
+    {
+      "sequence": 19,
+      "recordID": "df30dd35-be99-4bc0-b433-3ef7b5dc7f78",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "user",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "show me the fixture paths so I can open them n",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "branch": "main",
+        "project": "fixture",
+        "timestamp": "2026-11-13T19:15:18.921Z",
+        "sessionID": "queued-mid-turn",
+        "turnID": "df30dd35-be99-4bc0-b433-3ef7b5dc7f78",
+        "truncated": false
+      },
+      "sourceOffset": 4954,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 4954
+    },
+    {
+      "sequence": 20,
+      "recordID": "ad64ae76-8eb5-46b6-9841-f0fc42318298",
+      "record": {
+        "provider": "claude",
+        "type": "system",
+        "text": "Provider context: silent_turn_reminder",
+        "timestamp": "2026-11-13T19:15:38.094Z",
+        "turnID": "ad64ae76-8eb5-46b6-9841-f0fc42318298",
+        "truncated": false
+      },
+      "sourceOffset": 5743,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 5743
+    },
+    {
+      "sequence": 21,
+      "recordID": "fixture@6154",
+      "record": {
+        "provider": "claude",
+        "type": "api-request-blob",
+        "truncated": false
+      },
+      "sourceOffset": 6154,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6154
+    },
+    {
+      "sequence": 22,
+      "recordID": "fixture@6212",
+      "record": {
+        "provider": "claude",
+        "type": "api-request-blob",
+        "truncated": false
+      },
+      "sourceOffset": 6212,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6212
+    },
+    {
+      "sequence": 23,
+      "recordID": "fixture@6270",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:15:38.167Z",
+        "truncated": false
+      },
+      "sourceOffset": 6270,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6270
+    },
+    {
+      "sequence": 24,
+      "recordID": "fixture@6332",
+      "record": {
+        "provider": "claude",
+        "type": "last-prompt",
+        "truncated": false
+      },
+      "sourceOffset": 6332,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6332
+    },
+    {
+      "sequence": 25,
+      "recordID": "fixture@6355",
+      "record": {
+        "provider": "claude",
+        "type": "ai-title",
+        "truncated": false
+      },
+      "sourceOffset": 6355,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6355
+    },
+    {
+      "sequence": 26,
+      "recordID": "fixture@6375",
+      "record": {
+        "provider": "claude",
+        "type": "mode",
+        "truncated": false
+      },
+      "sourceOffset": 6375,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6375
+    },
+    {
+      "sequence": 27,
+      "recordID": "fixture@6391",
+      "record": {
+        "provider": "claude",
+        "type": "permission-mode",
+        "truncated": false
+      },
+      "sourceOffset": 6391,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6391
+    },
+    {
+      "sequence": 28,
+      "recordID": "fixture@6418",
+      "record": {
+        "provider": "claude",
+        "type": "session-owner",
+        "truncated": false
+      },
+      "sourceOffset": 6418,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6418
+    },
+    {
+      "sequence": 29,
+      "recordID": "fixture@6443",
+      "record": {
+        "provider": "claude",
+        "type": "atis-latch",
+        "truncated": false
+      },
+      "sourceOffset": 6443,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6443
+    },
+    {
+      "sequence": 30,
+      "recordID": "8033e5ee-f811-463f-b628-12d0c30088e4",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "text": "fixture reasoning",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:44.561Z",
+        "turnID": "8033e5ee-f811-463f-b628-12d0c30088e4",
+        "truncated": false
+      },
+      "sourceOffset": 6465,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6465
+    }
+  ],
+  "compacted": [
+    {
+      "sequence": 0,
+      "recordID": "fixture@0",
+      "record": {
+        "provider": "claude",
+        "type": "session-owner",
+        "truncated": false
+      },
+      "sourceOffset": 0,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 0
+    },
+    {
+      "sequence": 1,
+      "recordID": "fixture@25",
+      "record": {
+        "provider": "claude",
+        "type": "atis-latch",
+        "truncated": false
+      },
+      "sourceOffset": 25,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 25
+    },
+    {
+      "sequence": 2,
+      "recordID": "fixture@47",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:14:13.293Z",
+        "truncated": false
+      },
+      "sourceOffset": 47,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 47
+    },
+    {
+      "sequence": 3,
+      "recordID": "47042886-c7ff-4ea1-84b9-7a9e50a0f42c",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "text": "fixture reasoning",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:17.292Z",
+        "turnID": "47042886-c7ff-4ea1-84b9-7a9e50a0f42c",
+        "truncated": false
+      },
+      "sourceOffset": 109,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 109
+    },
+    {
+      "sequence": 4,
+      "recordID": "46003f11-ddb2-42e2-9aac-93151ab841bd",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "fixture assistant",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:17.295Z",
+        "turnID": "46003f11-ddb2-42e2-9aac-93151ab841bd",
+        "truncated": false
+      },
+      "sourceOffset": 347,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 347
+    },
+    {
+      "sequence": 5,
+      "recordID": "5196469f-d21c-4891-9d3b-6c6da2510e8a",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "tool_call",
+            "name": "Read",
+            "toolCallID": "fixture-tool",
+            "preview": "{}",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:14:21.600Z",
+        "turnID": "5196469f-d21c-4891-9d3b-6c6da2510e8a",
+        "truncated": false
+      },
+      "sourceOffset": 611,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 611
+    },
+    {
+      "sequence": 6,
+      "recordID": "7354b372-2fa7-4151-97de-6907e10f76e1",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "toolCallID": "fixture-tool",
+            "preview": "fixture result",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:15.905Z",
+        "turnID": "7354b372-2fa7-4151-97de-6907e10f76e1",
+        "truncated": false
+      },
+      "sourceOffset": 897,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 897
+    },
+    {
+      "sequence": 7,
+      "recordID": "fixture@1187",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:15:16.206Z",
+        "truncated": false
+      },
+      "sourceOffset": 1187,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1187
+    },
+    {
+      "sequence": 8,
+      "recordID": "fixture@1249",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:16.893Z",
+        "truncated": false
+      },
+      "sourceOffset": 1249,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1249
+    },
+    {
+      "sequence": 9,
+      "recordID": "fixture@1473",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:18.084Z",
+        "truncated": false
+      },
+      "sourceOffset": 1473,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1473
+    },
+    {
+      "sequence": 10,
+      "recordID": "fixture@1697",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:19.192Z",
+        "truncated": false
+      },
+      "sourceOffset": 1697,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1697
+    },
+    {
+      "sequence": 11,
+      "recordID": "25e53b7f-ded2-4fa3-be53-fa74496dfda2",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "text": "fixture reasoning",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:32.589Z",
+        "turnID": "25e53b7f-ded2-4fa3-be53-fa74496dfda2",
+        "truncated": false
+      },
+      "sourceOffset": 1844,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 1844
+    },
+    {
+      "sequence": 12,
+      "recordID": "a67b1a1b-f882-4ca5-a17b-bfdf82f7b7f4",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "tool_call",
+            "name": "Read",
+            "toolCallID": "fixture-tool",
+            "preview": "{}",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:36.666Z",
+        "turnID": "a67b1a1b-f882-4ca5-a17b-bfdf82f7b7f4",
+        "truncated": false
+      },
+      "sourceOffset": 2116,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 2116
+    },
+    {
+      "sequence": 13,
+      "recordID": "63e8db05-49fd-4738-a8e2-1be866eb3939",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "tool",
+        "blocks": [
+          {
+            "type": "tool_result",
+            "toolCallID": "fixture-tool",
+            "preview": "fixture result",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:37.621Z",
+        "turnID": "63e8db05-49fd-4738-a8e2-1be866eb3939",
+        "truncated": false
+      },
+      "sourceOffset": 2402,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 2402
+    },
+    {
+      "sequence": 14,
+      "recordID": "fixture@2692",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:38.095Z",
+        "truncated": false
+      },
+      "sourceOffset": 2692,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 2692
+    },
+    {
+      "sequence": 15,
+      "recordID": "fixture@3049",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:38.095Z",
+        "truncated": false
+      },
+      "sourceOffset": 3049,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 3049
+    },
+    {
+      "sequence": 16,
+      "recordID": "fixture@3406",
+      "record": {
+        "provider": "claude",
+        "type": "queue-operation",
+        "timestamp": "2026-11-13T19:15:38.095Z",
+        "truncated": false
+      },
+      "sourceOffset": 3406,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 3406
+    },
+    {
+      "sequence": 17,
+      "recordID": "558c147f-d89a-46ac-a7c7-e8bcc02fdc60",
+      "record": {
+        "provider": "claude",
+        "type": "system",
+        "text": "Provider context: queued_command",
+        "timestamp": "2026-11-13T19:15:16.893Z",
+        "turnID": "558c147f-d89a-46ac-a7c7-e8bcc02fdc60",
+        "truncated": false
+      },
+      "sourceOffset": 3686,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 3686
+    },
+    {
+      "sequence": 18,
+      "recordID": "33dc1821-5424-4093-8493-7f65a1c19ac6",
+      "record": {
+        "provider": "claude",
+        "type": "system",
+        "text": "Provider context: queued_command",
+        "timestamp": "2026-11-13T19:15:18.084Z",
+        "turnID": "33dc1821-5424-4093-8493-7f65a1c19ac6",
+        "truncated": false
+      },
+      "sourceOffset": 4320,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 4320
+    },
+    {
+      "sequence": 19,
+      "recordID": "df30dd35-be99-4bc0-b433-3ef7b5dc7f78",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "user",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "show me the fixture paths so I can open them n",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "branch": "main",
+        "project": "fixture",
+        "timestamp": "2026-11-13T19:15:18.921Z",
+        "sessionID": "queued-mid-turn",
+        "turnID": "df30dd35-be99-4bc0-b433-3ef7b5dc7f78",
+        "truncated": false
+      },
+      "sourceOffset": 4954,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 4954
+    },
+    {
+      "sequence": 20,
+      "recordID": "ad64ae76-8eb5-46b6-9841-f0fc42318298",
+      "record": {
+        "provider": "claude",
+        "type": "system",
+        "text": "Provider context: silent_turn_reminder",
+        "timestamp": "2026-11-13T19:15:38.094Z",
+        "turnID": "ad64ae76-8eb5-46b6-9841-f0fc42318298",
+        "truncated": false
+      },
+      "sourceOffset": 5743,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 5743
+    },
+    {
+      "sequence": 21,
+      "recordID": "fixture@6154",
+      "record": {
+        "provider": "claude",
+        "type": "api-request-blob",
+        "truncated": false
+      },
+      "sourceOffset": 6154,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6154
+    },
+    {
+      "sequence": 22,
+      "recordID": "fixture@6212",
+      "record": {
+        "provider": "claude",
+        "type": "api-request-blob",
+        "truncated": false
+      },
+      "sourceOffset": 6212,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6212
+    },
+    {
+      "sequence": 23,
+      "recordID": "fixture@6270",
+      "record": {
+        "provider": "claude",
+        "type": "api-request",
+        "timestamp": "2026-11-13T19:15:38.167Z",
+        "truncated": false
+      },
+      "sourceOffset": 6270,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6270
+    },
+    {
+      "sequence": 24,
+      "recordID": "fixture@6332",
+      "record": {
+        "provider": "claude",
+        "type": "last-prompt",
+        "truncated": false
+      },
+      "sourceOffset": 6332,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6332
+    },
+    {
+      "sequence": 25,
+      "recordID": "fixture@6355",
+      "record": {
+        "provider": "claude",
+        "type": "ai-title",
+        "truncated": false
+      },
+      "sourceOffset": 6355,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6355
+    },
+    {
+      "sequence": 26,
+      "recordID": "fixture@6375",
+      "record": {
+        "provider": "claude",
+        "type": "mode",
+        "truncated": false
+      },
+      "sourceOffset": 6375,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6375
+    },
+    {
+      "sequence": 27,
+      "recordID": "fixture@6391",
+      "record": {
+        "provider": "claude",
+        "type": "permission-mode",
+        "truncated": false
+      },
+      "sourceOffset": 6391,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6391
+    },
+    {
+      "sequence": 28,
+      "recordID": "fixture@6418",
+      "record": {
+        "provider": "claude",
+        "type": "session-owner",
+        "truncated": false
+      },
+      "sourceOffset": 6418,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6418
+    },
+    {
+      "sequence": 29,
+      "recordID": "fixture@6443",
+      "record": {
+        "provider": "claude",
+        "type": "atis-latch",
+        "truncated": false
+      },
+      "sourceOffset": 6443,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6443
+    },
+    {
+      "sequence": 30,
+      "recordID": "8033e5ee-f811-463f-b628-12d0c30088e4",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "thinking",
+            "text": "fixture reasoning",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "timestamp": "2026-11-13T19:15:44.561Z",
+        "turnID": "8033e5ee-f811-463f-b628-12d0c30088e4",
+        "truncated": false
+      },
+      "sourceOffset": 6465,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6465
+    },
+    {
+      "sequence": 31,
+      "recordID": "compact-0",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-0",
+        "truncated": false
+      },
+      "sourceOffset": 6737,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6737
+    },
+    {
+      "sequence": 32,
+      "recordID": "later-0",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-0",
+        "truncated": false
+      },
+      "sourceOffset": 6880,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 6880
+    },
+    {
+      "sequence": 33,
+      "recordID": "compact-1",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-1",
+        "truncated": false
+      },
+      "sourceOffset": 7005,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7005
+    },
+    {
+      "sequence": 34,
+      "recordID": "later-1",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-1",
+        "truncated": false
+      },
+      "sourceOffset": 7119,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7119
+    },
+    {
+      "sequence": 35,
+      "recordID": "compact-2",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-2",
+        "truncated": false
+      },
+      "sourceOffset": 7244,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7244
+    },
+    {
+      "sequence": 36,
+      "recordID": "later-2",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-2",
+        "truncated": false
+      },
+      "sourceOffset": 7358,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7358
+    },
+    {
+      "sequence": 37,
+      "recordID": "compact-3",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-3",
+        "truncated": false
+      },
+      "sourceOffset": 7483,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7483
+    },
+    {
+      "sequence": 38,
+      "recordID": "later-3",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-3",
+        "truncated": false
+      },
+      "sourceOffset": 7597,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7597
+    },
+    {
+      "sequence": 39,
+      "recordID": "compact-4",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-4",
+        "truncated": false
+      },
+      "sourceOffset": 7722,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7722
+    },
+    {
+      "sequence": 40,
+      "recordID": "later-4",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-4",
+        "truncated": false
+      },
+      "sourceOffset": 7836,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7836
+    },
+    {
+      "sequence": 41,
+      "recordID": "compact-5",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-5",
+        "truncated": false
+      },
+      "sourceOffset": 7961,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 7961
+    },
+    {
+      "sequence": 42,
+      "recordID": "later-5",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-5",
+        "truncated": false
+      },
+      "sourceOffset": 8075,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8075
+    },
+    {
+      "sequence": 43,
+      "recordID": "compact-6",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-6",
+        "truncated": false
+      },
+      "sourceOffset": 8200,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8200
+    },
+    {
+      "sequence": 44,
+      "recordID": "later-6",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-6",
+        "truncated": false
+      },
+      "sourceOffset": 8314,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8314
+    },
+    {
+      "sequence": 45,
+      "recordID": "compact-7",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-7",
+        "truncated": false
+      },
+      "sourceOffset": 8439,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8439
+    },
+    {
+      "sequence": 46,
+      "recordID": "later-7",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-7",
+        "truncated": false
+      },
+      "sourceOffset": 8553,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8553
+    },
+    {
+      "sequence": 47,
+      "recordID": "compact-8",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-8",
+        "truncated": false
+      },
+      "sourceOffset": 8678,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8678
+    },
+    {
+      "sequence": 48,
+      "recordID": "later-8",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-8",
+        "truncated": false
+      },
+      "sourceOffset": 8792,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8792
+    },
+    {
+      "sequence": 49,
+      "recordID": "compact-9",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "system",
+        "blocks": [],
+        "isMeta": false,
+        "turnID": "compact-9",
+        "truncated": false
+      },
+      "sourceOffset": 8917,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 8917
+    },
+    {
+      "sequence": 50,
+      "recordID": "later-9",
+      "record": {
+        "provider": "claude",
+        "type": "message",
+        "role": "assistant",
+        "blocks": [
+          {
+            "type": "text",
+            "text": "later fixture turn",
+            "truncated": false
+          }
+        ],
+        "isMeta": false,
+        "turnID": "later-9",
+        "truncated": false
+      },
+      "sourceOffset": 9031,
+      "receiptSourceIdentity": "jsonl:fixture",
+      "receiptSourceOffset": 9031
+    }
+  ]
+}

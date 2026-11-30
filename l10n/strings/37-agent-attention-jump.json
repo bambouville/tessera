@@ -1,24 +1,24 @@
 {
-  "open agent center": {
+  "Open Agent Center": {
     "de": "Agent-Center öffnen",
-    "es": "abrir el centro de agentes",
-    "fr": "ouvrir le centre d'agents",
+    "es": "Abrir el centro de agentes",
+    "fr": "Ouvrir le centre d'agents",
     "ja": "エージェントセンターを開く",
     "zh-Hans": "打开智能体中心",
     "zh-Hant": "打開智慧體中心"
   },
-  "open pane": {
+  "Open Pane": {
     "de": "Bereich öffnen",
-    "es": "abrir panel",
-    "fr": "ouvrir le volet",
+    "es": "Abrir panel",
+    "fr": "Ouvrir le volet",
     "ja": "ペインを開く",
     "zh-Hans": "打开窗格",
     "zh-Hant": "打開窗格"
   },
-  "pane unavailable": {
+  "Pane unavailable": {
     "de": "Bereich nicht verfügbar",
-    "es": "panel no disponible",
-    "fr": "volet indisponible",
+    "es": "Panel no disponible",
+    "fr": "Volet indisponible",
     "ja": "ペインを利用できません",
     "zh-Hans": "窗格不可用",
     "zh-Hant": "窗格不可用"
@@ -31,21 +31,21 @@
     "zh-Hans": "在智能体中心显示此智能体",
     "zh-Hant": "在智慧體中心顯示此智慧體"
   },
-  "agent finished": {
+  "Agent Finished": {
     "de": "Agent fertig",
-    "es": "el agente terminó",
-    "fr": "l'agent a terminé",
+    "es": "El agente terminó",
+    "fr": "L'agent a terminé",
     "ja": "エージェントが完了",
     "zh-Hans": "智能体已完成",
     "zh-Hant": "智慧體已完成"
   },
-  "agent activity": {
-    "de": "Agent-Aktivität",
-    "es": "actividad del agente",
-    "fr": "activité de l'agent",
-    "ja": "エージェントのアクティビティ",
-    "zh-Hans": "智能体活动",
-    "zh-Hant": "智慧體活動"
+  "Agent finished": {
+    "de": "Agent fertig",
+    "es": "El agente terminó",
+    "fr": "L'agent a terminé",
+    "ja": "エージェントが完了",
+    "zh-Hans": "智能体已完成",
+    "zh-Hant": "智慧體已完成"
   },
   "Open Tessera to continue.": {
     "de": "Öffne Tessera, um fortzufahren.",

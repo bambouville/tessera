@@ -8,9 +8,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The attention notification's copy is localized, and every language keeps it
- * content-free: fixed text, with no placeholder a host, provider, project or
- * transcript could be formatted into.
+ * Every shipped locale provides complete notification sentences with the same
+ * positional metadata arguments, alongside the unchanged generic privacy copy.
  */
 class AgentNotificationCopyTest {
     private val resources = File("src/main/res")
@@ -22,22 +21,44 @@ class AgentNotificationCopyTest {
         assertEquals(AndroidAgentAttentionNotifier.CONTENT_FREE_BODY, english["agent_notification_body"])
         assertEquals("Agent needs input", english["agent_notification_needs_input"])
         assertEquals("Agent finished", english["agent_notification_finished"])
+        assertEquals("Agent failed", english["agent_notification_failed"])
     }
 
     @Test
-    fun everyShippedLanguageTranslatesEveryStringWithoutPlaceholders() {
+    fun everyShippedLanguageTranslatesEveryStringWithMatchingPositionalPlaceholders() {
         val english = strings("values")
-        assertEquals(6, english.size)
+        assertEquals(19, english.size)
         for (locale in locales) {
             val localized = strings("values-$locale")
             assertEquals(locale, english.keys, localized.keys)
             for ((key, value) in localized) {
                 assertTrue("$locale/$key is blank", value.isNotBlank())
-                assertFalse("$locale/$key carries a format placeholder", value.contains('%'))
+                val placeholders = Regex("%[0-9]+[$]s")
+                assertEquals("$locale/$key placeholders", placeholders.findAll(english.getValue(key)).map { it.value }.toList().sorted(),
+                    placeholders.findAll(value).map { it.value }.toList().sorted())
+                assertTrue("$locale/$key copies the English source", value != english[key])
             }
         }
         // Translations, not copies of the English source.
         assertTrue(locales.all { strings("values-$it")["agent_notification_body"] != english["agent_notification_body"] })
+    }
+
+    @Test
+    fun everyPercentIsAPositionalStringArgumentAndArgumentFreeCopyHasNone() {
+        val placeholders = Regex("%[1-9][0-9]*[$]s")
+        val argumentFreeKeys = setOf("agent_notification_channel_name", "agent_notification_channel_description",
+            "agent_notification_needs_input", "agent_notification_finished", "agent_notification_failed",
+            "agent_notification_body", "agent_notification_review")
+        val directories = resources.listFiles().orEmpty().filter { File(it, "agent_notifications.xml").isFile }
+        assertTrue("notification resources missing", directories.isNotEmpty())
+        for (directory in directories) {
+            for ((key, value) in strings(directory.name)) {
+                assertFalse("${directory.name}/$key has a non-positional percent", placeholders.replace(value, "").contains('%'))
+                if (key in argumentFreeKeys) {
+                    assertFalse("${directory.name}/$key takes no arguments", value.contains('%'))
+                }
+            }
+        }
     }
 
     private fun strings(directory: String): Map<String, String> {

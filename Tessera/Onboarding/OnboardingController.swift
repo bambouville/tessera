@@ -8,7 +8,7 @@ import SwiftUI
 /// Phases:
 /// - `.inactive`  — nothing shown; the overlay passes touches through.
 /// - `.welcome`   — the opening card (`take the tour` / `skip`).
-/// - `.whatsNew`  — this release's navigation changes (`show me` / `done`).
+/// - `.whatsNew`  — this release's feature list (`done`).
 /// - `.touring(n) — coach-mark step `n`.
 @MainActor
 @Observable
@@ -17,24 +17,14 @@ final class OnboardingController {
 
     /// The ordered step list. Pure data — see `OnboardingStep.firstRun`.
     var steps: [OnboardingStep] {
-        let all = OnboardingStep.firstRun(
+        OnboardingStep.firstRun(
             appearance.modifierNotation,
             agentCenterEnabled: appearance.agentCenterEnabled
         )
-        switch tourScope {
-        case .firstRun: return all
-        case .whatsNew(let isPhone): return WhatsNewPolicy.walkthroughSteps(all, isPhone: isPhone)
-        }
     }
 
     private let appearance: AppearancePreferences
     private let currentVersion: String
-    private var tourScope: TourScope = .firstRun
-
-    private enum TourScope {
-        case firstRun
-        case whatsNew(isPhone: Bool)
-    }
 
     init(
         appearance: AppearancePreferences,
@@ -66,7 +56,6 @@ final class OnboardingController {
     /// a re-entrant `onAppear` after the tour has started is a no-op.
     func beginIfFirstLaunch(hasHosts: Bool, hasSeen: Bool) {
         guard phase == .inactive, !hasSeen, !hasHosts else { return }
-        tourScope = .firstRun
         withAnimation(.easeInOut(duration: 0.25)) {
             phase = .welcome
         }
@@ -87,17 +76,8 @@ final class OnboardingController {
 
     /// Settings → About may reopen this card even after it was acknowledged.
     func showWhatsNew() {
-        tourScope = .firstRun
         withAnimation(.easeInOut(duration: 0.25)) {
             phase = .whatsNew
-        }
-    }
-
-    func startWhatsNewTour(isPhone: Bool) {
-        markWhatsNewSeen()
-        tourScope = .whatsNew(isPhone: isPhone)
-        withAnimation(.easeInOut(duration: 0.25)) {
-            phase = .touring(0)
         }
     }
 
@@ -125,7 +105,6 @@ final class OnboardingController {
     /// "take the tour" button and the Settings → About replay row, so the tour
     /// is never lost once dismissed.
     func startTour() {
-        tourScope = .firstRun
         withAnimation(.easeInOut(duration: 0.25)) {
             phase = .touring(0)
         }

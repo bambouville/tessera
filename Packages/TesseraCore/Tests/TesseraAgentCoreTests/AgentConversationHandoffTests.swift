@@ -126,6 +126,102 @@ final class AgentConversationHandoffTests: XCTestCase {
         XCTAssertEqual(replaced, [old: new])
     }
 
+    func testObservationConfirmationReplaysTheSameConversationWithoutRevokingState() async throws {
+        let core = AgentCenterRuntime(), id = thread("idle")
+        let observing = binding(capabilities: [.observe, .tmux]), confirmed = binding()
+        var unavailable = summary(id)
+        unavailable.availability.actions = false
+        await core.register(unavailable, binding: observing)
+        let frame = envelope(id, .sessionStart, .idle, arrival: 1)
+        _ = await core.applyLifecycle(frame, proof: proof(observing), expectedSourceIdentity: route)
+        let screen = AgentPromptObservationRequest(providerID: .claude,
+            visibleText: AgentPromptScreenFixtures.claudeAskSingle.text, currentCursorLine: nil)!
+        let shown = await core.observeLivePrompt(screen, threadID: id, binding: observing,
+            observedLifecycleSequence: 1, onDisplay: true)
+        XCTAssertTrue(shown)
+        let beforeValue = await core.snapshot(for: id)
+        let before = try XCTUnwrap(beforeValue)
+        let navigation = try await core.acquireLease(threadID: id, action: .openTerminal, binding: observing)
+
+        await core.register(summary(id), binding: confirmed)
+        let accepted = await core.applyLifecycle(frame, proof: proof(confirmed), expectedSourceIdentity: route)
+        XCTAssertEqual(accepted, .accepted(threadID: id))
+        let afterValue = await core.snapshot(for: id)
+        let after = try XCTUnwrap(afterValue)
+        XCTAssertEqual(after.binding, confirmed)
+        XCTAssertTrue(after.summary.availability.actions)
+        XCTAssertEqual(after.deliveryGeneration, before.deliveryGeneration)
+        XCTAssertEqual(after.messages, before.messages, "confirmation preserves the observed prompt")
+        XCTAssertEqual(after.activity, before.activity)
+        let replacements = await core.takeReplacedConversations()
+        XCTAssertTrue(replacements.isEmpty)
+        let rows = await listed(core)
+        XCTAssertEqual(rows, ["idle"])
+        do {
+            _ = try await core.acquireLease(threadID: id, action: .send, binding: confirmed)
+            XCTFail("confirmation must not revoke navigation in flight")
+        } catch {
+            XCTAssertEqual(error as? AgentActionError, .actionInFlight)
+        }
+        await core.releaseLease(navigation, result: .verified)
+        let send = try await core.acquireLease(threadID: id, action: .send, binding: confirmed)
+        await core.releaseLease(send, result: .notSent)
+
+        // An explicit retirement still revokes the route normally.
+        await core.replaceBinding(nil, for: id)
+        let retiredValue = await core.snapshot(for: id)
+        let retired = try XCTUnwrap(retiredValue)
+        XCTAssertNil(retired.binding)
+        XCTAssertGreaterThan(retired.deliveryGeneration, after.deliveryGeneration)
+    }
+
+    func testObservationConfirmationRequiresAnExactProvenRouteAndOnlyAddsCapabilities() async {
+        let observing = binding(capabilities: [.observe, .tmux]), confirmed = binding()
+        XCTAssertTrue(AgentCenterRuntime.confirmsObservation(held: observing, incoming: confirmed))
+        XCTAssertFalse(AgentCenterRuntime.confirmsObservation(held: confirmed, incoming: observing), "downgrade revokes")
+        XCTAssertFalse(AgentCenterRuntime.confirmsObservation(held: observing, incoming: observing), "no change")
+        XCTAssertFalse(AgentCenterRuntime.confirmsObservation(held: binding(capabilities: [.observe, .send, .tmux]), incoming: confirmed),
+            "a mutation lease still requires exact binding equality")
+
+        let changed: [AgentTerminalBinding] = [
+            binding(incarnation: "replacement"), binding(pid: 77), binding(paneID: "%3"),
+            .init(liveSessionID: UUID(), carrierGeneration: 1, incarnation: confirmed.incarnation,
+                transport: .sshTmux, tmuxSession: "work", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: confirmed.capabilities),
+            .init(liveSessionID: sessionID, carrierGeneration: 2, incarnation: confirmed.incarnation,
+                transport: .sshTmux, tmuxSession: "work", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: confirmed.capabilities),
+            .init(liveSessionID: sessionID, carrierGeneration: 1, incarnation: confirmed.incarnation,
+                transport: .moshTmux, tmuxSession: "work", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: confirmed.capabilities),
+            .init(liveSessionID: sessionID, carrierGeneration: 1, incarnation: confirmed.incarnation,
+                transport: .sshTmux, tmuxSession: "other", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: confirmed.capabilities),
+            .init(liveSessionID: sessionID, carrierGeneration: 1, incarnation: confirmed.incarnation,
+                transport: .sshTmux, tmuxSession: "work", windowID: "@2", paneID: "%2", agentPID: 42, capabilities: confirmed.capabilities),
+            .init(liveSessionID: sessionID, carrierGeneration: 1, incarnation: confirmed.incarnation,
+                transport: .sshTmux, tmuxSession: "work", windowID: "@1", paneID: "%2", capabilities: confirmed.capabilities),
+            binding(capabilities: [.observe, .send]) // losing tmux is not confirmation
+        ]
+        for incoming in changed {
+            XCTAssertFalse(AgentCenterRuntime.confirmsObservation(held: observing, incoming: incoming))
+        }
+        let unproven = AgentTerminalBinding(liveSessionID: sessionID, carrierGeneration: 1,
+            incarnation: confirmed.incarnation, transport: .sshTmux, tmuxSession: "work",
+            windowID: "@1", paneID: "%2", capabilities: [.observe, .tmux])
+        XCTAssertFalse(AgentCenterRuntime.confirmsObservation(held: unproven, incoming: confirmed))
+
+        // The same process rule used for /clear deliberately ignores window
+        // placement. Confirmation's exception must be narrower than that.
+        XCTAssertTrue(AgentCenterRuntime.sameProcess(observing, changed[7]))
+        for (held, incoming) in [(confirmed, observing), (observing, changed[7])] {
+            let core = AgentCenterRuntime(), id = thread("idle")
+            await core.register(summary(id), binding: held)
+            _ = await core.applyLifecycle(envelope(id, .sessionStart, .idle, arrival: 1),
+                proof: proof(held), expectedSourceIdentity: route)
+            let before = await core.snapshot(for: id)
+            await core.register(summary(id), binding: incoming)
+            let after = await core.snapshot(for: id)
+            XCTAssertGreaterThan(after!.deliveryGeneration, before!.deliveryGeneration)
+        }
+    }
+
     /// A retained frame cannot take the process from a newer tenure.
     func testReplayedOlderFrameCannotRetireTheNewerConversation() async {
         let core = AgentCenterRuntime()

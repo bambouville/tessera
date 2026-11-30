@@ -21,6 +21,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -55,14 +66,12 @@ fun TesseraHairline(modifier: Modifier = Modifier) {
 }
 
 /**
- * Uppercase micro section label. Applies the case change, tracking, and muted
- * colour together so no call site has to remember the combination — the previous
- * hand-rolled kickers drifted into three different sizes and two colours.
+ * Sentence-case Material section label using the supplied localized text.
  */
 @Composable
 fun TesseraKicker(text: String, modifier: Modifier = Modifier) {
     Text(
-        text.uppercase(),
+        text,
         modifier = modifier,
         style = TesseraType.kicker,
         color = LocalTesseraTokens.current.fgMuted,
@@ -90,53 +99,20 @@ fun TesseraLogoMark(size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modi
     }
 }
 
-/**
- * Root-page header: a large mono title with optional trailing actions.
- *
- * `hero` is reserved for the Hosts landing page, matching the single oversized
- * header iOS allows itself.
- */
+/** Material app bars; callers retain their action slots and accessibility labels. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TesseraPageHeader(
     title: String,
     modifier: Modifier = Modifier,
-    hero: Boolean = false,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            title,
-            modifier = Modifier.weight(1f),
-            style = if (hero) TesseraType.hero else TesseraType.page,
-            color = LocalTesseraTokens.current.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        trailing()
-    }
+    // Every top-level tab uses the compact bar: the title sits beside the actions.
+    TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = modifier, actions = trailing, windowInsets = WindowInsets(0, 0, 0, 0))
 }
 
-/**
- * Sub-page header with the back affordance in Android's leading position.
- *
- * iOS puts the dismiss control wherever the presentation came from; on Android the
- * back control belongs at the start of the bar, at a full touch target, in `fg`
- * rather than a muted tint — a navigation affordance the user cannot find is worse
- * than one that is slightly louder than the page.
- *
- * The header also owns the system back gesture, because on Android the edge swipe
- * and this chevron are the same act. Wiring it here rather than at each call site
- * is what keeps a new sub-page from shipping with a gesture that leaves the app
- * instead of the page — which is how known hosts, diagnostics and the per-host
- * forwarding editor each shipped. Every call site composes the header only while
- * its page is on screen, so the innermost one open is always the one that answers.
- */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TesseraSubPageHeader(
     title: String,
@@ -146,29 +122,16 @@ fun TesseraSubPageHeader(
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        TesseraIconButton(
-            icon = TesseraIcons.ChevronLeft,
-            contentDescription = backContentDescription,
-            onClick = onBack,
-            prominent = true,
-        )
-        Text(
-            title,
-            modifier = Modifier.weight(1f).padding(start = 2.dp),
-            style = TesseraType.sheet,
-            color = LocalTesseraTokens.current.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        trailing()
-    }
+    TopAppBar(
+        title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        modifier = modifier,
+        navigationIcon = {
+            TesseraIconButton(icon = TesseraIcons.ChevronLeft,
+                contentDescription = backContentDescription, onClick = onBack, prominent = true)
+        },
+        actions = trailing,
+        windowInsets = WindowInsets(0, 0, 0, 0),
+    )
 }
 
 enum class TesseraButtonStyle { Primary, Default, Danger }
@@ -183,46 +146,33 @@ fun TesseraButton(
     compact: Boolean = false,
     icon: ImageVector? = null,
 ) {
-    val tokens = LocalTesseraTokens.current
-    val container = when (style) {
-        TesseraButtonStyle.Primary -> tokens.fg
-        TesseraButtonStyle.Default -> tokens.inputBg
-        TesseraButtonStyle.Danger -> Color.Transparent
+    val buttonModifier = modifier.heightIn(min = 48.dp)
+    val padding = PaddingValues(horizontal = if (compact) 12.dp else 24.dp, vertical = 10.dp)
+    val label: @Composable RowScope.() -> Unit = {
+        icon?.let {
+            Icon(it, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+        }
+        Text(text)
     }
-    val content = when (style) {
-        TesseraButtonStyle.Primary -> if (tokens.isLight) Color.White else Color.Black
-        TesseraButtonStyle.Default -> tokens.fg
-        TesseraButtonStyle.Danger -> tokens.red
-    }
-    val border = when (style) {
-        TesseraButtonStyle.Primary -> tokens.fg
-        TesseraButtonStyle.Default -> tokens.borderStrong
-        TesseraButtonStyle.Danger -> tokens.red
-    }
-    // A disabled control must read as *less* present, not more. Fading the primary
-    // style's solid fill produces a mid-grey slab that outweighs every enabled
-    // control near it, so disabled drops to one flat dim outline for all styles.
-    Row(
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .heightIn(min = if (compact) 40.dp else 48.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (enabled) container else tokens.inputBgSoft)
-            .border(1.dp, if (enabled) border else tokens.border, RoundedCornerShape(6.dp))
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(),
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = if (compact) 12.dp else 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val tint = if (enabled) content else tokens.fgDim
-        icon?.let { Icon(it, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp)) }
-        Text(text, style = TesseraType.button, color = tint, maxLines = 1)
+    when {
+        LocalTesseraDialogActions.current -> TextButton(
+            onClick = onClick, modifier = buttonModifier, enabled = enabled,
+            colors = ButtonDefaults.textButtonColors(contentColor = if (style == TesseraButtonStyle.Danger)
+                MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary),
+            contentPadding = padding, content = label,
+        )
+        style == TesseraButtonStyle.Primary -> Button(
+            onClick = onClick, modifier = buttonModifier, enabled = enabled,
+            contentPadding = padding, content = label,
+        )
+        style == TesseraButtonStyle.Danger -> OutlinedButton(
+            onClick = onClick, modifier = buttonModifier, enabled = enabled,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            contentPadding = padding, content = label,
+        )
+        else -> FilledTonalButton(onClick = onClick, modifier = buttonModifier, enabled = enabled,
+            contentPadding = padding, content = label)
     }
 }
 
@@ -257,22 +207,14 @@ fun TesseraIconButton(
         prominent -> tokens.fg
         else -> tokens.fgMuted
     }
-    Box(
-        modifier = modifier
-            .size(48.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) tokens.accentSoft else Color.Transparent)
-            .semantics { this.contentDescription = contentDescription }
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = ripple(bounded = false, radius = 22.dp),
-                role = Role.Button,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(48.dp)
+            .background(if (selected) tokens.accentSoft else Color.Transparent, MaterialTheme.shapes.extraLarge)
+            .semantics { this.contentDescription = contentDescription },
+        enabled = enabled,
     ) {
-        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(24.dp))
     }
 }
 

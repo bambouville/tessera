@@ -38,6 +38,13 @@ public struct AgentMarkdownDocument: Codable, Equatable, Sendable {
     /// two never share a cache.
     public static func parseDocument(_ source: String) -> Self { parse(source, keepsLinks: true, cache: documentMarkdownCache) }
 
+    /// Agent output for a transcript whose native text resolves file links
+    /// itself: links are kept as written, like a document, but the cache is
+    /// sized for a transcript's rendered rows. Rows released and revealed
+    /// again while scrolling then reuse their trees; the document viewer's
+    /// cache holds two documents, so every revealed row parsed again.
+    public static func parseTranscript(_ source: String) -> Self { parse(source, keepsLinks: true, cache: transcriptMarkdownCache) }
+
     private static func parse(_ source: String, keepsLinks: Bool, cache: AgentMarkdownCache) -> Self {
         let input = boundedInput(source)
         if let cached = cache.value(for: input.value) {
@@ -54,11 +61,16 @@ public struct AgentMarkdownDocument: Codable, Equatable, Sendable {
     /// Agent Center drop them with the transcript content they came from.
     public static func purgeCache() {
         markdownCache.purge()
+        transcriptMarkdownCache.purge()
         documentMarkdownCache.purge()
     }
 
-    static func sizeCache(for budget: AgentContentBudget) { markdownCache.size(for: budget) }
+    static func sizeCache(for budget: AgentContentBudget) {
+        markdownCache.size(for: budget)
+        transcriptMarkdownCache.size(for: budget)
+    }
     static func cachedForTesting(_ source: String) -> Bool { markdownCache.value(for: source) != nil }
+    static func transcriptCachedForTesting(_ source: String) -> Bool { transcriptMarkdownCache.value(for: source) != nil }
     static var cacheLimitsForTesting: (count: Int, cost: Int) { markdownCache.limits }
 }
 
@@ -104,6 +116,7 @@ private final class AgentMarkdownCache: @unchecked Sendable {
 }
 
 private let markdownCache = AgentMarkdownCache()
+private let transcriptMarkdownCache = AgentMarkdownCache()
 private let documentMarkdownCache = AgentMarkdownCache(documents: 2, bytes: 2 << 20)
 
 public enum AgentMarkdownKind: String, Codable, Equatable, Sendable {
@@ -139,6 +152,10 @@ public struct AgentMarkdownNode: Codable, Equatable, Sendable {
     public var destination: String?
     public var language: String?
     public var alignment: String?
+    /// Inclusive, 1-based lines in the original Markdown input. Document parses
+    /// retain these; transcript parses omit them, including in cached JSON.
+    public var sourceStartLine: Int?
+    public var sourceEndLine: Int?
 
     public init(
         kind: AgentMarkdownKind,
@@ -149,7 +166,9 @@ public struct AgentMarkdownNode: Codable, Equatable, Sendable {
         checked: Bool? = nil,
         destination: String? = nil,
         language: String? = nil,
-        alignment: String? = nil
+        alignment: String? = nil,
+        sourceStartLine: Int? = nil,
+        sourceEndLine: Int? = nil
     ) {
         self.kind = kind
         self.text = text
@@ -160,6 +179,8 @@ public struct AgentMarkdownNode: Codable, Equatable, Sendable {
         self.destination = destination
         self.language = language
         self.alignment = alignment
+        self.sourceStartLine = sourceStartLine
+        self.sourceEndLine = sourceEndLine
     }
 }
 
@@ -197,6 +218,29 @@ private extension AgentMarkdownDocument {
         }
 
         private mutating func node(from markup: any Markdown.Markup, depth: Int) -> AgentMarkdownNode? {
+            guard let node = unpositionedNode(from: markup, depth: depth) else { return nil }
+            return positioned(node, from: markup)
+        }
+
+        /// Read ranges on the original parsed tree, before any image rendering
+        /// placeholders or inline lowering. CRLF is one source line in cmark;
+        /// full-document parsing also preserves reference definitions elsewhere.
+        private func positioned(_ node: AgentMarkdownNode, from markup: any Markdown.Markup) -> AgentMarkdownNode {
+            guard keepsLinks, let range = markup.range else { return node }
+            switch node.kind {
+            case .paragraph, .heading, .quote, .unorderedList, .orderedList,
+                 .listItem, .codeBlock, .thematicBreak, .table, .tableRow, .tableCell:
+                var result = node
+                result.sourceStartLine = range.lowerBound.line
+                result.sourceEndLine = max(range.lowerBound.line,
+                    range.upperBound.line - (range.upperBound.column == 1 ? 1 : 0))
+                return result
+            default:
+                return node
+            }
+        }
+
+        private mutating func unpositionedNode(from markup: any Markdown.Markup, depth: Int) -> AgentMarkdownNode? {
             guard reserveNode() else { return nil }
             guard depth <= AgentMarkdownDocument.maximumDepth else {
                 truncated = true
@@ -307,9 +351,14 @@ private extension AgentMarkdownDocument {
                 var end = index + 1
                 while end < children.count, children[end] is Markdown.Text { end += 1 }
                 let run = children[index..<end].compactMap { ($0 as? Markdown.Text)?.string }.joined()
+                let previous = index > 0 ? children[index - 1] : nil
+                // A new text run is not necessarily a new line: code, links
+                // and HTML leave a delimiter that cannot start an autolink.
+                let startsAtBoundary = previous == nil || previous is Markdown.SoftBreak || previous is Markdown.LineBreak
+                    || previous is Markdown.Strong || previous is Markdown.Emphasis || previous is Markdown.Strikethrough
                 let next = end < children.count ? children[end] : nil
                 let continues = next is Markdown.Strong || next is Markdown.Emphasis || next is Markdown.Strikethrough
-                if let linked = autolinked(run, depth: depth, continuesIntoNext: continues) {
+                if let linked = autolinked(run, depth: depth, startsAtBoundary: startsAtBoundary, continuesIntoNext: continues) {
                     nodes += linked
                 } else {
                     nodes += children[index..<end].compactMap { node(from: $0, depth: depth) }
@@ -324,9 +373,10 @@ private extension AgentMarkdownDocument {
         /// (`…/pkg/__init__.py` holds strong text), where GFM claims the whole
         /// address first. An address running into such a node stays text:
         /// linking its first part would open the wrong page.
-        private mutating func autolinked(_ text: String, depth: Int, continuesIntoNext: Bool) -> [AgentMarkdownNode]? {
+        private mutating func autolinked(_ text: String, depth: Int, startsAtBoundary: Bool, continuesIntoNext: Bool) -> [AgentMarkdownNode]? {
             let scalars = Array(text.unicodeScalars)
-            let matches = AgentMarkdownAutolink.matches(in: scalars).filter { !(continuesIntoNext && $0.reachesEnd) }
+            let matches = AgentMarkdownAutolink.matches(in: scalars, startsAtBoundary: startsAtBoundary)
+                .filter { !(continuesIntoNext && $0.reachesEnd) }
             guard !matches.isEmpty, depth < AgentMarkdownDocument.maximumDepth else { return nil }
             func string(_ range: Range<Int>) -> String {
                 var view = String.UnicodeScalarView()
@@ -342,9 +392,16 @@ private extension AgentMarkdownDocument {
                 }
                 guard reserveNode() else { return nodes }
                 let label = string(match.range)
-                if let destination = safeDestination(match.destination), reserveNode() {
-                    nodes.append(AgentMarkdownNode(kind: .link, children: [AgentMarkdownNode(kind: .text, text: limited(label))], destination: destination))
+                let destination = validatedDestination(match.destination)
+                if let destination,
+                   destination.utf8.count <= AgentMarkdownDocument.maximumOutputBytes - outputBytes,
+                   reserveNode() {
+                    // An autolink repeats its label in its destination. Charge
+                    // that shared text once, including www.'s added scheme.
+                    let destination = limited(destination, destination: true)
+                    nodes.append(AgentMarkdownNode(kind: .link, children: [AgentMarkdownNode(kind: .text, text: label)], destination: destination))
                 } else {
+                    if destination != nil { truncated = true }
                     nodes.append(AgentMarkdownNode(kind: .text, text: limited(label)))
                 }
                 cursor = match.range.upperBound
@@ -385,7 +442,7 @@ private extension AgentMarkdownDocument {
                 guard let node = tableCell(cell, header: header, alignment: alignmentName(alignment), depth: depth + 1) else { break }
                 cells.append(node)
             }
-            return AgentMarkdownNode(kind: .tableRow, children: cells)
+            return positioned(AgentMarkdownNode(kind: .tableRow, children: cells), from: markup)
         }
 
         private mutating func tableCell(
@@ -399,12 +456,12 @@ private extension AgentMarkdownDocument {
                 truncated = true
                 return AgentMarkdownNode(kind: .text, text: limited("…"))
             }
-            return AgentMarkdownNode(
+            return positioned(AgentMarkdownNode(
                 kind: .tableCell,
                 children: children(of: cell, depth: depth + 1),
                 level: header ? 1 : nil,
                 alignment: alignment
-            )
+            ), from: cell)
         }
 
         private func alignmentName(_ alignment: Markdown.Table.ColumnAlignment?) -> String? {
@@ -445,11 +502,17 @@ private extension AgentMarkdownDocument {
         }
 
         private mutating func safeDestination(_ destination: String?) -> String? {
-            if keepsLinks, let destination, !destination.isEmpty { return limited(destination, destination: true) }
-            guard let destination, let scheme = URL(string: destination)?.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else {
+            guard let destination = validatedDestination(destination) else { return nil }
+            return limited(destination, destination: true)
+        }
+
+        private func validatedDestination(_ destination: String?) -> String? {
+            guard let destination, AgentDisplayText.sanitize(destination) == destination else { return nil }
+            if keepsLinks, !destination.isEmpty { return destination }
+            guard let scheme = URL(string: destination)?.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else {
                 return nil
             }
-            return limited(destination, destination: true)
+            return destination
         }
     }
 }
@@ -468,12 +531,12 @@ enum AgentMarkdownAutolink {
         let reachesEnd: Bool
     }
 
-    static func matches(in scalars: [Unicode.Scalar]) -> [Match] {
+    static func matches(in scalars: [Unicode.Scalar], startsAtBoundary: Bool = true) -> [Match] {
         var matches: [Match] = []
         var domain: Domain?
         var index = 0
         while index < scalars.count {
-            if let match = match(in: scalars, at: index, domain: &domain) {
+            if let match = match(in: scalars, at: index, startsAtBoundary: startsAtBoundary, domain: &domain) {
                 matches.append(match)
                 index = match.range.upperBound
             } else {
@@ -483,7 +546,12 @@ enum AgentMarkdownAutolink {
         return matches
     }
 
-    private static func match(in scalars: [Unicode.Scalar], at start: Int, domain cached: inout Domain?) -> Match? {
+    /// `startsAtBoundary` says whether whatever precedes the run (paragraph
+    /// start, a line break, a closing emphasis delimiter) lets `www.` open at
+    /// offset 0. A code span, link or HTML before it does not.
+    private static func match(
+        in scalars: [Unicode.Scalar], at start: Int, startsAtBoundary: Bool, domain cached: inout Domain?
+    ) -> Match? {
         let first = scalars[start]
         guard first == "h" || first == "H" || first == "w" else { return nil }
         let previous = start > 0 ? scalars[start - 1] : nil
@@ -491,12 +559,17 @@ enum AgentMarkdownAutolink {
         let www: Bool
         if let length = schemeLength(scalars, at: start) {
             // cmark-gfm reads the scheme back from the colon over ASCII
-            // letters, so an address straight after CJK prose still links.
+            // letters, so an address straight after CJK prose or a code span
+            // still links; only `www.` needs a left boundary.
             if let previous, isASCIILetter(previous) { return nil }
             domainStart = start + length
             www = false
         } else if hasPrefix(scalars, at: start, wwwPrefix) {
-            if let previous, !isSpace(previous), !"*_~(".unicodeScalars.contains(previous) { return nil }
+            if let previous {
+                if !isSpace(previous), !"*_~(".unicodeScalars.contains(previous) { return nil }
+            } else if !startsAtBoundary {
+                return nil
+            }
             domainStart = start
             www = true
         } else {

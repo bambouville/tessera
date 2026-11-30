@@ -158,20 +158,20 @@ extension PortForwarder {
     var listeningStatusText: String {
         switch service {
         case .serving:
-            return String(localized: "serving · 0 active")
+            return String(localized: "Serving · 0 active")
         case .notServing:
             // A string, not a number: a port is not grouped ("3,000").
             let port = String(rule.target?.port ?? rule.bind.port)
             return String(
-                localized: "listening · nothing serving on remote port \(port)",
+                localized: "Listening · nothing serving on remote port \(port)",
                 comment: "Port forwarding status; the argument is the TCP port on the remote side of the tunnel"
             )
         case .unknown:
             // A rule that is never probed, or whose server refuses to forward
             // at all, has nothing pending: "checking" would never resolve.
             return probesServiceActively && !forwardingProhibited
-                ? String(localized: "listening · checking…")
-                : String(localized: "listening · 0 active")
+                ? String(localized: "Listening · checking…")
+                : String(localized: "Listening · 0 active")
         }
     }
 }

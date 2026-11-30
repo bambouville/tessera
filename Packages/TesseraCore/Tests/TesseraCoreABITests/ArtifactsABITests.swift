@@ -26,7 +26,7 @@ final class ArtifactsABITests: XCTestCase {
         let url = try XCTUnwrap(Bundle.module.url(forResource: "artifacts-abi-golden", withExtension: "json"))
         let fixture = try JSONDecoder().decode(GoldenFile.self, from: Data(contentsOf: url))
         XCTAssertEqual(fixture.version, 1)
-        XCTAssertEqual(fixture.cases.count, 42)
+        XCTAssertEqual(fixture.cases.count, 59)
         XCTAssertEqual(Set(fixture.cases.map(\.symbol)).count, 19)
         for golden in fixture.cases {
             if golden.symbol == "tessera_artifacts_listening_ports_command" {

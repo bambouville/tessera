@@ -1,8 +1,8 @@
 {
-  "require device owner authentication to unlock": {
-    "de": "zum Entsperren Authentifizierung des Gerätebesitzers verlangen",
-    "es": "exigir la autenticación del propietario del dispositivo para desbloquear",
-    "fr": "exiger l'authentification du propriétaire de l'appareil pour déverrouiller",
+  "Require Device Owner Authentication to Unlock": {
+    "de": "Zum Entsperren Authentifizierung des Gerätebesitzers verlangen",
+    "es": "Exigir la autenticación del propietario del dispositivo para desbloquear",
+    "fr": "Exiger l'authentification du propriétaire de l'appareil pour déverrouiller",
     "ja": "ロック解除にデバイス所有者の認証を要求",
     "zh-Hans": "解锁时要求设备所有者认证",
     "zh-Hant": "解鎖時要求裝置擁有者驗證"
@@ -15,26 +15,26 @@
     "zh-Hans": "优先使用 Face ID，回退到设备密码",
     "zh-Hant": "優先使用 Face ID，回退到裝置密碼"
   },
-  "auto-lock after idle": {
-    "de": "nach Inaktivität automatisch sperren",
-    "es": "bloquear automáticamente tras la inactividad",
-    "fr": "verrouiller automatiquement après inactivité",
+  "Auto-Lock After Idle": {
+    "de": "Nach Inaktivität automatisch sperren",
+    "es": "Bloquear automáticamente tras la inactividad",
+    "fr": "Verrouiller automatiquement après inactivité",
     "ja": "一定時間操作がないと自動でロック",
     "zh-Hans": "闲置后自动锁定",
     "zh-Hant": "閒置後自動鎖定"
   },
-  "lock when backgrounded": {
-    "de": "im Hintergrund sperren",
-    "es": "bloquear al pasar a segundo plano",
-    "fr": "verrouiller en arrière-plan",
+  "Lock When Backgrounded": {
+    "de": "Im Hintergrund sperren",
+    "es": "Bloquear al pasar a segundo plano",
+    "fr": "Verrouiller en arrière-plan",
     "ja": "バックグラウンドに移ったらロック",
     "zh-Hans": "进入后台时锁定",
     "zh-Hant": "進入背景時鎖定"
   },
-  "authorize key connection bursts": {
+  "Authorize Key Connection Bursts": {
     "de": "Verbindungsschübe mit einem Key autorisieren",
-    "es": "autorizar ráfagas de conexión con la clave",
-    "fr": "autoriser des salves de connexions avec la clé",
+    "es": "Autorizar ráfagas de conexión con la clave",
+    "fr": "Autoriser des salves de connexions avec la clé",
     "ja": "キーによる連続接続をまとめて認可",
     "zh-Hans": "为密钥的连续连接授权",
     "zh-Hant": "為金鑰的連續連線授權"
@@ -47,31 +47,31 @@
     "zh-Hans": "Face ID 或密码；一次授权可在 30 秒内覆盖同一端点和同一密钥",
     "zh-Hant": "Face ID 或密碼；一次授權可在 30 秒內涵蓋同一端點和同一金鑰"
   },
-  "also enables device owner authentication": {
-    "de": "aktiviert außerdem die Authentifizierung des Gerätebesitzers",
-    "es": "también activa la autenticación del propietario del dispositivo",
-    "fr": "active également l'authentification du propriétaire de l'appareil",
+  "Also enables device owner authentication": {
+    "de": "Aktiviert außerdem die Authentifizierung des Gerätebesitzers",
+    "es": "También activa la autenticación del propietario del dispositivo",
+    "fr": "Active également l'authentification du propriétaire de l'appareil",
     "ja": "デバイス所有者の認証も有効になります",
     "zh-Hans": "同时会启用设备所有者认证",
     "zh-Hant": "同時會啟用裝置擁有者驗證"
   },
-  "connecting — %@": {
-    "de": "verbinde – %@",
-    "es": "conectando: %@",
-    "fr": "connexion — %@",
+  "Connecting — %@": {
+    "de": "Verbinde – %@",
+    "es": "Conectando: %@",
+    "fr": "Connexion — %@",
     "ja": "接続中 — %@",
     "zh-Hans": "正在连接 —— %@",
     "zh-Hant": "正在連線 —— %@"
   },
-  "possible WSL2 / Tailscale MTU issue": {
-    "de": "mögliches MTU-Problem mit WSL2 / Tailscale",
-    "es": "posible problema de MTU con WSL2 / Tailscale",
-    "fr": "problème de MTU possible avec WSL2 / Tailscale",
+  "Possible WSL2 / Tailscale MTU Issue": {
+    "de": "Mögliches MTU-Problem mit WSL2 / Tailscale",
+    "es": "Posible problema de MTU con WSL2 / Tailscale",
+    "fr": "Problème de MTU possible avec WSL2 / Tailscale",
     "ja": "WSL2 / Tailscale の MTU の問題の可能性があります",
     "zh-Hans": "可能是 WSL2 / Tailscale 的 MTU 问题",
     "zh-Hant": "可能是 WSL2 / Tailscale 的 MTU 問題"
   },
-  "Dismiss network warning": {
+  "Dismiss Network Warning": {
     "de": "Netzwerkwarnung ausblenden",
     "es": "Descartar el aviso de red",
     "fr": "Masquer l'avertissement réseau",
@@ -79,18 +79,18 @@
     "zh-Hans": "关闭网络警告",
     "zh-Hant": "關閉網路警告"
   },
-  "edit host": {
+  "Edit Host": {
     "de": "Host bearbeiten",
-    "es": "editar el host",
-    "fr": "modifier l'hôte",
+    "es": "Editar el host",
+    "fr": "Modifier l'hôte",
     "ja": "ホストを編集",
     "zh-Hans": "编辑主机",
     "zh-Hant": "編輯主機"
   },
-  "learn more": {
-    "de": "mehr erfahren",
-    "es": "más información",
-    "fr": "en savoir plus",
+  "Learn More": {
+    "de": "Mehr erfahren",
+    "es": "Más información",
+    "fr": "En savoir plus",
     "ja": "詳しい情報",
     "zh-Hans": "了解更多",
     "zh-Hant": "了解更多"
@@ -151,10 +151,10 @@
     "zh-Hans": "无法保存密钥元数据（%@），安全清理也失败了（%@）。未报告任何成功。",
     "zh-Hant": "無法儲存金鑰中繼資料（%@），安全清理也失敗了（%@）。未回報任何成功。"
   },
-  "upload to host": {
-    "de": "auf Host hochladen",
-    "es": "subir al host",
-    "fr": "téléverser vers l'hôte",
+  "Upload to Host": {
+    "de": "Auf Host hochladen",
+    "es": "Subir al host",
+    "fr": "Téléverser vers l'hôte",
     "ja": "ホストにアップロード",
     "zh-Hans": "上传到主机",
     "zh-Hant": "上傳到主機"
@@ -167,7 +167,7 @@
     "zh-Hans": "上传",
     "zh-Hant": "上傳"
   },
-  "Connect & upload": {
+  "Connect & Upload": {
     "de": "Verbinden und hochladen",
     "es": "Conectar y subir",
     "fr": "Se connecter et téléverser",
@@ -175,15 +175,15 @@
     "zh-Hans": "连接并上传",
     "zh-Hant": "連線並上傳"
   },
-  "needs a live session on the selected host": {
-    "de": "erfordert eine laufende Sitzung auf dem gewählten Host",
-    "es": "necesita una sesión activa en el host seleccionado",
-    "fr": "nécessite une session active sur l'hôte sélectionné",
+  "Needs a live session on the selected host": {
+    "de": "Erfordert eine laufende Sitzung auf dem gewählten Host",
+    "es": "Necesita una sesión activa en el host seleccionado",
+    "fr": "Nécessite une session active sur l'hôte sélectionné",
     "ja": "選択したホストで実行中のセッションが必要です",
     "zh-Hans": "需要所选主机上有一个活动会话",
     "zh-Hant": "需要所選主機上有一個進行中的工作階段"
   },
-  "Paste path into active session": {
+  "Paste Path into Active Session": {
     "de": "Pfad in die aktive Sitzung einsetzen",
     "es": "Pegar la ruta en la sesión activa",
     "fr": "Coller le chemin dans la session active",
@@ -191,18 +191,18 @@
     "zh-Hans": "将路径粘贴到活动会话",
     "zh-Hant": "將路徑貼上到進行中的工作階段"
   },
-  "types the file's remote path into %@ after upload — on by default for temp": {
-    "de": "tippt den entfernten Pfad der Datei nach dem Hochladen in %@ ein – für temporäre Uploads standardmäßig an",
-    "es": "escribe la ruta remota del archivo en %@ tras la subida: activado por omisión para los temporales",
-    "fr": "saisit le chemin distant du fichier dans %@ après le téléversement — activé par défaut pour les fichiers temporaires",
+  "Types the file's remote path into %@ after upload — on by default for temp": {
+    "de": "Tippt den entfernten Pfad der Datei nach dem Hochladen in %@ ein – für temporäre Uploads standardmäßig an",
+    "es": "Escribe la ruta remota del archivo en %@ tras la subida: activado por omisión para los temporales",
+    "fr": "Saisit le chemin distant du fichier dans %@ après le téléversement — activé par défaut pour les fichiers temporaires",
     "ja": "アップロード後、ファイルのリモートパスを %@ に入力します。一時ファイルでは初期状態でオンです",
     "zh-Hans": "上传后把文件的远程路径输入到 %@ —— 临时文件默认开启",
     "zh-Hant": "上傳後把檔案的遠端路徑輸入到 %@ —— 暫存檔案預設開啟"
   },
-  "types the file's remote path into %@ once its session finishes connecting": {
-    "de": "tippt den entfernten Pfad der Datei in %@ ein, sobald deren Sitzung verbunden ist",
-    "es": "escribe la ruta remota del archivo en %@ en cuanto su sesión termine de conectarse",
-    "fr": "saisit le chemin distant du fichier dans %@ dès que sa session est connectée",
+  "Types the file's remote path into %@ once its session finishes connecting": {
+    "de": "Tippt den entfernten Pfad der Datei in %@ ein, sobald deren Sitzung verbunden ist",
+    "es": "Escribe la ruta remota del archivo en %@ en cuanto su sesión termine de conectarse",
+    "fr": "Saisit le chemin distant du fichier dans %@ dès que sa session est connectée",
     "ja": "そのセッションの接続が完了したら、ファイルのリモートパスを %@ に入力します",
     "zh-Hans": "该会话连接完成后，把文件的远程路径输入到 %@",
     "zh-Hant": "該工作階段連線完成後，把檔案的遠端路徑輸入到 %@"
@@ -255,37 +255,37 @@
     "zh-Hans": "此密钥在主机路由的早期版本上有已记录的访问权限。请先吊销或处理该权限，再申请新的授权。",
     "zh-Hant": "此金鑰在主機路由的早期版本上有已記錄的存取權限。請先撤銷或處理該權限，再申請新的授權。"
   },
-  "Could not start mosh: `mosh-server` never printed a MOSH CONNECT line.": {
-    "de": "mosh konnte nicht gestartet werden: `mosh-server` hat nie eine MOSH-CONNECT-Zeile ausgegeben.",
-    "es": "No se pudo iniciar mosh: `mosh-server` nunca imprimió una línea MOSH CONNECT.",
-    "fr": "Impossible de démarrer mosh : `mosh-server` n'a jamais affiché de ligne MOSH CONNECT.",
-    "ja": "mosh を起動できませんでした: `mosh-server` が MOSH CONNECT 行を出力しませんでした。",
-    "zh-Hans": "无法启动 mosh：`mosh-server` 始终没有输出 MOSH CONNECT 行。",
-    "zh-Hant": "無法啟動 mosh：`mosh-server` 始終沒有輸出 MOSH CONNECT 行。"
+  "Could not start Mosh: `mosh-server` never printed a MOSH CONNECT line.": {
+    "de": "Mosh konnte nicht gestartet werden: `mosh-server` hat nie eine Mosh-CONNECT-Zeile ausgegeben.",
+    "es": "No se pudo iniciar Mosh: `mosh-server` nunca imprimió una línea MOSH CONNECT.",
+    "fr": "Impossible de démarrer Mosh : `mosh-server` n'a jamais affiché de ligne MOSH CONNECT.",
+    "ja": "Mosh を起動できませんでした: `mosh-server` が MOSH CONNECT 行を出力しませんでした。",
+    "zh-Hans": "无法启动 Mosh：`mosh-server` 始终没有输出 MOSH CONNECT 行。",
+    "zh-Hant": "無法啟動 Mosh：`mosh-server` 始終沒有輸出 MOSH CONNECT 行。"
   },
-  "Could not start mosh: `mosh-server` printed a malformed MOSH CONNECT line.": {
-    "de": "mosh konnte nicht gestartet werden: `mosh-server` hat eine fehlerhafte MOSH-CONNECT-Zeile ausgegeben.",
-    "es": "No se pudo iniciar mosh: `mosh-server` imprimió una línea MOSH CONNECT mal formada.",
-    "fr": "Impossible de démarrer mosh : `mosh-server` a affiché une ligne MOSH CONNECT mal formée.",
-    "ja": "mosh を起動できませんでした: `mosh-server` が不正な形式の MOSH CONNECT 行を出力しました。",
-    "zh-Hans": "无法启动 mosh：`mosh-server` 输出了格式错误的 MOSH CONNECT 行。",
-    "zh-Hant": "無法啟動 mosh：`mosh-server` 輸出了格式錯誤的 MOSH CONNECT 行。"
+  "Could not start Mosh: `mosh-server` printed a malformed MOSH CONNECT line.": {
+    "de": "Mosh konnte nicht gestartet werden: `mosh-server` hat eine fehlerhafte Mosh-CONNECT-Zeile ausgegeben.",
+    "es": "No se pudo iniciar Mosh: `mosh-server` imprimió una línea MOSH CONNECT mal formada.",
+    "fr": "Impossible de démarrer Mosh : `mosh-server` a affiché une ligne MOSH CONNECT mal formée.",
+    "ja": "Mosh を起動できませんでした: `mosh-server` が不正な形式の MOSH CONNECT 行を出力しました。",
+    "zh-Hans": "无法启动 Mosh：`mosh-server` 输出了格式错误的 MOSH CONNECT 行。",
+    "zh-Hant": "無法啟動 Mosh：`mosh-server` 輸出了格式錯誤的 MOSH CONNECT 行。"
   },
-  "Could not start mosh: the remote host does not have `mosh-server` installed or on PATH.": {
-    "de": "mosh konnte nicht gestartet werden: Auf dem entfernten Host ist `mosh-server` nicht installiert oder nicht im PATH.",
-    "es": "No se pudo iniciar mosh: el host remoto no tiene `mosh-server` instalado ni en el PATH.",
-    "fr": "Impossible de démarrer mosh : l'hôte distant n'a pas `mosh-server` installé ou dans son PATH.",
-    "ja": "mosh を起動できませんでした: リモートホストに `mosh-server` がインストールされていないか、PATH に含まれていません。",
-    "zh-Hans": "无法启动 mosh：远程主机未安装 `mosh-server`，或它不在 PATH 中。",
-    "zh-Hant": "無法啟動 mosh：遠端主機未安裝 `mosh-server`，或它不在 PATH 中。"
+  "Could not start Mosh: the remote host does not have `mosh-server` installed or on PATH.": {
+    "de": "Mosh konnte nicht gestartet werden: Auf dem entfernten Host ist `mosh-server` nicht installiert oder nicht im PATH.",
+    "es": "No se pudo iniciar Mosh: el host remoto no tiene `mosh-server` instalado ni en el PATH.",
+    "fr": "Impossible de démarrer Mosh : l'hôte distant n'a pas `mosh-server` installé ou dans son PATH.",
+    "ja": "Mosh を起動できませんでした: リモートホストに `mosh-server` がインストールされていないか、PATH に含まれていません。",
+    "zh-Hans": "无法启动 Mosh：远程主机未安装 `mosh-server`，或它不在 PATH 中。",
+    "zh-Hant": "無法啟動 Mosh：遠端主機未安裝 `mosh-server`，或它不在 PATH 中。"
   },
-  "Could not start mosh: the remote bootstrap command failed with exit status %lld.": {
-    "de": "mosh konnte nicht gestartet werden: Der entfernte Bootstrap-Befehl endete mit Status %lld.",
-    "es": "No se pudo iniciar mosh: el comando de arranque remoto terminó con el estado %lld.",
-    "fr": "Impossible de démarrer mosh : la commande d'amorçage distante s'est terminée avec le statut %lld.",
-    "ja": "mosh を起動できませんでした: リモートのブートストラップコマンドが終了ステータス %lld で失敗しました。",
-    "zh-Hans": "无法启动 mosh：远程引导命令以退出状态 %lld 失败。",
-    "zh-Hant": "無法啟動 mosh：遠端啟動指令以結束狀態 %lld 失敗。"
+  "Could not start Mosh: the remote bootstrap command failed with exit status %lld.": {
+    "de": "Mosh konnte nicht gestartet werden: Der entfernte Bootstrap-Befehl endete mit Status %lld.",
+    "es": "No se pudo iniciar Mosh: el comando de arranque remoto terminó con el estado %lld.",
+    "fr": "Impossible de démarrer Mosh : la commande d'amorçage distante s'est terminée avec le statut %lld.",
+    "ja": "Mosh を起動できませんでした: リモートのブートストラップコマンドが終了ステータス %lld で失敗しました。",
+    "zh-Hans": "无法启动 Mosh：远程引导命令以退出状态 %lld 失败。",
+    "zh-Hant": "無法啟動 Mosh：遠端啟動指令以結束狀態 %lld 失敗。"
   },
   "Connection cancelled because the server's host key was not trusted.": {
     "de": "Die Verbindung wurde abgebrochen, weil dem Host-Key des Servers nicht vertraut wurde.",
@@ -335,76 +335,60 @@
     "zh-Hans": "无法校验 Tessera shell 集成：%@",
     "zh-Hant": "無法檢驗 Tessera shell 整合：%@"
   },
-  "background": {
-    "de": "Hintergrund",
-    "es": "fondo",
-    "fr": "arrière-plan",
-    "ja": "背景",
-    "zh-Hans": "背景",
-    "zh-Hant": "背景"
-  },
-  "solid color from the selected theme.": {
-    "de": "einfarbig in der Farbe des gewählten Themas.",
-    "es": "color sólido del tema seleccionado.",
-    "fr": "couleur unie issue du thème sélectionné.",
+  "Solid color from the selected theme.": {
+    "de": "Einfarbig in der Farbe des gewählten Themas.",
+    "es": "Color sólido del tema seleccionado.",
+    "fr": "Couleur unie issue du thème sélectionné.",
     "ja": "選択したテーマの単色を使います。",
     "zh-Hans": "使用所选主题的纯色。",
     "zh-Hant": "使用所選主題的純色。"
   },
-  "applies to every session unless a host overrides it. full-screen apps that set their own colors (vim, htop) paint over the picture.": {
-    "de": "gilt für jede Sitzung, sofern ein Host es nicht überschreibt. Vollbild-Programme mit eigenen Farben (vim, htop) übermalen das Bild.",
-    "es": "se aplica a todas las sesiones salvo que un host lo anule. las apps a pantalla completa que fijan sus propios colores (vim, htop) pintan por encima de la imagen.",
-    "fr": "s'applique à toutes les sessions, sauf si un hôte le remplace. les apps en plein écran qui définissent leurs propres couleurs (vim, htop) recouvrent l'image.",
+  "Applies to every session unless a host overrides it. Full-screen apps that set their own colors (vim, htop) paint over the picture.": {
+    "de": "Gilt für jede Sitzung, sofern ein Host es nicht überschreibt. Vollbild-Programme mit eigenen Farben (vim, htop) übermalen das Bild.",
+    "es": "Se aplica a todas las sesiones salvo que un host lo anule. Las apps a pantalla completa que fijan sus propios colores (vim, htop) pintan por encima de la imagen.",
+    "fr": "S'applique à toutes les sessions, sauf si un hôte le remplace. Les apps en plein écran qui définissent leurs propres couleurs (vim, htop) recouvrent l'image.",
     "ja": "ホスト側で上書きしない限り、すべてのセッションに適用されます。独自の色を設定する全画面アプリ（vim、htop）は、この画像の上に描画します。",
     "zh-Hans": "适用于所有会话，除非某台主机另行覆盖。自行设置颜色的全屏程序（vim、htop）会盖住图片。",
     "zh-Hant": "適用於所有工作階段，除非某台主機另行覆蓋。自行設定顏色的全螢幕程式（vim、htop）會蓋住圖片。"
   },
-  "tunnels": {
+  "Tunnels": {
     "de": "Tunnel",
-    "es": "túneles",
-    "fr": "tunnels",
+    "es": "Túneles",
+    "fr": "Tunnels",
     "ja": "トンネル",
     "zh-Hans": "隧道",
     "zh-Hant": "通道"
   },
-  "no tunnels yet": {
-    "de": "noch keine Tunnel",
-    "es": "aún no hay túneles",
-    "fr": "aucun tunnel pour l'instant",
+  "No tunnels yet": {
+    "de": "Noch keine Tunnel",
+    "es": "Aún no hay túneles",
+    "fr": "Aucun tunnel pour l'instant",
     "ja": "トンネルはまだありません",
     "zh-Hans": "还没有隧道",
     "zh-Hant": "還沒有通道"
   },
-  "all forwarding rules across your hosts.": {
-    "de": "alle Weiterleitungsregeln über deine Hosts hinweg.",
-    "es": "todas las reglas de reenvío de todos tus hosts.",
-    "fr": "toutes les règles de redirection de vos hôtes.",
+  "All forwarding rules across your hosts.": {
+    "de": "Alle Weiterleitungsregeln über deine Hosts hinweg.",
+    "es": "Todas las reglas de reenvío de todos tus hosts.",
+    "fr": "Toutes les règles de redirection de vos hôtes.",
     "ja": "すべてのホストにまたがる転送ルール。",
     "zh-Hans": "你所有主机上的全部转发规则。",
     "zh-Hant": "你所有主機上的全部轉發規則。"
   },
-  "open a host's editor → forwarding tab to add a rule. tunnels start automatically when you connect.": {
-    "de": "öffne den Editor eines Hosts → Tab „Weiterleitung“, um eine Regel hinzuzufügen. Tunnel starten automatisch, sobald du dich verbindest.",
-    "es": "abre el editor de un host → pestaña de reenvío para añadir una regla. los túneles se inician automáticamente al conectar.",
-    "fr": "ouvrez l'éditeur d'un hôte → onglet redirection pour ajouter une règle. les tunnels démarrent automatiquement à la connexion.",
+  "Open a host's editor → forwarding tab to add a rule. Tunnels start automatically when you connect.": {
+    "de": "Öffne den Editor eines Hosts → Tab „Weiterleitung“, um eine Regel hinzuzufügen. Tunnel starten automatisch, sobald du dich verbindest.",
+    "es": "Abre el editor de un host → pestaña de reenvío para añadir una regla. Los túneles se inician automáticamente al conectar.",
+    "fr": "Ouvrez l'éditeur d'un hôte → onglet redirection pour ajouter une règle. Les tunnels démarrent automatiquement à la connexion.",
     "ja": "ホストの編集画面 → 「転送」タブでルールを追加します。トンネルは接続時に自動的に開始します。",
     "zh-Hans": "打开某台主机的编辑器 → 转发标签即可添加规则。连接时隧道会自动启动。",
     "zh-Hant": "打開某台主機的編輯器 → 轉發標籤即可加入規則。連線時通道會自動啟動。"
   },
-  "connected": {
-    "de": "verbunden",
-    "es": "conectado",
-    "fr": "connecté",
+  "Connected": {
+    "de": "Verbunden",
+    "es": "Conectado",
+    "fr": "Connecté",
     "ja": "接続済み",
     "zh-Hans": "已连接",
     "zh-Hant": "已連線"
-  },
-  "disconnected": {
-    "de": "getrennt",
-    "es": "desconectado",
-    "fr": "déconnecté",
-    "ja": "未接続",
-    "zh-Hans": "已断开",
-    "zh-Hant": "已中斷"
   }
 }

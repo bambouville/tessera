@@ -267,16 +267,16 @@ class SessionHarnessInstrumentedTest {
     @Test
     fun peerAuthorityAndLaunchRecoveryRemainReachableOnPhone() {
         compose.onNodeWithTag("harness-tmux-peer").performScrollTo().performClick()
-        compose.onNodeWithText("continued on iPad").assertIsDisplayed()
-        compose.onNodeWithText("take back control").assertIsDisplayed()
+        compose.onNodeWithText("Continued on iPad").assertIsDisplayed()
+        compose.onNodeWithText("Take back control").assertIsDisplayed()
         compose.onNodeWithTag("continued-elsewhere-surface").performClick()
-        compose.onNodeWithText("taking back control…").assertIsDisplayed()
+        compose.onNodeWithText("Taking back control…").assertIsDisplayed()
 
         compose.onNodeWithTag("harness-launch-failed").performScrollTo().performClick()
-        compose.onNodeWithText("connection failed").assertIsDisplayed()
-        compose.onNodeWithText("edit host").assertIsDisplayed()
-        compose.onNodeWithText("retry").assertIsDisplayed()
-        compose.onNodeWithText("back").assertIsDisplayed()
+        compose.onNodeWithText("Connection failed").assertIsDisplayed()
+        compose.onNodeWithText("Edit host").assertIsDisplayed()
+        compose.onNodeWithText("Retry").assertIsDisplayed()
+        compose.onNodeWithText("Back").assertIsDisplayed()
     }
 
     @Test

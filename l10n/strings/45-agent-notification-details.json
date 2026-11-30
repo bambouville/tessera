@@ -1,0 +1,114 @@
+{
+  "%1$@ session “%2$@” on %3$@ needs attention": {
+    "de": "%1$@-Sitzung „%2$@“ auf %3$@ braucht Aufmerksamkeit",
+    "es": "la sesión de %1$@ «%2$@» en %3$@ necesita atención",
+    "fr": "la session %1$@ « %2$@ » sur %3$@ demande votre attention",
+    "ja": "%3$@ 上の %1$@ セッション「%2$@」に対応が必要です",
+    "zh-Hans": "%3$@ 上的 %1$@ 会话“%2$@”需要处理",
+    "zh-Hant": "%3$@ 上的 %1$@ 工作階段「%2$@」需要處理"
+  },
+  "%1$@ session “%2$@” needs attention": {
+    "de": "%1$@-Sitzung „%2$@“ braucht Aufmerksamkeit",
+    "es": "la sesión de %1$@ «%2$@» necesita atención",
+    "fr": "la session %1$@ « %2$@ » demande votre attention",
+    "ja": "%1$@ セッション「%2$@」に対応が必要です",
+    "zh-Hans": "%1$@ 会话“%2$@”需要处理",
+    "zh-Hant": "%1$@ 工作階段「%2$@」需要處理"
+  },
+  "%1$@ session on %2$@ needs attention": {
+    "de": "%1$@-Sitzung auf %2$@ braucht Aufmerksamkeit",
+    "es": "la sesión de %1$@ en %2$@ necesita atención",
+    "fr": "la session %1$@ sur %2$@ demande votre attention",
+    "ja": "%2$@ 上の %1$@ セッションに対応が必要です",
+    "zh-Hans": "%2$@ 上的 %1$@ 会话需要处理",
+    "zh-Hant": "%2$@ 上的 %1$@ 工作階段需要處理"
+  },
+  "%1$@ session needs attention": {
+    "de": "%1$@-Sitzung braucht Aufmerksamkeit",
+    "es": "la sesión de %1$@ necesita atención",
+    "fr": "la session %1$@ demande votre attention",
+    "ja": "%1$@ セッションに対応が必要です",
+    "zh-Hans": "%1$@ 会话需要处理",
+    "zh-Hant": "%1$@ 工作階段需要處理"
+  },
+  "%1$@ session “%2$@” on %3$@ just finished": {
+    "de": "%1$@-Sitzung „%2$@“ auf %3$@ ist gerade fertig geworden",
+    "es": "la sesión de %1$@ «%2$@» en %3$@ acaba de terminar",
+    "fr": "la session %1$@ « %2$@ » sur %3$@ vient de terminer",
+    "ja": "%3$@ 上の %1$@ セッション「%2$@」がたった今完了しました",
+    "zh-Hans": "%3$@ 上的 %1$@ 会话“%2$@”刚刚完成",
+    "zh-Hant": "%3$@ 上的 %1$@ 工作階段「%2$@」剛剛完成"
+  },
+  "%1$@ session “%2$@” just finished": {
+    "de": "%1$@-Sitzung „%2$@“ ist gerade fertig geworden",
+    "es": "la sesión de %1$@ «%2$@» acaba de terminar",
+    "fr": "la session %1$@ « %2$@ » vient de terminer",
+    "ja": "%1$@ セッション「%2$@」がたった今完了しました",
+    "zh-Hans": "%1$@ 会话“%2$@”刚刚完成",
+    "zh-Hant": "%1$@ 工作階段「%2$@」剛剛完成"
+  },
+  "%1$@ session on %2$@ just finished": {
+    "de": "%1$@-Sitzung auf %2$@ ist gerade fertig geworden",
+    "es": "la sesión de %1$@ en %2$@ acaba de terminar",
+    "fr": "la session %1$@ sur %2$@ vient de terminer",
+    "ja": "%2$@ 上の %1$@ セッションがたった今完了しました",
+    "zh-Hans": "%2$@ 上的 %1$@ 会话刚刚完成",
+    "zh-Hant": "%2$@ 上的 %1$@ 工作階段剛剛完成"
+  },
+  "%1$@ session just finished": {
+    "de": "%1$@-Sitzung ist gerade fertig geworden",
+    "es": "la sesión de %1$@ acaba de terminar",
+    "fr": "la session %1$@ vient de terminer",
+    "ja": "%1$@ セッションがたった今完了しました",
+    "zh-Hans": "%1$@ 会话刚刚完成",
+    "zh-Hant": "%1$@ 工作階段剛剛完成"
+  },
+  "%1$@ session “%2$@” on %3$@ failed": {
+    "de": "%1$@-Sitzung „%2$@“ auf %3$@ ist fehlgeschlagen",
+    "es": "la sesión de %1$@ «%2$@» en %3$@ falló",
+    "fr": "la session %1$@ « %2$@ » sur %3$@ a échoué",
+    "ja": "%3$@ 上の %1$@ セッション「%2$@」が失敗しました",
+    "zh-Hans": "%3$@ 上的 %1$@ 会话“%2$@”失败",
+    "zh-Hant": "%3$@ 上的 %1$@ 工作階段「%2$@」失敗"
+  },
+  "%1$@ session “%2$@” failed": {
+    "de": "%1$@-Sitzung „%2$@“ ist fehlgeschlagen",
+    "es": "la sesión de %1$@ «%2$@» falló",
+    "fr": "la session %1$@ « %2$@ » a échoué",
+    "ja": "%1$@ セッション「%2$@」が失敗しました",
+    "zh-Hans": "%1$@ 会话“%2$@”失败",
+    "zh-Hant": "%1$@ 工作階段「%2$@」失敗"
+  },
+  "%1$@ session on %2$@ failed": {
+    "de": "%1$@-Sitzung auf %2$@ ist fehlgeschlagen",
+    "es": "la sesión de %1$@ en %2$@ falló",
+    "fr": "la session %1$@ sur %2$@ a échoué",
+    "ja": "%2$@ 上の %1$@ セッションが失敗しました",
+    "zh-Hans": "%2$@ 上的 %1$@ 会话失败",
+    "zh-Hant": "%2$@ 上的 %1$@ 工作階段失敗"
+  },
+  "%1$@ session failed": {
+    "de": "%1$@-Sitzung ist fehlgeschlagen",
+    "es": "la sesión de %1$@ falló",
+    "fr": "la session %1$@ a échoué",
+    "ja": "%1$@ セッションが失敗しました",
+    "zh-Hans": "%1$@ 会话失败",
+    "zh-Hant": "%1$@ 工作階段失敗"
+  },
+  "Show Details": {
+    "de": "Details anzeigen",
+    "es": "Mostrar detalles",
+    "fr": "Afficher les détails",
+    "ja": "詳細を表示",
+    "zh-Hans": "显示详情",
+    "zh-Hant": "顯示詳細資訊"
+  },
+  "Agent, session name and host · off shows only what happened": {
+    "de": "Agent, Sitzungsname und Host · aus zeigt nur das Ereignis",
+    "es": "Agente, nombre de sesión y host · desactivado solo muestra qué pasó",
+    "fr": "Agent, nom de session et hôte · désactivé, affiche seulement ce qui s’est passé",
+    "ja": "エージェント、セッション名、ホスト · オフでは発生したことのみ表示",
+    "zh-Hans": "智能体、会话名称和主机 · 关闭时仅显示发生的事件",
+    "zh-Hant": "智慧體、工作階段名稱和主機 · 關閉時僅顯示發生的事件"
+  }
+}

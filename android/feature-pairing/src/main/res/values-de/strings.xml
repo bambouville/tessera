@@ -113,7 +113,7 @@
     <string name="pairing_choose_hosts_detail">Wähle die zu kopierenden Hosts. Erforderliche Jump-Hosts werden mit ihren Routen einbezogen.</string>
     <string name="pairing_hosts_to_copy_kicker">Zu kopierende Hosts</string>
     <string name="pairing_hosts_to_copy_detail">Ein nicht ausgewählter Host wird gar nicht kopiert. Wenn du einen Host abwählst, entfallen auch alle Hosts, die über ihn geroutet werden – kopiert wird also genau das, was markiert ist.</string>
-    <string name="pairing_next_choose_data">weiter: Daten auswählen</string>
+    <string name="pairing_next_choose_data">Weiter: Daten auswählen</string>
     <string name="pairing_familiar_title">Vertraute Umgebung einrichten</string>
     <string name="pairing_familiar_detail">Host-Adressen, Jump-Routen, lokale Portweiterleitungen, Terminal-Schriftart, Scrollback- und Signaltoneinstellungen sind enthalten.</string>
     <string name="pairing_trusted_server_keys">Vertrauenswürdige Server-Keys</string>
@@ -123,7 +123,7 @@
     <string name="pairing_environment_variables">Umgebungsvariablen</string>
     <string name="pairing_startup_snippets">Startskripte</string>
     <string name="pairing_optional_data_detail">Kann sensible Daten oder ausführbaren Shell-Text enthalten. Standardmäßig aus.</string>
-    <string name="pairing_next_review_transfer">weiter: Übertragung prüfen</string>
+    <string name="pairing_next_review_transfer">Weiter: Übertragung prüfen</string>
     <string name="pairing_select_one_host">Wähle mindestens einen Host zum Kopieren aus.</string>
     <string name="pairing_approve_source_access">Quellzugriff genehmigen</string>
     <string name="pairing_confirm_other_title">Auf dem anderen Gerät bestätigen</string>

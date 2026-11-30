@@ -1,0 +1,74 @@
+{
+  "Saved comments load when the host is connected": {
+    "fr": "Les commentaires enregistrés se chargent quand le host est connecté",
+    "de": "Gespeicherte Kommentare werden geladen, sobald der Host verbunden ist",
+    "es": "Los comentarios guardados se cargan al conectar el host",
+    "ja": "host接続時に保存済みコメントを読み込みます",
+    "zh-Hans": "连接 host 后会加载已保存的评论",
+    "zh-Hant": "連接 host 後會載入已儲存的評論"
+  },
+  "Could not load saved comments; previous comments kept": {
+    "fr": "Impossible de charger les commentaires enregistrés ; commentaires précédents conservés",
+    "de": "Gespeicherte Kommentare konnten nicht geladen werden; bisherige Kommentare bleiben erhalten",
+    "es": "No se pudieron cargar los comentarios guardados; se conservan los anteriores",
+    "ja": "保存済みコメントを読み込めませんでした。以前のコメントを保持しています",
+    "zh-Hans": "无法加载已保存的评论；已保留之前的评论",
+    "zh-Hant": "無法載入已儲存的評論；已保留先前的評論"
+  },
+  "Another review was saved; comments reloaded, try again": {
+    "fr": "Une autre relecture a été enregistrée ; commentaires rechargés, réessayez",
+    "de": "Eine weitere Prüfung wurde gespeichert; Kommentare neu geladen, erneut versuchen",
+    "es": "Se guardó otra revisión; comentarios recargados, inténtalo de nuevo",
+    "ja": "別のレビューが保存されました。コメントを再読み込みしました。もう一度お試しください",
+    "zh-Hans": "另一个审阅已保存；评论已重新加载，请重试",
+    "zh-Hant": "另一個審閱已儲存；評論已重新載入，請再試一次"
+  },
+  "May have been sent to %@ at %@": {
+    "fr": "Peut avoir été envoyé à %@ à %@",
+    "de": "Möglicherweise um %2$@ an %1$@ gesendet",
+    "es": "Puede haberse enviado a %@ a las %@",
+    "ja": "%2$@に%1$@へ送信された可能性があります",
+    "zh-Hans": "可能已于 %2$@ 发送给 %1$@",
+    "zh-Hant": "可能已於 %2$@ 傳送給 %1$@"
+  },
+  "It arrived": {
+    "fr": "Bien reçu",
+    "de": "Ist angekommen",
+    "es": "Ya llegó",
+    "ja": "届きました",
+    "zh-Hans": "已收到",
+    "zh-Hant": "已收到"
+  },
+  "Send Again": {
+    "fr": "Renvoyer",
+    "de": "Erneut senden",
+    "es": "Enviar de nuevo",
+    "ja": "再送信",
+    "zh-Hans": "再次发送",
+    "zh-Hant": "再次傳送"
+  },
+  "Saved %@ for %@": {
+    "fr": "Enregistré à %@ pour %@",
+    "de": "Gespeichert um %@ für %@",
+    "es": "Guardado a las %@ para %@",
+    "ja": "保存済み %@ · 宛先: %@",
+    "zh-Hans": "已保存 %@ · 发给 %@",
+    "zh-Hant": "已儲存 %@ · 傳給 %@"
+  },
+  "Saved %@": {
+    "fr": "Enregistré à %@",
+    "de": "Gespeichert um %@",
+    "es": "Guardado a las %@",
+    "ja": "保存済み %@",
+    "zh-Hans": "已保存 %@",
+    "zh-Hant": "已儲存 %@"
+  },
+  "The review was not sent; try again": {
+    "fr": "La relecture n’a pas été envoyée ; réessayez",
+    "de": "Die Prüfung wurde nicht gesendet; erneut versuchen",
+    "es": "La revisión no se envió; inténtalo de nuevo",
+    "ja": "レビューは送信されませんでした。もう一度お試しください",
+    "zh-Hans": "审阅未发送，请重试",
+    "zh-Hant": "審閱未傳送，請再試一次"
+  }
+}

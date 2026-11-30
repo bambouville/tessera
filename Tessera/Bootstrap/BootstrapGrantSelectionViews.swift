@@ -12,11 +12,11 @@ import TesseraCore
 enum BootstrapConsent {
     static func optionalTransferTitle(_ transfer: BootstrapOptionalTransfer) -> LocalizedStringResource {
         switch transfer {
-        case .launchCommands: "launch commands"
-        case .notes: "notes"
-        case .environmentVariables: "environment variables"
-        case .startupSnippets: "startup snippets"
-        case .trustedHostKeys: "trusted host keys"
+        case .launchCommands: "Launch Commands"
+        case .notes: "Notes"
+        case .environmentVariables: "Environment Variables"
+        case .startupSnippets: "Startup Snippets"
+        case .trustedHostKeys: "Trusted Host Keys"
         }
     }
 
@@ -88,7 +88,7 @@ private struct BootstrapConsentRow: View {
                     .foregroundStyle(symbolColor)
                 VStack(alignment: .leading, spacing: 4) {
                     title
-                        .font(Typography.tesseraMono(size: 13, weight: .medium))
+                        .font(Typography.ui(size: 13, weight: .medium))
                         .foregroundStyle(T.fg)
                     detail
                         .tesseraSansScaled(size: 13)
@@ -107,7 +107,7 @@ private struct BootstrapConsentRow: View {
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
-        .accessibilityValue(isSelected ? Text("selected") : Text("not selected"))
+        .accessibilityValue(isSelected ? Text("Selected") : Text("Not selected"))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
     }
@@ -129,9 +129,9 @@ struct BootstrapRecipientKeyCard: View {
     var body: some View {
         BootstrapConsentCard {
             VStack(alignment: .leading, spacing: 12) {
-                BootstrapConsentLabel("RECIPIENT PUBLIC KEY")
+                BootstrapConsentLabel("Recipient Public Key")
                 Text(fingerprint)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.code(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .textSelection(.enabled)
                 if showsSoftwareKeyWarning {
@@ -160,7 +160,7 @@ struct BootstrapOptionalTransfersSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            BootstrapConsentLabel("OPTIONAL HOST DATA · OFF BY DEFAULT")
+            BootstrapConsentLabel("Optional Host Data · off by Default")
             Text("These fields may contain secrets or change first-connect trust. Select only what you intend to copy to \(peerDisplayName).")
                 .tesseraSansScaled(size: 13)
                 .foregroundStyle(T.fgMuted)
@@ -204,8 +204,8 @@ struct BootstrapHostGrantsSection: View {
 
     private var sectionLabel: LocalizedStringKey {
         switch mode {
-        case .grants: "HOST GRANTS"
-        case .copy: "HOSTS TO COPY"
+        case .grants: "Host Grants"
+        case .copy: "Hosts to Copy"
         }
     }
 
@@ -270,7 +270,7 @@ struct SetupFlowShell<Content: View>: View {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(T.fg)
                     Spacer()
                     if canCancel {
-                        Button("cancel", action: cancel)
+                        Button("Cancel", action: cancel)
                             .font(.subheadline).foregroundStyle(T.fgMuted)
                             .frame(minWidth: 44, minHeight: 44)
                             .accessibilityIdentifier("\(identifier).cancel")
@@ -383,22 +383,22 @@ struct SetupCodeVerification: View {
     let reject: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            SetupFlowHeading(waiting ? "Confirm on your other device" : "Do the codes match?",
+            SetupFlowHeading(waiting ? "Confirm on Your Other Device" : "Do the Codes Match?",
                              detail: waiting ? "This device confirmed the code. Confirm the same code on the other screen to continue." : "Compare all six digits on both screens before continuing. No setup has been sent yet.",
                              symbol: waiting ? "checkmark.shield" : "lock.shield")
             Text(verbatim: code)
-                .font(.system(size: 42, weight: .medium, design: .monospaced)).tracking(6)
+                .font(Typography.ui(size: 42, weight: .medium).monospacedDigit()).tracking(6)
                 .lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(T.fg)
                 .frame(maxWidth: .infinity).padding(.vertical, 28)
                 .background(T.panelBg, in: RoundedRectangle(cornerRadius: 16))
                 .accessibilityIdentifier(codeIdentifier)
                 .accessibilityLabel(Text(verbatim: code.map(String.init).joined(separator: " ")))
             if waiting {
-                SetupFlowProgress(title: "waiting for the other device")
+                SetupFlowProgress(title: "Waiting for the other device")
             } else {
-                Button("codes match", action: confirm).buttonStyle(.borderedProminent).controlSize(.large)
+                Button("Codes Match", action: confirm).buttonStyle(.borderedProminent).controlSize(.large)
                     .accessibilityIdentifier(matchIdentifier)
-                Button("does not match", role: .destructive, action: reject).buttonStyle(.bordered).controlSize(.large)
+                Button("Does Not Match", role: .destructive, action: reject).buttonStyle(.bordered).controlSize(.large)
                     .accessibilityIdentifier(rejectIdentifier)
             }
         }
@@ -424,25 +424,25 @@ struct SetupSelectionReview: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            Picker("Review setup", selection: $step) {
+            Picker("Review Setup", selection: $step) {
                 Text("Hosts").tag(0); Text("Include").tag(1); Text("Review").tag(2)
             }.pickerStyle(.segmented)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: step)
             if step == 0 {
-                SetupFlowHeading("Choose your hosts", detail: mode == .copy
+                SetupFlowHeading("Choose Your Hosts", detail: mode == .copy
                     ? "Choose which hosts to copy. Required jump hosts are included with their routes."
                     : "All hosts are copied. Choose which hosts also receive this device’s public key for access.", symbol: "server.rack")
                 BootstrapHostGrantsSection(checklist: selection.checklist, selectedHostIDs: selection.selectedHostIDs,
                                           mode: mode, identifierPrefix: identifier, onToggle: onHost)
-                Button("next: choose data") { step = 1 }.buttonStyle(.borderedProminent).controlSize(.large)
+                Button("Next: Choose Data") { step = 1 }.buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(!projection.allows(.approve))
             } else if step == 1 {
-                SetupFlowHeading("Make it feel familiar", detail: "Host addresses, jump routes, port forwards, and portable appearance settings are included. Choose any additional data below.", symbol: "slider.horizontal.3")
+                SetupFlowHeading("Make It Feel Familiar", detail: "Host addresses, jump routes, port forwards, and portable appearance settings are included. Choose any additional data below.", symbol: "slider.horizontal.3")
                 BootstrapOptionalTransfersSection(peerDisplayName: selection.peerDisplayName,
                     selected: selection.selectedOptionalTransfers, identifierPrefix: identifier, onToggle: onOptional)
-                Button("next: review transfer") { step = 2 }.buttonStyle(.borderedProminent).controlSize(.large)
+                Button("Next: Review Transfer") { step = 2 }.buttonStyle(.borderedProminent).controlSize(.large)
             } else {
-                SetupFlowHeading("Ready to copy", detail: "Review this transfer to \(selection.peerDisplayName). Passwords and private keys never leave this device.", symbol: "checklist")
+                SetupFlowHeading("Ready to Copy", detail: "Review this transfer to \(selection.peerDisplayName). Passwords and private keys never leave this device.", symbol: "checklist")
                 BootstrapConsentCard {
                     VStack(alignment: .leading, spacing: 10) {
                         ForEach(selection.checklist.filter { projection.copiedHostIDs.contains($0.id) }) { item in
@@ -466,7 +466,7 @@ struct SetupSelectionReview: View {
                 BootstrapRecipientKeyCard(fingerprint: selection.publicKeyFingerprint,
                     showsSoftwareKeyWarning: selection.publicKeyProtection == .software,
                     softwareKeyWarning: softwareKeyWarning, identifierPrefix: identifier)
-                Button("approve transfer", action: approve).buttonStyle(.borderedProminent).controlSize(.large)
+                Button("Approve Transfer", action: approve).buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(!projection.allows(.approve)).accessibilityIdentifier("\(identifier).approve")
             }
         }
@@ -489,16 +489,16 @@ enum SetupAccessCopy {
     }
     static func label(_ outcome: SetupFlowPresentationV1.Outcome) -> LocalizedStringResource {
         switch outcome {
-        case .authorized: "AUTHORIZED"
-        case .alreadyAuthorized: "ALREADY AUTHORIZED"
-        case .configurationCopied: "CONFIGURATION COPIED"
-        case .passwordNeeded: "PASSWORD ON FIRST CONNECT"
-        case .failed: "FAILED"
-        case .skipped: "SKIPPED"
-        case .notSelected: "NOT SELECTED"
-        case .notImported: "NOT IMPORTED"
-        case .excluded: "EXCLUDED"
-        case .uncertain: "ACCESS NOT VERIFIED"
+        case .authorized: "Authorized"
+        case .alreadyAuthorized: "Already authorized"
+        case .configurationCopied: "Configuration copied"
+        case .passwordNeeded: "Password on first connect"
+        case .failed: "Failed"
+        case .skipped: "Skipped"
+        case .notSelected: "Not selected"
+        case .notImported: "Not imported"
+        case .excluded: "Excluded"
+        case .uncertain: "Access not verified"
         }
     }
 }
@@ -525,7 +525,7 @@ struct SetupHostAccessRow: View {
             Text(SetupAccessCopy.label(outcome)).font(.caption.weight(.semibold)).foregroundStyle(color)
             if let detail { detail.font(.subheadline).foregroundStyle(T.fgMuted).fixedSize(horizontal: false, vertical: true) }
             if let configure {
-                Button("configure later", action: configure).buttonStyle(.bordered).controlSize(.large)
+                Button("Configure Later", action: configure).buttonStyle(.bordered).controlSize(.large)
                     .accessibilityIdentifier(configureIdentifier)
             }
         }
@@ -550,7 +550,7 @@ struct SetupFlowPresentationHarness: View {
         selectedHostIDs: [], selectedOptionalTransfers: [])
     private var nearby: Bool { ProcessInfo.processInfo.environment["TESSERA_SETUP_FLOW_MODE"] == "nearby" }
     var body: some View {
-        SetupFlowShell(title: "Bring your setup with you", presentation: SetupFlowPresentationV1.project(
+        SetupFlowShell(title: "Bring Your Setup with You", presentation: SetupFlowPresentationV1.project(
             .init(entry: nearby ? .nearby : .qr, phase: phase)), identifier: "setup-harness", cancel: {}) {
             if phase == .compareCode {
                 SetupCodeVerification(code: "123456", waiting: false, codeIdentifier: "harness.code",
@@ -566,9 +566,9 @@ struct SetupFlowPresentationHarness: View {
                     }, approve: { phase = .completed })
             } else if phase == .failed {
                 SetupFlowHeading("Pairing stopped", resolvedDetail: String(localized: SetupAccessCopy.failure(.codeMismatch)), symbol: "exclamationmark.shield")
-                Button("start again") { phase = .compareCode }
+                Button("Start Again") { phase = .compareCode }
             } else {
-                SetupFlowHeading("Setup copied", detail: "Some hosts still need attention.", symbol: "checkmark.circle")
+                SetupFlowHeading("Setup Copied", detail: "Some hosts still need attention.", symbol: "checkmark.circle")
                 SetupHostAccessRow(name: "Build server", outcome: nearby ? .notSelected : .authorized,
                     detail: Text(nearby ? "Configuration was copied. No public-key access was selected." : "The recipient public key was installed and verified."))
                 SetupHostAccessRow(name: "Password server", outcome: .passwordNeeded,

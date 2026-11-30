@@ -17,6 +17,7 @@ struct SettingsPageView: View {
 
     @State private var localSelectedSection: SettingsSection?
     @State private var fold: DuoFold?
+    @FocusState private var categorySearchFocused: Bool
 
     init(
         selectedSection: Binding<SettingsSection?>? = nil,
@@ -81,13 +82,8 @@ struct SettingsPageView: View {
             phoneBody
                 .onDuoFoldChange(noteFold)
         } else {
-            HStack(spacing: 0) {
-                leftPane()
-
-                rightPane
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(T.bg)
+            // The regular shell owns the category list in SessionSidebar.
+            rightPane()
         }
     }
 
@@ -105,11 +101,11 @@ struct SettingsPageView: View {
                 railSplitBody {
                     HStack(spacing: railFoldGap(container: container)) {
                         leftPane(width: listWidth)
-                        rightPane
+                        rightPane(showsSwitcher: false)
                     }
                 }
             case .listOverDetail(let split):
-                let detail = ManagementSplitPolicy.detailFrame(split)
+                let detail = ManagementSplitPolicy.detailFrame(split, listOwnsFocus: categorySearchFocused)
                 let coversList = detail != split.detail
                 railSplitBody {
                     ZStack(alignment: .topLeading) {
@@ -120,10 +116,12 @@ struct SettingsPageView: View {
                             .opacity(coversList ? 0 : 1)
                             .allowsHitTesting(!coversList)
                             .accessibilityHidden(coversList)
-                        rightPane
+                        rightPane(showsSwitcher: coversList)
                             .frame(width: detail.width, height: detail.height)
                             .clipped()
                             .position(x: detail.midX, y: detail.midY)
+                            .allowsHitTesting(detail.height > 0)
+                            .accessibilityHidden(detail.height == 0)
                     }
                 }
             }
@@ -150,224 +148,83 @@ struct SettingsPageView: View {
     }
 
     private func railSplitBody<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        NavigationStack {
-            content()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(T.bg)
-                .modifier(SettingsRailChrome(isEnabled: duoRailMode))
-                // Without the rail (laptop), the panes' own mono header replaces the bar, as on the phone.
-                .toolbar(duoRailMode ? .visible : .hidden, for: .navigationBar)
-                .toolbar { railSwitcherToolbar }
-        }
-        .tint(T.accent)
+        content()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(T.bg)
+            .tint(T.accent)
+            .stackBoundary()
     }
 
     @ToolbarContentBuilder
     private var railSwitcherToolbar: some ToolbarContent {
-        if duoRailMode, let openSwitcher = duoOpenSwitcher {
+        if let openSwitcher = duoOpenSwitcher {
             ToolbarItem(placement: .primaryAction) {
-                Button("switcher", systemImage: "chevron.down") { openSwitcher() }
-                    .accessibilityIdentifier("duo-rail-switcher")
+                Button("Switcher", systemImage: "chevron.down") { openSwitcher() }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier(duoRailMode ? "duo-rail-switcher" : "settings-title-switcher")
             }
         }
     }
 
     private var phoneBody: some View {
         NavigationStack(path: phonePath) {
-            ScrollView {
-                // Custom mono header instead of the system large title so the
-                // settings tab matches the hosts/sessions/artifacts header voice.
-                DuoTitleSwitcher(identifier: "settings-title-switcher") {
-                    Text("settings")
-                        .font(Typography.pageTitle)
-                        .foregroundStyle(T.fg)
+            // Preserve the compact policy: Appearance contains its theme menu;
+            // the full theme gallery remains available in split layouts.
+            SettingsCategoryList(pushesPages: true, includesThemes: false)
+                .navigationTitle("Settings")
+                .navigationBarTitleDisplayMode(.large)
+                .modifier(SettingsRailChrome(isEnabled: duoRailMode))
+                .toolbar { railSwitcherToolbar }
+                .navigationDestination(for: SettingsSection.self) { section in
+                    hostedSection(section)
+                        .modifier(SettingsRailChrome(isEnabled: duoRailMode))
+                        .toolbar { railSwitcherToolbar }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 18)
-                .padding(.top, 16)
-                .padding(.bottom, 14)
-
-                LazyVStack(spacing: 0) {
-                    ForEach(phoneSections, id: \.self) { section in
-                        NavigationLink(value: section) {
-                            HStack(spacing: 12) {
-                                Image(systemName: settingsIcon(for: section))
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(T.fgMuted)
-                                    .frame(width: 24)
-
-                                Text(section.title)
-                                    .font(Typography.tesseraMono(size: 13))
-                                    .foregroundStyle(T.fg)
-
-                                Spacer(minLength: 8)
-
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(T.fgDim)
-                            }
-                            .frame(minHeight: 52)
-                            .contentShape(Rectangle())
-                            .overlay(alignment: .bottom) {
-                                Rectangle()
-                                    .fill(T.border)
-                                    .frame(height: 1)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("settings-section-\(section.identifier)")
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 28)
-            }
-            .background(T.bg.ignoresSafeArea())
-            // Outside the rail the mono header replaces the hidden bar; the
-            // title still feeds pushed sections' back-button label.
-            .navigationTitle(duoRailMode ? LocalizedStringKey("") : LocalizedStringKey("settings"))
-            .toolbar(duoRailMode ? .visible : .hidden, for: .navigationBar)
-            .modifier(SettingsRailChrome(isEnabled: duoRailMode))
-            .toolbar { railSwitcherToolbar }
-            .navigationDestination(for: SettingsSection.self) { section in
-                phoneSection(section)
-                    .background(T.bg.ignoresSafeArea())
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar(.visible, for: .navigationBar)
-                    .modifier(SettingsRailChrome(isEnabled: duoRailMode))
-                    .toolbar { railSwitcherToolbar }
-            }
         }
         .tint(T.accent)
-    }
-
-    /// The phone keeps terminal-theme selection as a compact menu inside
-    /// Appearance. The full preview gallery is an iPad setup surface.
-    private var phoneSections: [SettingsSection] {
-        SettingsSection.allCases.filter { $0 != .themes }
-    }
-
-    private func settingsIcon(for section: SettingsSection) -> String {
-        switch section {
-        case .appearance: return "circle.lefthalf.filled"
-        case .continuity: return "rectangle.on.rectangle.angled"
-        case .terminal: return "terminal"
-        case .files: return "folder"
-        case .themes: return "paintpalette"
-        case .keyboard: return "keyboard"
-        case .security: return "lock.shield"
-        case .keys: return "key"
-        case .knownHosts: return "lock.shield"
-        case .experimental: return "flask"
-        case .diagnostics: return "stethoscope"
-        case .unlimited: return "infinity"
-        case .about: return "info.circle"
-        }
+        .stackBoundary()
     }
 
     private func leftPane(width: CGFloat = 220, showsTrailingBorder: Bool = true) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Laptop pose: the list's title carries the switcher.
-            DuoTitleSwitcher(identifier: "settings-title-switcher") {
-                Text("settings")
-                    .font(Typography.pageTitle)
-                    .foregroundStyle(T.fg)
-                    // The rail is a fixed-width column, so a longer translation
-                    // ("Einstellungen") wraps mid-word rather than reflowing.
-                    // Shrink the title instead of breaking the word.
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+        NavigationStack {
+            SettingsCategoryList(selection: currentSection, searchFocus: $categorySearchFocused) { section in
+                sectionSelection.wrappedValue = section
             }
-            .padding(.top, 28)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 18)
-
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(SettingsSection.allCases, id: \.self) { section in
-                        settingsRow(section)
-                    }
-                }
-                .padding(.horizontal, 8)
-            }
-
-            Spacer(minLength: 0)
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.large)
+            .modifier(SettingsRailChrome(isEnabled: duoRailMode))
+            .toolbar { railSwitcherToolbar }
         }
         .frame(width: width)
         .frame(maxHeight: .infinity)
-        .background(T.bg)
         .overlay(alignment: .trailing) {
             if showsTrailingBorder {
-                Rectangle()
-                    .fill(T.border)
-                    .frame(width: 1)
+                Rectangle().fill(T.border).frame(width: 0.5)
             }
         }
+        .stackBoundary()
     }
 
-    @ViewBuilder
-    private var rightPane: some View {
-        if currentSection == .keys || currentSection == .knownHosts {
-            sectionContent(currentSection)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                HStack(alignment: .top, spacing: 0) {
-                    sectionContent(currentSection)
-                        .frame(maxWidth: 560, alignment: .leading)
-
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 28)
-                .padding(.horizontal, 40)
-                .padding(.bottom, 40)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(T.bg)
+    /// Beside the category list, only the list carries the rail switcher: two
+    /// would show twice and share one identifier.
+    private func rightPane(showsSwitcher: Bool = true) -> some View {
+        NavigationStack {
+            hostedSection(currentSection)
+                .modifier(SettingsRailChrome(isEnabled: duoRailMode))
+                .toolbar { if showsSwitcher { railSwitcherToolbar } }
         }
+        // A category change also discards the previous category's pushed pages.
+        .id(currentSection)
+        .tint(T.accent)
+        .stackBoundary()
     }
 
-    private func settingsRow(_ section: SettingsSection) -> some View {
-        let isSelected = currentSection == section
-
-        return Button {
-            sectionSelection.wrappedValue = section
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: settingsIcon(for: section))
-                    .font(Typography.tesseraMono(size: 12))
-                    .foregroundStyle(T.fgMuted)
-
-                Text(section.title)
-                    .font(Typography.tesseraMono(size: 13))
-                    .foregroundStyle(isSelected ? T.accent : T.fgMuted)
-
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 9)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 44)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? T.accentSoft : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            .contentShape(RoundedRectangle(cornerRadius: 8))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("settings-section-\(section.identifier)")
-    }
-
-    @ViewBuilder
-    private func phoneSection(_ section: SettingsSection) -> some View {
-        if section == .keys || section == .knownHosts {
-            // These pages own their heading, scrolling, and modal presenters.
-            sectionContent(section)
-        } else {
-            ScrollView {
-                sectionContent(section)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 22)
-                    .padding(.bottom, 32)
-            }
-        }
+    private func hostedSection(_ section: SettingsSection) -> some View {
+        // Every page owns its Form/List and its scrolling, including Keys and Known Hosts.
+        sectionContent(section)
+            .navigationTitle(Text(section.title))
+            .navigationBarTitleDisplayMode(.inline)
+            .stackBoundary()
     }
 
     @ViewBuilder
@@ -381,6 +238,8 @@ struct SettingsPageView: View {
             TerminalSettingsView()
         case .files:
             FilesSettingsView()
+        case .agents:
+            AgentsSettingsView()
         case .themes:
             ThemeSettingsView()
         case .keyboard:
@@ -403,6 +262,191 @@ struct SettingsPageView: View {
     }
 }
 
+/// One category list for the regular sidebar, compact Settings tab and Duo splits.
+struct SettingsCategoryList: View {
+    var selection: SettingsSection? = nil
+    var pushesPages = false
+    var includesThemes = true
+    var isSidebar = false
+    var searchFocus: FocusState<Bool>.Binding? = nil
+    var onSelect: (SettingsSection) -> Void = { _ in }
+
+    @Environment(\.designTokens) private var T
+    @State private var search = ""
+    @FocusState private var searchFocused: Bool
+
+    private var searchFocusBinding: FocusState<Bool>.Binding { searchFocus ?? $searchFocused }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            searchField
+            categoryList
+        }
+        // The page reads as iOS Settings: grouped grey behind white (or
+        // raised dark) cards, in both appearances. The sidebar keeps its glass.
+        .background(isSidebar || T.picturesBehind ? Color.clear : Color(uiColor: .systemGroupedBackground))
+        .stackBoundary()
+    }
+
+    /// The system search field's look: a flat fill, a leading magnifying
+    /// glass and a clear button once there is text. It stays a plain text
+    /// field (not `.searchable`), so it keeps its identifier and its place
+    /// above the list in the sidebar, the phone stack and Duo splits alike.
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField("Search Settings", text: $search)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused(searchFocusBinding)
+                .submitLabel(.search)
+                .onSubmit { searchFocusBinding.wrappedValue = false }
+                .accessibilityIdentifier("settings-search")
+                .frame(minHeight: 44)
+            if !search.isEmpty {
+                Button {
+                    search = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color(uiColor: .tertiaryLabel))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear Search")
+            }
+        }
+        .font(.body)
+        .padding(.leading, 10)
+        .padding(.trailing, search.isEmpty ? 10 : 0)
+        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, isSidebar ? 12 : 16)
+        .padding(.vertical, 8)
+    }
+
+    @ViewBuilder private var categoryList: some View {
+        if isSidebar {
+            list.listStyle(.sidebar)
+        } else {
+            list.listStyle(.insetGrouped)
+        }
+    }
+
+    private var list: some View {
+        List {
+            ForEach(SettingsCategoryGroup.allCases) { group in
+                let sections = matchingSections(in: group)
+                if !sections.isEmpty {
+                    Section {
+                        ForEach(sections, id: \.self) { section in
+                            categoryRow(section).preventHiddenStatusBarScrollToTop(isEnabled: isSidebar)
+                        }
+                    } header: {
+                        Text(group.title)
+                            .textCase(nil)
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .scrollDismissesKeyboard(.interactively)
+        .accessibilityIdentifier("settings-category-list")
+    }
+
+    @ViewBuilder private func categoryRow(_ section: SettingsSection) -> some View {
+        if pushesPages {
+            NavigationLink(value: section) {
+                categoryLabel(section)
+            }
+            .accessibilityIdentifier("settings-section-\(section.identifier)")
+        } else {
+            Button {
+                searchFocusBinding.wrappedValue = false
+                onSelect(section)
+            } label: {
+                categoryLabel(section)
+                    .foregroundStyle(T.fg)
+                    // The whole row answers a click, as the other sidebar rows do.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            // In the sidebar a list-styled button row is selected through the
+            // List's own row selection, which trackpad clicks did not reach on
+            // iPad (touches did). A plain button takes clicks and touches alike,
+            // like the panel's Agents, Artifacts and host rows.
+            .buttonStyle(SettingsCategoryRowButtonStyle(isSidebar: isSidebar))
+            .listRowBackground(rowBackground(selected: selection == section))
+            // A system sidebar draws no rules between its rows.
+            .listRowSeparator(isSidebar ? .hidden : .automatic)
+            .listRowInsets(isSidebar ? EdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 8) : nil)
+            .accessibilityAddTraits(selection == section ? [.isSelected] : [])
+            .accessibilityIdentifier("settings-section-\(section.identifier)")
+        }
+    }
+
+    /// The sidebar marks its selection with a rounded fill, as a system
+    /// sidebar does; the grouped list keeps its cards and greys the selected one.
+    @ViewBuilder private func rowBackground(selected: Bool) -> some View {
+        if isSidebar {
+            if selected {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color(uiColor: .tertiarySystemFill))
+            } else {
+                Color.clear
+            }
+        } else {
+            Color(uiColor: selected ? .systemGray5 : .secondarySystemGroupedBackground)
+        }
+    }
+
+    private func categoryLabel(_ section: SettingsSection) -> some View {
+        Label {
+            Text(section.title)
+                .fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: section.systemImage)
+                .foregroundStyle(.secondary)
+        }
+        // The sidebar's narrower column sets its rows at 16 pt so names
+        // such as "Keyboard & Input" stay on one line; pages use 17 pt.
+        .font(isSidebar ? .callout : .body)
+        .frame(minHeight: 44, alignment: .leading)
+    }
+
+    private func matchingSections(in group: SettingsCategoryGroup) -> [SettingsSection] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return group.sections.filter {
+            (includesThemes || $0 != .themes)
+                && (query.isEmpty || String(localized: $0.title).localizedStandardContains(query))
+        }
+    }
+}
+
+private enum SettingsCategoryGroup: String, CaseIterable, Identifiable {
+    case general, connections, security, tessera
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .general: return "General"
+        case .connections: return "Connections"
+        case .security: return "Security"
+        case .tessera: return "Tessera"
+        }
+    }
+
+    var sections: [SettingsSection] {
+        switch self {
+        case .general: return [.appearance, .terminal, .themes, .keyboard]
+        case .connections: return [.continuity, .files, .agents]
+        case .security: return [.security, .keys, .knownHosts]
+        case .tessera: return [.unlimited, .experimental, .diagnostics, .about]
+        }
+    }
+}
+
 private struct SettingsRailChrome: ViewModifier {
     var isEnabled: Bool
 
@@ -410,8 +454,6 @@ private struct SettingsRailChrome: ViewModifier {
     func body(content: Content) -> some View {
         if isEnabled {
             content
-                .navigationTitle("")
-                .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
                 .toolbarBackgroundVisibility(.hidden, for: .navigationBar)
                 .ignoresSafeArea(.container, edges: .top)
@@ -432,7 +474,7 @@ struct SettingsH: View {
 
     var body: some View {
         Text(title)
-            .font(Typography.tesseraMono(size: 22, weight: .medium))
+            .font(Typography.ui(size: 22, weight: .medium))
             .foregroundStyle(T.fg)
             .padding(.bottom, 24)
     }
@@ -443,6 +485,7 @@ enum SettingsSection: String, CaseIterable {
     case continuity = "sync & continuity"
     case terminal
     case files
+    case agents
     case themes
     case keyboard = "keyboard & input"
     case security
@@ -455,6 +498,25 @@ enum SettingsSection: String, CaseIterable {
 
     var identifier: String {
         self == .knownHosts ? "known-hosts" : rawValue
+    }
+
+    var systemImage: String {
+        switch self {
+        case .appearance: return "circle.lefthalf.filled"
+        case .continuity: return "rectangle.on.rectangle.angled"
+        case .terminal: return "terminal"
+        case .files: return "folder"
+        case .agents: return "sparkles"
+        case .themes: return "paintpalette"
+        case .keyboard: return "keyboard"
+        case .security: return "lock.shield"
+        case .keys: return "key"
+        case .knownHosts: return "server.rack"
+        case .experimental: return "flask"
+        case .diagnostics: return "stethoscope"
+        case .unlimited: return "infinity"
+        case .about: return "info.circle"
+        }
     }
 
     /// Compatibility for old call sites: keys and known hosts are settings
@@ -472,19 +534,20 @@ enum SettingsSection: String, CaseIterable {
     /// persistence/identity token and must not change with the language.
     var title: LocalizedStringResource {
         switch self {
-        case .appearance:   return "appearance"
-        case .continuity:   return "sync & continuity"
-        case .terminal:     return "terminal"
-        case .files:        return "files"
-        case .themes:       return "themes"
-        case .keyboard:     return "keyboard & input"
-        case .security:     return "security"
-        case .keys:         return "keys"
-        case .knownHosts:   return "known hosts"
-        case .experimental: return "experimental"
-        case .diagnostics:  return "diagnostics"
-        case .unlimited:    return "unlimited hosts"
-        case .about:        return "about"
+        case .appearance:   return "Appearance"
+        case .continuity:   return "Sync & Continuity"
+        case .terminal:     return "Terminal"
+        case .files:        return "Files"
+        case .agents:       return "Agents"
+        case .themes:       return "Themes"
+        case .keyboard:     return "Keyboard & Input"
+        case .security:     return "Security"
+        case .keys:         return "Keys"
+        case .knownHosts:   return "Known Hosts"
+        case .experimental: return "Experimental"
+        case .diagnostics:  return "Diagnostics"
+        case .unlimited:    return "Unlimited Hosts"
+        case .about:        return "About"
         }
     }
 }
@@ -499,12 +562,12 @@ struct DiagnosticLogInfo: Equatable {
     }
 
     var displaySize: String {
-        guard exists else { return String(localized: "no file") }
+        guard exists else { return String(localized: "No file") }
         return ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
     }
 
     var displayUpdatedAt: String {
-        guard let modifiedAt else { return String(localized: "not written") }
+        guard let modifiedAt else { return String(localized: "Not written") }
         return modifiedAt.formatted(date: .abbreviated, time: .shortened)
     }
 }
@@ -609,6 +672,18 @@ enum DiagnosticLogStore {
 
     static func appendApp(_ message: @autoclosure () -> String) {
         append(.app, message())
+    }
+
+    /// An error's case name without its payload (an enum's label), or its
+    /// domain and code, for a `case=` field. `error=` is redacted because
+    /// error values can carry text; these never do.
+    static func caseName(of error: Error) -> String {
+        let mirror = Mirror(reflecting: error)
+        if mirror.displayStyle == .enum {
+            return mirror.children.first?.label ?? String(describing: error)
+        }
+        let ns = error as NSError
+        return "\(ns.domain)#\(ns.code)"
     }
 
     static func appendAgentCenter(_ message: @autoclosure () -> String) {
@@ -1049,43 +1124,37 @@ struct DiagnosticsSettingsView: View {
     @State private var mailAttachment: Data?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsH("diagnostics")
-
-            ToggleRow(
-                title: "verbose diagnostics",
-                subtitle: "full tmux, mosh, SwipePad, and restore trace",
-                isOn: $verboseDiagnostics
-            )
-            .padding(.bottom, 18)
-
-            ToggleRow(
-                title: "scroll diagnostics",
-                subtitle: "include ScrollDiag lines in exported logs",
-                isOn: $scrollDiagnostics
-            )
-            .padding(.bottom, 18)
-
-            Field(
-                label: "debug log",
-                sub: "\(logInfo.displaySize) · updated \(logInfo.displayUpdatedAt)"
-            ) {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) {
-                        logActions
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        logActions
+        Form {
+            Section {
+                Toggle(isOn: $verboseDiagnostics) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Verbose Diagnostics")
+                        Text("Full tmux, Mosh, SwipePad, and restore trace")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
-                // Outside ViewThatFits, which builds both layouts of the row.
-                .systemShareSheet(isPresented: $logShareVisible) {
-                    [DiagnosticLogStore.logFileURL]
+                Toggle(isOn: $scrollDiagnostics) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Scroll Diagnostics")
+                        Text("Include ScrollDiag lines in exported logs")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                 }
             }
+            Section {
+                logActions
+            } header: {
+                Text("Debug Log")
+            } footer: {
+                Text("\(logInfo.displaySize) · updated \(logInfo.displayUpdatedAt)")
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .formStyle(.grouped)
+        .systemShareSheet(isPresented: $logShareVisible) {
+            [DiagnosticLogStore.logFileURL]
+        }
         .sheet(isPresented: $mailComposerVisible) {
             DiagnosticsMailComposer(
                 recipient: developerEmailAddress,
@@ -1116,6 +1185,7 @@ struct DiagnosticsSettingsView: View {
             DiagnosticLogStore.appendApp("diagnostics scroll changed enabled=\(enabled)")
             refresh()
         }
+        .stackBoundary()
     }
 
     /// The exported file's actual name — the same on every device in every
@@ -1127,50 +1197,27 @@ struct DiagnosticsSettingsView: View {
     private let developerEmailAddress = "dev@bambouville.com"
 
     @ViewBuilder private var logActions: some View {
-        Button {
+        Button("Export Log", systemImage: "square.and.arrow.up") {
             logShareVisible = true
-        } label: {
-            Label("export log", systemImage: "square.and.arrow.up")
-                .font(Typography.tesseraMono(size: 13))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(T.fg)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(T.border, lineWidth: 1)
-                )
         }
-        .buttonStyle(.plain)
         .disabled(logInfo.isEmpty)
-        .opacity(logInfo.isEmpty ? 0.45 : 1)
 
-        Btn("upload log", compact: true) {
+        Button("Upload Log") {
             onUploadLog()
             refresh()
         }
         .disabled(logInfo.isEmpty)
-        .opacity(logInfo.isEmpty ? 0.45 : 1)
 
-        Btn("send to developer", compact: true) {
-            presentDeveloperMail()
-        }
-        .disabled(logInfo.isEmpty)
-        .opacity(logInfo.isEmpty ? 0.45 : 1)
+        Button("Send to Developer") { presentDeveloperMail() }
+            .disabled(logInfo.isEmpty)
 
-        Btn("refresh", compact: true) {
-            refresh()
-        }
+        Button("Refresh", action: refresh)
 
-        Btn("clear", style: .danger, compact: true) {
+        Button("Clear", role: .destructive) {
             DiagnosticLogStore.clear()
             refresh()
         }
         .disabled(logInfo.isEmpty)
-        .opacity(logInfo.isEmpty ? 0.45 : 1)
     }
 
     private func refresh() {
@@ -1318,26 +1365,39 @@ private struct DiagnosticsMailUnavailableSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("mail not set up")
-                .font(Typography.sheetTitle)
-                .foregroundStyle(T.fg)
-
             Text("Tessera can't open a message because this device has no mail account. Use “export log” to save the diagnostics log, then send the file from any mail app to this address:")
-                .font(Typography.tesseraMono(size: 13))
+                .font(Typography.ui(size: 13))
                 .foregroundStyle(T.fgMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
             Text(verbatim: address)
-                .font(Typography.tesseraMono(size: 13, weight: .medium))
+                .font(Typography.code(size: 13, weight: .medium))
                 .foregroundStyle(T.fg)
                 .textSelection(.enabled)
 
-            Btn("close", compact: true) { dismiss() }
 
             Spacer(minLength: 0)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(T.presentationBg)
+        .modifier(NativeSheetChrome(title: Text("Mail Not Set Up"), onClose: { dismiss() }))
+        .stackBoundary()
+    }
+}
+
+/// Plain in the sidebar (see `SettingsCategoryList.categoryRow`); the grouped
+/// page keeps the system list row style, whose cards already take clicks.
+private struct SettingsCategoryRowButtonStyle: PrimitiveButtonStyle {
+    let isSidebar: Bool
+
+    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
+        if isSidebar {
+            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
+                .buttonStyle(.plain)
+        } else {
+            Button(role: configuration.role, action: configuration.trigger) { configuration.label }
+                .buttonStyle(.automatic)
+        }
     }
 }

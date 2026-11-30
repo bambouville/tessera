@@ -193,19 +193,19 @@ enum BindingRejection: Equatable {
 
     var headline: String {
         switch self {
-        case .needsCommand:        return String(localized: "needs ⌘")
-        case .optionRemapsTheKey:  return String(localized: "⌥ changes this key")
+        case .needsCommand:        return String(localized: "Needs ⌘")
+        case .optionRemapsTheKey:  return String(localized: "⌥ Changes this key")
         case .reservedBySystem:    return String(localized: "iPadOS keeps this one")
-        case .notCapturable:       return String(localized: "can't be captured here")
+        case .notCapturable:       return String(localized: "Can't be captured here")
         }
     }
 
     var detail: String {
         switch self {
         case .needsCommand:
-            return String(localized: "without ⌘, the terminal and the programs in it keep this key.")
+            return String(localized: "Without ⌘, the terminal and the programs in it keep this key.")
         case .optionRemapsTheKey:
-            return String(localized: "holding ⌥ makes this key produce a different character, so the shortcut would never match. try it without ⌥, or pick a letter.")
+            return String(localized: "Holding ⌥ makes this key produce a different character, so the shortcut would never match. Try it without ⌥, or pick a letter.")
         case .reservedBySystem(let why), .notCapturable(let why):
             return why
         }
@@ -227,9 +227,9 @@ extension KeyBinding {
     /// never to a false reject of a chord that actually works.
     static let reservedBySystem: [KeyBinding: String] = [
         KeyBinding([.command], .space):
-            String(localized: "⌘space opens Spotlight before Tessera is asked."),
+            String(localized: "⌘Space opens Spotlight before Tessera is asked."),
         KeyBinding([.command], .tab):
-            String(localized: "⌘tab is the app switcher."),
+            String(localized: "⌘Tab is the app switcher."),
         KeyBinding([.command], .character("h")):
             String(localized: "⌘H goes to the Home screen."),
         KeyBinding([.command], .character("w")):
@@ -251,7 +251,7 @@ extension KeyBinding {
         case .tab where binding.modifiers.contains(.control):
             return String(localized: "iPadOS's focus engine claims the Tab key app-wide, so this never reaches Tessera.")
         case .up, .down, .left, .right:
-            return String(localized: "the terminal's text input claims the arrow keys first. try a letter or a punctuation key.")
+            return String(localized: "The terminal's text input claims the arrow keys first. Try a letter or a punctuation key.")
         default:
             return nil
         }

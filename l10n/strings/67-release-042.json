@@ -1,0 +1,114 @@
+{
+  "What's New in 0.4.2": {
+    "fr": "Nouveautés de 0.4.2",
+    "de": "Neu in 0.4.2",
+    "es": "Novedades de 0.4.2",
+    "ja": "0.4.2 の新機能",
+    "zh-Hans": "0.4.2 的新功能",
+    "zh-Hant": "0.4.2 的新功能"
+  },
+  "Review what your agents changed, comment on it, and send it back, without leaving the terminal.": {
+    "fr": "Examinez les modifications de vos agents, commentez-les et renvoyez vos remarques sans quitter le terminal.",
+    "de": "Änderungen deiner Agenten prüfen, kommentieren und zurücksenden, ohne das Terminal zu verlassen.",
+    "es": "Revisa los cambios de tus agentes, coméntalos y envía tus notas sin salir del terminal.",
+    "ja": "ターミナルを離れずに、エージェントの変更を確認し、コメントを付けて送り返せます。",
+    "zh-Hans": "无需离开终端，即可查看智能体的更改、添加评论并发回反馈。",
+    "zh-Hant": "無須離開終端機，即可檢視智慧體的變更、加入註解並傳回意見。"
+  },
+  "Review an Agent's Changes": {
+    "fr": "Examiner les modifications d’un agent",
+    "de": "Änderungen eines Agenten prüfen",
+    "es": "Revisar los cambios de un agente",
+    "ja": "エージェントの変更を確認",
+    "zh-Hans": "查看智能体的更改",
+    "zh-Hant": "檢視智慧體的變更"
+  },
+  "Artifacts shows a working tree's diff. Comment on lines; they reach the agent when its turn ends.": {
+    "fr": "Artifacts affiche le diff d’un répertoire de travail. Commentez les lignes : l’agent reçoit vos remarques à la fin de son tour.",
+    "de": "Artifacts zeigt den Diff eines Arbeitsverzeichnisses. Zeilenkommentare erreichen den Agenten am Ende seines Durchgangs.",
+    "es": "Artifacts muestra el diff del árbol de trabajo. Comenta las líneas; el agente recibirá tus notas al terminar su turno.",
+    "ja": "Artifacts で作業ツリーの差分を表示。行に付けたコメントは、エージェントのターン終了時に届きます。",
+    "zh-Hans": "Artifacts 显示工作树的差异。在行上添加评论，智能体会在本轮结束时收到。",
+    "zh-Hant": "Artifacts 顯示工作樹的差異。在行上加入註解，智慧體會在本輪結束時收到。"
+  },
+  "Comment on Docs and Pages": {
+    "fr": "Commenter les documents et les pages",
+    "de": "Dokumente und Seiten kommentieren",
+    "es": "Comentar documentos y páginas",
+    "ja": "文書やページにコメント",
+    "zh-Hans": "评论文档和页面",
+    "zh-Hant": "註解文件和頁面"
+  },
+  "Mark up a Markdown file or a forwarded page and send your notes to an agent.": {
+    "fr": "Annotez un fichier Markdown ou une page transférée et envoyez vos notes à un agent.",
+    "de": "Markdown-Dateien oder weitergeleitete Seiten mit Anmerkungen versehen und an einen Agenten senden.",
+    "es": "Anota un archivo Markdown o una página reenviada y envía tus notas a un agente.",
+    "ja": "Markdown ファイルや転送したページに注釈を付け、エージェントに送れます。",
+    "zh-Hans": "为 Markdown 文件或转发的页面添加批注，并将笔记发送给智能体。",
+    "zh-Hant": "為 Markdown 檔案或轉送的頁面加入標註，並將筆記傳送給智慧體。"
+  },
+  "Tap Terminal Links": {
+    "fr": "Toucher les liens du terminal",
+    "de": "Links im Terminal antippen",
+    "es": "Tocar enlaces del terminal",
+    "ja": "ターミナルのリンクをタップ",
+    "zh-Hans": "轻点终端链接",
+    "zh-Hant": "點一下終端機連結"
+  },
+  "Links and file paths in the terminal open with a tap, in Artifacts or the browser.": {
+    "fr": "Touchez un lien ou un chemin de fichier dans le terminal pour l’ouvrir dans Artifacts ou le navigateur.",
+    "de": "Links und Dateipfade im Terminal lassen sich per Tippen in Artifacts oder im Browser öffnen.",
+    "es": "Toca un enlace o una ruta de archivo del terminal para abrirlo en Artifacts o en el navegador.",
+    "ja": "ターミナルのリンクやファイルパスをタップすると、Artifacts またはブラウザで開きます。",
+    "zh-Hans": "轻点终端中的链接和文件路径，即可在 Artifacts 或浏览器中打开。",
+    "zh-Hant": "點一下終端機中的連結和檔案路徑，即可在 Artifacts 或瀏覽器中開啟。"
+  },
+  "Agent Forwarding": {
+    "fr": "Transfert d’agent",
+    "de": "Agent-Weiterleitung",
+    "es": "Reenvío de agente",
+    "ja": "エージェント転送",
+    "zh-Hans": "代理转发",
+    "zh-Hant": "代理程式轉送"
+  },
+  "Let a host use your key for git and SSH. Every signature asks for Face ID.": {
+    "fr": "Autorisez un hôte à utiliser votre clé pour git et SSH. Chaque signature nécessite Face ID.",
+    "de": "Ein Host kann deinen Schlüssel für git und SSH nutzen. Jede Signatur erfordert Face ID.",
+    "es": "Permite que un host use tu clave para git y SSH. Cada firma requiere Face ID.",
+    "ja": "ホストが git や SSH でキーを使えるようにします。署名のたびに Face ID で認証します。",
+    "zh-Hans": "允许主机使用你的密钥进行 git 和 SSH 操作。每次签名都需要通过面容 ID 认证。",
+    "zh-Hant": "允許主機使用你的金鑰進行 git 和 SSH 操作。每次簽署都需要透過 Face ID 認證。"
+  },
+  "Pane to Thread": {
+    "fr": "Du volet au fil",
+    "de": "Vom Bereich zum Thread",
+    "es": "Del panel al hilo",
+    "ja": "ペインからスレッドへ",
+    "zh-Hans": "从窗格到对话",
+    "zh-Hant": "從窗格到對話串"
+  },
+  "The sparkle in a pane's header opens its agent's thread, and the thread shows what the agent is doing beside its title.": {
+    "fr": "L’étincelle dans l’en-tête d’un volet ouvre le fil de son agent. L’activité de l’agent s’affiche à côté du titre du fil.",
+    "de": "Der Stern im Kopf eines Bereichs öffnet den Thread seines Agenten. Neben dem Thread-Titel steht, was der Agent gerade tut.",
+    "es": "El destello de la cabecera de un panel abre el hilo de su agente. Junto al título del hilo verás qué está haciendo.",
+    "ja": "ペイン上部のきらめきアイコンで、そのエージェントのスレッドを開けます。タイトルの横にはエージェントの作業状況を表示します。",
+    "zh-Hans": "窗格标题栏中的星光图标可打开对应智能体的对话，对话标题旁会显示智能体正在做什么。",
+    "zh-Hant": "窗格標題列中的星光圖示可開啟對應智慧體的對話串，標題旁會顯示智慧體正在做什麼。"
+  },
+  "Icons in Any Font": {
+    "fr": "Des icônes avec chaque police",
+    "de": "Symbole in jeder Schrift",
+    "es": "Iconos con cualquier fuente",
+    "ja": "どのフォントでもアイコンを表示",
+    "zh-Hans": "所有字体都能显示图标",
+    "zh-Hant": "所有字型都能顯示圖示"
+  },
+  "Prompt and file icons draw with every terminal font.": {
+    "fr": "Les icônes de l’invite et des fichiers s’affichent avec toutes les polices du terminal.",
+    "de": "Symbole für Prompt und Dateien werden mit jeder Terminalschrift angezeigt.",
+    "es": "Los iconos del prompt y de archivos se muestran con todas las fuentes del terminal.",
+    "ja": "プロンプトやファイルのアイコンを、すべてのターミナルフォントで表示します。",
+    "zh-Hans": "提示符和文件图标可搭配任何终端字体显示。",
+    "zh-Hant": "提示符號和檔案圖示可搭配任何終端機字型顯示。"
+  }
+}

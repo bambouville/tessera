@@ -11,6 +11,7 @@ enum class SharedArtifactsCacheState(val wireValue: String) { Live("live"), Cach
 
 sealed interface SharedArtifactsTarget {
     val path: String
+    data class Web(val url: String, val throughHost: Boolean = false) : SharedArtifactsTarget { override val path get() = url }
     data class File(override val path: String) : SharedArtifactsTarget
     data class Page(val scheme: String, val port: Int, override val path: String) : SharedArtifactsTarget {
         init { require(port in 0..65_535) }
@@ -23,8 +24,11 @@ data class SharedArtifactTab(
     val id: String, val hostId: String, val hostLabel: String, val target: SharedArtifactsTarget,
     val kind: SharedArtifactsKind, val title: String, val origin: String, val sessionHint: String?,
     val openedAt: Long, val viewedAt: Long, val pinned: Boolean, val cache: SharedArtifactsCacheMetadata?,
-    val unseenChange: Boolean, val agentEditedAt: Long?,
-)
+    val unseenChange: Boolean, val agentEditedAt: Long?, val currentURL: String? = null,
+) {
+    /** Future document comment/mark tools must refuse external tabs. */
+    val isExternal: Boolean get() = (target as? SharedArtifactsTarget.Web)?.throughHost == false
+}
 data class SharedArtifactsState(
     val version: Int = 1, val tabs: List<SharedArtifactTab> = emptyList(), val selectedId: String? = null,
     val filter: SharedArtifactsFilter = SharedArtifactsFilter.All, val tabCap: Int = 64,
@@ -45,13 +49,15 @@ sealed interface SharedArtifactsAction {
     data class CloseAll(val hostId: String, override val nowMillis: Long) : SharedArtifactsAction
     data class Pin(val tabId: String, val pinned: Boolean, override val nowMillis: Long) : SharedArtifactsAction
     data class SetFilter(val filter: SharedArtifactsFilter, override val nowMillis: Long) : SharedArtifactsAction
+    data class WebNavigationCommitted(val tabId: String, val url: String, override val nowMillis: Long) : SharedArtifactsAction
     data class TitleLearned(val tabId: String, val title: String, override val nowMillis: Long) : SharedArtifactsAction
     data class Fetched(val tabId: String, val cache: SharedArtifactsCacheMetadata, override val nowMillis: Long) : SharedArtifactsAction
     data class RemoteStatObserved(val tabId: String, val remoteMTime: Long?, val size: Long?, val visible: Boolean, override val nowMillis: Long) : SharedArtifactsAction
-    data class AgentEditObserved(val hostId: String, val path: String, override val nowMillis: Long) : SharedArtifactsAction
+    data class AgentEditObserved(val hostId: String, val path: String, override val nowMillis: Long, val editedAtMillis: Long? = null) : SharedArtifactsAction
     data class HostRemoved(val hostId: String, override val nowMillis: Long) : SharedArtifactsAction
     data class HostRelabelled(val hostId: String, val label: String, override val nowMillis: Long) : SharedArtifactsAction
 }
+/** navigatedPath is null on an automatic exact-location focus; a fragment move carries its full location. */
 data class SharedArtifactsReduction(val state: SharedArtifactsState, val focusedTabId: String?, val evictedTabIds: List<String>, val navigatedPath: String?)
 data class SharedArtifactsHostGroup(val hostId: String, val hostLabel: String, val tabIds: List<String>)
 data class SharedArtifactsOverview(val groups: List<SharedArtifactsHostGroup>, val countsByKind: Map<SharedArtifactsKind, Int>, val totalCount: Int)
@@ -110,12 +116,41 @@ object SharedArtifacts {
         return entry(bytes.toDirectBuffer(), bytes.size)
     }
 
+    fun reduceWebNavigationCommitted(state: SharedArtifactsState, action: SharedArtifactsAction.WebNavigationCommitted): SharedArtifactsReduction {
+        val index = state.tabs.indexOfFirst { it.id == action.tabId }
+        val tab = state.tabs.getOrNull(index) ?: return SharedArtifactsReduction(state, state.selectedId, emptyList(), null)
+        // The commit changes one URL. Reuse Core's route validation without
+        // serializing the other tabs, which can contain megabytes of diff text.
+        val address = when (tab.target) {
+            is SharedArtifactsTarget.Page, is SharedArtifactsTarget.Web ->
+                if (tab.currentURL == action.url) tab.currentURL
+                else reduce(SharedArtifactsState(tabs = listOf(tab)), action).state.tabs.single().currentURL
+            else -> tab.currentURL
+        }
+        val next = if (tab.currentURL == address) state else {
+            state.copy(tabs = state.tabs.toMutableList().apply { this[index] = tab.copy(currentURL = address) })
+        }
+        return SharedArtifactsReduction(next, state.selectedId, emptyList(), null)
+    }
+
+    fun reduceTitleLearned(state: SharedArtifactsState, action: SharedArtifactsAction.TitleLearned): SharedArtifactsReduction {
+        val index = state.tabs.indexOfFirst { it.id == action.tabId }
+        val tab = state.tabs.getOrNull(index)
+        val next = if (tab == null || action.title.isEmpty() || tab.title == action.title) state else {
+            val title = reduce(SharedArtifactsState(tabs = listOf(tab), selectedId = tab.id), action).state.tabs.single().title
+            if (tab.title == title) state else {
+                state.copy(tabs = state.tabs.toMutableList().apply { this[index] = tab.copy(title = title) })
+            }
+        }
+        return SharedArtifactsReduction(next, state.selectedId, emptyList(), null)
+    }
+
     fun reduce(state: SharedArtifactsState, action: SharedArtifactsAction): SharedArtifactsReduction = ArtifactsJson.reduction(JSONObject(call(
         JSONObject().put("state", ArtifactsJson.encode(state)).put("action", ArtifactsJson.encode(action)), NativeCoreBindings::artifactsReduce,
     )))
 
     fun overview(state: SharedArtifactsState, filter: SharedArtifactsFilter, query: String): SharedArtifactsOverview = ArtifactsJson.overview(JSONObject(call(
-        JSONObject().put("state", ArtifactsJson.encode(state)).put("filter", filter.wireValue).put("query", query), NativeCoreBindings::artifactsOverview,
+        JSONObject().put("state", ArtifactsJson.encode(state, includeDiff = false)).put("filter", filter.wireValue).put("query", query), NativeCoreBindings::artifactsOverview,
     )))
 
     fun quickOpenParse(input: String, context: SharedArtifactsQuickOpenContext): SharedArtifactsQuickOpenIntent = ArtifactsJson.intent(JSONObject(call(
@@ -130,6 +165,13 @@ object SharedArtifacts {
     fun classifyLink(url: String): SharedArtifactsLinkClass = ArtifactsJson.link(JSONObject(call(
         JSONObject().put("urlString", url), NativeCoreBindings::artifactsClassifyLink,
     )))
+
+    fun webPolicy(url: String): SharedArtifactsWebPolicy {
+        val value = JSONObject(call(JSONObject().put("urlString", url).put("includeWebPolicy", true), NativeCoreBindings::artifactsClassifyLink))
+        return SharedArtifactsWebPolicy(value.optBoolean("valid"), value.optBoolean("privateNetwork"), value.optJSONObject("destination")?.let {
+            SharedArtifactsWebDestination(it.getString("scheme"), it.getString("host"), it.getInt("port"), it.getString("path"))
+        }, loopback = value.getBoolean("loopback"))
+    }
 
     /** Resolves [link] against [documentPath], as a browser resolves a link in a file; [home] expands "~". */
     fun documentLink(link: String, documentPath: String, home: String? = null): SharedArtifactsDocumentLink = ArtifactsJson.documentLink(JSONObject(call(
@@ -236,14 +278,16 @@ internal object ArtifactsJson {
         append('"')
     }
 
-    fun encode(value: SharedArtifactsTarget): JSONObject = JSONObject().put("path", value.path).apply {
+    fun encode(value: SharedArtifactsTarget, includeDiff: Boolean = true): JSONObject = JSONObject().put("path", value.path).apply {
         when (value) {
+            is SharedArtifactsTarget.Web -> { put("type", "web"); put("throughHost", value.throughHost) }
             is SharedArtifactsTarget.File -> put("type", "file")
             is SharedArtifactsTarget.Page -> { put("type", "page"); put("scheme", value.scheme); put("port", value.port) }
-            is SharedArtifactsTarget.Change -> { put("type", "change"); put("diff", value.diff); put("summary", value.summary) }
+            is SharedArtifactsTarget.Change -> { put("type", "change"); put("diff", if (includeDiff) value.diff else ""); put("summary", value.summary) }
         }
     }
     fun target(v: JSONObject): SharedArtifactsTarget = when (v.getString("type")) {
+        "web" -> SharedArtifactsTarget.Web(v.getString("path"), v.optBoolean("throughHost", false))
         "file" -> SharedArtifactsTarget.File(v.getString("path"))
         "page" -> SharedArtifactsTarget.Page(v.getString("scheme"), v.getInt("port"), v.getString("path"))
         "change" -> SharedArtifactsTarget.Change(v.getString("path"), v.getString("diff"), v.getString("summary"))
@@ -252,14 +296,15 @@ internal object ArtifactsJson {
     fun encode(v: SharedArtifactsCacheMetadata): JSONObject = JSONObject().put("fetchedAt", v.fetchedAt)
         .put("remoteMTime", v.remoteMTime).put("size", v.size).put("isStale", v.isStale)
     fun cache(v: JSONObject) = SharedArtifactsCacheMetadata(v.getLong("fetchedAt"), v.longOrNull("remoteMTime"), v.getLong("size"), v.optBoolean("isStale", false))
-    fun encode(v: SharedArtifactTab): JSONObject = JSONObject().put("id", v.id).put("hostID", v.hostId).put("hostLabel", v.hostLabel)
-        .put("target", encode(v.target)).put("kind", v.kind.wireValue).put("title", v.title).put("origin", v.origin)
+    fun encode(v: SharedArtifactTab, includeDiff: Boolean = true): JSONObject = JSONObject().put("id", v.id).put("hostID", v.hostId).put("hostLabel", v.hostLabel)
+        .put("target", encode(v.target, includeDiff)).put("kind", v.kind.wireValue).put("title", v.title).put("origin", v.origin)
         .put("sessionHint", v.sessionHint).put("openedAt", v.openedAt).put("viewedAt", v.viewedAt).put("pinned", v.pinned)
-        .put("cache", v.cache?.let(::encode)).put("unseenChange", v.unseenChange).put("agentEditedAt", v.agentEditedAt)
+        .put("cache", v.cache?.let(::encode)).put("unseenChange", v.unseenChange).put("agentEditedAt", v.agentEditedAt).put("currentURL", v.currentURL)
     fun tab(v: JSONObject) = SharedArtifactTab(v.getString("id"), v.getString("hostID"), v.getString("hostLabel"), target(v.getJSONObject("target")),
         wire<SharedArtifactsKind>(v.getString("kind")) { it.wireValue }, v.getString("title"), v.getString("origin"), v.stringOrNull("sessionHint"),
-        v.getLong("openedAt"), v.getLong("viewedAt"), v.getBoolean("pinned"), v.optJSONObject("cache")?.let(::cache), v.getBoolean("unseenChange"), v.longOrNull("agentEditedAt"))
-    fun encode(v: SharedArtifactsState): JSONObject = JSONObject().put("version", v.version).put("tabs", array(v.tabs.map(::encode)))
+        v.getLong("openedAt"), v.getLong("viewedAt"), v.getBoolean("pinned"), v.optJSONObject("cache")?.let(::cache), v.getBoolean("unseenChange"), v.longOrNull("agentEditedAt"), v.stringOrNull("currentURL"))
+    fun encode(v: SharedArtifactsState, includeDiff: Boolean = true): JSONObject = JSONObject().put("version", v.version)
+        .put("tabs", array(v.tabs.map { encode(it, includeDiff) }))
         .put("selectedID", v.selectedId).put("filter", v.filter.wireValue).put("tabCap", v.tabCap)
     fun state(v: JSONObject) = SharedArtifactsState(v.optInt("version", 1), list(v.getJSONArray("tabs"), ::tab), v.stringOrNull("selectedID"),
         wire<SharedArtifactsFilter>(v.optString("filter", "all")) { it.wireValue }, v.optInt("tabCap", 64))
@@ -278,10 +323,11 @@ internal object ArtifactsJson {
             is SharedArtifactsAction.CloseAll -> { put("type", "closeAll"); put("hostID", v.hostId) }
             is SharedArtifactsAction.Pin -> { put("type", "pin"); put("tabID", v.tabId); put("pinned", v.pinned) }
             is SharedArtifactsAction.SetFilter -> { put("type", "setFilter"); put("filter", v.filter.wireValue) }
+            is SharedArtifactsAction.WebNavigationCommitted -> { put("type", "webNavigationCommitted"); put("tabID", v.tabId); put("path", v.url) }
             is SharedArtifactsAction.TitleLearned -> { put("type", "titleLearned"); put("tabID", v.tabId); put("title", v.title) }
             is SharedArtifactsAction.Fetched -> { put("type", "fetched"); put("tabID", v.tabId); put("cache", encode(v.cache)) }
             is SharedArtifactsAction.RemoteStatObserved -> { put("type", "remoteStatObserved"); put("tabID", v.tabId); put("remoteMTime", v.remoteMTime); put("size", v.size); put("visible", v.visible) }
-            is SharedArtifactsAction.AgentEditObserved -> { put("type", "agentEditObserved"); put("hostID", v.hostId); put("path", v.path) }
+            is SharedArtifactsAction.AgentEditObserved -> { put("type", "agentEditObserved"); put("hostID", v.hostId); put("path", v.path); put("editedAtMillis", v.editedAtMillis) }
             is SharedArtifactsAction.HostRemoved -> { put("type", "hostRemoved"); put("hostID", v.hostId) }
             is SharedArtifactsAction.HostRelabelled -> { put("type", "hostRelabelled"); put("hostID", v.hostId); put("label", v.label) }
         }
@@ -296,10 +342,11 @@ internal object ArtifactsJson {
             "closeAll" -> SharedArtifactsAction.CloseAll(v.getString("hostID"), now)
             "pin" -> SharedArtifactsAction.Pin(v.getString("tabID"), v.getBoolean("pinned"), now)
             "setFilter" -> SharedArtifactsAction.SetFilter(wire<SharedArtifactsFilter>(v.getString("filter")) { it.wireValue }, now)
+            "webNavigationCommitted" -> SharedArtifactsAction.WebNavigationCommitted(v.getString("tabID"), v.getString("path"), now)
             "titleLearned" -> SharedArtifactsAction.TitleLearned(v.getString("tabID"), v.getString("title"), now)
             "fetched" -> SharedArtifactsAction.Fetched(v.getString("tabID"), cache(v.getJSONObject("cache")), now)
             "remoteStatObserved" -> SharedArtifactsAction.RemoteStatObserved(v.getString("tabID"), v.longOrNull("remoteMTime"), v.longOrNull("size"), v.getBoolean("visible"), now)
-            "agentEditObserved" -> SharedArtifactsAction.AgentEditObserved(v.getString("hostID"), v.getString("path"), now)
+            "agentEditObserved" -> SharedArtifactsAction.AgentEditObserved(v.getString("hostID"), v.getString("path"), now, v.longOrNull("editedAtMillis"))
             "hostRemoved" -> SharedArtifactsAction.HostRemoved(v.getString("hostID"), now)
             "hostRelabelled" -> SharedArtifactsAction.HostRelabelled(v.getString("hostID"), v.getString("label"), now)
             else -> error("unknown artifacts action")
@@ -368,4 +415,10 @@ internal object ArtifactsJson {
     }
     fun encode(v: SharedArtifactsCacheEntry): JSONObject = JSONObject().put("key", v.key).put("size", v.size).put("viewedAt", v.viewedAt).put("pinned", v.pinned)
     fun entry(v: JSONObject) = SharedArtifactsCacheEntry(v.getString("key"), v.getLong("size"), v.getLong("viewedAt"), v.optBoolean("pinned", false))
+}
+
+
+data class SharedArtifactsWebDestination(val scheme: String, val host: String, val port: Int, val path: String)
+data class SharedArtifactsWebPolicy(val valid: Boolean, val privateNetwork: Boolean, val destination: SharedArtifactsWebDestination? = null, val loopback: Boolean = false) {
+    fun canLoadThroughHost(networkFailure: Boolean, liveConnection: Boolean) = valid && privateNetwork && networkFailure && liveConnection
 }

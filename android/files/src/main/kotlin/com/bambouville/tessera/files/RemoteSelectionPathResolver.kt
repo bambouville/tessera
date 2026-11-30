@@ -81,6 +81,30 @@ object RemoteSelectionPathResolver {
     }
 
     /**
+     * The transcript's existing session callback carries a String. This
+     * internal suffix carries an exact-path action through it without changing
+     * terminal prose semantics. NUL is forbidden in both selections and paths,
+     * so valid user text cannot collide. Only the transcript entry point unwraps
+     * it; the suffix follows the path so absolute-path routing still sees `/`.
+     */
+    fun exactPathAction(path: String): String {
+        require(path.isNotEmpty() && path.none(Char::isISOControl))
+        return path + EXACT_PATH_ACTION_SUFFIX
+    }
+
+    data class TranscriptPathAction(val candidates: List<String>, val allowsWhitespaceGuessing: Boolean)
+
+    fun transcriptPathAction(selection: String): TranscriptPathAction =
+        if (selection.endsWith(EXACT_PATH_ACTION_SUFFIX)) {
+            val path = selection.removeSuffix(EXACT_PATH_ACTION_SUFFIX)
+            TranscriptPathAction(listOf(path).filter { it.isNotEmpty() && it.none(Char::isISOControl) }, false)
+        } else {
+            TranscriptPathAction(pathCandidates(selection), true)
+        }
+
+    private const val EXACT_PATH_ACTION_SUFFIX = "\u0000tessera-exact-path"
+
+    /**
      * Cheap, local menu gate. Remote existence and type are checked later.
      * Both readings count, so a path that wrapped across rows still offers
      * the menu.
@@ -160,6 +184,21 @@ object RemoteSelectionPathResolver {
             }
         }
         return lexicallyNormalize(path)
+    }
+
+    /** A parsed destination preserves filename whitespace during expansion. */
+    fun expandExactPath(path: String, homePath: String?, currentDirectory: String?): String? {
+        if (path.isEmpty() || path.any(Char::isISOControl)) return null
+        val absolute = when {
+            path == "~" || path.startsWith("~/") -> {
+                val home = homePath?.takeIf { it.startsWith('/') } ?: return null
+                home + if (path == "~") "" else "/" + path.removePrefix("~/")
+            }
+            path.startsWith('~') -> return null
+            path.startsWith('/') -> path
+            else -> (currentDirectory?.takeIf { it.startsWith('/') } ?: return null) + "/" + path
+        }
+        return lexicallyNormalize(absolute)
     }
 
     /** Normalizes dot segments without resolving symlinks; the connection does that remotely. */

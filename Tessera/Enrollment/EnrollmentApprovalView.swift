@@ -97,18 +97,18 @@ struct EnrollmentApprovalView: View {
     private func approvalDetails(_ request: EnrollmentRequest) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             detailRow(
-                label: "device (self-reported)",
+                label: "Device (Self-Reported)",
                 value: request.requestingDeviceName
             )
             detailRow(
-                label: "host",
-                value: coordinator.approvalHostName ?? String(localized: "current authenticated session")
+                label: "Host",
+                value: coordinator.approvalHostName ?? String(localized: "Current authenticated session")
             )
             if let endpoint = coordinator.approvalEndpoint {
-                detailRow(label: "endpoint", value: endpoint)
+                detailRow(label: "Endpoint", value: endpoint, mono: true)
             }
-            detailRow(label: "key", value: keyDescription(request.publicKey))
-            detailRow(label: "fingerprint", value: request.publicKey.fingerprint)
+            detailRow(label: "Key", value: keyDescription(request.publicKey))
+            detailRow(label: "Fingerprint", value: request.publicKey.fingerprint, mono: true)
 
             HStack(alignment: .top, spacing: 9) {
                 Image(systemName: "lock.shield")
@@ -129,15 +129,14 @@ struct EnrollmentApprovalView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func detailRow(label: LocalizedStringKey, value: String) -> some View {
+    private func detailRow(label: LocalizedStringKey, value: String, mono: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label)
                 .font(Typography.kicker)
                 .tracking(0.6)
                 .foregroundStyle(T.fgDim)
-                .textCase(.uppercase)
             Text(verbatim: value)
-                .font(Typography.tesseraMono(size: 11.5))
+                .font(mono ? Typography.code(size: 11.5) : Typography.ui(size: 11.5))
                 .foregroundStyle(T.fg)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
@@ -155,7 +154,7 @@ struct EnrollmentApprovalView: View {
         HStack(spacing: 11) {
             ProgressView().controlSize(.small)
             Text(text)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
         }
         .padding(14)
@@ -279,7 +278,7 @@ struct EnrollmentApprovalView: View {
         case .secureEnclave:
             protection = String(localized: "Secure Enclave (peer-reported)")
         case .software:
-            protection = String(localized: "software key (peer-reported)")
+            protection = String(localized: "Software key (peer-reported)")
         }
         return "\(algorithm) · \(protection)"
     }

@@ -130,6 +130,9 @@ class SshFileConnection internal constructor(
      * authorization each time — so the poll rides the open route instead, as
      * the exec channel is a sibling of the SFTP channel, not a new session.
      */
+    suspend fun executeRawCommand(commandText: String, maximumBytes: Int, stdin: ByteArray? = null): SshRawCommandResult =
+        owner.executeRawCommand(commandText, maximumBytes, stdin)
+
     suspend fun executeBoundedCommand(commandText: String): SshCommandTranscript =
         owner.executeBoundedCommand(commandText)
 

@@ -81,7 +81,7 @@ struct ForwardingStatusChip: View {
                     .font(.system(size: 12 * scale, weight: .semibold))
                     .foregroundStyle(isError ? T.amber : (serving ? T.green : T.fgMuted))
                 Text(isError ? "!" : String(count))
-                    .font(Typography.tesseraMono(size: 11 * scale, weight: .medium))
+                    .font(Typography.ui(size: 11 * scale, weight: .medium).monospacedDigit())
                     .foregroundStyle(T.fg)
             }
             // Label-level cap only: the status sheet presents from this
@@ -115,10 +115,10 @@ struct ForwardingStatusChip: View {
 /// cannot read a colour.
 @MainActor
 private func forwardingServiceSummary(_ manager: PortForwarderManager) -> String {
-    if manager.hasError { return String(localized: "error") }
+    if manager.hasError { return String(localized: "Error") }
     return manager.servingCount > 0
-        ? String(localized: "serving")
-        : String(localized: "nothing serving")
+        ? String(localized: "Serving")
+        : String(localized: "Nothing serving")
 }
 
 /// Phone toolbar action for sessions that actually have forwarding entries.
@@ -151,7 +151,7 @@ struct CompactForwardingStatusButton: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Active tunnels")
+            .accessibilityLabel("Active Tunnels")
             .accessibilityValue(forwardingServiceSummary(manager))
             .task(id: monitorsServices) {
                 guard monitorsServices else { return }
@@ -186,6 +186,7 @@ struct ForwardingStatusSheet: View {
     var readOnly = false
     var hostID: UUID? = nil
     var sessionID: UUID? = nil
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(\.designTokens) private var T
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -203,34 +204,22 @@ struct ForwardingStatusSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("active tunnels")
-                    .font(Typography.tesseraMono(size: 13, weight: .medium))
-                    .foregroundStyle(T.fg)
-                Spacer()
-                Button("close") { dismiss() }
-                    .font(Typography.tesseraMono(size: 12))
-                    .foregroundStyle(T.accent)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 18)
-            .padding(.bottom, 14)
-
             if sortedForwarders.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("no active tunnels")
-                        .font(Typography.tesseraMono(size: 13, weight: .medium))
+                    Text("No active tunnels")
+                        .font(Typography.ui(size: 13, weight: .medium))
                         .foregroundStyle(T.fg)
                     Text(
                         readOnly
-                            ? "create and edit forwarding rules from iPad."
-                            : "create and edit forwarding rules on the host's tunnels page."
+                            ? "Create and edit forwarding rules from iPad."
+                            : "Create and edit forwarding rules on the host's tunnels page."
                     )
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.fgMuted)
                 }
                 .padding(18)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(T.presentationBg)
                 Spacer()
             } else {
                 ScrollView {
@@ -242,9 +231,11 @@ struct ForwardingStatusSheet: View {
                     .padding(.horizontal, 18)
                     .padding(.bottom, 18)
                 }
+                .background(T.presentationBg)
             }
         }
-        .background(T.presentationBg)
+        .modifier(NativeSheetChrome(title: Text("Active Tunnels"), onClose: { dismiss() }))
+        .stackBoundary()
         // The rows below say per tunnel what the glyph summarised; bring
         // them up to date rather than showing the last cadence's answer.
         .onAppear { manager?.probeServicesNow() }
@@ -265,24 +256,24 @@ struct ForwardingStatusSheet: View {
             HStack(spacing: 10) {
                 statusDot(for: forwarder)
                 Text(String(rule.bind.port))
-                    .font(Typography.tesseraMono(size: 13, weight: .semibold))
+                    .font(Typography.code(size: 13, weight: .semibold))
                     .foregroundStyle(T.accent)
                 Text(verbatim: " → ")
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(T.fgDim)
                 Text(verbatim: rule.targetDisplayText)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.code(size: 13))
                     .foregroundStyle(T.fg)
                 if !rule.label.isEmpty {
                     Text(verbatim: "  \"\(rule.label)\"")
-                        .font(Typography.tesseraMono(size: 12))
+                        .font(Typography.ui(size: 12))
                         .foregroundStyle(T.fgMuted)
                 }
                 Spacer()
             }
 
-            Text(statusText(for: forwarder))
-                .font(Typography.tesseraMono(size: 11))
+            Text(PortForwardRuleStatus.text(rule: rule, forwarder: forwarder, isConnected: manager != nil))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(statusColor(for: forwarder))
 
             HStack(spacing: 6) {
@@ -296,10 +287,10 @@ struct ForwardingStatusSheet: View {
                             dismiss()
                             openArtifact(request)
                         }) {
-                            Text("\u{2197} open in artifacts").frame(minHeight: 32)
+                            Text("\u{2197} Open in Artifacts").frame(minHeight: 32)
                         }
                     } else {
-                        Btn("\u{2197} open in browser", style: .primary, compact: true) {
+                        Btn("\u{2197} Open in Browser", style: .primary, compact: true) {
                             browsing = BrowsingTunnel(
                                 id: rule.id,
                                 target: target,
@@ -307,7 +298,7 @@ struct ForwardingStatusSheet: View {
                             )
                         }
                     }
-                    Btn("safari", compact: true) {
+                    Btn("Safari", compact: true) {
                         if let url = URL(string: target.url) { openURL(url) }
                     }
                 }
@@ -338,31 +329,9 @@ struct ForwardingStatusSheet: View {
         Circle().fill(color).frame(width: 8, height: 8)
     }
 
-    private func statusText(for forwarder: PortForwarder) -> String {
-        switch forwarder.state {
-        case .idle: return String(localized: "idle")
-        case .listening: return forwarder.listeningStatusText
-        case .active(let n): return "\u{2191} \(byteString(forwarder.bytesUp))   \u{2193} \(byteString(forwarder.bytesDown))   ·   \(n) active"
-        case .error(let reason): return reason
-        }
-    }
-
     private func statusColor(for forwarder: PortForwarder) -> Color {
         if case .error = forwarder.state { return T.amber }
         return T.fgMuted
-    }
-
-    private func byteString(_ n: UInt64) -> String {
-        let units: [(UInt64, String)] = [
-            (1024 * 1024 * 1024, "GB"),
-            (1024 * 1024, "MB"),
-            (1024, "KB"),
-        ]
-        for (threshold, suffix) in units where n >= threshold {
-            let scaled = Double(n) / Double(threshold)
-            return String(format: "%.1f %@", scaled, suffix)
-        }
-        return "\(n) B"
     }
 
     private func isLive(_ forwarder: PortForwarder) -> Bool {

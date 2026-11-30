@@ -87,7 +87,7 @@
     "zh-Hans": "配对被拒绝",
     "zh-Hant": "配對遭拒絕"
   },
-  "Setup inherited": {
+  "Setup Inherited": {
     "de": "Konfiguration übernommen",
     "es": "Configuración heredada",
     "fr": "Configuration héritée",
@@ -95,7 +95,7 @@
     "zh-Hans": "已继承设置",
     "zh-Hant": "已繼承設定"
   },
-  "Setup sent": {
+  "Setup Sent": {
     "de": "Konfiguration gesendet",
     "es": "Configuración enviada",
     "fr": "Configuration envoyée",
@@ -119,13 +119,13 @@
     "zh-Hans": "基于软件的模拟器密钥。它不受安全隔区保护；请只授权给你打算在此模拟器上使用的测试主机。",
     "zh-Hant": "基於軟體的模擬器金鑰。它不受安全隔離區保護；請只授權給你打算在此模擬器上使用的測試主機。"
   },
-  "TESSERA · NEARBY SETUP": {
-    "de": "TESSERA · ÜBERTRAGUNG IN DER NÄHE",
-    "es": "TESSERA · CONFIGURACIÓN CERCANA",
-    "fr": "TESSERA · CONFIGURATION À PROXIMITÉ",
-    "ja": "TESSERA・近くのデバイスからセットアップ",
-    "zh-Hans": "TESSERA · 附近设置",
-    "zh-Hant": "TESSERA · 鄰近設定"
+  "Tessera · Nearby Setup": {
+    "de": "Tessera · ÜBERTRAGUNG IN DER NÄHE",
+    "es": "Tessera · CONFIGURACIÓN CERCANA",
+    "fr": "Tessera · CONFIGURATION À PROXIMITÉ",
+    "ja": "Tessera・近くのデバイスからセットアップ",
+    "zh-Hans": "Tessera · 附近设置",
+    "zh-Hant": "Tessera · 鄰近設定"
   },
   "These fields may contain secrets or change first-connect trust. Select only what you intend to copy to %@.": {
     "de": "Diese Felder können Geheimnisse enthalten oder das Vertrauen beim ersten Verbinden verändern. Wähle nur aus, was du wirklich auf %@ kopieren willst.",
@@ -151,66 +151,50 @@
     "zh-Hans": "在来源设备批准传输之前，你需要在两台设备上比对一个六位数代码。",
     "zh-Hant": "在來源裝置核准傳輸之前，你需要在兩台裝置上比對一個六位數代碼。"
   },
-  "cancel": {
-    "de": "Abbrechen",
-    "es": "cancelar",
-    "fr": "annuler",
-    "ja": "キャンセル",
-    "zh-Hans": "取消",
-    "zh-Hant": "取消"
-  },
-  "close": {
+  "Close": {
     "de": "Schließen",
-    "es": "cerrar",
-    "fr": "fermer",
+    "es": "Cerrar",
+    "fr": "Fermer",
     "ja": "閉じる",
     "zh-Hans": "关闭",
     "zh-Hant": "關閉"
   },
-  "codes match": {
+  "Codes Match": {
     "de": "Codes stimmen überein",
-    "es": "los códigos coinciden",
-    "fr": "les codes correspondent",
+    "es": "Los códigos coinciden",
+    "fr": "Les codes correspondent",
     "ja": "コードが一致しました",
     "zh-Hans": "代码匹配",
     "zh-Hant": "代碼相符"
   },
-  "configure later": {
+  "Configure Later": {
     "de": "Später konfigurieren",
-    "es": "configurar más tarde",
-    "fr": "configurer plus tard",
+    "es": "Configurar más tarde",
+    "fr": "Configurer plus tard",
     "ja": "後で設定",
     "zh-Hans": "稍后配置",
     "zh-Hant": "稍後設定"
   },
-  "done": {
-    "de": "Fertig",
-    "es": "listo",
-    "fr": "terminé",
-    "ja": "完了",
-    "zh-Hans": "完成",
-    "zh-Hant": "完成"
-  },
-  "find nearby devices": {
+  "Find Nearby Devices": {
     "de": "Geräte in der Nähe suchen",
-    "es": "buscar dispositivos cercanos",
-    "fr": "rechercher des appareils à proximité",
+    "es": "Buscar dispositivos cercanos",
+    "fr": "Rechercher des appareils à proximité",
     "ja": "近くのデバイスを検索",
     "zh-Hans": "查找附近的设备",
     "zh-Hant": "尋找鄰近的裝置"
   },
-  "set up as new": {
+  "Set Up as New": {
     "de": "Als neu einrichten",
-    "es": "configurar como nuevo",
-    "fr": "configurer comme neuf",
+    "es": "Configurar como nuevo",
+    "fr": "Configurer comme neuf",
     "ja": "新規としてセットアップ",
     "zh-Hans": "设置为新设备",
     "zh-Hant": "設定為新裝置"
   },
-  "start again": {
+  "Start Again": {
     "de": "Neu beginnen",
-    "es": "empezar de nuevo",
-    "fr": "recommencer",
+    "es": "Empezar de nuevo",
+    "fr": "Recommencer",
     "ja": "やり直す",
     "zh-Hans": "重新开始",
     "zh-Hant": "重新開始"

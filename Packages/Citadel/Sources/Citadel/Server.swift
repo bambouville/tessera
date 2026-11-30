@@ -179,7 +179,7 @@ final class CitadelServerDelegate: Sendable {
                     context: SSHContext(username: username)
                 )
             }
-        case .forwardedTCPIP:
+        case .forwardedTCPIP, .authAgent:
             return channel.eventLoop.makeFailedFuture(CitadelError.unsupported)
         }
     }

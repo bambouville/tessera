@@ -593,7 +593,7 @@ struct DuoAgentRepliesRow: View {
                     ForEach(options) { option in
                         Button { reply(option) } label: {
                             Text(option.label)
-                                .font(Typography.tesseraMono(size: 10.5, weight: option.isDefault ? .medium : .regular))
+                                .font(Typography.ui(size: 10.5, weight: option.isDefault ? .medium : .regular))
                                 .foregroundStyle(foreground(for: option))
                                 .lineLimit(1)
                                 .padding(.horizontal, 11)
@@ -606,12 +606,13 @@ struct DuoAgentRepliesRow: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("answer \(option.label)")
+                        .accessibilityLabel("Answer \(option.label)")
                         .accessibilityIdentifier("duo-agent-reply-\(option.id)")
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
+                .preventHiddenStatusBarScrollToTop()
             }
             .scrollIndicators(.hidden)
             .fixedSize(horizontal: false, vertical: true)

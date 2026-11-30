@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_forward_host">Forward SSH agent</string>
+    <string name="agent_forward_key">Allow agent forwarding</string>
+    <string name="agent_forward_approval_body">Every signature requires biometrics or passcode on this device.</string>
+    <string name="agent_forward_mosh_unavailable">Agent forwarding is unavailable after the Mosh SSH bootstrap.</string>
+    <string name="agent_setting_failed">The forwarding preference could not be saved.</string>
+</resources>

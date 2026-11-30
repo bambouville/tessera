@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_forward_host">SSH エージェントを転送</string>
+    <string name="agent_forward_key">エージェント転送を許可</string>
+    <string name="agent_forward_approval_body">署名のたびに、このデバイスの生体認証またはパスコードが必要です。</string>
+    <string name="agent_forward_mosh_unavailable">Mosh の SSH 起動後はエージェント転送を利用できません。</string>
+    <string name="agent_setting_failed">転送設定を保存できませんでした。</string>
+</resources>

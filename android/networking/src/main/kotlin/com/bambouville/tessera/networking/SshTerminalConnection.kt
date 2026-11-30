@@ -30,6 +30,8 @@ data class SshEndpoint(
 sealed interface SshAuthentication {
     data object Password : SshAuthentication
     data class AndroidKeystoreP256(val alias: String) : SshAuthentication
+    /** Opaque reference; only debug source sets can read fixture secrets. */
+    data class DebugFixtureCredential(val reference: String) : SshAuthentication
 }
 
 data class SshRouteHop(
@@ -190,6 +192,9 @@ class AndroidSshBackend {
                             } finally {
                                 password.fill('\u0000')
                             }
+                        }
+                        is SshAuthentication.DebugFixtureCredential -> {
+                            check(DebugFixtureAuthentication.authenticate(client, hop)) { "Fixture credential unavailable" }
                         }
                         is SshAuthentication.AndroidKeystoreP256 -> {
                             keyAuthorizationProvider.authorize(hop)
@@ -387,6 +392,9 @@ class AndroidSshBackend {
                     password.fill('\u0000')
                 }
             }
+            is SshAuthentication.DebugFixtureCredential -> {
+                check(DebugFixtureAuthentication.authenticate(client, hop)) { "Fixture credential unavailable" }
+            }
             is SshAuthentication.AndroidKeystoreP256 -> {
                 keyAuthorizationProvider.authorize(hop)
                 val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -435,6 +443,7 @@ class SshTerminalConnection internal constructor(
     private val forwardingRuntimeFactory: AuthenticatedForwardingRuntimeFactory? = null,
     private val owner: SshRouteOwner? = null,
     private val closeRouteOnClose: Boolean = false,
+    private val agentForwarding: SSHAgentForwarding? = null,
     /** Non-null only when the remote server acknowledged the LC_* env request. */
     val routeMarker: String? = null,
 ) : Closeable {
@@ -473,6 +482,7 @@ class SshTerminalConnection internal constructor(
     }.create(transport)
 
     override fun close() {
+        agentForwarding?.close()
         val routeOwner = owner
         if (routeOwner == null) {
             resources.orEmpty().asReversed().forEach { runCatching { it.close() } }

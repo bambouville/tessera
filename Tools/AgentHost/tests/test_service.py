@@ -14,10 +14,29 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 import unittest
+from unittest.mock import patch
 from native_mock import native_mock
 
 BINARY = str(Path(sys.argv.pop(1)).resolve())
+
+
+def append_claude_update(path, publications, handle, value):
+    # Delivery may happen before close returns; start conservatively before
+    # exposing bytes, so publisher descheduling cannot hide service latency.
+    publications[handle] = time.monotonic()
+    with path.open('a') as output:
+        output.write(json.dumps(value) + '\n')
+
+
+def available_memory_kib():
+    # Linux only; elsewhere the caller cannot tell and runs the test.
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'): return int(line.split()[1])
+    except (OSError, ValueError, IndexError): pass
+    return None
 
 
 def frame(value):
@@ -229,11 +248,12 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(stopped.returncode, 69)
         self.assertFalse((self.runtime / 'client.sock').exists())
 
-    def service(self, idle=1000, lease=1500, extra_environment=None):
+    def service(self, idle=1000, lease=1500, extra_environment=None, worker_gate=False):
         environment = dict(os.environ, CODEX_HOME=str(self.root / 'codex'), CLAUDE_CONFIG_DIR=str(self.root / 'claude'))
         environment.update(extra_environment or {})
         process = subprocess.Popen([BINARY, 'serve', '--runtime', str(self.runtime),
                                     '--idle-ms', str(idle), '--lease-ms', str(lease)],
+                                   stdin=subprocess.PIPE if worker_gate else None,
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=environment)
         self.processes.append(process)
         deadline = time.monotonic() + 2
@@ -350,6 +370,58 @@ class ServiceTests(unittest.TestCase):
             pages.append((end['window'], records)); pages = pages[-4:]
             self.window_ack(client, thread, end, [page[0]['segmentID'] for page in pages], head)
 
+    def test_warm_wire_and_opt_in_read_timing(self):
+        path = self.transcript(count=5)
+        self.service(lease=30000)
+        client, hello = self.client()
+        self.assertTrue({'warm.v1', 'read.timing.v1'} <= set(hello['capabilities']))
+        locator = base64.urlsafe_b64encode(str(path).encode()).decode().rstrip('=')
+        target = dict(provider='claude', transcriptRef=locator, sessionID='synthetic')
+        def hint(targets, recent):
+            client.sendall(frame(dict(kind='warm', id='hint', targets=targets, recent=recent)))
+            return receive(client)
+        for targets, recent in [({}, 0), ([target] * 3, 0), ([target], True), ([target], 2),
+                                ([dict(target, sessionID=None)], 0), ([dict(target, transcriptRef=1)], 0),
+                                ([dict(target, transcriptRef='/' + 'x' * 2048)], 0)]:
+            self.assertEqual(hint(targets, recent)['code'], 'invalidRequest')
+        for targets in [[target], [dict(target, provider='codex')], [dict(target, provider='kimi')], [dict(target, provider='opencode')],
+                        [dict(target, transcriptRef='/outside/fake.jsonl')], []]:
+            self.assertEqual(hint(targets, 0)['kind'], 'ack')
+        thread = self.resolve(client, path)
+        for opt in [None, False, 'true', True]:
+            request = dict(kind='window.read', id='page', operation='bootstrap', thread=thread, windowVersion=0)
+            if opt is not None: request['readTiming'] = opt
+            client.sendall(frame(request))
+            begin, records, end = self.read_page(client)
+            self.assertTrue(all('timing' not in f for f in [begin, *records]))
+            self.assertEqual('timing' in end, opt is True)
+            if opt is True:
+                timing = end['timing']
+                self.assertEqual(timing.keys(), {'queueMs', 'runMs', 'slices', 'indexMs'})
+                self.assertTrue(all(type(n) is int and n >= 0 for n in timing.values()))
+                self.assertGreaterEqual(timing['slices'], 1)
+                self.assertLessEqual(timing['indexMs'], timing['runMs'])
+            client.sendall(frame(dict(kind='window.cancel', id='cancel', thread=thread, transaction='page')))
+            self.assertEqual(receive(client)['kind'], 'window.cancelled')
+        client.sendall(frame(dict(kind='bootstrap', id='legacy', thread=thread, limit=1, readTiming=True)))
+        _, _, end = self.read_page(client)
+        self.assertIn('timing', end)
+        client.sendall(frame(dict(kind='history', id='older', thread=thread, cursor=end['historyCursor'], readTiming=True)))
+        self.assertIn('timing', self.read_page(client)[2])
+
+    def test_warm_leaves_all_four_window_slots_available(self):
+        files = [self.transcript(f'candidate-{n}', 2) for n in range(6)]
+        self.service(lease=30000)
+        client, _ = self.client()
+        client.sendall(frame(dict(kind='warm', id='hint', targets=[
+            dict(provider='claude', transcriptRef=str(path)) for path in files[:2]], recent=0)))
+        self.assertEqual(receive(client)['kind'], 'ack')
+        for path in files[2:]:
+            thread = self.resolve(client, path)
+            _, _, page = self.window_page(client, thread, 'bootstrap', 0)
+            head = page['window']['segmentID']
+            self.window_ack(client, thread, page, [head], head)
+
     def test_window_capacity_is_advertised_and_bounds_the_acknowledged_viewport(self):
         path = self.transcript(count=6600)
         self.service(lease=30000)
@@ -368,6 +440,7 @@ class ServiceTests(unittest.TestCase):
             self.assertEqual(len(records), 100)
             before = end['window']['before']; viewport.insert(0, end['window']['segmentID']); retained += len(records)
             self.window_ack(client, thread, end, viewport, head)
+
         # 64 contiguous full pages: 64 x 100 records, far past the legacy 4/400 bound.
         self.assertEqual(retained, 64 * 100)
         _, records, end = self.window_page(client, thread, 'before', end['window']['version'], before)
@@ -567,6 +640,40 @@ class ServiceTests(unittest.TestCase):
             _, repeated, fresh = self.window_page(client, thread, 'head', update['window']['version'], end['liveCursor'])
             self.assertEqual(repeated, [])
             self.window_ack(client, thread, fresh, [head], head)
+
+    def test_paginated_interrupt_reaches_the_client_dated(self):
+        # Codex 0.167+ writes paginated rollouts whose turn rows carry root_turn_id. An
+        # interrupt writes no item and runs no hook, so this row is the app's only
+        # evidence that the turn ended, and the app orders it by its timestamp.
+        session = '00000000-0000-0000-0000-000000000002'
+        path = self.root / 'codex/sessions' / ('rollout-' + session + '.jsonl'); path.parent.mkdir(parents=True)
+        executable = self.root / 'bin/codex'; executable.parent.mkdir()
+        executable.write_text('#!/bin/sh\nprintf "codex-cli 0.0.0\\n"\n'); executable.chmod(0o700)
+        started = dict(ordinal=1, timestamp='2026-11-24T00:30:00.000Z', type='event_msg', payload=dict(type='task_started',
+            turn_id='turn', root_turn_id='turn', started_at=1795480200, model_context_window=258400,
+            collaboration_mode_kind='default', turn_attribution=dict(turn_id='turn', root_turn_id='turn')))
+        item = dict(ordinal=2, type='event_msg', payload=dict(type='item_completed', thread_id=session, turn_id='turn',
+            item=dict(type='AgentMessage', id='working', content=[dict(type='Text', text='working')])))
+        rows = [dict(ordinal=0, type='session_meta', payload=dict(id=session, history_mode='paginated')), started, item]
+        path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        self.service(lease=30000, extra_environment={'PATH': str(executable.parent)})
+        client, _ = self.client(); thread = self.resolve(client, path, 'codex')
+        _, records, end = self.window_page(client, thread, 'bootstrap', 0)
+        # The turn start is understood status, not a diagnostic row.
+        self.assertEqual([row['record']['blocks'][0]['text'] for row in records], ['working'])
+        head = end['window']['segmentID']; self.window_ack(client, thread, end, [head], head)
+        abort = dict(ordinal=3, timestamp='2026-11-24T00:31:08.334Z', type='event_msg', payload=dict(type='turn_aborted',
+            turn_id='turn', reason='interrupted', root_turn_id='turn', started_at=1795480200, completed_at=1795480268,
+            duration_ms=68334))
+        with path.open('a') as output: output.write(json.dumps(abort) + '\n')
+        _, patches, _ = self.window_page(client, thread, 'head', end['window']['version'], end['liveCursor'])
+        # The head window repeats the row the client holds, unrevised, then the abort.
+        self.assertEqual([(patch['recordID'], patch['revision']) for patch in patches[:-1]],
+                         [(row['recordID'], row['revision']) for row in records])
+        record = patches[-1]['record']
+        self.assertEqual((record.get('type'), record.get('text'), record.get('timestamp')),
+                         ('system', 'Turn interrupted: interrupted', '2026-11-24T00:31:08.334Z'))
+        self.assertNotIn('isSidechain', record)
 
     def test_oversized_single_record_bootstrap_is_resumable_for_both_providers(self):
         paths = []
@@ -937,7 +1044,7 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(fresh['sourceEnd'], path.stat().st_size)
         self.assertFalse(fresh['hasNewer'])
 
-    def native_codex(self, count=250, native_only=False, listed=None):
+    def native_codex(self, count=250, native_only=False, listed=None, snapshot=False):
         path = self.root / 'codex/sessions/2026/09/12/rollout-00000000-0000-0000-0000-000000000001.jsonl'
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
@@ -945,10 +1052,39 @@ class ServiceTests(unittest.TestCase):
         fixture = self.root / 'items.json'
         fixture.write_text(json.dumps([{'turnId': 'turn', 'item': {'type': 'agentMessage', 'id': f'item-{n}', 'text': f'native {n}'}}
                                        for n in range(count)]))
+        if snapshot: fixture.write_text(json.dumps(dict(items=json.loads(fixture.read_text()), version=0)))
         executable = self.root / 'codex-bin/codex'
         executable.parent.mkdir()
         executable.write_text('''#!/usr/bin/env python3
 import json, os, sys
+cached_stamp=None; cached_snapshot=None
+def read_items():
+    global cached_stamp, cached_snapshot
+    if os.environ.get('MOCK_SNAPSHOT') != '1':
+        with open(os.environ['MOCK_ITEMS']) as source: return json.load(source)
+    info=os.stat(os.environ['MOCK_ITEMS'])
+    stamp=(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+    if stamp!=cached_stamp:
+        with open(os.environ['MOCK_ITEMS']) as source: cached_snapshot=json.load(source)
+        cached_stamp=stamp
+    return cached_snapshot['items']
+def read_version():
+    read_items()
+    return cached_snapshot['version']
+def gate(method, params):
+    path=os.environ['MOCK_ITEMS']+'.gate'
+    if not os.path.exists(path): return
+    import signal, time
+    with open(path) as source: control=json.load(source)
+    if (control['remaining'] and control['method']==method and control['thread']==params.get('threadId') and
+        ('cursor' not in control or control['cursor']==params.get('cursor'))):
+        control['remaining']-=1
+        with open(path,'w') as output: json.dump(control,output)
+        with open(path+'.pending','w') as output: json.dump(dict(pid=os.getpid(),method=method,params=params),output)
+        os.replace(path+'.pending',path+'.blocked')
+        time.sleep(control.get('stopDelay', 0))
+        os.kill(os.getpid(),signal.SIGSTOP)
+        with open(path+'.resumed','w') as output: output.write('resumed')
 assert os.environ.get('CODEX_INTERNAL_APP_SERVER_REMOTE_CONTROL_DISABLED') == '1'
 if '--version' in sys.argv:
     print('codex-cli 0.154.0'); raise SystemExit(0)
@@ -974,15 +1110,17 @@ for raw in sys.stdin:
         if request['params']['threadId'] == '00000000-0000-0000-0000-000000000099':
             print(json.dumps({'id': request['id'], 'error': {'code': -32600, 'message': 'not found'}}), flush=True); continue
         with open(os.environ['MOCK_CALLS'], 'a') as log: log.write('summary\\n')
-        updated = 0
-        if os.path.exists(os.environ['MOCK_ITEMS'] + '.updated'):
+        updated = read_version() if os.environ.get('MOCK_SNAPSHOT') == '1' else 0
+        if os.environ.get('MOCK_SNAPSHOT') != '1' and os.path.exists(os.environ['MOCK_ITEMS'] + '.updated'):
             with open(os.environ['MOCK_ITEMS'] + '.updated') as marker: updated = int(marker.read() or '1')
         result = {'thread': {'id': request['params']['threadId'], 'name': 'Native title', 'preview': 'Stored preview',
                   'cwd': '/synthetic/project', 'gitInfo': {'branch': 'test'},
                   'updatedAt': 2000000000 + updated, 'turns': []}}
     elif method == 'thread/items/list':
         with open(os.environ['MOCK_CALLS'], 'a') as log: log.write('read\\n')
-        with open(os.environ['MOCK_ITEMS']) as stream: items = json.load(stream)
+        if os.environ.get('MOCK_SNAPSHOT') == '1': items = read_items()
+        else:
+            with open(os.environ['MOCK_ITEMS']) as stream: items = json.load(stream)
         params = request['params']; asc = params['sortDirection'] == 'asc'
         cursor = params.get('cursor')
         reverse = cursor and cursor.startswith('reverse-')
@@ -994,13 +1132,14 @@ for raw in sys.stdin:
                   'nextCursor': f'opaque-{selected[-1]}' if len(indices) > len(selected) else None,
                   'backwardsCursor': f'reverse-{selected[0]}' if selected else None}
     else: raise SystemExit(3)
+    if os.environ.get('MOCK_SNAPSHOT') == '1': gate(method, request.get('params', {}))
     print(json.dumps({'id': request['id'], 'result': result}), flush=True)
 ''')
         executable.chmod(0o700)
-        native_mock(executable)
+        native_mock(executable, version="codex-cli 0.154.0" if snapshot else None)
         self.service(lease=30000, extra_environment={'PATH': str(executable.parent) + os.pathsep + os.environ['PATH'],
             'MOCK_ITEMS': str(fixture), 'MOCK_TRANSCRIPT': str(listed or path), 'MOCK_CALLS': str(self.root / 'native-calls'),
-            'MOCK_NATIVE_ONLY': '1' if native_only else '0'})
+            'MOCK_NATIVE_ONLY': '1' if native_only else '0', 'MOCK_SNAPSHOT': '1' if snapshot else '0'})
         client, _ = self.client()
         client.sendall(frame({'kind': 'resolve', 'id': 'resolve', 'provider': 'codex', 'transcriptRef': str(path)}))
         resolved = receive(client)
@@ -1150,6 +1289,12 @@ for raw in sys.stdin:
         self.assertEqual(receive(client)['kind'], 'inventory.end')
 
     def test_idle_codex_child_memory_is_supervised_without_a_new_request(self):
+        # The child must hold more than the helper's fixed 192 MiB resident
+        # budget. A small host (the 458 MiB stable fixture) cannot, and its
+        # OOM-killed child would read as a watchdog failure.
+        available = available_memory_kib()
+        if available is not None and available < 256 * 1024:
+            self.skipTest(f'needs about 256 MiB available for a 200 MiB resident child; host has {available // 1024} MiB')
         executable = self.root / 'bin/codex'; executable.parent.mkdir()
         executable.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys, threading, time
@@ -1225,14 +1370,39 @@ for line in sys.stdin:
         self.assertEqual(value['sessionID'], '00000000-0000-0000-0000-000000000002')
         self.assertEqual(value['thread'], thread)
 
-    def test_native_inventory_rejects_two_identities_claiming_same_path(self):
+    def native_identity_conflict(self, pause=False):
         client, _, fixture = self.native_codex(1)
         Path(str(fixture) + '.identity-conflict').touch()
-        client.sendall(frame({'kind': 'inventory', 'id': 'inventory'}))
-        while True:
-            row = receive(client)
-            if row['kind'] == 'inventory.end': break
-        self.assertEqual(row.get('fallbackReason'), 'codexIdentityConflict')
+        service = next(process for process in self.processes if process.args[1] == 'serve')
+        resume = None
+        try:
+            if pause:
+                # Scheduling delay before inventory must not consume the native
+                # negotiation's own deadline or this functional fixture's margin.
+                os.kill(service.pid, signal.SIGSTOP)
+                resume = threading.Timer(2.2, os.kill, (service.pid, signal.SIGCONT))
+                resume.start()
+            client.sendall(frame({'kind': 'inventory', 'id': 'inventory'}))
+            while True:
+                # Inventory walks the catalog before its 1.5 s native
+                # negotiation; allow scheduling margin in this functional test.
+                row = receive(client, timeout=5)
+                if row['kind'] == 'inventory.end': break
+            self.assertEqual(row.get('fallbackReason'), 'codexIdentityConflict')
+        finally:
+            if pause:
+                try: os.kill(service.pid, signal.SIGCONT)
+                except ProcessLookupError: pass
+            # A timer that failed to start cannot be joined.
+            if resume:
+                resume.cancel()
+                if resume.ident is not None: resume.join()
+
+    def test_native_inventory_rejects_two_identities_claiming_same_path(self):
+        self.native_identity_conflict()
+
+    def test_native_identity_conflict_after_scheduler_pause(self):
+        self.native_identity_conflict(pause=True)
 
     def test_native_only_inventory_locator_bootstrap_and_metadata_summary(self):
         client, _, _ = self.native_codex(2, native_only=True)
@@ -1284,12 +1454,48 @@ for line in sys.stdin:
     def test_two_clients_four_fast_fifty_slow_codex_interests_have_bounded_delivery(self):
         self.multi_client_load('codex')
 
-    def multi_client_load(self, provider):
+    def test_codex_interest_delivery_clock_starts_after_publication(self):
+        self.multi_client_load('codex', publication_pause=5.2)
+
+    def test_codex_interest_source_change_during_bootstrap(self):
+        self.multi_client_load('codex', source_change='bootstrap')
+
+    def test_codex_interest_source_change_during_head(self):
+        self.multi_client_load('codex', source_change='head')
+
+    def test_claude_publication_clock_precedes_append(self):
+        publications, clock, observed = {}, [10.0], {}
+        class ExposingFile:
+            def open(self, mode):
+                observed['stamp_at_open'] = publications.get('thread')
+                return self
+            def __enter__(self): return self
+            def write(self, raw): observed['record'] = json.loads(raw)
+            def __exit__(self, *_): clock[0] = 20.0
+        with patch.object(time, 'monotonic', side_effect=lambda: clock[0]):
+            append_claude_update(ExposingFile(), publications, 'thread', {'type': 'user'})
+        self.assertEqual(observed['stamp_at_open'], 10.0)
+        self.assertEqual(publications['thread'], 10.0)
+        self.assertEqual(observed['record'], {'type': 'user'})
+        self.assertGreaterEqual(10.1, publications['thread'])
+        self.assertLess(9.9, publications['thread'], 'a pre-publication receipt stays ineligible')
+
+    def test_claude_immediate_resume_during_publisher_pause_is_timely(self):
+        self.multi_client_load('claude', publication_pause=3, late_fast=True, resume_delay=0)
+
+    def test_claude_delivery_is_timed_from_each_publication(self):
+        self.multi_client_load('claude', publication_pause=2)
+
+    def test_claude_publisher_pause_cannot_hide_late_delivery(self):
+        with self.assertRaisesRegex(AssertionError, 'opened-thread delivery'):
+            self.multi_client_load('claude', publication_pause=3, late_fast=True)
+
+    def multi_client_load(self, provider, publication_pause=0, source_change=None, late_fast=False, resume_delay=2.25):
         if provider == 'claude':
             paths = [self.transcript(name=f'load-{index}', count=2) for index in range(54)]
-            self.service(lease=30000)
+            service = self.service(lease=30000)
         else:
-            _, _, fixture = self.native_codex(100)
+            _, _, fixture = self.native_codex(100, snapshot=True)
             paths = []
             for index in range(54):
                 path = self.root / f'codex/sessions/rollout-00000000-0000-0000-0000-{index + 100:012d}.jsonl'
@@ -1299,11 +1505,88 @@ for line in sys.stdin:
         handles = [self.resolve(clients[0], path, provider=provider) for path in paths]
         fast = set(handles[:4]); slow = set(handles[4:])
         checkpoints = {}
+        version, publication_time = [0], [0.0]
+        publications = {}
+        controllers, controller_errors, gates = [], [], []
+        changed_text = 'new live update' if provider == 'claude' else 'latest live revision'
+
+        def publish(text, pause=0):
+            snapshot = json.loads(fixture.read_text())
+            snapshot['items'][-1]['item']['text'] = text
+            snapshot['version'] += 1
+            updated = fixture.with_suffix('.pending'); updated.write_text(json.dumps(snapshot))
+            if pause: time.sleep(pause)
+            os.replace(updated, fixture)
+            version[0] = snapshot['version']; publication_time[0] = time.monotonic()
+
+        def arm_gate(text):
+            gate_path = Path(str(fixture) + '.gate')
+            blocked = Path(str(gate_path) + '.blocked')
+            blocked.unlink(missing_ok=True)
+            resumed = Path(str(gate_path) + '.resumed'); resumed.unlink(missing_ok=True)
+            gate_path.write_text(json.dumps(dict(remaining=1, stopDelay=.05, method='thread/items/list',
+                thread='00000000-0000-0000-0000-000000000100')))
+            published = threading.Event()
+            def controller():
+                pid = None
+                try:
+                    deadline = time.monotonic() + 5
+                    while not blocked.exists():
+                        if time.monotonic() > deadline: raise TimeoutError('mock did not reach source-change gate')
+                        time.sleep(.005)
+                    event = json.loads(blocked.read_text()); pid = event['pid']; gates.append(event)
+                    # The mock stopped after capturing a response. Publishing
+                    # now exercises a source change inside that exact read.
+                    publish(text)
+                    # The marker can become visible just before SIGSTOP.
+                    # Repeat continuation until the mock acknowledges its
+                    # return, so an early SIGCONT cannot be lost.
+                    deadline = time.monotonic() + 1
+                    while not resumed.exists():
+                        os.kill(pid, signal.SIGCONT)
+                        if time.monotonic() > deadline: raise TimeoutError('mock did not acknowledge continuation')
+                        time.sleep(.005)
+                except Exception as error: controller_errors.append(error)
+                finally:
+                    if pid is not None:
+                        try: os.kill(pid, signal.SIGCONT)
+                        except ProcessLookupError: pass
+                    published.set()
+            thread = threading.Thread(target=controller, daemon=True); thread.start(); controllers.append(thread)
+            return published
+
+        def bootstrap(stream, thread):
+            if provider != 'codex': return self.window_page(stream, thread, 'bootstrap', 0)
+            for attempt in range(3):
+                identifier = f'load_bootstrap_{thread}_{attempt}'
+                stream.sendall(frame(dict(kind='window.read', id=identifier, thread=thread, operation='bootstrap', windowVersion=0)))
+                begin = receive(stream)
+                if begin['kind'] == 'error':
+                    # A native deadline may fall back to a changed source at
+                    # bootstrap. Recover as the app does, before timing delivery.
+                    recovery = {'sourceChanged': 'rebootstrap', 'codexReadDeadlineExceeded': 'retryRead'}
+                    self.assertIn(begin.get('code'), recovery, begin)
+                    self.assertEqual(begin.get('status', {}).get('recovery'), recovery[begin['code']], begin)
+                    self.assertLess(attempt, 2, begin)
+                    continue
+                self.assertEqual(begin['kind'], 'page.begin', begin)
+                records = []
+                while True:
+                    value = receive(stream)
+                    if value['kind'] == 'page.end':
+                        self.assertEqual(value['records'], 100); self.assertEqual(len(records), 100)
+                        return begin, records, value
+                    self.assertEqual(value['kind'], 'page.record', value); records.append(value)
+
+        if source_change == 'bootstrap': arm_gate('changed during bootstrap')
         for number, stream in enumerate(clients):
             for thread in handles[:4]:
-                _, _, end = self.window_page(stream, thread, 'bootstrap', 0)
+                _, _, end = bootstrap(stream, thread)
                 head = end['window']['segmentID']; self.window_ack(stream, thread, end, [head], head)
                 checkpoints[number, thread] = end
+        for controller in controllers:
+            controller.join(timeout=5); self.assertFalse(controller.is_alive(), 'source-change controller did not finish')
+        self.assertFalse(controller_errors, controller_errors)
         for number, stream in enumerate(clients):
             requests = []
             for thread in handles:
@@ -1314,49 +1597,123 @@ for line in sys.stdin:
                 requests.append(frame(request))
             stream.sendall(b''.join(requests))
 
-        def collect(expected_fast, timeout, started=None):
-            seen_fast = [set(), set()]; seen_slow = [set(), set()]
+        frame_counts = [dict(), dict()]
+        changed_pages = [set(), set()]
+        delivered_fast, delivered_slow = [dict(), dict()], [dict(), dict()]
+        ack_queues, ack_inflight = [[], []], [None, None]
+        def send_next_ack(number):
+            if ack_inflight[number] is None and ack_queues[number]:
+                payload = ack_queues[number].pop(0); ack_inflight[number] = payload['id']
+                clients[number].sendall(frame(payload))
+
+        def collect(expected_fast, timeout, started=None, stop_when=None, frame_timeout=2):
+            seen_fast = [set(values) for values in delivered_fast]
+            seen_slow = [set(thread for thread, (modified, _) in values.items()
+                if modified == 2000000000 + version[0]) if provider == 'codex' else set() for values in delivered_slow]
             started = started if started is not None else time.monotonic(); latest_fast = 0
-            while any(seen_slow[n] != slow or (expected_fast and seen_fast[n] != fast) for n in range(2)):
+            def latency(thread, when):
+                return when - (publications[thread] if provider == 'claude' and expected_fast else started)
+            if expected_fast:
+                latest_fast = max((latency(thread, when) for values in delivered_fast for thread, when in values.items()), default=0)
+                if provider == 'claude':
+                    seen_slow = [set(thread for thread, (_, when) in values.items()
+                        if thread in publications and when >= publications[thread]) for values in delivered_slow]
+            while (not stop_when.is_set()) if stop_when is not None else any(
+                    seen_slow[n] != slow or (expected_fast and seen_fast[n] != fast) for n in range(2)):
                 remaining = timeout - (time.monotonic() - started)
                 self.assertGreater(remaining, 0, 'both clients must receive every due interest without starvation')
-                ready, _, _ = select.select(clients, [], [], remaining)
+                ready, _, _ = select.select(clients, [], [], min(remaining, .05) if stop_when is not None else remaining)
+                if not ready and stop_when is not None: continue
                 self.assertTrue(ready, f'missing deliveries fast={[len(values) for values in seen_fast]} slow={[len(values) for values in seen_slow]}')
                 for stream in ready:
-                    number = clients.index(stream); value = receive(stream)
+                    number = clients.index(stream); value = receive(stream, timeout=frame_timeout)
                     kind = value['kind']
+                    if kind == 'window.acked':
+                        self.assertEqual(value['id'], ack_inflight[number])
+                        ack_inflight[number] = None; send_next_ack(number)
                     self.assertNotIn(kind, ('error', 'resyncRequired'), value)
+                    if kind in ('summary', 'page.end', 'page.record'):
+                        key = value.get('thread', '') + ':' + kind
+                        frame_counts[number][key] = frame_counts[number].get(key, 0) + 1
+                    if kind == 'page.record' and any(block.get('text') == changed_text for block in value['record'].get('blocks', [])):
+                        changed_pages[number].add(value['id'])
                     if kind == 'summary':
-                        seen_slow[number].add(value['thread'])
+                        delivered_slow[number][value['thread']] = (value.get('modified'), time.monotonic())
+                        if not expected_fast or (provider == 'codex' and value.get('modified') == 2000000000 + version[0]) or (
+                                provider == 'claude' and value['thread'] in publications):
+                            seen_slow[number].add(value['thread'])
                         stream.sendall(frame({'kind': 'ack', 'id': 'summary_ack', 'requestID': value['id']}))
                     elif kind == 'page.end':
-                        if value['records']:
-                            seen_fast[number].add(value['thread']); latest_fast = max(latest_fast, time.monotonic() - started)
+                        if value['records'] and value['id'] in changed_pages[number]:
+                            seen_fast[number].add(value['thread'])
+                            delivered_fast[number].setdefault(value['thread'], time.monotonic())
+                            latest_fast = max(latest_fast, latency(value['thread'], delivered_fast[number][value['thread']]))
                         checkpoint = checkpoints[number, value['thread']]
                         head = value['window'].get('segmentID', checkpoint['window']['segmentID'])
                         if value['window'].get('segmentID'): checkpoints[number, value['thread']] = value
-                        stream.sendall(frame({'kind': 'window.ack', 'id': 'commit_' + value['id'], 'thread': value['thread'],
-                            'transaction': value['id'], 'windowVersion': value['window']['version'], 'viewport': [head], 'head': head}))
-            return latest_fast, time.monotonic() - started
+                        payload = {'kind': 'window.ack', 'id': 'commit_' + value['id'], 'thread': value['thread'],
+                            'transaction': value['id'], 'windowVersion': value['window']['version'], 'viewport': [head], 'head': head}
+                        # One control request in flight leaves service admission
+                        # room for its two automatic reads, even after a pause.
+                        ack_queues[number].append(payload); send_next_ack(number)
+            if expected_fast and stop_when is None:
+                for values in delivered_fast:
+                    self.assertEqual(set(values), fast)
+                    self.assertTrue(all(when >= (publications[thread] if provider == 'claude' else started)
+                        for thread, when in values.items()), 'pre-publication page cannot satisfy delivery')
+            latest_slow = max((latency(thread, when) for values in delivered_slow for thread, (_, when) in values.items()
+                if thread in slow and thread in publications), default=0) if provider == 'claude' and expected_fast else time.monotonic() - started
+            return latest_fast, latest_slow
 
         collect(False, 7)
-        started = time.monotonic()
         if provider == 'claude':
-            for index, path in enumerate(paths):
-                with path.open('a') as output:
-                    output.write(json.dumps({'type': 'user', 'uuid': f'load-{index}-2', 'parentUuid': f'load-{index}-1',
-                        'message': {'role': 'user', 'content': 'new live update'}}) + '\n')
+            resume = None
+            try:
+                if late_fast: os.kill(service.pid, signal.SIGSTOP)
+                for index, path in enumerate(paths):
+                    append_claude_update(path, publications, handles[index],
+                        {'type': 'user', 'uuid': f'load-{index}-2', 'parentUuid': f'load-{index}-1',
+                         'message': {'role': 'user', 'content': changed_text}})
+                    if index == 3 and publication_pause:
+                        if late_fast:
+                            if resume_delay:
+                                resume = threading.Timer(resume_delay, os.kill, args=(service.pid, signal.SIGCONT)); resume.start()
+                            else: os.kill(service.pid, signal.SIGCONT)
+                        published = threading.Event()
+                        timer = threading.Timer(publication_pause, published.set); timer.start()
+                        # Keep reception identical with late and immediate
+                        # continuation: only the service may delay delivery.
+                        # A partially sent frame may span the deliberate stop.
+                        try: collect(True, publication_pause + 1, stop_when=published, frame_timeout=publication_pause + 1)
+                        finally: timer.cancel(); timer.join()
+            finally:
+                # A timer that failed to start cannot be joined; the stopped
+                # service must still be continued.
+                try:
+                    if resume:
+                        resume.cancel()
+                        if resume.ident is not None: resume.join()
+                finally:
+                    if late_fast:
+                        try: os.kill(service.pid, signal.SIGCONT)
+                        except ProcessLookupError: pass
+            started = time.monotonic()
+        elif source_change == 'head':
+            published = arm_gate(changed_text)
+            # Keep draining/ACKing older transactions while waiting for the
+            # gate; otherwise the fixture itself can prevent the next head read.
+            collect(True, 5, stop_when=published)
+            self.assertTrue(published.is_set(), 'source-change controller stalled')
+            self.assertFalse(controller_errors, controller_errors)
+            started = publication_time[0]
         else:
-            items = json.loads(fixture.read_text()); items[-1]['item']['text'] = 'latest live revision'
-            # The mock reads this file per RPC. Publish its database snapshot
-            # atomically: truncate/write would let it parse a half-written
-            # test fixture and crash, which is not a provider pagination test.
-            updated = fixture.with_suffix('.pending')
-            updated.write_text(json.dumps(items)); os.replace(updated, fixture)
-            Path(str(fixture) + '.updated').touch()
+            publish(changed_text, publication_pause)
+            # Source preparation/scheduling is not subscriber delivery time.
+            started = publication_time[0]
         fast_latency, slow_latency = collect(True, 7, started)
         print(json.dumps({'probe': 'two_clients_4_fast_50_slow', 'provider': provider,
-                          'fast_delivery_ms': round(fast_latency * 1000, 3), 'slow_delivery_ms': round(slow_latency * 1000, 3)}), flush=True)
+                          'fast_delivery_ms': round(fast_latency * 1000, 3), 'slow_delivery_ms': round(slow_latency * 1000, 3),
+                          'source_version': version[0], 'gates': gates, 'frames': frame_counts, 'max_ack_in_flight': 1}), flush=True)
         self.assertLess(fast_latency, 1.0, 'opened-thread delivery under 4 fast / 50 slow load')
         self.assertLess(slow_latency, 7.0, 'visible-card delivery under 4 fast / 50 slow load')
 

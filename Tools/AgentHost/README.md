@@ -314,6 +314,45 @@ uses the independent window transaction and retention ACK lane.
 Overflow produces `resyncRequired`; a slow consumer exceeding its queue budget
 is disconnected so it must reconcile.
 
+A peer can have two ordinary reads and four total worker requests pending.
+Window ACK, cancel, release and receipt-frontier requests use the control
+allowance. Automatic head and summary reads share the ordinary allowance.
+
+With `warm.v1`, a peer can send a `warm` request with an ordered `targets`
+array of up to two resolve-style file locators and integer `recent` of 0 or 1.
+Each target has `provider`, `transcriptRef` and an optional expected
+`sessionID`. The ACK confirms receipt. Each request replaces that peer's
+hints. Empty targets and zero recent withdraw them. Explicit targets from all
+peers take priority. A vacancy can use the last completed inventory. Hints
+allocate no windows or watches.
+
+Peers in the same service scope share a 20-second pass. At most two files
+can start in that pass. Refining or withdrawing a hint keeps each started
+file's slot and its debit against the 768 MiB physical-read cap.
+The idle worker scans Claude and Pi files in quanta of 8 MiB or 50 ms.
+It accepts canonical paths under configured provider roots. An authorized
+open skips multiply linked files before charging a slot or reading content.
+Codex, Kimi and OpenCode hints receive
+the same ACK and cause no provider work.
+An ordinary submission interrupts the scan. A real read reopens the file,
+validates the committed prefix and performs canonical chain selection.
+Speculation uses spare space within the shared history budget. The compact
+index gets 12 MiB within a 32 MiB allowance per file including scratch,
+with at most 64 MiB across both candidates.
+Only one speculative decoder runs, and its scratch is released for real work.
+The scan stops before parsing a projected document larger than 512 KiB.
+On completion, a budget stop or pass expiry, the confirmed prefix becomes
+an ordinary LRU entry within the 128 MiB per-index and 256 MiB worker limits.
+A changed session expectation discards a mismatched warm prefix. A later
+demand read validates the source and finishes any remaining work.
+
+With `read.timing.v1`, `readTiming:true` on `window.read`, `bootstrap` or
+`history` requests asks for a `timing` object on a successful `page.end`.
+`queueMs` includes every queue wait, `runMs` sums the worker slices,
+`slices` counts dispatches, and `indexMs` measures index preparation within
+those slices. All durations use a monotonic clock. A full frame or page can
+omit timing. Top-level `bytesRead` covers the read's own work across yields.
+
 `window.read` operations are `bootstrap`, `before`, `after`, and `head`.
 `page.end.window` identifies the committed lane and proposed version; only a
 valid `window.ack` commits retained coverage. A `revisions` lane may include

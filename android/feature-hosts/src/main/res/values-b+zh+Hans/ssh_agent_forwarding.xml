@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_forward_host">转发 SSH 代理</string>
+    <string name="agent_forward_key">允许代理转发</string>
+    <string name="agent_forward_approval_body">每次签名都需要在此设备上进行生物识别或输入密码。</string>
+    <string name="agent_forward_mosh_unavailable">Mosh 的 SSH 启动完成后无法使用代理转发。</string>
+    <string name="agent_setting_failed">无法保存转发设置。</string>
+</resources>

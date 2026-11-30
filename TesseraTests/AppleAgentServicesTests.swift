@@ -1,4 +1,5 @@
 import XCTest
+import UserNotifications
 import os
 import TesseraCore
 import TmuxControl
@@ -6,6 +7,925 @@ import SwiftTerm
 @testable import Tessera
 
 final class AppleAgentServicesTests: XCTestCase {
+    func testNotificationPresentationMapsOnlyTrustedTitleProvenance() {
+        let cases: [(AgentTitleProvenance, Bool)] = [
+            (.placeholder, false), (.prompt, false), (.generated, true), (.native, true), (.pinned, true),
+        ]
+        for (provenance, usesTitle) in cases {
+            let summary = AgentThreadSummary(id: makeThreadID(), title: "Notification title",
+                titleProvenance: provenance, titleSeed: "DISTINCTIVE PRIVATE TITLE SEED", providerName: "Claude",
+                hostDisplayLabel: "mac mini", preview: "DISTINCTIVE PRIVATE PREVIEW",
+                availability: .init(content: true, status: true, actions: true, spawn: false, fork: false, search: true))
+            let expectedSession = usesTitle ? summary.title : nil
+            for details in [true, false] {
+                let presentation = AppleAgentNotificationPresentation(summary: summary, detailsEnabled: details)
+                XCTAssertEqual(presentation.providerName, "Claude")
+                XCTAssertEqual(presentation.hostDisplayLabel, "mac mini")
+                XCTAssertEqual(presentation.sessionName, expectedSession, "\(provenance)")
+                XCTAssertEqual(presentation.detailsEnabled, details)
+                for (reason, ending) in [(AgentAttentionReason.input, "needs attention"), (.finished, "just finished"), (.failed, "failed")] {
+                    let event = AgentAttentionEvent(threadID: summary.id, routeToken: .init(), attention: .needsYou,
+                        deliveryGeneration: 1, reason: reason)
+                    let content = AppleAgentNotificationPolicy.content(for: event, presentation: presentation)
+                    let session = expectedSession.map { " “\($0)”" } ?? ""
+                    XCTAssertEqual(content.body, details ? "Claude session\(session) on mac mini \(ending)" : "Open Tessera to continue.")
+                    XCTAssertFalse(content.body.contains("DISTINCTIVE PRIVATE PREVIEW"))
+                    XCTAssertFalse(content.body.contains("DISTINCTIVE PRIVATE TITLE SEED"))
+                }
+            }
+        }
+    }
+
+    func testPromptAndPlaceholderNotificationTitlesAreOmittedEndToEnd() {
+        let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(), attention: .needsYou,
+            deliveryGeneration: 1, reason: .input)
+        for (provenance, title) in [(AgentTitleProvenance.prompt, "PRIVATE OPENING PROMPT"),
+                                    (.placeholder, "Untitled"), (.placeholder, "Claude Code")] {
+            let summary = AgentThreadSummary(id: event.threadID, title: title, titleProvenance: provenance,
+                providerName: "Claude", hostDisplayLabel: "mac mini",
+                availability: .init(content: true, status: true, actions: true, spawn: false, fork: false, search: true))
+            let content = AppleAgentNotificationPolicy.content(for: event,
+                presentation: .init(summary: summary, detailsEnabled: true))
+            XCTAssertEqual(content.body, "Claude session on mac mini needs attention")
+        }
+    }
+
+    func testMissingNotificationSummaryUsesGenericCopy() {
+        for details in [true, false] {
+            let presentation = AppleAgentNotificationPresentation(summary: nil, detailsEnabled: details)
+            XCTAssertNil(presentation.providerName)
+            XCTAssertNil(presentation.sessionName)
+            XCTAssertNil(presentation.hostDisplayLabel)
+            for (reason, title) in [(AgentAttentionReason.input, "Agent Needs Input"), (.finished, "Agent Finished"), (.failed, "Agent Failed")] {
+                let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(), attention: .needsYou,
+                    deliveryGeneration: 1, reason: reason)
+                let content = AppleAgentNotificationPolicy.content(for: event, presentation: presentation)
+                XCTAssertEqual(content.title, title)
+                XCTAssertEqual(content.body, "Open Tessera to continue.")
+            }
+        }
+    }
+
+    func testNotificationKindPolicyAndContentTitles() {
+        let titles: [AgentAttentionReason: String] = [.input: "Agent Needs Input", .finished: "Agent Finished", .failed: "Agent Failed"]
+        for mask in 0..<16 {
+            let preferences = AppleAgentNotificationPreferences(enabled: mask & 1 != 0,
+                input: mask & 2 != 0, finished: mask & 4 != 0, failed: mask & 8 != 0)
+            for (reason, bit) in [(AgentAttentionReason.input, 2), (.finished, 4), (.failed, 8)] {
+                let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(),
+                    attention: reason == .input ? .needsYou : .unreadCompletion,
+                    deliveryGeneration: 1, reason: reason)
+                XCTAssertEqual(AppleAgentNotificationPolicy.shouldDeliver(event, preferences: preferences),
+                    mask & 1 != 0 && mask & bit != 0)
+                let content = AppleAgentNotificationPolicy.content(for: event, presentation: .init(providerName: "Claude", detailsEnabled: false))
+                XCTAssertEqual(content.title, titles[reason])
+                XCTAssertEqual(content.body, "Open Tessera to continue.")
+            }
+            let none = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(), attention: .none,
+                deliveryGeneration: 1)
+            XCTAssertFalse(AppleAgentNotificationPolicy.shouldDeliver(none, preferences: preferences))
+        }
+    }
+
+    func testDetailedNotificationsUseAllTwelveCompleteSentencesAndOpaqueRoutes() {
+        for (reason, ending) in [(AgentAttentionReason.input, "needs attention"), (.finished, "just finished"), (.failed, "failed")] {
+            let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(),
+                attention: reason == .input ? .needsYou : .unreadCompletion,
+                deliveryGeneration: 7, reason: reason)
+            let variants: [(String?, String?, String)] = [
+                ("Helper", "wsl", "Codex session “Helper” on wsl \(ending)"),
+                (nil, "wsl", "Codex session on wsl \(ending)"),
+                ("Helper", nil, "Codex session “Helper” \(ending)"),
+                (nil, nil, "Codex session \(ending)"),
+            ]
+            for (session, host, expected) in variants {
+                let content = AppleAgentNotificationPolicy.content(for: event,
+                    presentation: .init(providerName: "Codex", sessionName: session, hostDisplayLabel: host))
+                XCTAssertEqual(content.title, "")
+                XCTAssertEqual(content.body, expected)
+                XCTAssertEqual(content.userInfo, [AppleAgentNotificationPolicy.kindKey: AppleAgentNotificationPolicy.kind,
+                    AppleAgentNotificationPolicy.routeTokenKey: event.routeToken.rawValue.uuidString,
+                    AppleAgentNotificationPolicy.generationKey: "7",
+                    AppleAgentNotificationPolicy.attentionKey: event.attention.rawValue])
+            }
+        }
+    }
+
+    func testNotificationLabelsAreSanitizedBoundedAndEmptyCountsAsMissing() {
+        XCTAssertEqual(AppleAgentNotificationPolicy.boundedPreview("  one\n\t\u{202E}two\u{0000}\u{0085}\u{2066}  ", maximumCharacters: 60), "one two")
+        XCTAssertEqual(AppleAgentNotificationPolicy.boundedPreview(String(repeating: "a", count: 200), maximumCharacters: 60),
+                       String(repeating: "a", count: 59) + "…")
+        XCTAssertEqual(AppleAgentNotificationPolicy.boundedPreview(String(repeating: "👩🏽‍💻", count: 61), maximumCharacters: 60),
+                       String(repeating: "👩🏽‍💻", count: 59) + "…")
+        let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(), attention: .unreadCompletion,
+            deliveryGeneration: 1, reason: .finished)
+        let clean = AppleAgentNotificationPolicy.content(for: event,
+            presentation: .init(providerName: "Claude", sessionName: "Helper\n\t\u{202E}title\0", hostDisplayLabel: " mac\tmini "))
+        XCTAssertEqual(clean.body, "Claude session “Helper title” on mac mini just finished")
+        let long = AppleAgentNotificationPolicy.content(for: event,
+            presentation: .init(providerName: "Claude", sessionName: String(repeating: "a", count: 200), hostDisplayLabel: String(repeating: "h", count: 200)))
+        XCTAssertEqual(long.body, "Claude session “" + String(repeating: "a", count: 59) + "…” on " + String(repeating: "h", count: 59) + "… just finished")
+        let empty = AppleAgentNotificationPolicy.content(for: event,
+            presentation: .init(providerName: "Claude", sessionName: " \n\t", hostDisplayLabel: "\u{202E}\0"))
+        XCTAssertEqual(empty.body, "Claude session just finished")
+    }
+
+    func testHiddenNotificationPreviewsStayGenericForEveryKind() {
+        let categories = AppleAgentNotificationPolicy.categories()
+        XCTAssertEqual(categories.count, 3)
+        for (reason, expected) in [(AgentAttentionReason.input, "Agent needs input"), (.finished, "Agent finished"), (.failed, "Agent failed")] {
+            let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(), attention: .needsYou,
+                deliveryGeneration: 1, reason: reason)
+            for details in [true, false] {
+                let content = AppleAgentNotificationPolicy.content(for: event,
+                    presentation: .init(providerName: "Claude", sessionName: "Helper", hostDisplayLabel: "mac mini", detailsEnabled: details))
+                XCTAssertEqual(content.hiddenPreviewsBodyPlaceholder, expected)
+                let category = categories.first { $0.identifier == content.categoryIdentifier }
+                XCTAssertEqual(category?.hiddenPreviewsBodyPlaceholder, expected)
+                XCTAssertFalse(category!.options.contains(.hiddenPreviewsShowTitle))
+                XCTAssertFalse(category!.options.contains(.hiddenPreviewsShowSubtitle))
+                if !details {
+                    XCTAssertEqual(content.title, expected.capitalized)
+                    XCTAssertEqual(content.body, "Open Tessera to continue.")
+                }
+            }
+        }
+    }
+
+    func testNotificationDetailsPreferenceDefaultsOnAndLoadsStoredFalse() {
+        let name = "notify-details-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertTrue(AppleAgentNotificationPreferences.load(defaults: defaults).details)
+        defaults.set(false, forKey: "tessera.pref.agentCenterNotifyDetailsEnabled")
+        XCTAssertFalse(AppleAgentNotificationPreferences.load(defaults: UserDefaults(suiteName: name)!).details)
+    }
+
+    @MainActor
+    func testNotificationCategoryRegistrationMergesExistingCategoriesAndAssignsKind() async {
+        let bell = UNNotificationCategory(identifier: "terminal-bell", actions: [], intentIdentifiers: [], options: [])
+        var categories: Set<UNNotificationCategory> = [bell]
+        var requests: [UNNotificationRequest] = []
+        let adapter = AppleAgentNotificationAdapter(operations: .init(
+            authorizationStatus: { .authorized }, add: { requests.append($0) }, remove: { _ in },
+            getCategories: { categories }, setCategories: { categories = $0 }))
+        let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(), attention: .needsYou,
+            deliveryGeneration: 1, reason: .input)
+        let result = await adapter.schedule(event,
+            presentation: .init(providerName: "Claude", sessionName: "Helper"), sceneAllowsDelivery: true)
+        XCTAssertEqual(result, .scheduled)
+        XCTAssertEqual(Set(categories.map(\.identifier)), Set(["terminal-bell", "tessera.agent-v2.input", "tessera.agent-v2.finished", "tessera.agent-v2.failed"]))
+        XCTAssertTrue(categories.contains(bell))
+        XCTAssertEqual(requests.first?.content.categoryIdentifier, "tessera.agent-v2.input")
+        XCTAssertEqual(requests.first?.content.title, "")
+        XCTAssertEqual(requests.first?.content.body, "Claude session “Helper” needs attention")
+    }
+
+    @MainActor
+    func testNotificationResolvesLatestDetailsAfterAuthorizationAndCategoryAwaits() async {
+        for pauseInCategories in [false, true] {
+            let gate = AppleReceiptExpiryGate()
+            var presentation = AppleAgentNotificationPresentation(providerName: "Claude", sessionName: "old title")
+            var requests: [UNNotificationRequest] = []
+            let adapter = AppleAgentNotificationAdapter(operations: .init(
+                authorizationStatus: { if !pauseInCategories { await gate.hold() }; return .authorized },
+                add: { requests.append($0) }, remove: { _ in },
+                getCategories: { if pauseInCategories { await gate.hold() }; return [] }))
+            let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(), attention: .needsYou,
+                deliveryGeneration: 1, reason: .input)
+            let task = Task { await adapter.schedule(event, sceneAllowsDelivery: true, presentationProvider: { presentation }) }
+            await gate.waitUntilHeld()
+            presentation.sessionName = "new title"
+            presentation.detailsEnabled = false
+            await gate.release()
+            let result = await task.value
+            XCTAssertEqual(result, .scheduled)
+            XCTAssertEqual(requests.first?.content.title, "Agent Needs Input")
+            XCTAssertEqual(requests.first?.content.body, "Open Tessera to continue.")
+        }
+    }
+
+    @MainActor
+    func testNotificationSuppressionLeavesEpochAvailable() async {
+        var posted: [String] = []
+        var withdrawn: [String] = []
+        let adapter = AppleAgentNotificationAdapter(operations: .init(
+            authorizationStatus: { .authorized },
+            add: { posted.append($0.identifier) },
+            remove: { withdrawn.append(contentsOf: $0) }
+        ))
+        let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(),
+            attention: .unreadCompletion, deliveryGeneration: 4, attentionEpoch: 2, reason: .failed)
+        var preferences = AppleAgentNotificationPreferences(failed: false)
+        XCTAssertFalse(AppleAgentNotificationPolicy.shouldDeliver(event, preferences: preferences))
+        adapter.suppress(event)
+        XCTAssertTrue(posted.isEmpty)
+        XCTAssertEqual(withdrawn, [AppleAgentNotificationPolicy.identifier(for: event.routeToken)])
+        XCTAssertTrue(adapter.needsAlert(event))
+        let older = AgentAttentionEvent(threadID: event.threadID, routeToken: event.routeToken,
+            attention: .needsYou, deliveryGeneration: 3, attentionEpoch: 1)
+        let stale = await adapter.schedule(older, sceneAllowsDelivery: true)
+        XCTAssertEqual(stale, .stale)
+        preferences.failed = true
+        XCTAssertTrue(AppleAgentNotificationPolicy.shouldDeliver(event, preferences: preferences))
+        let result = await adapter.schedule(event, sceneAllowsDelivery: true)
+        XCTAssertEqual(result, .scheduled, "re-enabling delivers the identical generation and epoch")
+        XCTAssertEqual(posted, [AppleAgentNotificationPolicy.identifier(for: event.routeToken)])
+        XCTAssertFalse(adapter.needsAlert(event), "only successful delivery consumes the epoch")
+    }
+
+    @MainActor
+    func testNotificationSuppressionDuringDeliveryWithdrawsAndAllowsSameEpochRetry() async {
+        for suspendInAdd in [false, true] {
+            let gate = AppleReceiptExpiryGate()
+            var delivered = Set<String>()
+            var addCount = 0
+            let adapter = AppleAgentNotificationAdapter(operations: .init(
+                authorizationStatus: {
+                    if !suspendInAdd { await gate.hold() }
+                    return .authorized
+                },
+                add: { request in
+                    addCount += 1
+                    if suspendInAdd { await gate.hold() }
+                    delivered.insert(request.identifier)
+                },
+                remove: { for id in $0 { delivered.remove(id) } }
+            ))
+            let event = AgentAttentionEvent(threadID: makeThreadID(), routeToken: .init(),
+                attention: .unreadCompletion, deliveryGeneration: 4, attentionEpoch: 2, reason: .failed)
+            let task = Task { await adapter.schedule(event, sceneAllowsDelivery: true) }
+            await gate.waitUntilHeld()
+            adapter.suppress(event)
+            await gate.release()
+            let result = await task.value
+            XCTAssertEqual(result, .stale)
+            XCTAssertTrue(delivered.isEmpty, "an add finishing after suppression is withdrawn")
+            XCTAssertEqual(addCount, suspendInAdd ? 1 : 0)
+            XCTAssertTrue(adapter.needsAlert(event))
+            let retried = await adapter.schedule(event, sceneAllowsDelivery: true)
+            XCTAssertEqual(retried, .scheduled)
+            XCTAssertEqual(delivered, [AppleAgentNotificationPolicy.identifier(for: event.routeToken)])
+            XCTAssertFalse(adapter.needsAlert(event))
+        }
+    }
+
+    @MainActor
+    func testCoreExecutionSequenceWinsWhenBridgeReadsCompleteOutOfOrder() async throws {
+        for fresherCoreReadStartsFirst in [true, false] {
+            let (core, thread, _) = await sequencedReadFixture()
+            let older = await core.sequencedSnapshot(for: thread)
+            let lineage = AgentThreadLineage(sourceTurnID: "new-lineage")
+            if fresherCoreReadStartsFirst { await core.setLineage(lineage, for: thread) }
+            let gate = AppleReceiptExpiryGate(), counter = AppleSnapshotReadCounter()
+            let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil, snapshotReader: { id in
+                if await counter.next() == 1 {
+                    let result = await core.sequencedSnapshot(for: id)
+                    await gate.hold()
+                    return result
+                }
+                // Simulate Core executing this later-started job before the
+                // first: its actual sequenced result predates the mutation.
+                return fresherCoreReadStartsFirst ? older : await core.sequencedSnapshot(for: id)
+            })
+            let first = Task { await bridge.refresh(thread, refreshList: false) }
+            await gate.waitUntilHeld()
+            if !fresherCoreReadStartsFirst { await core.setLineage(lineage, for: thread) }
+            await bridge.refresh(thread, refreshList: false)
+            XCTAssertEqual(bridge.threadSnapshots[thread]?.lineage, fresherCoreReadStartsFirst ? nil : lineage)
+            await gate.release()
+            await first.value
+            XCTAssertEqual(bridge.threadSnapshots[thread]?.lineage, lineage,
+                "Core execution order must win over both MainActor start order and callback completion order")
+        }
+    }
+
+    @MainActor
+    func testSequencedNilReadKeepsRemovalSuccessorAndDroppedReadListRefresh() async throws {
+        let (core, thread, binding) = await sequencedReadFixture()
+        let proof = AgentLifecycleBindingProof(hostID: thread.hostID, binding: binding, sourceIdentity: "route", processIDs: [42])
+        _ = await core.applyLifecycle(AgentLifecycleEnvelope(version: 9, providerID: .claude, event: .stop,
+            status: .finished, providerSessionID: thread.providerSessionID, agentPID: 42, transcriptRef: "fixture",
+            eventSequence: 1, sourceTimestampNanoseconds: 1_000)!, proof: proof, expectedSourceIdentity: "route")
+        let gate = AppleReceiptExpiryGate(), counter = AppleSnapshotReadCounter()
+        let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil, snapshotReader: { id in
+            let result = await core.sequencedSnapshot(for: id)
+            if await counter.next() == 2 { await gate.hold() }
+            return result
+        })
+        await bridge.refresh(thread)
+        let stale = Task { await bridge.refresh(thread) }
+        await gate.waitUntilHeld()
+        let successor = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "successor")!
+        _ = await core.applyLifecycle(AgentLifecycleEnvelope(version: 9, providerID: .claude, event: .sessionStart,
+            status: .idle, providerSessionID: successor.providerSessionID, agentPID: 42, transcriptRef: "next",
+            eventSequence: 2, sourceTimestampNanoseconds: 2_000)!, proof: proof, expectedSourceIdentity: "route")
+        await bridge.refresh(thread, refreshList: false)
+        XCTAssertNil(bridge.threadSnapshots[thread])
+        let removals = bridge.takePresentationRemovals()
+        XCTAssertTrue(removals.removed.contains(thread))
+        XCTAssertEqual(removals.successors[thread], successor)
+        await gate.release()
+        await stale.value
+        XCTAssertNil(bridge.threadSnapshots[thread], "the older non-nil result must not resurrect a removed conversation")
+        XCTAssertTrue(bridge.listSnapshot.threads.contains { $0.id == successor },
+            "dropping a thread read must still refresh the independent list")
+    }
+
+    @MainActor
+    private func sequencedReadFixture() async -> (AgentCenterRuntime, AgentThreadID, AgentTerminalBinding) {
+        let core = AgentCenterRuntime()
+        let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "sequenced")!
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+            incarnation: AgentIncarnationToken("sequenced")!, transport: .sshTmux, tmuxSession: "rig", windowID: "@1",
+            paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+        await core.register(.init(id: thread, providerName: "Claude", availability: .init(content: true,
+            status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+        return (core, thread, binding)
+    }
+
+    @MainActor
+    func testExpiryCapturedBeforePurgeCannotPublishDuringDisableWindow() async throws {
+        let clock = AppleReceiptTestClock(), receiptGate = AppleReceiptExpiryGate(), disableGate = AppleReceiptExpiryGate()
+        let core = AgentCenterRuntime(outgoingReceiptPresentationWindow: .zero,
+            outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+        let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil, outgoingPresentationSnapshot: { lease in
+            let result = await core.outgoingReceiptPresentationExpirySnapshot(lease)
+            await receiptGate.hold()
+            return result
+        })
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("disable-window-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = AgentCenterV2Coordinator(runtime: core,
+            metadata: AppleAgentMetadataRepository(fileURL: directory.appendingPathComponent("metadata.json")), bridge: bridge,
+            afterRuntimeDisable: { await disableGate.hold() })
+        await coordinator.setExperimentEnabled(true)
+        let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "disable-window")!
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+            incarnation: AgentIncarnationToken("disable-window")!, transport: .ssh, agentPID: 42, capabilities: [.observe, .send])
+        await core.register(.init(id: thread, providerName: "Claude", status: .working, availability: .init(content: true,
+            status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+        let record = AgentProjectionRecord(sequence: 1, recordID: "private-content",
+            record: .object(["type": .string("assistant"), "text": .string("purged transcript")]))!
+        _ = await bridge.apply(page: AgentProjectionPage(sourceIdentity: "fixture", records: [record], cursor: nil, hasMore: false)!, to: thread)
+        let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "no receipt",
+            queueWhenWorking: false, composerVerification: .userOverride)!
+        let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+            inspect: { _ in .init(observation: .init(binding: binding, liveTail: "unknown composer")) },
+            sendText: { _, _, _, _ in true }, sendKey: { _, _, _ in true }, verifySubmission: { _, _, _ in true },
+            openExactBinding: { _ in .staleBinding }))
+        let result = await bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+            try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+        })
+        if case .failure(let error) = result { XCTFail("\(error)") }
+        await clock.waitForSleeps(2)
+        clock.advance(by: .seconds(7_200))
+        await receiptGate.waitUntilHeld()
+        XCTAssertFalse(bridge.threadSnapshots[thread]?.messages.isEmpty ?? true)
+        // Keep the UI empty as a publication sentinel: bridge content has not
+        // yet been offered to the coordinator presentation.
+        XCTAssertNil(coordinator.presentation.threadSnapshots[thread])
+        let queuedCallback = bridge.onOutgoingPresentationExpired
+        let disabling = Task { await coordinator.setExperimentEnabled(false) }
+        await disableGate.waitUntilHeld()
+        let purged = await core.snapshot(for: thread)
+        XCTAssertEqual(purged?.messages, [])
+        await receiptGate.release()
+        await queuedCallback?() // also simulate a callback already queued at disable start
+        XCTAssertNil(coordinator.presentation.threadSnapshots[thread], "no purged content may publish before bridge reload")
+        await disableGate.release()
+        await disabling.value
+        XCTAssertEqual(bridge.threadSnapshots[thread]?.messages, [])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, [])
+        // An aborted disable must not latch a permanent rejection of new reads.
+        await coordinator.setExperimentEnabled(true)
+        let lineage = AgentThreadLineage(sourceTurnID: "after-reenable")
+        await core.setLineage(lineage, for: thread)
+        await bridge.refresh(thread)
+        XCTAssertEqual(bridge.threadSnapshots[thread]?.lineage, lineage)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testAbortedDisableStillAcceptsFreshSequencedReads() async throws {
+        let gate = AppleReceiptExpiryGate()
+        let (core, thread, binding) = await sequencedReadFixture()
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("aborted-disable-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = AgentCenterV2Coordinator(runtime: core,
+            metadata: AppleAgentMetadataRepository(fileURL: directory.appendingPathComponent("metadata.json")),
+            afterRuntimeDisable: { await gate.hold() })
+        await coordinator.setExperimentEnabled(true)
+        let disabling = Task { await coordinator.setExperimentEnabled(false) }
+        await gate.waitUntilHeld()
+        await coordinator.setExperimentEnabled(true)
+        await core.register(.init(id: thread, providerName: "Claude", availability: .init(content: true,
+            status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+        let lineage = AgentThreadLineage(sourceTurnID: "aborted-disable")
+        await core.setLineage(lineage, for: thread)
+        await coordinator.bridge.refresh(thread)
+        await gate.release()
+        await disabling.value
+        XCTAssertTrue(coordinator.isEnabled)
+        XCTAssertEqual(coordinator.bridge.threadSnapshots[thread]?.lineage, lineage)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testDisableCancelsReceiptSleeperAndReenableCanScheduleAnother() async throws {
+        let clock = AppleReceiptTestClock()
+        let core = AgentCenterRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+            outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+        let (coordinator, thread, binding, request, adapter) = await outgoingPresentationFixture(core)
+        for attempt in 1...2 {
+            await core.register(.init(id: thread, providerName: "Claude", status: .working, availability: .init(content: true,
+                status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+            let result = await coordinator.bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+                try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+            })
+            if case .failure(let error) = result { XCTFail("\(error)") }
+            await clock.waitForSleeps(attempt)
+            XCTAssertEqual(clock.pendingSleeps, 1)
+            await coordinator.setExperimentEnabled(false)
+            await clock.waitForCancellations(attempt)
+            XCTAssertEqual(clock.pendingSleeps, 0, "disable must release the owned sleeper without advancing two hours")
+            if attempt == 1 { await coordinator.setExperimentEnabled(true) }
+        }
+    }
+
+    @MainActor
+    func testBeforeKeyReceiptHookRechecksCancellationAndCarrier() async throws {
+        for cancelled in [false, true] {
+            let gate = AppleReceiptExpiryGate()
+            let session = UUID(), incarnation = AgentIncarnationToken("pre-key-fence")!
+            let binding = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 1,
+                incarnation: incarnation, transport: .ssh, agentPID: 42, capabilities: [.observe, .send])
+            let next = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 2,
+                incarnation: incarnation, transport: .ssh, agentPID: 42, capabilities: [.observe, .send])
+            let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "pre-key-fence")!
+            let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "hello",
+                queueWhenWorking: false, composerVerification: .userOverride)!
+            var keys = 0
+            let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+                inspect: { _ in .init(observation: .init(binding: binding, liveTail: "unknown composer")) },
+                sendText: { _, _, _, _ in true }, sendKey: { _, _, _ in keys += 1; return true },
+                verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }))
+            try await adapter.sendText(request)
+            let attempt = Task { () -> Bool in
+                do {
+                    try await adapter.sendReturn(binding: binding, beforeWrite: { await gate.hold() })
+                    return true
+                } catch { return false }
+            }
+            // The checks under test follow the hook, so the attempt must be
+            // inside it before cancellation or rebinding.
+            await gate.waitUntilHeld()
+            if cancelled { attempt.cancel() } else { await adapter.replaceBinding(next) }
+            await gate.release()
+            let succeeded = await attempt.value
+            XCTAssertFalse(succeeded)
+            XCTAssertEqual(keys, 0, "the optional actor hop must not bypass cancellation or carrier fencing")
+        }
+    }
+
+    @MainActor
+    func testReceiptHookPrecedesTheFinalComposerProof() async throws {
+        // Even a fast hook must precede the final proof: a permission prompt
+        // raised during it never receives Return. An unchanged composer still
+        // gets exactly one key.
+        for promptRaised in [true, false] {
+            let gate = AppleReceiptExpiryGate()
+            let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+                incarnation: AgentIncarnationToken("slow-hook")!, transport: .sshTmux, tmuxSession: "rig", windowID: "@1",
+                paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+            let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "slow-hook")!
+            let text = "run the migration tests"
+            let request = AgentTextSendRequest(threadID: thread, binding: binding, text: text,
+                queueWhenWorking: false, composerVerification: .required)!
+            var inserted = false, keys = 0, hookFinished = false, proofsBeforeHook = 0
+            let prompt = PromptFlag()
+            let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(inspect: { _ in
+                if inserted, !hookFinished { proofsBeforeHook += 1 }
+                if prompt.raised {
+                    let screen = "Do you want to proceed?\n❯ 1. Yes\n  2. No"
+                    return .init(observation: .init(binding: binding, liveTail: screen))
+                }
+                let line = "❯ " + (inserted ? text : "")
+                return .init(observation: .init(binding: binding, liveTail: line + "\n────\nctx:6%  Fable 5.1"),
+                    composerText: line, composerRow: 0, composerCursorVisible: true)
+            }, sendText: { _, _, _, _ in inserted = true; return true }, sendKey: { _, _, _ in keys += 1; return true },
+                verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }),
+                readinessWindow: .milliseconds(400), readinessInterval: .milliseconds(20))
+            try await adapter.sendText(request)
+            let attempt = Task { () -> Bool in
+                do {
+                    try await adapter.sendReturn(binding: binding, beforeWrite: {
+                        await gate.hold()
+                        await MainActor.run { hookFinished = true }
+                    })
+                    return true
+                } catch { return false }
+            }
+            for _ in 0..<200 {
+                if await gate.waiting { break }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(keys, 0)
+            prompt.raised = promptRaised
+            await gate.release()
+            let succeeded = await attempt.value
+            XCTAssertEqual(proofsBeforeHook, 0, "the final proof must follow the hook, regardless of hop latency")
+            XCTAssertEqual(succeeded, !promptRaised)
+            XCTAssertEqual(keys, promptRaised ? 0 : 1, "the hook must precede the final composer proof")
+        }
+    }
+
+    @MainActor
+    func testPreKeyMarkerExcludesPromptReceivedDuringFinalComposerProof() async throws {
+        for unavailable in [false, true] {
+            for verification in [AgentComposerVerification.required, .userOverride] {
+                let core = AgentCenterRuntime()
+                let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil)
+                let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "pre-key")!
+                let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+                    incarnation: AgentIncarnationToken("pre-key")!, transport: .sshTmux, tmuxSession: "rig", windowID: "@1",
+                    paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+                await core.register(.init(id: thread, providerName: "Claude", availability: .init(content: true,
+                    status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+                let text = "show me the fixture paths so I can open them n"
+                var inserted = false, ingested = false, dispatched = false
+                let request = AgentTextSendRequest(threadID: thread, binding: binding, text: text,
+                    queueWhenWorking: false, composerVerification: verification)!
+                let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(inspect: { _ in
+                    if dispatched, !inserted, !ingested {
+                        ingested = true
+                        let record = AgentProjectionRecord(sequence: 1, recordID: "other-writer",
+                            record: .object(["type": .string("user"), "text": .string(text)]),
+                            receiptSourceIdentity: "jsonl:fixture", receiptSourceOffset: 150)!
+                        _ = await core.apply(page: AgentProjectionPage(sourceIdentity: "claude-chain:fixture", records: [record],
+                            cursor: nil, hasMore: false, ingestion: .init(epoch: "epoch", requestID: "before-key", operation: .bootstrap,
+                                liveCursor: "before-key", sourceEnd: 200))!, to: thread)
+                    }
+                    let line = "❯ " + (inserted ? text : "")
+                    return .init(observation: .init(binding: binding, liveTail: line + "\n────\nctx:6%  Fable 5.1"),
+                        composerText: line, composerRow: 0, composerCursorVisible: true)
+                }, sendText: { _, _, _, _ in inserted = true; return true }, sendKey: { _, _, _ in true },
+                    verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }))
+                let lease = try await core.acquireLease(threadID: thread, action: .send, binding: binding, textRequest: request)
+                try await core.armOutgoing(lease, frontier: unavailable ? .unavailable(for: lease) :
+                    AgentOutgoingFrontier(actionID: lease.token, serviceEpoch: "epoch", provider: .claude,
+                        providerSessionID: thread.providerSessionID, sourceIdentity: "jsonl:fixture", sourceEnd: 100,
+                        consistency: .observedPrefix)!)
+                try await adapter.sendText(request, beforeWrite: {
+                    try await core.markOutgoingDispatched(lease)
+                    await MainActor.run { dispatched = true }
+                    // Exercise the existing slow dispatch hop's text re-proof.
+                    try await Task.sleep(for: .milliseconds(180))
+                })
+                try await adapter.sendReturn(binding: binding, beforeWrite: { try? await core.markOutgoingWillSubmit(lease) })
+                try await adapter.verifySubmission(threadID: thread, binding: binding)
+                await core.releaseLease(lease, result: .verified)
+                await bridge.refresh(thread)
+                XCTAssertTrue(ingested)
+                XCTAssertEqual(bridge.threadSnapshots[thread]?.outgoingMessages?.map(\.status),
+                    [unavailable ? .sentUnconfirmed : .awaitingReceipt])
+            }
+        }
+    }
+
+    @MainActor
+    func testWorkingOutgoingHardLimitPublishesToCoordinatorWithoutAnotherEvent() async throws {
+        let clock = AppleReceiptTestClock()
+        let core = AgentCenterRuntime(outgoingReceiptPresentationWindow: .zero,
+            outgoingReceiptPresentationLimit: .seconds(7_200),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+        let (coordinator, thread, binding, request, adapter) = await outgoingPresentationFixture(core)
+        let envelope = try XCTUnwrap(AgentLifecycleEnvelope(version: 9, providerID: .claude, event: .userPromptSubmit,
+            status: .working, providerSessionID: thread.providerSessionID, agentPID: 42, transcriptRef: "fixture", eventSequence: 1))
+        _ = await core.applyLifecycle(envelope, proof: .init(hostID: thread.hostID, binding: binding,
+            sourceIdentity: "route", processIDs: [42]), expectedSourceIdentity: "route")
+        let result = await coordinator.bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+            try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+        })
+        if case .failure(let error) = result { XCTFail("\(error)") }
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages?.map(\.status), [.sentUnconfirmed])
+        let callback = coordinator.bridge.onOutgoingPresentationExpired
+        let published = XCTestExpectation(description: "hard limit coordinator publication")
+        coordinator.bridge.onOutgoingPresentationExpired = { await callback?(); published.fulfill() }
+        await clock.waitForSleeps(2)
+        clock.advance(by: .seconds(7_200))
+        await fulfillment(of: [published], timeout: 5)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.summary.status, .working)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages, [],
+            "the hard-limit waiter must reach the UI store while the live route is still working")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testHardLimitPublicationRetriesAWinningRefreshAndCannotRestoreDisabledContent() async throws {
+        for disable in [false, true] {
+            let gate = AppleReceiptExpiryGate()
+            let clock = AppleReceiptTestClock()
+            let core = AgentCenterRuntime(outgoingReceiptPresentationWindow: .zero,
+                outgoingReceiptPresentationLimit: .seconds(7_200),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+            let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil,
+                outgoingPresentationSnapshot: { lease in
+                    let snapshot = await core.outgoingReceiptPresentationExpirySnapshot(lease)
+                    // Hold the actor-return-to-cache-write gap, after validation.
+                    await gate.hold()
+                    return snapshot
+                })
+            let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "publication-race")!
+            let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+                incarnation: AgentIncarnationToken("publication-race")!, transport: .ssh,
+                agentPID: 42, capabilities: [.observe, .send])
+            await core.register(.init(id: thread, providerName: "Claude", status: .working, availability: .init(content: true,
+                status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+            let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "no receipt",
+                queueWhenWorking: false, composerVerification: .userOverride)!
+            let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+                inspect: { _ in .init(observation: .init(binding: binding, liveTail: "unknown composer")) },
+                sendText: { _, _, _, _ in true }, sendKey: { _, _, _ in true },
+                verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }))
+            var publications = 0
+            let published = XCTestExpectation(description: "expiry publication")
+            published.isInverted = disable
+            bridge.onOutgoingPresentationExpired = { publications += 1; published.fulfill() }
+            let result = await bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+                try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+            })
+            if case .failure(let error) = result { XCTFail("\(error)") }
+            await clock.waitForSleeps(2)
+            clock.advance(by: .seconds(7_200))
+            await gate.waitUntilHeld()
+            let waiting = await gate.waiting
+            XCTAssertTrue(waiting)
+            if disable {
+                await core.setEnabled(false)
+                await bridge.reloadSnapshotsAfterDisable()
+                await core.setEnabled(true)
+            } else {
+                // This is the background-reader path: it updates the cache but
+                // owes no coordinator publish. The timer must still call back.
+                await core.setLineage(AgentThreadLineage(sourceTurnID: "newer-than-expiry"), for: thread)
+                await bridge.refresh(thread, refreshList: false)
+            }
+            await gate.release()
+            await fulfillment(of: [published], timeout: 5)
+            XCTAssertEqual(publications, disable ? 0 : 1)
+            if !disable {
+                XCTAssertEqual(bridge.threadSnapshots[thread]?.lineage?.sourceTurnID, "newer-than-expiry",
+                    "an older expiry result must publish the newer cache without overwriting it")
+            }
+            XCTAssertEqual(bridge.threadSnapshots[thread]?.outgoingMessages, [],
+                "a stale timer result must neither restore content nor swallow its publication")
+            await core.setEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testInternalSnapshotStillPublishesExpiryToCoordinator() async throws {
+        let gate = AppleReceiptExpiryGate()
+        let clock = AppleReceiptTestClock()
+        let core = AgentCenterRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+            outgoingReceiptPresentationNow: { clock.now },
+            outgoingReceiptPresentationWait: { deadline in
+                try await clock.sleep(until: deadline)
+                await gate.hold()
+            })
+        defer { Task { await gate.release() } }
+        let (coordinator, thread, _, request, adapter) = await outgoingPresentationFixture(core)
+        let callback = coordinator.bridge.onOutgoingPresentationExpired
+        let published = XCTestExpectation(description: "coordinator expiry publication")
+        coordinator.bridge.onOutgoingPresentationExpired = { await callback?(); published.fulfill() }
+        let result = await coordinator.bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+            try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+        })
+        if case .failure(let error) = result { XCTFail("\(error)") }
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        await clock.waitForSleeps(1)
+        clock.advance(by: .seconds(300))
+        await gate.waitUntilHeld()
+        let internalRead = await core.snapshot(for: thread)
+        XCTAssertEqual(internalRead?.outgoingMessages, [])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages?.count, 1)
+        await gate.release()
+        await fulfillment(of: [published], timeout: 5)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages, [],
+            "the waiter must publish even when the prompt watch's internal read won")
+    }
+
+    @MainActor
+    func testIdleAndRetirementAfterDeadlineReachCoordinatorPresentation() async throws {
+        // Idle and a proved-absent process both settle the bubble on screen; a
+        // detached carrier (binding cleared, agent maybe still working) keeps it.
+        for transition in ["idle", "detach", "retire"] {
+            let clock = AppleReceiptTestClock()
+            let core = AgentCenterRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+            let (coordinator, thread, binding, request, adapter) = await outgoingPresentationFixture(core)
+            let proof = AgentLifecycleBindingProof(hostID: thread.hostID, binding: binding, sourceIdentity: "route", processIDs: [42])
+            _ = await coordinator.bridge.applyLifecycle(AgentLifecycleEnvelope(version: 9, providerID: .claude,
+                event: .userPromptSubmit, status: .working, providerSessionID: thread.providerSessionID,
+                agentPID: 42, transcriptRef: "fixture", eventSequence: 1)!, proof: proof, expectedSourceIdentity: "route")
+            var sent: AgentActionLease?
+            let result = await coordinator.bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+                sent = lease
+                try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+            })
+            if case .failure(let error) = result { XCTFail("\(error)") }
+            await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+            clock.advance(by: .seconds(300))
+            let expiresWhileLive = await core.awaitOutgoingReceiptPresentationExpiry(try XCTUnwrap(sent))
+            XCTAssertFalse(expiresWhileLive)
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages?.count, 1)
+            switch transition {
+            case "idle":
+                _ = await coordinator.bridge.applyLifecycle(AgentLifecycleEnvelope(version: 9, providerID: .claude,
+                    event: .notification, status: .idle, providerSessionID: thread.providerSessionID,
+                    agentPID: 42, transcriptRef: "fixture", eventSequence: 2)!, proof: proof, expectedSourceIdentity: "route")
+                await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+            case "retire":
+                // Occupancy proves the process gone; the platform then clears its route.
+                let retired = await core.reconcileOccupancy(.init(hostID: thread.hostID, liveSessionID: binding.liveSessionID,
+                    carrierGeneration: binding.carrierGeneration, transport: binding.transport,
+                    tmuxSession: binding.tmuxSession, panes: [], allPaneIDs: []))
+                XCTAssertEqual(retired, [thread])
+                await coordinator.replaceBinding(nil, terminal: nil, for: thread)
+            default:
+                await coordinator.replaceBinding(nil, terminal: nil, for: thread)
+            }
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages?.count,
+                transition == "detach" ? 1 : 0, transition)
+        }
+    }
+
+    @MainActor
+    private func outgoingPresentationFixture(_ core: AgentCenterRuntime) async ->
+        (AgentCenterV2Coordinator, AgentThreadID, AgentTerminalBinding, AgentTextSendRequest, AppleAgentTerminalAdapter) {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("receipt-third-pass-\(UUID())")
+        addTeardownBlock { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = AgentCenterV2Coordinator(runtime: core,
+            metadata: AppleAgentMetadataRepository(fileURL: directory.appendingPathComponent("metadata.json")))
+        await coordinator.setExperimentEnabled(true)
+        addTeardownBlock { await coordinator.setExperimentEnabled(false) }
+        let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "presentation")!
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+            incarnation: AgentIncarnationToken("presentation")!, transport: .sshTmux, tmuxSession: "rig", windowID: "@1",
+            paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+        await core.register(.init(id: thread, providerName: "Claude", availability: .init(content: true,
+            status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+        let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "receipt unavailable",
+            queueWhenWorking: false, composerVerification: .userOverride)!
+        let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+            inspect: { _ in .init(observation: .init(binding: binding, liveTail: "❯ \n────\nctx:6%  Fable 5.1"),
+                composerText: "❯ ", composerRow: 0, composerCursorVisible: true) },
+            sendText: { _, _, _, _ in true }, sendKey: { _, _, _ in true },
+            verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }))
+        coordinator.presentation.selectedThreadID = thread
+        return (coordinator, thread, binding, request, adapter)
+    }
+
+    @MainActor
+    func testWillSubmitMarkFailureDoesNotFailPlainImageOrSendAnyway() async throws {
+        for verification in [AgentComposerVerification.required, .userOverride] {
+            for image in [false, true] {
+                let core = AgentCenterRuntime()
+                var markerRejections = 0
+                let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil, outgoingWillSubmit: { lease in
+                    do { try await core.markOutgoingWillSubmit(lease) }
+                    catch { await MainActor.run { markerRejections += 1 }; throw error }
+                })
+                let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "submitted-refused")!
+                let session = UUID(), incarnation = AgentIncarnationToken("submitted-refused")!
+                let binding = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 1,
+                    incarnation: incarnation, transport: .sshTmux, tmuxSession: "rig", windowID: "@1", paneID: "%2",
+                    agentPID: 42, capabilities: [.observe, .send])
+                let next = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 2,
+                    incarnation: incarnation, transport: .sshTmux, tmuxSession: "rig", windowID: "@1", paneID: "%2",
+                    agentPID: 42, capabilities: [.observe, .send])
+                let summary = AgentThreadSummary(id: thread, providerName: "Claude", availability: .init(content: true,
+                    status: true, actions: true, spawn: false, fork: false, search: true))
+                await core.register(summary, binding: binding)
+                let text = image ? "\"/tmp/receipt-image.png\"" : "already delivered"
+                let request = AgentTextSendRequest(threadID: thread, binding: binding, text: text,
+                    queueWhenWorking: false, composerVerification: verification)!
+                var writes = 0, keys = 0, verified = 0, returnedDrafts = 0
+                let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+                    inspect: { _ in
+                        let line = "❯ " + (writes == 0 ? "" : image ? "[Image #1]" : text)
+                        return .init(observation: .init(binding: binding, liveTail: line + "\n────\nctx:6%  Fable 5.1"),
+                            composerText: line, composerRow: 0, composerCursorVisible: true)
+                    }, sendText: { _, _, _, _ in
+                        writes += 1
+                        // The text was admitted, but Core's route changed before
+                        // the optional marker, for every image/override case.
+                        await core.register(summary, binding: next)
+                        return true
+                    }, sendKey: { _, _, _ in
+                        keys += 1
+                        return true
+                    }, verifySubmission: { _, _, _ in verified += 1; return true }, openExactBinding: { _ in .staleBinding }))
+                let result = await bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+                    try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+                }, onNotSent: { _ in returnedDrafts += 1 })
+                if case .failure(let error) = result { XCTFail("a failed receipt mark failed a delivered send: \(error)") }
+                XCTAssertEqual(markerRejections, 1, "this permutation must actually reject the optional marker")
+                XCTAssertNil(bridge.lastActionError)
+                XCTAssertEqual(writes, 1)
+                XCTAssertEqual(keys, 1)
+                XCTAssertEqual(returnedDrafts, 0)
+                XCTAssertEqual(verified, image && verification == .required ? 1 : 0,
+                    "the optional mark must not bypass or fail the existing image departure check")
+            }
+        }
+    }
+
+    @MainActor
+    func testSubmitAcknowledgmentClaimsPromptReceivedDuringKeyWrite() async throws {
+        for transport in [AgentTransportKind.ssh, .sshTmux, .mosh, .moshTmux] {
+            for verification in [AgentComposerVerification.required, .userOverride] {
+                let core = AgentCenterRuntime()
+                let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil)
+                let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "queued-receipt")!
+                let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+                    incarnation: AgentIncarnationToken("queued-receipt")!, transport: transport,
+                    tmuxSession: "rig", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+                await core.register(.init(id: thread, providerName: "Claude", availability: .init(content: true,
+                    status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+                let text = "show me the fixture paths so I can open them n"
+                let request = AgentTextSendRequest(threadID: thread, binding: binding, text: text,
+                    queueWhenWorking: false, composerVerification: verification)!
+                var inserted = false
+                let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+                    inspect: { _ in
+                        let line = "❯ " + (inserted ? text : "")
+                        return .init(observation: .init(binding: binding, liveTail: line + "\n────\nctx:6%  Fable 5.1"),
+                            composerText: line, composerRow: 0, composerCursorVisible: true)
+                    }, sendText: { _, _, _, _ in inserted = true; return true }, sendKey: { _, _, _ in
+                        // The terminal admits the key and the reader delivers
+                        // its queued human record before the send call returns.
+                        let record = AgentProjectionRecord(sequence: 1, recordID: "queued-human",
+                            record: .object(["type": .string("message"), "provider": .string("claude"), "role": .string("user"),
+                                "blocks": .array([.object(["type": .string("text"), "text": .string(text)])])]),
+                            receiptSourceIdentity: "jsonl:fixture", receiptSourceOffset: 150)!
+                        _ = await core.apply(page: AgentProjectionPage(sourceIdentity: "claude-chain:fixture", records: [record],
+                            cursor: nil, hasMore: false, ingestion: .init(epoch: "epoch", requestID: "received", operation: .bootstrap,
+                                liveCursor: "received", sourceEnd: 200))!, to: thread)
+                        return true
+                    }, verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }))
+                let result = await bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+                    try await core.armOutgoing(lease, frontier: AgentOutgoingFrontier(actionID: lease.token, serviceEpoch: "epoch",
+                        provider: .claude, providerSessionID: thread.providerSessionID, sourceIdentity: "jsonl:fixture",
+                        sourceEnd: 100, consistency: .observedPrefix)!)
+                })
+                if case .failure(let error) = result { XCTFail("\(transport) / \(verification): \(error)") }
+                XCTAssertEqual(bridge.threadSnapshots[thread]?.outgoingMessages?.map(\.status), [.observed])
+            }
+        }
+    }
+
+    @MainActor
+    func testOutgoingExpiryPublishesToCoordinatorWithoutAnotherEvent() async throws {
+        let clock = AppleReceiptTestClock()
+        let core = AgentCenterRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("receipt-expiry-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = AgentCenterV2Coordinator(runtime: core,
+            metadata: AppleAgentMetadataRepository(fileURL: directory.appendingPathComponent("metadata.json")))
+        await coordinator.setExperimentEnabled(true)
+        let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "expiry")!
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+            incarnation: AgentIncarnationToken("expiry")!, transport: .ssh,
+            agentPID: 42, capabilities: [.observe, .send])
+        await core.register(.init(id: thread, providerName: "Claude", availability: .init(content: true,
+            status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
+        let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "receipt unavailable",
+            queueWhenWorking: false, composerVerification: .userOverride)!
+        let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+            inspect: { _ in .init(observation: .init(binding: binding, liveTail: "❯ \n────\nctx:6%  Fable 5.1"),
+                composerText: "❯ ", composerRow: 0, composerCursorVisible: true) },
+            sendText: { _, _, _, _ in true }, sendKey: { _, _, _ in true },
+            verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }))
+        let callback = coordinator.bridge.onOutgoingPresentationExpired
+        let published = XCTestExpectation(description: "coordinator expiry publication")
+        coordinator.bridge.onOutgoingPresentationExpired = { await callback?(); published.fulfill() }
+        let result = await coordinator.bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+            try await core.armOutgoing(lease, frontier: .unavailable(for: lease))
+        })
+        if case .failure(let error) = result { XCTFail("\(error)") }
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages?.map(\.status), [.sentUnconfirmed])
+        await clock.waitForSleeps(1)
+        clock.advance(by: .seconds(300))
+        await fulfillment(of: [published], timeout: 5)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.outgoingMessages, [],
+            "the expiry callback must reach the UI store without a transcript, host or lifecycle event")
+    }
+
     func testSendAnywayEligibilityExcludesIdentityAndAmbiguousFailures() {
         let reasons = ["capture-unavailable", "composer-occupied", "composer-unrecognized",
                        "composer-blocked", "cursor-hidden", "prompt-visible"]
@@ -195,6 +1115,12 @@ final class AppleAgentServicesTests: XCTestCase {
         XCTAssertEqual(DiagnosticLogStore.sanitizedMessageForTesting("metadata=issue/titleUnavailable"), "metadata=<redacted-key>")
         XCTAssertEqual(AgentCenterV2Coordinator.diagnosticToken(["failed", "host", "manual", "abc"]), "failed/host/manual/abc/padded")
         XCTAssertEqual(AgentCenterV2Coordinator.diagnosticToken(["ingestion", "capacityExceeded"]), "ingestion/capacityExceeded")
+        for reason in ["staleBinding", "cancelled", "remote", "timeout", "other", "unsupported"] {
+            let line = "v2-prompts result=stopped provider=claude found=0 reason=\(reason)"
+            XCTAssertEqual(DiagnosticLogStore.sanitizedMessageForTesting(line), line)
+        }
+        let retry = "v2-prompts result=retry provider=claude attempt=2 delayMs=3000"
+        XCTAssertEqual(DiagnosticLogStore.sanitizedMessageForTesting(retry), retry)
     }
 
     /// An unproven live Codex terminal used to be titled with the composer's
@@ -332,6 +1258,8 @@ final class AppleAgentServicesTests: XCTestCase {
                 let snapshot = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
                 try await connection.acknowledgeWindow(page, thread: "thread", snapshot: XCTUnwrap(snapshot))
                 host.bootstrapped.insert(thread)
+                host.handleLocators[thread] = "fixture"
+                coordinator.committedWindowPeers[thread] = ObjectIdentifier(connection)
                 XCTAssertNil(coordinator.initialPrefetchTasks[thread], "A hidden row needs no optional transcript history")
                 coordinator.presentation.selectedThreadID = thread
                 coordinator.ingestionOpenDetails.insert(thread)
@@ -756,6 +1684,12 @@ final class AppleAgentServicesTests: XCTestCase {
             coordinator.projectionTasks[thread] == nil && presentation.threadSnapshots[thread]?.messages.map(\.recordID) == ["message-10"]
         }
         XCTAssertTrue(opened)
+        // A prefetch unsubscribe already in flight completes on cancellation.
+        // Quiesce it before attributing any later control to this search.
+        let prefetch = coordinator.cancelInitialPrefetch(thread)
+        await prefetch?.value
+        // Joining projection work does not join its watch reconciliation.
+        for host in coordinator.ingestionHosts.values { await host.interestTask?.value }
         let operations = await handle.operations, unsubscribes = await handle.unsubscribes
         coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "Page 3", sequence: 3, sourceOffset: 4096,
                                            seekToken: "0123456789abcdef:u-3"))
@@ -764,10 +1698,141 @@ final class AppleAgentServicesTests: XCTestCase {
         let seeks = await handle.seekRequests, after = await handle.operations, unsubscribed = await handle.unsubscribes
         XCTAssertTrue(seeks.isEmpty)
         XCTAssertEqual(after.dropFirst(operations.count).filter { $0 != "before" }, [], "no read for the match (older-page prefetch aside)")
-        XCTAssertEqual(unsubscribed, unsubscribes, "the open thread is not reopened")
+        let cancels = await handle.windowCancels
+        XCTAssertEqual(unsubscribed, unsubscribes, "the open thread is not reopened (reads since: \(Array(after.dropFirst(operations.count))), "
+            + "window cancels: \(cancels), prefetching: \(coordinator.initialPrefetchTasks[thread] != nil), "
+            + "hold: \(coordinator.presentationHolds[thread] != nil))")
         XCTAssertEqual(presentation.threadSnapshots[thread]?.ingestionWindow?.atLiveHead, true)
         XCTAssertEqual(presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
         XCTAssertNil(presentation.ingestionReadStatuses[thread])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    /// A reader in history who reads another thread keeps their row there.
+    /// Leaving the detail releases the thread's window, and Core's anchor
+    /// with it: the release keeps the place, selecting another thread keeps
+    /// it, and the read that opens the thread again seeks the reader's row.
+    @MainActor
+    func testAReaderInHistoryKeepsTheirPlaceAfterReadingAnotherThread() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        let presentation = coordinator.presentation
+        let messages = { presentation.threadSnapshots[thread]?.messages.map(\.recordID) }
+        coordinator.requestNewerPage(thread, latest: true)
+        let firstOlder = await waitForInitialPrefetch(attempts: 1_000) { await handle.heldHistoryCount == 1 }
+        XCTAssertTrue(firstOlder)
+        try await handle.releaseHistory()
+        let secondOlder = await waitForInitialPrefetch(attempts: 1_000) { await handle.historyRequests == 2 }
+        XCTAssertTrue(secondOlder)
+        try await handle.releaseHistory()
+        let paged = await waitForInitialPrefetch(attempts: 1_000) {
+            coordinator.initialPrefetchTasks[thread] == nil && messages() == ["message-8", "message-9", "message-10"]
+        }
+        XCTAssertTrue(paged)
+        // The detail reports the row its viewport starts at.
+        presentation.onAction?(.viewportAnchor(threadID: thread, recordID: "message-9"))
+        let anchored = await waitForInitialPrefetch(attempts: 1_000) {
+            await coordinator.runtime.ingestionReaderPlace(for: thread)?.recordID == "message-9"
+        }
+        XCTAssertTrue(anchored)
+
+        let route = try XCTUnwrap(coordinator.projectionRoutes[thread])
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        let other = try XCTUnwrap(AgentThreadID(hostID: thread.hostID, providerID: thread.providerID, providerSessionID: "other-thread"))
+        host.threads[other] = "other"
+        coordinator.historicalRoutes[other] = .init(transcriptRef: "/fixture/other", providerID: other.providerID,
+            binding: route.binding, source: route.source)
+        await coordinator.bridge.register(.init(id: other, providerName: "Claude",
+            availability: .init(content: true, status: false, actions: false, spawn: false, fork: false, search: true)))
+        presentation.select(other)
+        presentation.onAction?(.detailVisibility(thread, false))
+        presentation.onAction?(.detailVisibility(other, true))
+        let otherOpened = await waitForInitialPrefetch { host.bootstrapped.contains(other) }
+        XCTAssertTrue(otherOpened)
+        XCTAssertFalse(coordinator.isDisplayingThread(thread))
+        let place = await coordinator.runtime.ingestionReaderPlace(for: thread)
+        XCTAssertEqual(place?.recordID, "message-9")
+        let sibling = try XCTUnwrap(AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "visible-card"))
+        host.threads[sibling] = "visible-card"
+        coordinator.ingestionVisibleCards.insert(sibling)
+        coordinator.scheduleNativeInterests()
+        let watching = await waitForInitialPrefetch { host.interests[sibling] == false }
+        XCTAssertTrue(watching)
+        await handle.hold("unsubscribe", thread: "visible-card")
+        presentation.select(thread)
+        presentation.onAction?(.detailVisibility(other, false))
+        presentation.onAction?(.detailVisibility(thread, true))
+        coordinator.refreshVisibleTranscript(thread)
+        let restored = await waitForInitialPrefetch { host.interests[thread] == true && coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(restored)
+        let unrelatedDrains = await handle.heldCount("unsubscribe")
+        XCTAssertEqual(unrelatedDrains, 0)
+        XCTAssertEqual(host.interests[sibling], false)
+        try await handle.release("unsubscribe")
+        let operations = await handle.operations, seeks = await handle.seekRequests, releases = await handle.releasedHandles
+        XCTAssertEqual(operations.filter { $0 == "bootstrap" }.count, 2)
+        XCTAssertTrue(seeks.isEmpty)
+        XCTAssertTrue(releases.isEmpty)
+        let remounted = await coordinator.runtime.ingestionReaderPlace(for: thread)
+        XCTAssertEqual(remounted?.recordID, "message-9")
+        XCTAssertEqual(messages(), ["message-8", "message-9", "message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    /// A reader who comes back while their window's release is still in
+    /// flight reads their place as soon as the release ends, not on the
+    /// detail's next poll.
+    @MainActor
+    func testAReaderBackBeforeTheReleaseEndsReadsTheirPlaceOnceItEnds() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        let presentation = coordinator.presentation
+        coordinator.requestNewerPage(thread, latest: true)
+        let firstOlder = await waitForInitialPrefetch(attempts: 1_000) { await handle.heldHistoryCount == 1 }
+        XCTAssertTrue(firstOlder)
+        try await handle.releaseHistory()
+        let secondOlder = await waitForInitialPrefetch(attempts: 1_000) { await handle.historyRequests == 2 }
+        XCTAssertTrue(secondOlder)
+        try await handle.releaseHistory()
+        let paged = await waitForInitialPrefetch(attempts: 1_000) {
+            coordinator.initialPrefetchTasks[thread] == nil &&
+                presentation.threadSnapshots[thread]?.messages.map(\.recordID) == ["message-8", "message-9", "message-10"]
+        }
+        XCTAssertTrue(paged)
+        presentation.onAction?(.viewportAnchor(threadID: thread, recordID: "message-9"))
+        let anchored = await waitForInitialPrefetch(attempts: 1_000) {
+            await coordinator.runtime.ingestionReaderPlace(for: thread)?.recordID == "message-9"
+        }
+        XCTAssertTrue(anchored)
+
+        await handle.hold("window.release")
+        let other = try XCTUnwrap(AgentThreadID(hostID: thread.hostID, providerID: thread.providerID, providerSessionID: "other-thread"))
+        presentation.selectedThreadID = other
+        presentation.onAction?(.select(other))
+        presentation.onAction?(.detailVisibility(thread, false))
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        let connection = try XCTUnwrap(host.connection)
+        let left = await waitForInitialPrefetch { !coordinator.isDisplayingThread(thread) }
+        XCTAssertTrue(left)
+        let eviction = Task { try await coordinator.reclaimNativeWindow(on: host, connection: connection, except: other) }
+        let releasing = await waitForInitialPrefetch(attempts: 1_000) { await handle.heldCount("window.release") == 1 }
+        XCTAssertTrue(releasing)
+
+        // Back before the release ends: the old window still shows.
+        presentation.selectedThreadID = thread
+        presentation.onAction?(.select(thread))
+        presentation.onAction?(.detailVisibility(thread, true))
+        try await Task.sleep(for: .milliseconds(100))
+        let ended = Date()
+        try await handle.release("window.release")
+        let evicted = try await eviction.value
+        XCTAssertTrue(evicted)
+        let restored = await waitForInitialPrefetch(attempts: 1_000) {
+            coordinator.projectionTasks[thread] == nil && presentation.threadSnapshots[thread]?.ingestionWindow?.transition == .seek
+        }
+        XCTAssertTrue(restored)
+        XCTAssertLessThan(Date().timeIntervalSince(ended), 2, "read when the release ended, not on the next poll")
+        let seeks = await handle.seekRequests
+        XCTAssertEqual(seeks.last?["recordID"]?.stringValue, "message-9")
+        XCTAssertEqual(coordinator.readerPlaces[thread]?.recordID, "message-9")
         await coordinator.setExperimentEnabled(false)
     }
 
@@ -847,7 +1912,7 @@ final class AppleAgentServicesTests: XCTestCase {
         XCTAssertEqual(presentation.searchLanding?.recordID, "message-9", "the landing waits for the detail to reach its row")
         XCTAssertEqual(presentation.searchLanding?.marked, false)
         XCTAssertTrue(coordinator.presentationHolds.isEmpty)
-        XCTAssertNil(coordinator.readerPlaces[thread], "the place landed")
+        XCTAssertEqual(coordinator.readerPlaces[thread]?.seekToken, token(9))
         try await Task.sleep(for: .milliseconds(100))
         operations = await third.operations
         XCTAssertEqual(operations, ["bootstrap", "seek"], "no older-page prefetch from the reader's place")
@@ -1124,10 +2189,15 @@ final class AppleAgentServicesTests: XCTestCase {
             XCTAssertTrue(presentation.loadingTranscriptThreads.contains(thread), "the detail cannot land on the stale row")
             let landed = await settled(coordinator, thread)
             XCTAssertTrue(landed)
-            let operations = await handle.operations
-            // This host refuses a seek to its newest record, so the newest
-            // page holds the match, and pages older as any newest page does.
-            XCTAssertEqual(operations.dropFirst(earlier).filter { $0 != "before" }, ["bootstrap", "seek"], "older-page prefetch aside")
+            let operations = await handle.operations.dropFirst(earlier).filter { $0 != "before" }
+            // The match is read again: the newest page first. This host
+            // refuses a seek to its newest record, so the newest page holds
+            // the match, and pages older as any newest page does. The
+            // older-page prefetch can still be reading when the rows go
+            // stale, and once under load the newest page was read again
+            // before the match asked; the match was there and needed no seek.
+            XCTAssertEqual(operations.first, "bootstrap", "older-page prefetch aside")
+            XCTAssertTrue(operations == ["bootstrap", "seek"] || operations == ["bootstrap"], "\(operations)")
             XCTAssertEqual(presentation.searchLanding?.recordID, "message-10")
             await coordinator.setExperimentEnabled(false)
         }
@@ -1288,43 +2358,3027 @@ final class AppleAgentServicesTests: XCTestCase {
 
     @MainActor
     private func waitForInitialPrefetch(attempts: Int = 200, _ predicate: @MainActor () async -> Bool) async -> Bool {
-        for _ in 0..<attempts {
+        // At least `attempts` polls, and never less than ten seconds. A count
+        // alone is about a second on an idle machine and no time at all on a
+        // starved one, where the work being waited for slows as much as the
+        // sleeps do: with two builds running beside the tests, the second
+        // history request arrived after 200 polls had already gone by.
+        let deadline = ContinuousClock.now + .seconds(10)
+        var remaining = attempts
+        while true {
             if await predicate() { return true }
+            remaining -= 1
+            if remaining <= 0, ContinuousClock.now >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(5))
         }
-        return false
+    }
+
+    @MainActor
+    func testSameConversationResyncKeepsFollowingRowsUntilRefillAndIgnoresLateStatus() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        coordinator.refreshVisibleTranscript(thread)
+        for count in 1...2 {
+            let waiting = await waitForInitialPrefetch { await handle.historyRequests == count }
+            XCTAssertTrue(waiting)
+            try await handle.releaseHistory()
+        }
+        let loaded = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(loaded)
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        XCTAssertEqual(old.map(\.recordID), ["message-8", "message-9", "message-10"])
+        coordinator.visibleTranscriptBounds[thread] = ("message-8", "message-10")
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        let connection = try XCTUnwrap(host.connection)
+        await connection.onResync?("thread")
+        let refilling = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(refilling)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        XCTAssertNotNil(coordinator.presentationHolds[thread])
+        // A watch's old classifier can arrive after replacement has begun.
+        for recovery in ["rebootstrap"] {
+            let status = try AgentIngestionReadStatus.decode(.object(["v": .number(1), "state": .string("failed"),
+                "domain": .string("source"), "recovery": .string(recovery), "code": .string("sourceChanged")]))
+            coordinator.handleNativeReadStatus(status, threadID: thread, host: host)
+            XCTAssertFalse(coordinator.initialPrefetchTasks[thread]?.isCancelled ?? true)
+        }
+        try await handle.releaseHistory()
+        let more = await waitForInitialPrefetch { await handle.historyRequests == 4 }
+        XCTAssertTrue(more)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old, "one replacement page cannot shrink the view")
+        try await handle.releaseHistory()
+        let replaced = await waitForInitialPrefetch { coordinator.presentationHolds[thread] == nil && coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSecondResyncRetiresGatedBootstrapBeforeRemovingItsHold() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await handle.hold("bootstrap")
+        await host.connection?.onResync?("thread")
+        let gated = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+        XCTAssertTrue(gated)
+        let retired = coordinator.projectionTaskIDs[thread]
+        await host.connection?.onResync?("thread")
+        XCTAssertNotEqual(coordinator.projectionTaskIDs[thread], retired)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        try await handle.release("bootstrap")
+        for count in 3...4 {
+            let waiting = await waitForInitialPrefetch {
+                XCTAssertGreaterThanOrEqual(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? 0, old.count)
+                return await handle.historyRequests == count
+            }
+            XCTAssertTrue(waiting)
+            XCTAssertNotNil(coordinator.presentationHolds[thread]?.replacement)
+            try await handle.releaseHistory()
+        }
+        let done = await waitForInitialPrefetch {
+            XCTAssertGreaterThanOrEqual(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? 0, old.count)
+            return coordinator.initialPrefetchTasks[thread] == nil && coordinator.projectionTasks[thread] == nil
+        }
+        XCTAssertTrue(done)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testReturnToLatestAtHeadPublishesReplacementAndStopsRefill() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let staged = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(staged)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.ingestionWindow?.atLiveHead, true)
+        let before = await handle.operations
+        coordinator.requestOlderPage(thread)
+        coordinator.requestOlderPage(thread, fill: true)
+        coordinator.presentation.onAction?(.returnToLatest(thread))
+        let ended = await waitForInitialPrefetch { coordinator.presentationHolds[thread] == nil }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        try await handle.releaseHistory()
+        let idle = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(idle)
+        coordinator.refreshVisibleTranscript(thread)
+        let refreshed = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(refreshed)
+        let after = await handle.operations
+        XCTAssertEqual(after, before, "latest publishes the staged head without another read or coverage page")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testReturnToLatestAtHeadWithoutHoldOnlyScrollsLocally() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let before = await handle.operations
+        coordinator.presentation.onAction?(.returnToLatest(thread))
+        // Actions run in their own main-actor task.
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNil(coordinator.projectionTasks[thread])
+        let after = await handle.operations
+        XCTAssertEqual(after, before)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSurfaceHideKeepsRowsAndReturnHoldsTheNextBootstrap() async throws {
+        let (coordinator, thread, binding, handle) = try await makeLoadedReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let staged = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(staged)
+        let firstToken = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        coordinator.setSurfaceDemand(false)
+        await coordinator.initialPrefetchTasks[thread]?.value
+        try await handle.releaseHistory() // The retired refill's exact transaction was cancelled.
+        XCTAssertFalse(host.connection?.isClosed ?? true)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, firstToken)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        coordinator.presentation.onAction?(.detailVisibility(thread, false))
+        for _ in 0..<20 { await Task.yield() }
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-8"), 8)
+        XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-10"), 10)
+        XCTAssertEqual(coordinator.bridge.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        await handle.hold("bootstrap")
+        coordinator.setSurfaceDemand(true)
+        coordinator.refreshVisibleTranscript(thread)
+        let returning = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+        XCTAssertTrue(returning)
+        XCTAssertNotEqual(coordinator.presentationHolds[thread]?.token, firstToken)
+        XCTAssertNotNil(coordinator.presentationHolds[thread]?.replacement)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        try await handle.release("bootstrap")
+        for count in 4...5 {
+            let waiting = await waitForInitialPrefetch {
+                XCTAssertGreaterThanOrEqual(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? 0, old.count)
+                return await handle.historyRequests == count
+            }
+            XCTAssertTrue(waiting)
+            try await handle.releaseHistory()
+        }
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    private func refreshHiddenLifecycle(_ coordinator: AgentCenterV2Coordinator, thread: AgentThreadID,
+                                        binding: AgentTerminalBinding, sequence: UInt64 = 1) async throws {
+        let envelope = try XCTUnwrap(AgentLifecycleEnvelope(version: 9, providerID: .claude,
+            event: .userPromptSubmit, status: .working, providerSessionID: thread.providerSessionID,
+            agentPID: 42, transcriptRef: "ref", eventSequence: sequence, sourceTimestampNanoseconds: sequence * 1_000_000_000))
+        let accepted = await coordinator.runtime.applyLifecycle(envelope,
+            proof: .init(hostID: thread.hostID, binding: binding, sourceIdentity: "fixture-route", processIDs: [42]),
+            expectedSourceIdentity: "fixture-route")
+        XCTAssertEqual(accepted, .accepted(threadID: thread))
+        // The lifecycle worker refreshes this same Core snapshot before its
+        // surface-demand guard. It contains the staged single newest page.
+        await coordinator.bridge.refresh(thread)
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        XCTAssertEqual(coordinator.bridge.threadSnapshots[thread]?.summary.status, .working)
+    }
+
+    @MainActor
+    func testHiddenPeerHeartbeatsRestoresSelectedFirstAndRecoversAnExpiredWindow() async throws {
+        let clock = AppleSearchTestGate()
+        let (coordinator, thread, binding, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux, heartbeatSleep: { interval in
+            XCTAssertEqual(interval, .seconds(10))
+            await clock.wait()
+        })
+        let key = AppleAgentIngestionHostKey(sessionID: binding.liveSessionID, binding: binding)
+        let host = try XCTUnwrap(coordinator.ingestionHosts[key])
+        let connection = try XCTUnwrap(host.connection)
+        coordinator.nativeInventoryWorked[binding.liveSessionID] = true
+        coordinator.refreshVisibleTranscript(thread)
+        for count in 1...2 {
+            let reading = await waitForInitialPrefetch { await handle.historyRequests == count }
+            XCTAssertTrue(reading)
+            try await handle.releaseHistory()
+        }
+        let ready = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil && host.interests[thread] == true }
+        XCTAssertTrue(ready)
+        coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "", sequence: 3))
+        let detached = await waitForInitialPrefetch {
+            coordinator.projectionTasks[thread] == nil && coordinator.presentation.threadSnapshots[thread]?.ingestionWindow?.atLiveHead == false
+        }
+        XCTAssertTrue(detached)
+        coordinator.presentation.finishSearchLanding(try XCTUnwrap(coordinator.presentation.searchLanding))
+        let window = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]?.ingestionWindow)
+        let card = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "card")!
+        host.threads[card] = "card"
+        coordinator.ingestionVisibleCards.insert(card)
+        coordinator.scheduleNativeInterests()
+        await host.interestTask?.value
+        let operations = await handle.operations
+        for round in 0..<2 {
+            let initialSubscriptions = await handle.subscriptions.count
+            if round == 1 { await handle.appendOnNextFastSubscription() }
+            coordinator.setSurfaceDemand(false)
+            XCTAssertFalse(coordinator.isDisplayingThread(thread))
+            XCTAssertNil(coordinator.presentationHolds[thread])
+            if round == 0 {
+                await host.interestTask?.value
+                XCTAssertTrue(host.interests.isEmpty)
+                for tick in 1...4 {
+                    let sleeping = await waitForInitialPrefetch { await clock.isWaiting }
+                    XCTAssertTrue(sleeping)
+                    await clock.release()
+                    let beat = await waitForInitialPrefetch { await handle.heartbeats == tick }
+                    XCTAssertTrue(beat)
+                }
+                let parked = await handle.subscriptions.count
+                XCTAssertEqual(parked, initialSubscriptions)
+                XCTAssertTrue(coordinator.inventoryTasks.isEmpty)
+                coordinator.heartbeatSleep = { try await Task.sleep(for: $0) }
+            }
+            coordinator.setSurfaceDemand(true, restoring: thread)
+            coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: UUID()))
+            let restored = await waitForInitialPrefetch { host.interests[thread] == true && host.interests[card] == false && host.interestTask == nil }
+            XCTAssertTrue(restored)
+            XCTAssertTrue(coordinator.ingestionHosts[key]?.connection === connection)
+            let requests = Array((await handle.subscriptions).dropFirst(initialSubscriptions))
+            XCTAssertEqual(requests.compactMap { $0["thread"]?.stringValue }, ["thread", "card"])
+            XCTAssertEqual(requests.compactMap { $0["interest"]?.stringValue }, ["fast", "slow"])
+            XCTAssertEqual(requests.first?["liveCursor"]?.stringValue, window.liveCursor)
+            XCTAssertEqual(requests.first?["windowVersion"]?.numberValue, Decimal(window.version))
+            if round == 1 {
+                let caughtUp = await waitForInitialPrefetch {
+                    let now = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+                    return now?.version == window.version + 1 && connection.ownsWindow("thread", snapshot: now)
+                }
+                XCTAssertTrue(caughtUp)
+            }
+            let now = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+            let place = await coordinator.runtime.ingestionReaderPlace(for: thread)
+            let reads = await handle.operations
+            if round == 0 { XCTAssertEqual(now, window) }
+            else {
+                XCTAssertEqual(now?.headSegmentID, "head-11")
+                XCTAssertEqual(now?.viewportSegmentIDs, window.viewportSegmentIDs)
+                XCTAssertEqual(now?.atLiveHead, false)
+                let acks = await handle.acknowledgedVersions
+                XCTAssertEqual(acks.filter { $0 == Int(window.version + 1) }.count, 1)
+            }
+            XCTAssertEqual(place?.recordID, "message-3")
+            XCTAssertEqual(reads, operations)
+        }
+        coordinator.setSurfaceDemand(false)
+        await host.interestTask?.value
+        await handle.expireOnNextFastSubscription()
+        coordinator.setSurfaceDemand(true, restoring: thread)
+        coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: UUID()))
+        let recovered = await waitForInitialPrefetch {
+            let reads = await handle.operations
+            return Array(reads.dropFirst(operations.count)) == ["bootstrap", "seek"] &&
+                coordinator.projectionTasks[thread] == nil && host.interests[thread] == true && host.interests[card] == false
+        }
+        XCTAssertTrue(recovered)
+        XCTAssertTrue(coordinator.ingestionHosts[key]?.connection === connection)
+        let recoveredPlace = await coordinator.runtime.ingestionReaderPlace(for: thread)
+        XCTAssertEqual(recoveredPlace?.recordID, "message-3")
+        let openedHandles = await handle.bootstrapHandles
+        XCTAssertEqual(openedHandles, ["thread", "thread"])
+        await coordinator.setApplicationActive(false)
+        let closed = await waitForInitialPrefetch { connection.isClosed }
+        XCTAssertTrue(closed)
+        XCTAssertTrue(coordinator.ingestionHosts.isEmpty)
+        await clock.release()
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testListReturnAndRetiredDetailCannotGateAnotherHostsCards() async throws {
+        let (coordinator, selected, binding, relay) = try await makeLoadedReplacementFixture()
+        let (_, sibling, otherBinding, _) = try await makeInitialPrefetchFixture(transport: .ssh, coordinator: coordinator)
+        let selectedHost = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: binding.liveSessionID, binding: binding)])
+        let siblingHost = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: otherBinding.liveSessionID, binding: otherBinding)])
+        coordinator.presentation.selectedThreadID = selected
+        coordinator.ingestionOpenDetails.remove(sibling)
+        coordinator.ingestionVisibleCards.insert(sibling)
+        coordinator.setSurfaceDemand(false)
+        await selectedHost.interestTask?.value
+        await siblingHost.interestTask?.value
+        let fastBefore = await relay.subscriptions.filter { $0["interest"] == .string("fast") }.count
+        coordinator.setSurfaceDemand(true) // Compact list or palette, with a cached selection.
+        let listed = await waitForInitialPrefetch { siblingHost.interests[sibling] == false }
+        XCTAssertTrue(listed)
+        XCTAssertNil(coordinator.pendingSelectedWatch)
+        let fastAfter = await relay.subscriptions.filter { $0["interest"] == .string("fast") }.count
+        XCTAssertEqual(fastAfter, fastBefore)
+
+        let oldCard = AgentThreadID(hostID: selected.hostID, providerID: .claude, providerSessionID: "old-card")!
+        selectedHost.threads[oldCard] = "old-card"
+        coordinator.ingestionVisibleCards.insert(oldCard)
+        coordinator.scheduleNativeInterests()
+        await selectedHost.interestTask?.value
+        XCTAssertEqual(selectedHost.interests[oldCard], false)
+        await relay.hold("unsubscribe", thread: "old-card")
+        coordinator.setSurfaceDemand(false)
+        await siblingHost.interestTask?.value
+        let draining = await waitForInitialPrefetch { await relay.heldCount("unsubscribe") == 1 }
+        XCTAssertTrue(draining)
+        await relay.hold("subscribe", thread: "thread")
+        coordinator.setSurfaceDemand(true, restoring: selected)
+        let owner = try XCTUnwrap(coordinator.pendingSelectedWatch)
+        try await relay.failHeld("unsubscribe", code: "unavailable")
+        let restoring = await waitForInitialPrefetch { await relay.heldCount("subscribe") == 1 }
+        XCTAssertTrue(restoring)
+        XCTAssertEqual(coordinator.pendingSelectedWatch, owner, "the failed card drain belongs to another handle")
+        XCTAssertNil(siblingHost.interests[sibling])
+        coordinator.unregisterSessionSource(sessionID: binding.liveSessionID, registrationID: selectedHost.registrationID)
+        let resumed = await waitForInitialPrefetch { siblingHost.interests[sibling] == false }
+        XCTAssertTrue(resumed)
+        XCTAssertNil(coordinator.pendingSelectedWatch)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testManualResyncAfterFastAckReleasesOtherHostsCards() async throws {
+        let (coordinator, selected, binding, relay) = try await makeLoadedReplacementFixture()
+        let (_, sibling, other, _) = try await makeInitialPrefetchFixture(transport: .ssh, coordinator: coordinator)
+        let host = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: binding.liveSessionID, binding: binding)])
+        let peer = try XCTUnwrap(host.connection)
+        let siblingHost = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: other.liveSessionID, binding: other)])
+        coordinator.presentation.selectedThreadID = selected
+        coordinator.ingestionOpenDetails.remove(sibling)
+        coordinator.ingestionVisibleCards.insert(sibling)
+        coordinator.setSurfaceDemand(false)
+        await host.interestTask?.value
+        await siblingHost.interestTask?.value
+        await relay.hold("subscribe", thread: "thread")
+        coordinator.setSurfaceDemand(true, restoring: selected)
+        let subscribing = await waitForInitialPrefetch { await relay.heldCount("subscribe") == 1 }
+        XCTAssertTrue(subscribing)
+        let receive = peer.onReadStatus
+        var manualArrivedBeforeCompletion = false
+        peer.onReadStatus = { handle, status in
+            if status.recovery == .manual {
+                manualArrivedBeforeCompletion = coordinator.pendingSelectedWatch?.thread == selected &&
+                    host.interests[selected] == nil && !peer.isSubscribed(handle)
+            }
+            await receive?(handle, status)
+        }
+        await relay.failNextFastSubscriptionAfterAck()
+        try await relay.release("subscribe")
+        let recovered = await waitForInitialPrefetch {
+            coordinator.ingestionManualReadThreads.contains(selected) && coordinator.pendingSelectedWatch == nil &&
+                siblingHost.interests[sibling] == false && host.interestTask == nil
+        }
+        XCTAssertTrue(manualArrivedBeforeCompletion)
+        XCTAssertTrue(recovered)
+        XCTAssertNil(host.interests[selected])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testHiddenCardWaitsForConflictingControlAndFinishesDrain() async throws {
+        let (coordinator, thread, binding, relay) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        let host = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: binding.liveSessionID, binding: binding)])
+        let peer = try XCTUnwrap(host.connection)
+        coordinator.ingestionOpenDetails.remove(thread)
+        coordinator.ingestionVisibleCards.insert(thread)
+        coordinator.scheduleNativeInterests()
+        await host.interestTask?.value
+        XCTAssertTrue(peer.isSubscribed("thread"))
+        await relay.hold("subscribe", thread: "thread")
+        let conflict = Task { try await peer.request(["kind": .string("subscribe"), "thread": .string("thread"), "interest": .string("slow")]) }
+        let held = await waitForInitialPrefetch { await relay.heldCount("subscribe") == 1 }
+        XCTAssertTrue(held)
+        coordinator.setSurfaceDemand(false)
+        let pending = await waitForInitialPrefetch { coordinator.nativeInterestPasses[ObjectIdentifier(host)]?.thread == thread }
+        XCTAssertTrue(pending)
+        XCTAssertTrue(peer.isSubscribed("thread"))
+        await relay.hold("unsubscribe", thread: "thread")
+        try await relay.release("subscribe")
+        _ = try await conflict.value
+        let draining = await waitForInitialPrefetch { await relay.heldCount("unsubscribe") == 1 }
+        XCTAssertTrue(draining)
+        try await relay.failHeld("unsubscribe", code: "unavailable")
+        let drained = await waitForInitialPrefetch { host.interestTask == nil && host.interests[thread] == nil && !peer.isSubscribed("thread") }
+        XCTAssertTrue(drained)
+        XCTAssertFalse(peer.isClosed)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRegistrationRetirementEndsSelectedPriorityDuringReplacementHello() async throws {
+        let (coordinator, thread, binding, relay) = try await makeLoadedReplacementFixture()
+        let key = AppleAgentIngestionHostKey(sessionID: binding.liveSessionID, binding: binding)
+        let old = try XCTUnwrap(coordinator.ingestionHosts[key]?.connection)
+        let source = try XCTUnwrap(coordinator.sessionRoutes[binding.liveSessionID]?.source)
+        let next = try AppleInitialPrefetchTestHandle(holdHello: true)
+        await relay.reconnect(to: next)
+        coordinator.setSurfaceDemand(false)
+        await old.close()
+        coordinator.setSurfaceDemand(true, restoring: thread)
+        let waiting = await waitForInitialPrefetch { await next.waitingForFrame }
+        XCTAssertTrue(waiting)
+        let owner = try XCTUnwrap(coordinator.pendingSelectedWatch)
+        XCTAssertEqual(owner.thread, thread)
+        XCTAssertNil(owner.peer)
+        let read = try XCTUnwrap(coordinator.projectionTasks[thread])
+        coordinator.unregisterSessionSource(sessionID: binding.liveSessionID, registrationID: source.registrationID)
+        XCTAssertNil(coordinator.pendingSelectedWatch)
+        await read.value
+        XCTAssertNil(coordinator.projectionRoutes[thread])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testOffscreenNotificationOpensDetachedWindowAtLatest() async throws {
+        let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture()
+        let model = coordinator.presentation
+        coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "", sequence: 3))
+        let detached = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil &&
+            model.threadSnapshots[thread]?.ingestionWindow?.atLiveHead == false }
+        XCTAssertTrue(detached)
+        model.finishSearchLanding(try XCTUnwrap(model.searchLanding))
+        coordinator.setSurfaceDemand(false)
+        model.selectedThreadID = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "other")
+        let reads = await relay.operations
+        await coordinator.openNotificationThread(thread)
+        XCTAssertEqual(model.latestOpening, thread)
+        model.selectedThreadID = thread
+        await relay.rejectBusyBootstraps(AppleAgentIngestionConnection.busyRetries + 1)
+        coordinator.setSurfaceDemand(true, restoring: thread)
+        let rejected = try XCTUnwrap(coordinator.projectionTasks[thread])
+        await rejected.value
+        XCTAssertTrue(coordinator.readerPlacesGivenUp.contains(thread))
+        let oldWindow = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+        XCTAssertEqual(oldWindow?.atLiveHead, false)
+        XCTAssertTrue(coordinator.ingestionHosts.values.contains { $0.connection?.ownsWindow("thread", snapshot: oldWindow) == true })
+        model.onAction?(.detailVisibility(thread, true, mount: UUID()))
+        coordinator.refreshVisibleTranscript(thread)
+        let arrived = await waitForInitialPrefetch {
+            model.threadSnapshots[thread]?.messages.last?.recordID == "message-10" &&
+                model.threadSnapshots[thread]?.ingestionWindow?.atLiveHead == true && coordinator.projectionTasks[thread] == nil
+        }
+        XCTAssertTrue(arrived)
+        let returned = Array((await relay.operations).dropFirst(reads.count))
+        XCTAssertEqual(returned.filter { $0 == "bootstrap" }.count, AppleAgentIngestionConnection.busyRetries + 2)
+        XCTAssertFalse(returned.contains("seek"))
+        XCTAssertFalse(coordinator.readerPlacesGivenUp.contains(thread))
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertNil(coordinator.readerPlaces[thread])
+        let place = await coordinator.runtime.ingestionReaderPlace(for: thread)
+        XCTAssertNil(place)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testFifthWindowCountsBootstrapReservationsAndEvictsOnlyEligibleLRU() async throws {
+        let (coordinator, displayed, binding, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        let source = try XCTUnwrap(coordinator.projectionRoutes[displayed]?.source)
+        var threads: [AgentThreadID] = []
+        for index in 1...4 {
+            let name = "card-\(index)"
+            let thread = AgentThreadID(hostID: displayed.hostID, providerID: .claude, providerSessionID: name)!
+            host.threads[thread] = name
+            coordinator.historicalRoutes[thread] = .init(transcriptRef: name, providerID: .claude, binding: binding, source: source)
+            await coordinator.bridge.register(.init(id: thread, providerName: "Claude",
+                availability: .init(content: true, status: false, actions: false, spawn: false, fork: false, search: true)))
+            threads.append(thread)
+        }
+        for thread in threads.prefix(2) {
+            coordinator.projectHistoricalIfNeeded(thread)
+            await coordinator.projectionTasks[thread]?.value
+            coordinator.noteWindowSelection(thread)
+        }
+        await handle.hold("bootstrap", thread: "card-3")
+        coordinator.projectHistoricalIfNeeded(threads[2])
+        let fourthPending = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+        XCTAssertTrue(fourthPending)
+        XCTAssertEqual(host.windowReservations, [threads[2]])
+        let fifth = threads[3]
+        let beforeDiscovery = host.windowOrder
+        coordinator.presentation.selectedThreadID = fifth // A selection retained behind the compact list.
+        coordinator.projectDiscoveredTranscript(fifth, route: try XCTUnwrap(coordinator.historicalRoutes[fifth]))
+        await coordinator.projectionTasks[fifth]?.value
+        coordinator.presentation.selectedThreadID = displayed
+        let discoveryReleases = await handle.releasedHandles
+        XCTAssertTrue(discoveryReleases.isEmpty)
+        XCTAssertEqual(host.windowOrder, beforeDiscovery)
+        XCTAssertFalse(host.bootstrapped.contains(fifth))
+        coordinator.projectHistoricalIfNeeded(threads[3])
+        await coordinator.projectionTasks[threads[3]]?.value
+        try await handle.release("bootstrap")
+        await coordinator.projectionTasks[threads[2]]?.value
+        let releases = await handle.releasedHandles
+        XCTAssertEqual(releases, ["card-1"])
+        XCTAssertEqual(host.bootstrapped, Set([displayed, threads[1], threads[2], threads[3]]))
+        let cleared = await coordinator.runtime.ingestionWindowSnapshot(for: threads[0])
+        XCTAssertNil(cleared)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[displayed]?.messages.count, 3)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testServiceWindowCapacityReclaimsOnceThenPreservesTypedRecovery() async throws {
+        for failures in [1, 2] {
+            let (coordinator, displayed, binding, handle) = try await makeLoadedReplacementFixture()
+            let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+            let source = try XCTUnwrap(coordinator.projectionRoutes[displayed]?.source)
+            for name in ["old", "new"] {
+                let id = AgentThreadID(hostID: displayed.hostID, providerID: .claude, providerSessionID: name)!
+                await coordinator.bridge.register(.init(id: id, providerName: "Claude",
+                    availability: .init(content: true, status: false, actions: false, spawn: false, fork: false, search: true)))
+                host.threads[id] = name
+                coordinator.historicalRoutes[id] = .init(transcriptRef: name, providerID: .claude, binding: binding, source: source)
+                if name == "new" {
+                    await handle.refuseNextBootstraps(1)
+                    coordinator.projectDiscoveredTranscript(id, route: try XCTUnwrap(coordinator.historicalRoutes[id]))
+                    await coordinator.projectionTasks[id]?.value
+                    let released = await handle.releasedHandles
+                    XCTAssertTrue(released.isEmpty, "an automatic read at service capacity preserves user windows")
+                    XCTAssertFalse(coordinator.ingestionManualReadThreads.contains(id))
+                    let before = await handle.operations, drains = await handle.unsubscribes
+                    coordinator.projectDiscoveredTranscript(id, route: try XCTUnwrap(coordinator.historicalRoutes[id]))
+                    await coordinator.projectionTasks[id]?.value
+                    let repeated = await handle.operations, laterDrains = await handle.unsubscribes
+                    XCTAssertEqual(repeated, before)
+                    XCTAssertEqual(laterDrains, drains)
+                    await handle.refuseNextBootstraps(failures)
+                }
+                coordinator.projectHistoricalIfNeeded(id)
+                await coordinator.projectionTasks[id]?.value
+                if name == "new" {
+                    XCTAssertEqual(host.bootstrapped.contains(id), failures == 1)
+                    XCTAssertEqual(coordinator.presentation.ingestionReadStatuses[id]?.code, failures == 2 ? "windowCapacity" : nil)
+                }
+            }
+            let reads = await handle.operations, released = await handle.releasedHandles
+            XCTAssertEqual(reads.filter { $0 == "bootstrap" }.count, 5, "two loaded, one discovery refusal, two user attempts")
+            XCTAssertEqual(released, ["old"])
+            XCTAssertTrue(host.bootstrapped.contains(displayed))
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testHideDrainsAcceptedAckAndMemoryPressureFencesLateReply() async throws {
+        for pressure in [false, true] {
+            let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .mosh)
+            let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+            let connection = try XCTUnwrap(host.connection)
+            await handle.hold("window.ack")
+            coordinator.refreshVisibleTranscript(thread)
+            let read = try XCTUnwrap(coordinator.projectionTasks[thread])
+            let waiting = await waitForInitialPrefetch { await handle.heldCount("window.ack") == 1 }
+            XCTAssertTrue(waiting)
+            let staged = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+            XCTAssertNotNil(staged)
+            XCTAssertFalse(connection.ownsWindow("thread", snapshot: staged))
+            coordinator.setSurfaceDemand(false)
+            if pressure { await coordinator.handleMemoryWarning() }
+            try await handle.release("window.ack")
+            await read.value
+            let after = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+            XCTAssertEqual(host.bootstrapped.contains(thread), !pressure)
+            if pressure {
+                XCTAssertTrue(coordinator.ingestionHosts.isEmpty)
+                XCTAssertNil(after)
+            } else {
+                XCTAssertEqual(after, staged)
+                XCTAssertTrue(connection.ownsWindow("thread", snapshot: after))
+                XCTAssertTrue(host.interests.isEmpty)
+            }
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testNewPeerWithSameEpochReopensOnlySelectedThread() async throws {
+        let (coordinator, thread, binding, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        let old = try XCTUnwrap(host.connection)
+        let other = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "sibling")!
+        host.threads[other] = "sibling"
+        let source = try XCTUnwrap(coordinator.projectionRoutes[thread]?.source)
+        coordinator.historicalRoutes[other] = .init(transcriptRef: "/fixture/sibling", providerID: other.providerID,
+            binding: binding, source: source)
+        await coordinator.bridge.register(.init(id: other, providerName: "Claude",
+            availability: .init(content: true, status: false, actions: false, spawn: false, fork: false, search: true)))
+        coordinator.projectHistoricalIfNeeded(other)
+        await coordinator.projectionTasks[other]?.value
+        let siblingWindow = await coordinator.runtime.ingestionWindowSnapshot(for: other)
+        XCTAssertNotNil(siblingWindow)
+        let next = try AppleInitialPrefetchTestHandle(epoch: try XCTUnwrap(old.epoch))
+        await handle.reconnect(to: next)
+        coordinator.nativeInventoryWorked[binding.liveSessionID] = true
+        coordinator.setSurfaceDemand(false)
+        await old.close()
+        coordinator.setSurfaceDemand(true, restoring: thread)
+        coordinator.presentation.onAction?(.detailVisibility(thread, true))
+        for count in 1...2 {
+            let reading = await waitForInitialPrefetch { await next.historyRequests == count }
+            XCTAssertTrue(reading)
+            try await next.releaseHistory()
+        }
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        let operations = await next.operations
+        XCTAssertEqual(operations, ["bootstrap", "before", "before"])
+        let retained = await coordinator.runtime.ingestionWindowSnapshot(for: other)
+        XCTAssertEqual(retained, siblingWindow)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testLateWindowAckCannotPublishRetiredLocatorOrReadOwner() async throws {
+        for changesLocator in [true, false] {
+            let (coordinator, thread, binding, relay) = try await makeInitialPrefetchFixture(transport: .mosh)
+            let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+            let route = try XCTUnwrap(coordinator.projectionRoutes[thread])
+            await relay.hold("window.ack")
+            coordinator.refreshVisibleTranscript(thread)
+            let read = try XCTUnwrap(coordinator.projectionTasks[thread])
+            let waiting = await waitForInitialPrefetch { await relay.heldCount("window.ack") == 1 }
+            XCTAssertTrue(waiting)
+            coordinator.setSurfaceDemand(false)
+            coordinator.projectionRoutes.removeValue(forKey: thread)
+            let locator = changesLocator ? "/fixture/replacement" : route.transcriptRef
+            if changesLocator {
+                coordinator.threadRoutes[thread]?.lifecycleEvent = .init(version: 9, provider: "claude", event: "Stop",
+                    state: .idle, reason: "", timestampNanoseconds: 1, providerSessionID: thread.providerSessionID,
+                    turnID: "", notificationType: "", permissionMode: "", agentPID: binding.agentPID, transcriptRef: locator)
+            } else { coordinator.projectionTaskIDs.removeValue(forKey: thread) }
+            coordinator.projectDiscoveredTranscript(thread, route: .init(transcriptRef: locator, providerID: .claude,
+                binding: binding, source: route.source))
+            try await relay.release("window.ack")
+            await read.value
+            let acked = await relay.acknowledgedVersions
+            XCTAssertEqual(acked, [1])
+            XCTAssertTrue(host.connection?.hasAcknowledgedWindow("thread") == true)
+            XCTAssertFalse(host.bootstrapped.contains(thread))
+            XCTAssertNil(coordinator.committedWindowPeers[thread])
+            XCTAssertNil(coordinator.projectionRoutes[thread])
+            XCTAssertEqual(coordinator.initialProjectionRoutes[thread]?.transcriptRef, locator)
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testRouteRetirementBetweenCoreCommitAndFirstWireAck() async throws {
+        let core = AgentCenterRuntime(), gate = AppleReceiptExpiryGate()
+        let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil, snapshotReader: { thread in
+            let read = await core.sequencedSnapshot(for: thread)
+            if read.snapshot?.ingestionWindow != nil { await gate.hold() }
+            return read
+        })
+        let coordinator = AgentCenterV2Coordinator(runtime: core, metadata: .init(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("before-ack-\(UUID()).json")), bridge: bridge)
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let (_, thread, _, relay) = try await makeInitialPrefetchFixture(transport: .sshTmux, coordinator: coordinator)
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        coordinator.refreshVisibleTranscript(thread)
+        let read = try XCTUnwrap(coordinator.projectionTasks[thread])
+        await gate.waitUntilHeld()
+        let committed = await core.ingestionWindowSnapshot(for: thread)
+        let early = await relay.acknowledgedVersions
+        XCTAssertEqual(committed?.version, 1)
+        XCTAssertTrue(early.isEmpty)
+        coordinator.threadRoutes.removeValue(forKey: thread)
+        coordinator.projectionRoutes.removeValue(forKey: thread)
+        coordinator.projectionTaskIDs.removeValue(forKey: thread)
+        read.cancel()
+        coordinator.ingestionManualReadThreads.insert(thread)
+        await core.releaseIngestionWindow(for: thread)
+        await gate.release()
+        await read.value
+        let acks = await relay.acknowledgedVersions, cancels = await relay.windowCancels
+        XCTAssertEqual(acks, [1])
+        XCTAssertTrue(cancels.isEmpty)
+        XCTAssertTrue(host.connection?.ownsWindow("thread", snapshot: committed) == true)
+        XCTAssertTrue(coordinator.ingestionManualReadThreads.contains(thread))
+        XCTAssertNil(coordinator.projectionRoutes[thread])
+        XCTAssertFalse(host.bootstrapped.contains(thread))
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testCarrierLossKeepsSuspendedReplacementUntilSuccessorRefill() async throws {
+        for returnedBeforeLoss in [false, true] {
+            let (coordinator, thread, binding, relay) = try await makeBackgroundReplacementFixture()
+            let route = try XCTUnwrap(coordinator.sessionRoutes[binding.liveSessionID])
+            let before = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+            coordinator.setSurfaceDemand(false)
+            if returnedBeforeLoss { coordinator.setSurfaceDemand(true) }
+            let hold = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+            coordinator.agentCarrierChanged(sessionID: binding.liveSessionID, registrationID: route.source.registrationID, connected: false)
+            try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+            XCTAssertEqual(coordinator.presentationHolds[thread]?.token, hold)
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, before)
+            let next = try AppleInitialPrefetchTestHandle(epoch: "successor")
+            await relay.reconnect(to: next)
+            coordinator.agentCarrierChanged(sessionID: binding.liveSessionID, registrationID: route.source.registrationID, connected: true)
+            coordinator.setSurfaceDemand(true, restoring: thread)
+            coordinator.refreshVisibleTranscript(thread)
+            for count in 1...2 {
+                let filling = await waitForInitialPrefetch { await next.historyRequests == count }
+                XCTAssertTrue(filling)
+                XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, before)
+                try await next.releaseHistory()
+            }
+            let settled = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+            XCTAssertTrue(settled)
+            XCTAssertNil(coordinator.presentationHolds[thread])
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, before)
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testLosingCarrierDuringSuccessorHistoryRetainsRowsAndDeadline() async throws {
+        let (coordinator, thread, binding, first) = try await makeBackgroundReplacementFixture()
+        let registration = try XCTUnwrap(coordinator.sessionRoutes[binding.liveSessionID]?.source.registrationID)
+        let rows = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        coordinator.setSurfaceDemand(false)
+        let second = try AppleInitialPrefetchTestHandle(epoch: "second")
+        await first.reconnect(to: second)
+        coordinator.agentCarrierChanged(sessionID: binding.liveSessionID, registrationID: registration, connected: false)
+        coordinator.agentCarrierChanged(sessionID: binding.liveSessionID, registrationID: registration, connected: true)
+        coordinator.setSurfaceDemand(true, restoring: thread)
+        coordinator.refreshVisibleTranscript(thread)
+        let filling = await waitForInitialPrefetch { await second.heldHistoryCount == 1 }
+        XCTAssertTrue(filling)
+        let due = try XCTUnwrap(coordinator.presentationHoldDeadlineDueTimes[thread])
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, false)
+        let staged = await coordinator.runtime.snapshot(for: thread)
+        XCTAssertEqual(staged?.messages.map(\.recordID), ["message-10"])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, rows)
+        coordinator.agentCarrierChanged(sessionID: binding.liveSessionID, registrationID: registration, connected: false)
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.protectingDiscardedProjection, true)
+        XCTAssertEqual(coordinator.presentationHoldDeadlineDueTimes[thread], due)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, rows)
+        let third = try AppleInitialPrefetchTestHandle(epoch: "third")
+        await second.reconnect(to: third)
+        coordinator.agentCarrierChanged(sessionID: binding.liveSessionID, registrationID: registration, connected: true)
+        coordinator.refreshVisibleTranscript(thread)
+        for count in 1...2 {
+            let filling = await waitForInitialPrefetch { await third.historyRequests == count }
+            XCTAssertTrue(filling)
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, rows)
+            try await third.releaseHistory()
+        }
+        let settled = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(settled)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, rows)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRelocationJoinsEvictionBeforeWindowReleased() async throws {
+        for overlaps in [false, true] {
+            let (coordinator, thread, binding, relay) = try await makeLoadedReplacementFixture()
+            let session = try XCTUnwrap(coordinator.sessionRoutes[binding.liveSessionID])
+            let route = try XCTUnwrap(coordinator.projectionRoutes[thread])
+            coordinator.threadRoutes.removeValue(forKey: thread)
+            coordinator.historicalRoutes[thread] = route
+            let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+            coordinator.ingestionOpenDetails.remove(thread)
+            coordinator.presentation.selectedThreadID = nil
+            let peer = try XCTUnwrap(host.connection)
+            await relay.hold("window.release")
+            let eviction = Task { try await coordinator.releaseNativeWindow(thread, host: host, connection: peer, evicted: false) }
+            let onWire = await waitForInitialPrefetch { await relay.heldCount("window.release") == 1 }
+            XCTAssertTrue(onWire)
+            XCTAssertEqual(host.handleLocators[thread], route.transcriptRef)
+            if !overlaps {
+                try await relay.release("window.release")
+                let released = try await eviction.value
+                XCTAssertTrue(released)
+            }
+            await relay.resolveTo("relocated")
+            let applied = try await coordinator.applyNativeInventoryPage([["provider": .string("claude"),
+                "sessionID": .string(thread.providerSessionID), "thread": .string("relocated"),
+                "transcriptRef": .string("/fixture/relocated")]], host: host, session: session, isCurrent: { true })
+            XCTAssertTrue(applied)
+            coordinator.presentation.selectedThreadID = thread
+            coordinator.refreshVisibleTranscript(thread)
+            if overlaps {
+                let joined = await waitForInitialPrefetch { coordinator.projectionStages[thread] == "release" }
+                XCTAssertTrue(joined)
+                XCTAssertEqual(host.threads[thread], "thread")
+                try await relay.release("window.release")
+                let released = try await eviction.value
+                XCTAssertTrue(released)
+            }
+            await coordinator.projectionTasks[thread]?.value
+            let handles = await relay.bootstrapHandles
+            XCTAssertEqual(handles, ["thread", "relocated"])
+            XCTAssertEqual(coordinator.projectionRoutes[thread]?.transcriptRef, coordinator.historicalRoutes[thread]?.transcriptRef)
+            XCTAssertEqual(host.threads[thread], "relocated")
+            let releases = await relay.releasedHandles
+            if overlaps { XCTAssertEqual(releases, ["thread"]) }
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testHistoricalReaderReturnsThroughReplacementRegistration() async throws {
+        let (coordinator, thread, binding, _) = try await makeLoadedReplacementFixture()
+        coordinator.threadRoutes.removeValue(forKey: thread)
+        coordinator.historicalRoutes[thread] = coordinator.projectionRoutes[thread]
+        coordinator.setSurfaceDemand(false)
+        let relay = try AppleInitialPrefetchTestHandle()
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: binding.liveSessionID, discover: { .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, send: { _, _ in false }, jump: { _ in },
+            projectorExecAvailability: { _, _ in .available(.init { try await relay.open($0) }) }, readCarrier: { binding })
+        coordinator.registerSessionSource(source, hostID: thread.hostID, profiles: { [] })
+        XCTAssertNil(coordinator.projectionRoutes[thread])
+        XCTAssertNil(coordinator.historicalRoutes[thread])
+        coordinator.setSurfaceDemand(true)
+        let (host, _) = try await coordinator.nativeHost(source: source, context: binding)
+        let session = try XCTUnwrap(coordinator.sessionRoutes[source.sessionID])
+        let applied = try await coordinator.applyNativeInventoryPage([["provider": .string("claude"),
+            "sessionID": .string(thread.providerSessionID), "thread": .string("successor"),
+            "transcriptRef": .string("/fixture/new")]], host: host, session: session, isCurrent: { true })
+        XCTAssertTrue(applied)
+        coordinator.refreshVisibleTranscript(thread)
+        await coordinator.projectionTasks[thread]?.value
+        let handles = await relay.bootstrapHandles
+        XCTAssertEqual(handles, ["successor"])
+        XCTAssertEqual(coordinator.projectionRoutes[thread]?.source.registrationID, source.registrationID)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testLivePaneInAnotherTabTakesOverHistoricalReadAndWatch() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("historical-resume-\(UUID()).json")))
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let thread = try XCTUnwrap(AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "initial-prefetch"))
+        let oldBinding = makeBinding(), oldRelay = try AppleInitialPrefetchTestHandle(holdHistory: false)
+        let tab = AgentSessionSource(registrationID: UUID(), sessionID: oldBinding.liveSessionID,
+            discover: { .success([]) }, observe: { _ in nil }, inspect: { _ in nil }, automaticallyProbeLifecycleIntegration: false,
+            send: { _, _ in false }, jump: { _ in }, projectorExecAvailability: { _, _ in .available(.init { _ in oldRelay }) },
+            readCarrier: { oldBinding })
+        let listing = AppleAgentSessionRoute(hostID: thread.hostID, hostDisplayLabel: "fixture", source: tab, profiles: { [] }, carrierGeneration: 4)
+        coordinator.sessionRoutes[tab.sessionID] = listing
+        let (oldHost, oldPeer) = try await coordinator.nativeHost(source: tab)
+        let listed = try await coordinator.applyNativeInventoryPage([["provider": .string("claude"), "thread": .string("thread"),
+            "sessionID": .string(thread.providerSessionID), "transcriptRef": .string("/fixture/old")]], host: oldHost,
+            session: listing, isCurrent: { true })
+        XCTAssertTrue(listed)
+        coordinator.presentation.select(thread)
+        coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: UUID()))
+        let watched = await waitForInitialPrefetch {
+            coordinator.isDisplayingThread(thread) && coordinator.projectionTasks[thread] == nil &&
+                coordinator.initialPrefetchTasks[thread] == nil &&
+                oldHost.interests[thread] == true && oldPeer.isSubscribed("thread")
+        }
+        XCTAssertTrue(watched, "Tab A must finish its initial reads and acknowledge the historical detail's fast watch")
+        XCTAssertEqual(coordinator.projectionRoutes[thread]?.source.registrationID, tab.registrationID)
+        let oldWindow = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]?.ingestionWindow)
+        let receiveOldPage = try XCTUnwrap(oldPeer.onWindowPage)
+        await oldRelay.hold("unsubscribe", thread: "thread")
+
+        let carrier = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 4,
+            incarnation: AgentIncarnationToken("second-tab")!, transport: .sshTmux, capabilities: [.observe])
+        let location = AgentLocation(sessionID: carrier.liveSessionID, hostName: "fixture", transportLabel: "ssh",
+            tmuxSessionName: "rig", windowID: 1, windowName: "rig", paneID: 2)
+        let target = AgentProbeTarget(location: location, processNames: ["claude"], processIDs: [42],
+            visibleText: "❯ ", bracketedPasteEnabled: false)
+        let relay = try AppleInitialPrefetchTestHandle(scope: "0000000000000002", holdHistory: false)
+        await relay.resolveTo("resumed")
+        await relay.hold("resolve")
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: carrier.liveSessionID,
+            discover: { .success([target]) }, observe: { _ in nil }, inspect: { _ in target },
+            automaticallyProbeLifecycleIntegration: false, send: { _, _ in false }, jump: { _ in },
+            projectorExecAvailability: { _, _ in .available(.init { try await relay.open($0) }) }, readCarrier: { carrier })
+        coordinator.sessionRoutes[source.sessionID] = .init(hostID: thread.hostID, hostDisplayLabel: "fixture",
+            source: source, profiles: { [.builtInClaudeCode] }, carrierGeneration: 4)
+        let event = missingTranscriptLifecycleEvent("SessionStart", timestamp: 1_000_000_000)
+        coordinator.scheduleSessionRefresh(sessionID: source.sessionID, paneID: 2, lifecycle: event)
+        let resolving = await waitForInitialPrefetch { await relay.heldCount("resolve") == 1 }
+        XCTAssertTrue(resolving, "Tab B must resolve the live pane's locator")
+        let draining = await waitForInitialPrefetch { await oldRelay.heldCount("unsubscribe") == 1 }
+        XCTAssertTrue(draining, "Tab A must drain its watch while tab B's resolve is held")
+        XCTAssertEqual(coordinator.threadRoutes[thread]?.registrationID, source.registrationID)
+        XCTAssertNil(coordinator.projectionRoutes[thread])
+        XCTAssertTrue(oldPeer.isSubscribed("thread"))
+        let late = AgentProjectionPage(sourceIdentity: "initial-fixture", from: oldWindow.liveCursor, records: [], cursor: nil,
+            hasMore: false, ingestion: .init(epoch: try XCTUnwrap(oldPeer.epoch), requestID: "watch_old", operation: .updates,
+                liveCursor: "old-tab-cursor", window: try .init(lane: .revisions, version: oldWindow.version + 1))!)!
+        let refused = await receiveOldPage("thread", late)
+        XCTAssertNil(refused)
+        let afterLatePage = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+        XCTAssertEqual(afterLatePage?.version, oldWindow.version)
+        XCTAssertEqual(afterLatePage?.liveCursor, oldWindow.liveCursor)
+        try await oldRelay.release("unsubscribe")
+        try await relay.release("resolve")
+        await coordinator.projectionTasks[thread]?.value
+        let bootstraps = await relay.bootstrapHandles, locators = await relay.resolvedLocators
+        XCTAssertEqual(bootstraps, ["resumed"])
+        XCTAssertEqual(locators, [try XCTUnwrap(event.transcriptRef)])
+        let liveRoute = try XCTUnwrap(coordinator.projectionRoutes[thread])
+        XCTAssertEqual(liveRoute.source.registrationID, source.registrationID)
+        let liveHost = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: source.sessionID, binding: liveRoute.binding)])
+        let watchingLive = await waitForInitialPrefetch {
+            coordinator.initialPrefetchTasks[thread] == nil && liveHost.interests[thread] == true &&
+                liveHost.connection?.isSubscribed("resumed") == true
+        }
+        XCTAssertTrue(watchingLive, "Tab B must acknowledge the fast watch on the resumed handle")
+        let drained = await waitForInitialPrefetch { oldHost.interests[thread] == nil && !oldPeer.isSubscribed("thread") }
+        XCTAssertTrue(drained, "Tab A must acknowledge the unsubscribe")
+        XCTAssertFalse(oldPeer.isClosed)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    private func registerResumeTab(_ coordinator: AgentCenterV2Coordinator, hostID: UUID,
+                                   claudeIsRunning: @escaping @MainActor () -> Bool = { true },
+                                   factory: AppleAgentStreamingExecFactory) -> AgentSessionSource {
+        let carrier = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 4, incarnation: makeBinding().incarnation,
+            transport: .sshTmux, capabilities: [.observe])
+        let location = AgentLocation(sessionID: carrier.liveSessionID, hostName: "fixture", transportLabel: "ssh",
+            tmuxSessionName: "rig", windowID: 1, windowName: "rig", paneID: 2)
+        let target = AgentProbeTarget(location: location, processNames: ["claude"], processIDs: [42],
+            visibleText: "❯ ", bracketedPasteEnabled: false)
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: carrier.liveSessionID,
+            discover: { .success(claudeIsRunning() ? [target] : []) },
+            observeOccupancy: { _ in
+                .init(panes: [.init(paneID: "2", exists: true, complete: true,
+                    processes: claudeIsRunning() ? [.init(pid: 42, providerID: .claude)] : [])])
+            }, observe: { _ in nil }, inspect: { _ in claudeIsRunning() ? target : nil },
+            automaticallyProbeLifecycleIntegration: false, send: { _, _ in false }, jump: { _ in },
+            projectorExecAvailability: { _, _ in .available(factory) }, readCarrier: { carrier })
+        coordinator.sessionRoutes[source.sessionID] = .init(hostID: hostID, hostDisplayLabel: "fixture",
+            source: source, profiles: { [.builtInClaudeCode] }, carrierGeneration: carrier.carrierGeneration)
+        return source
+    }
+
+    @MainActor
+    func testLiveTabTakesOverAnInventoryOnlyClaim() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("inventory-only-resume-\(UUID()).json")))
+        addTeardownBlock { await coordinator.setExperimentEnabled(false) }
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let thread = try XCTUnwrap(AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "initial-prefetch"))
+        let catalogue = try AppleInitialPrefetchTestHandle(sessions: [thread.providerSessionID])
+        let first = registerResumeTab(coordinator, hostID: thread.hostID, factory: .init { _ in catalogue })
+        let inventoryKey = "\(first.sessionID.uuidString):native"
+        coordinator.startInventory(sessionID: first.sessionID)
+        await coordinator.inventoryTasks[inventoryKey]?.value
+        let oldHost = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: first.sessionID)])
+        let oldPeer = try XCTUnwrap(oldHost.connection)
+        XCTAssertTrue(oldHost.claimedThreads.contains(thread))
+        XCTAssertEqual(coordinator.historicalRoutes[thread]?.source.registrationID, first.registrationID)
+        XCTAssertNil(coordinator.initialProjectionRoutes[thread])
+        XCTAssertNil(coordinator.projectionRoutes[thread])
+        let historicalReads = await catalogue.operations
+        XCTAssertTrue(historicalReads.isEmpty)
+
+        let relay = try AppleInitialPrefetchTestHandle(scope: "0000000000000002", holdHistory: false)
+        await relay.resolveTo("resumed")
+        await relay.hold("resolve")
+        let second = registerResumeTab(coordinator, hostID: thread.hostID, factory: .init { try await relay.open($0) })
+        let event = missingTranscriptLifecycleEvent("SessionStart", timestamp: 1_000_000_000)
+        coordinator.scheduleSessionRefresh(sessionID: second.sessionID, paneID: 2, lifecycle: event)
+        let resolving = await waitForInitialPrefetch { await relay.heldCount("resolve") == 1 }
+        XCTAssertTrue(resolving)
+        let live = try XCTUnwrap(coordinator.threadRoutes[thread])
+        XCTAssertEqual(live.registrationID, second.registrationID)
+        let newHost = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: second.sessionID, binding: live.binding)])
+        XCTAssertNotEqual(oldPeer.contextScope, newHost.connection?.contextScope)
+        XCTAssertFalse(oldHost.claimedThreads.contains(thread), "accepting the live binding transfers the inventory claim")
+        coordinator.inventoryRetryAfter[inventoryKey] = .distantPast
+        coordinator.startInventory(sessionID: first.sessionID)
+        await coordinator.inventoryTasks[inventoryKey]?.value
+        XCTAssertFalse(oldHost.claimedThreads.contains(thread))
+        coordinator.presentation.select(thread)
+        coordinator.refreshVisibleTranscript(thread)
+        try await relay.release("resolve")
+        await coordinator.projectionTasks[thread]?.value
+        let bootstraps = await relay.bootstrapHandles
+        XCTAssertEqual(bootstraps, ["resumed"])
+        XCTAssertTrue(newHost.claimedThreads.contains(thread))
+        XCTAssertEqual(coordinator.projectionRoutes[thread]?.binding, live.binding)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.last?.recordID, "message-10")
+        XCTAssertFalse(oldPeer.isClosed)
+    }
+
+    @MainActor
+    func testInventoryListsNewThreadAfterResumedClaudeExitsInAnotherTab() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("inventory-after-claude-exit-\(UUID()).json")))
+        addTeardownBlock { await coordinator.setExperimentEnabled(false) }
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+
+        let thread = try XCTUnwrap(AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "initial-prefetch"))
+        let catalogue = try AppleInitialPrefetchTestHandle(sessions: [thread.providerSessionID])
+        let first = registerResumeTab(coordinator, hostID: thread.hostID, claudeIsRunning: { false },
+            factory: .init { _ in catalogue })
+        let inventoryKey = "\(first.sessionID.uuidString):native"
+        coordinator.startInventory(sessionID: first.sessionID)
+        await coordinator.inventoryTasks[inventoryKey]?.value
+        let listing = try XCTUnwrap(coordinator.historicalRoutes[thread])
+        let firstHost = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: first.sessionID)])
+        let firstPeer = try XCTUnwrap(firstHost.connection)
+        XCTAssertTrue(firstHost.claimedThreads.contains(thread))
+        let firstReads = await catalogue.operations
+        XCTAssertTrue(firstReads.isEmpty, "A listed the thread without opening it")
+
+        var claudeIsRunning = true
+        let relay = try AppleInitialPrefetchTestHandle(scope: "0000000000000002", sessions: [thread.providerSessionID],
+            holdHistory: false)
+        let second = registerResumeTab(coordinator, hostID: thread.hostID, claudeIsRunning: { claudeIsRunning },
+            factory: .init { try await relay.open($0) })
+        let event = AgentLifecycleEvent(version: 9, provider: "claude", event: "SessionStart", state: .idle, reason: "",
+            timestampNanoseconds: 1_000_000_000, providerSessionID: thread.providerSessionID, turnID: "turn",
+            notificationType: "", permissionMode: "", agentPID: 42, transcriptRef: listing.transcriptRef)
+        await relay.hold("resolve")
+        coordinator.scheduleSessionRefresh(sessionID: second.sessionID, paneID: 2, lifecycle: event)
+        let resolving = await waitForInitialPrefetch { await relay.heldCount("resolve") == 1 }
+        XCTAssertTrue(resolving)
+        coordinator.presentation.select(thread)
+        coordinator.refreshVisibleTranscript(thread)
+        try await relay.release("resolve")
+        await coordinator.projectionTasks[thread]?.value
+        let live = try XCTUnwrap(coordinator.threadRoutes[thread])
+        let secondKey = AppleAgentIngestionHostKey(sessionID: second.sessionID, binding: live.binding)
+        let secondHost = try XCTUnwrap(coordinator.ingestionHosts[secondKey])
+        let secondPeer = try XCTUnwrap(secondHost.connection)
+        XCTAssertEqual(live.registrationID, second.registrationID)
+        XCTAssertNotEqual(firstPeer.contextScope, secondPeer.contextScope)
+        XCTAssertTrue(secondHost.bootstrapped.contains(thread))
+        XCTAssertFalse(firstHost.claimedThreads.contains(thread))
+
+        claudeIsRunning = false
+        coordinator.scheduleLivenessSweep(sessionID: second.sessionID)
+        let retired = await waitForInitialPrefetch {
+            coordinator.threadRoutes[thread] == nil && coordinator.sessionRefreshIsIdle(second.sessionID)
+        }
+        XCTAssertTrue(retired, "Claude exited while its SSH tab stayed connected")
+        XCTAssertTrue(coordinator.ingestionHosts[secondKey] === secondHost)
+        XCTAssertTrue(secondHost.claimedThreads.contains(thread))
+
+        let newThread = try XCTUnwrap(AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "new-after-exit"))
+        XCTAssertNil(coordinator.historicalRoutes[newThread])
+        await catalogue.addInventorySession(newThread.providerSessionID)
+        coordinator.inventoryRetryAfter[inventoryKey] = .distantPast
+        coordinator.startInventory(sessionID: first.sessionID)
+        let refresh = try XCTUnwrap(coordinator.inventoryTasks[inventoryKey])
+        await refresh.value
+        XCTAssertEqual(coordinator.nativeInventoryWorked[first.sessionID], true)
+        XCTAssertEqual(coordinator.historicalRoutes[newThread]?.source.registrationID, first.registrationID)
+        let registered = await coordinator.runtime.snapshot(for: newThread)
+        XCTAssertEqual(registered?.summary.id, newThread)
+        XCTAssertFalse(firstHost.claimedThreads.contains(thread))
+        XCTAssertTrue(secondHost.claimedThreads.contains(thread))
+        XCTAssertFalse(firstPeer.isClosed)
+        XCTAssertFalse(secondPeer.isClosed)
+    }
+
+    @MainActor
+    func testHistoricalWindowReusedByLivePanePublishesSearchAndPromptRoute() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("same-peer-resume-\(UUID()).json")))
+        addTeardownBlock { await coordinator.setExperimentEnabled(false) }
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let thread = try XCTUnwrap(AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "initial-prefetch"))
+        let relay = try AppleInitialPrefetchTestHandle(prompts: true, search: true, sessions: [thread.providerSessionID], holdHistory: false)
+        let tab = registerResumeTab(coordinator, hostID: thread.hostID, factory: .init { request in
+            let hello = try XCTUnwrap(JSONDecoder().decode(AgentJSONValue.self, from: request.stdin.dropFirst(4)).objectValue)
+            // The PID-specific hello authenticates the same scope as the catalogue on a separate exec.
+            if hello["contextPID"] != nil { return try AppleInitialPrefetchTestHandle() }
+            return relay
+        })
+        coordinator.startInventory(sessionID: tab.sessionID)
+        await coordinator.inventoryTasks["\(tab.sessionID.uuidString):native"]?.value
+        let catalogue = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: tab.sessionID)])
+        let peer = try XCTUnwrap(catalogue.connection)
+        let listing = try XCTUnwrap(coordinator.historicalRoutes[thread])
+        coordinator.presentation.select(thread)
+        coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: UUID()))
+        let opened = await waitForInitialPrefetch {
+            coordinator.projectionRoutes[thread]?.binding == listing.binding && peer.isSubscribed(thread.providerSessionID) &&
+                coordinator.projectionTasks[thread] == nil && coordinator.initialPrefetchTasks[thread] == nil &&
+                coordinator.promptScanTasks[thread] == nil
+        }
+        XCTAssertTrue(opened)
+        let window = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]?.ingestionWindow)
+        XCTAssertTrue(peer.ownsWindow(thread.providerSessionID, snapshot: window))
+        let reads = await relay.operations
+        XCTAssertEqual(reads.filter { $0 == "bootstrap" }.count, 1)
+
+        let event = AgentLifecycleEvent(version: 9, provider: "claude", event: "SessionStart", state: .idle, reason: "",
+            timestampNanoseconds: 1_000_000_000, providerSessionID: thread.providerSessionID, turnID: "turn",
+            notificationType: "", permissionMode: "", agentPID: 42, transcriptRef: listing.transcriptRef)
+        coordinator.scheduleSessionRefresh(sessionID: tab.sessionID, paneID: 2, lifecycle: event)
+        let resumed = await waitForInitialPrefetch {
+            coordinator.threadRoutes[thread]?.binding.agentPID == 42 && coordinator.sessionRefreshIsIdle(tab.sessionID) &&
+                coordinator.projectionTasks[thread] == nil
+        }
+        XCTAssertTrue(resumed)
+        let live = try XCTUnwrap(coordinator.threadRoutes[thread])
+        XCTAssertEqual(live.binding.agentPID, 42)
+        XCTAssertTrue(coordinator.ingestionHosts[.init(sessionID: tab.sessionID, binding: live.binding)] === catalogue)
+        XCTAssertNil(coordinator.historicalRoutes[thread])
+        XCTAssertEqual(coordinator.projectionRoutes[thread]?.binding, live.binding)
+        XCTAssertNil(coordinator.initialProjectionRoutes[thread])
+        let reused = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+        XCTAssertEqual(reused?.version, window.version)
+        XCTAssertTrue(peer.ownsWindow(thread.providerSessionID, snapshot: reused))
+
+        await coordinator.searchConnectedSources(query: "Prompt 1", generation: coordinator.searchGeneration)
+        XCTAssertEqual(coordinator.presentation.searchSnapshot.results.filter { $0.threadID == thread }.map(\.recordID), ["prompt-1"])
+        coordinator.scanUserPrompts(thread)
+        await coordinator.promptScanTasks[thread]?.task.value
+        XCTAssertEqual(coordinator.presentation.promptScanMarks[thread]?.binding, live.binding)
+        XCTAssertEqual(Set(coordinator.presentation.promptIndexes[thread]?.scanned.map(\.recordID) ?? []), ["prompt-1", "prompt-2"])
+        let finalReads = await relay.operations
+        XCTAssertEqual(finalReads, reads, "the retained window must serve both routes without another page commit")
+    }
+
+    @MainActor
+    func testLateClosedHostPageCannotAdvanceOrReleaseSuspendedHold() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(reading)
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        let pages = coordinator.presentationHolds[thread]?.replacement?.pages
+        let gate = AppleSearchTestGate()
+        let page = AgentProjectionPage(sourceIdentity: "initial-fixture", records: [
+            AgentProjectionRecord(sequence: 1, recordID: "late-closed-row", record: .object([
+                "type": .string("assistant"), "text": .string("late closed host")]))!
+        ], cursor: nil, hasMore: false, ingestion: .init(epoch: "initial-epoch", requestID: "late-closed",
+            operation: .bootstrap, liveCursor: "late-live", window: try .init(lane: .bootstrap, version: 1,
+                segmentID: "late-closed", before: "late-before", after: "late-after"))!)!
+        let late = Task { @MainActor in
+            await gate.wait()
+            return await coordinator.apply(page: page, to: thread, owningHold: token)
+        }
+        let gated = await waitForInitialPrefetch { await gate.isWaiting }
+        XCTAssertTrue(gated)
+        coordinator.setSurfaceDemand(false)
+        await gate.release()
+        let result = await late.value
+        XCTAssertTrue(result.accepted, "even a page Core accepts cannot drive suspended presentation")
+        coordinator.endReplacementHold(thread, token: token, shows: false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.replacement?.pages, pages)
+        XCTAssertNil(coordinator.presentationHolds[thread]?.positions.position(of: "late-closed-row"))
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSelectingAnotherThreadAfterReturnEndsSuspendedHold() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(reading)
+        coordinator.setSurfaceDemand(false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        coordinator.setSurfaceDemand(true)
+        let other = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "other")!
+        await coordinator.runtime.register(.init(id: other, providerName: "Claude",
+            availability: .init(content: true, status: true, actions: false, spawn: false, fork: false, search: false)))
+        coordinator.presentation.onAction?(.select(other))
+        let ended = await waitForInitialPrefetch { coordinator.presentationHolds[thread] == nil }
+        XCTAssertTrue(ended)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        await coordinator.bridge.refresh(thread)
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testManualResolveFailureAfterReturnEndsSuspendedHoldWithoutBootstrap() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(reading)
+        let next = try AppleInitialPrefetchTestHandle(resolveFailures: 1,
+            resolveFailure: ("fixtureManual", "failed", "manual"), epoch: "manual-return")
+        await handle.reconnect(to: next)
+        coordinator.setSurfaceDemand(false)
+        await host.connection?.close()
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        coordinator.setSurfaceDemand(true)
+        coordinator.refreshVisibleTranscript(thread)
+        let ended = await waitForInitialPrefetch {
+            coordinator.presentationHolds[thread] == nil && coordinator.projectionTasks[thread] == nil
+                && coordinator.presentation.ingestionReadStatuses[thread]?.recovery == .manual
+        }
+        let oldOperations = await handle.operations
+        let nextOperations = await next.operations
+        let nextResolves = await next.resolveRequests
+        XCTAssertTrue(ended, "return stalled: selected=\(coordinator.presentation.selectedThreadID == thread) "
+            + "projection=\(coordinator.projectionTasks[thread] != nil) stage=\(coordinator.projectionStages[thread] ?? "nil") "
+            + "prefetch=\(coordinator.initialPrefetchTasks[thread] != nil) retry=\(coordinator.ingestionReadRetryTasks[thread] != nil) "
+            + "manual=\(coordinator.ingestionManualReadThreads.contains(thread)) openDetail=\(coordinator.ingestionOpenDetails.contains(thread)) "
+            + "hold=\(coordinator.presentationHolds[thread].map { "suspended=\($0.suspended) replacement=\($0.replacement != nil)" } ?? "nil") "
+            + "deadline=\(coordinator.presentationHoldDeadlines[thread] != nil) hosts=\(coordinator.ingestionHosts.count) "
+            + "openConnections=\(coordinator.ingestionHosts.values.map { $0.connection.map { !$0.isClosed } ?? false }) "
+            + "status=\(String(describing: coordinator.presentation.ingestionReadStatuses[thread])) "
+            + "surface=\(coordinator.hasSurfaceDemand) active=\(coordinator.applicationActive) old=\(oldOperations) next=\(nextOperations) resolves=\(nextResolves)")
+        XCTAssertEqual(nextResolves, 1, "the successor must actually refuse the return resolve")
+        let operations = await next.operations
+        XCTAssertTrue(operations.isEmpty, "manual resolve failure precedes bootstrap")
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testReturnWithoutBootstrapHasAFreshSuspendedHoldDeadline() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(reading)
+        coordinator.setSurfaceDemand(false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        coordinator.presentation.onAction?(.detailVisibility(thread, false))
+        coordinator.setSurfaceDemand(true)
+        coordinator.presentation.onAction?(.detailVisibility(thread, true))
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(coordinator.ingestionOpenDetails.contains(thread), "a queued hide belongs to the old surface")
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertNotNil(coordinator.presentationHoldDeadlines[thread])
+        let ended = await waitForInitialPrefetch(attempts: 2_000) { coordinator.presentationHolds[thread] == nil }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRepeatedSurfaceHideRetiresReturnBootstrapAndKeepsOneHold() async throws {
+        let (coordinator, thread, binding, handle) = try await makeLoadedReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(reading)
+        let middle = try AppleInitialPrefetchTestHandle(epoch: "peek-middle")
+        await handle.reconnect(to: middle)
+        coordinator.setSurfaceDemand(false)
+        await host.connection?.close()
+        await middle.hold("bootstrap")
+        coordinator.setSurfaceDemand(true)
+        coordinator.refreshVisibleTranscript(thread)
+        let gated = await waitForInitialPrefetch { await middle.heldCount("bootstrap") == 1 }
+        XCTAssertTrue(gated)
+        let middleToken = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        let last = try AppleInitialPrefetchTestHandle(epoch: "peek-last")
+        await middle.reconnect(to: last)
+        coordinator.setSurfaceDemand(false)
+        for peer in coordinator.ingestionHosts.values where peer.connection?.epoch == "peek-middle" { await peer.connection?.close() }
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, middleToken)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        try await middle.release("bootstrap")
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        coordinator.setSurfaceDemand(true)
+        coordinator.refreshVisibleTranscript(thread)
+        for count in 1...2 {
+            let waiting = await waitForInitialPrefetch {
+                XCTAssertGreaterThanOrEqual(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? 0, old.count)
+                return await last.historyRequests == count
+            }
+            XCTAssertTrue(waiting)
+            XCTAssertEqual(coordinator.presentationHolds.count, 1)
+            try await last.releaseHistory()
+        }
+        let ended = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        XCTAssertTrue(coordinator.presentationHolds.isEmpty)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    private func makeBackgroundReplacementFixture() async throws
+        -> (AgentCenterV2Coordinator, AgentThreadID, AgentTerminalBinding, AppleInitialPrefetchTestHandle) {
+        let fixture = try await makeLoadedReplacementFixture()
+        let (coordinator, thread, _, handle) = fixture
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let staged = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(staged)
+        return fixture
+    }
+
+    @MainActor
+    func testBackgroundMidHoldFiltersLifecycleUntilActivationRefills() async throws {
+        let (coordinator, thread, binding, handle) = try await makeBackgroundReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        let next = try AppleInitialPrefetchTestHandle(epoch: "active-return")
+        await handle.reconnect(to: next)
+        await coordinator.setApplicationActive(false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await next.hold("bootstrap")
+        await coordinator.setApplicationActive(true)
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding, sequence: 2)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        // Activation's lifecycle work may precede the root's periodic refresh.
+        coordinator.presentation.onAction?(.refreshTranscript(thread))
+        let bootstrap = await waitForInitialPrefetch { await next.heldCount("bootstrap") == 1 }
+        XCTAssertTrue(bootstrap)
+        XCTAssertNotEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentationHolds.count, 1)
+        try await next.release("bootstrap")
+        for count in 1...2 {
+            let waiting = await waitForInitialPrefetch {
+                XCTAssertGreaterThanOrEqual(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? 0, old.count)
+                return await next.historyRequests == count
+            }
+            XCTAssertTrue(waiting)
+            XCTAssertEqual(coordinator.presentationHolds.count, 1)
+            try await next.releaseHistory()
+        }
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testLateBackgroundHostPageCannotAdvanceOrEndSuspendedHold() async throws {
+        let (coordinator, thread, _, _) = try await makeBackgroundReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        let pages = coordinator.presentationHolds[thread]?.replacement?.pages
+        let gate = AppleSearchTestGate()
+        let page = AgentProjectionPage(sourceIdentity: "initial-fixture", records: [
+            AgentProjectionRecord(sequence: 1, recordID: "late-background", record: .object([
+                "type": .string("assistant"), "text": .string("late background host")]))!
+        ], cursor: nil, hasMore: false, ingestion: .init(epoch: "initial-epoch", requestID: "late-background",
+            operation: .bootstrap, liveCursor: "late-live", window: try .init(lane: .bootstrap, version: 1,
+                segmentID: "late-background", before: "late-before", after: "late-after"))!)!
+        let late = Task { @MainActor in
+            await gate.wait()
+            return await coordinator.apply(page: page, to: thread, owningHold: token)
+        }
+        let gated = await waitForInitialPrefetch { await gate.isWaiting }
+        XCTAssertTrue(gated)
+        await coordinator.setApplicationActive(false)
+        await gate.release()
+        let result = await late.value
+        XCTAssertTrue(result.accepted)
+        coordinator.endReplacementHold(thread, token: token, shows: false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.replacement?.pages, pages)
+        XCTAssertNil(coordinator.presentationHolds[thread]?.positions.position(of: "late-background"))
+        XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-8"), 8)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testActivationWithoutBootstrapArmsFreshDeadline() async throws {
+        let (coordinator, thread, _, _) = try await makeBackgroundReplacementFixture()
+        let oldDue = try XCTUnwrap(coordinator.presentationHoldDeadlineDueTimes[thread])
+        try await Task.sleep(for: .seconds(1))
+        await coordinator.setApplicationActive(false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        XCTAssertNil(coordinator.presentationHoldDeadlineDueTimes[thread])
+        let activated = ContinuousClock.now
+        await coordinator.setApplicationActive(true)
+        let freshDue = try XCTUnwrap(coordinator.presentationHoldDeadlineDueTimes[thread])
+        XCTAssertGreaterThan(freshDue, oldDue)
+        XCTAssertGreaterThanOrEqual(freshDue, activated.advanced(by: .milliseconds(AgentTranscriptReplacement.deadlineMilliseconds)))
+        XCTAssertNotNil(coordinator.presentationHoldDeadlines[thread])
+        let ended = await waitForInitialPrefetch(attempts: 2_000) { coordinator.presentationHolds[thread] == nil }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        XCTAssertNil(coordinator.presentationHoldDeadlineDueTimes[thread])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSuspendedDeadlineRequiresBothActiveAppAndDemandedSurface() async throws {
+        let (coordinator, thread, binding, _) = try await makeBackgroundReplacementFixture()
+        let old = coordinator.presentation.threadSnapshots[thread]?.messages
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        coordinator.setSurfaceDemand(false)
+        await coordinator.setApplicationActive(false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        coordinator.setSurfaceDemand(true)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread], "returning a surface while inactive cannot arm a timer")
+        coordinator.finishReplacementHold(thread, shows: true)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        coordinator.setSurfaceDemand(false)
+        await coordinator.setApplicationActive(true)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread], "activation while hidden cannot arm a timer")
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        coordinator.setSurfaceDemand(true)
+        XCTAssertEqual(coordinator.presentationHoldDeadlines.count, 1)
+        await coordinator.setApplicationActive(true)
+        XCTAssertEqual(coordinator.presentationHoldDeadlines.count, 1)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testBackgroundWithoutInFlightHoldProtectsActivationOrdering() async throws {
+        let (coordinator, thread, binding, handle) = try await makeBackgroundReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let retired = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        // Model an interrupted no-publish read: Core and presentation can
+        // already differ even though no replacement is currently in flight.
+        coordinator.endReplacementHold(thread, token: retired, shows: false)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        let next = try AppleInitialPrefetchTestHandle(epoch: "ordering-return")
+        await handle.reconnect(to: next)
+        await coordinator.setApplicationActive(false)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertNotEqual(coordinator.presentationHolds[thread]?.token, retired)
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        await coordinator.setApplicationActive(true)
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding, sequence: 2)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        coordinator.refreshVisibleTranscript(thread)
+        for count in 1...2 {
+            let waiting = await waitForInitialPrefetch {
+                XCTAssertGreaterThanOrEqual(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? 0, old.count)
+                return await next.historyRequests == count
+            }
+            XCTAssertTrue(waiting)
+            try await next.releaseHistory()
+        }
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSurfaceReplacementRetiresDisplayDemandAndOwnsEachMountHide() async throws {
+        let (coordinator, thread, binding, handle) = try await makeBackgroundReplacementFixture()
+        let other = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "other-mounted-thread")!
+        await coordinator.runtime.register(.init(id: other, providerName: "Claude",
+            availability: .init(content: true, status: true, actions: false, spawn: false, fork: false, search: true)))
+        await coordinator.bridge.refresh(other, refreshList: false)
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        let oldMount = UUID(), nextMount = UUID(), returnedMount = UUID()
+        coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: oldMount))
+        let mounted = await waitForInitialPrefetch { coordinator.detailMounts[thread]?.contains(oldMount) == true }
+        XCTAssertTrue(mounted)
+        // A display-only watcher has no lifecycle reason to survive its mount.
+        let watch = Task<Void, Never> { @MainActor in try? await Task.sleep(for: .seconds(30)) }
+        coordinator.livePromptWatchTasks[thread] = (UUID(), watch)
+        coordinator.setSurfaceDemand(false)
+        XCTAssertTrue(watch.isCancelled)
+        XCTAssertFalse(coordinator.ingestionOpenDetails.contains(thread))
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true, "rows survive independently of display membership")
+        coordinator.presentation.selectedThreadID = other // notification navigation
+        coordinator.setSurfaceDemand(true)
+        coordinator.presentation.onAction?(.detailVisibility(other, true, mount: nextMount))
+        coordinator.presentation.onAction?(.detailVisibility(thread, false, mount: oldMount))
+        coordinator.presentation.onAction?(.refreshTranscript(thread)) // a retired poll
+        let replaced = await waitForInitialPrefetch { coordinator.ingestionOpenDetails.contains(other) && coordinator.presentationHolds[thread] == nil }
+        XCTAssertTrue(replaced)
+        XCTAssertEqual(coordinator.presentation.selectedThreadID, other)
+        XCTAssertFalse(coordinator.ingestionOpenDetails.contains(thread))
+        XCTAssertFalse(coordinator.isDisplayingThread(thread))
+        XCTAssertNil(coordinator.livePromptWatchTasks[thread])
+        XCTAssertNil(coordinator.detailMounts[thread])
+        XCTAssertNil(coordinator.projectionTasks[thread])
+        let reads = await handle.operations
+        XCTAssertEqual(reads, ["bootstrap", "before", "before", "bootstrap", "before"])
+        coordinator.setSurfaceDemand(false)
+        XCTAssertNil(coordinator.presentationHolds[thread], "discarded A cannot acquire a protective hold while B leaves")
+        coordinator.presentation.selectedThreadID = thread
+        coordinator.setSurfaceDemand(true)
+        coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: returnedMount))
+        let returned = await waitForInitialPrefetch { coordinator.detailMounts[thread]?.contains(returnedMount) == true }
+        XCTAssertTrue(returned)
+        coordinator.presentation.onAction?(.detailVisibility(thread, false, mount: oldMount))
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(coordinator.isDisplayingThread(thread), "an old task cannot remove a fresh mount of A")
+        XCTAssertEqual(coordinator.detailMounts[thread], Set([returnedMount]))
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertTrue(coordinator.ingestionOpenDetails.contains(thread))
+        let overlappingMount = UUID()
+        coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: overlappingMount))
+        let overlapping = await waitForInitialPrefetch { coordinator.detailMounts[thread]?.count == 2 }
+        XCTAssertTrue(overlapping)
+        coordinator.presentation.onAction?(.detailVisibility(thread, false, mount: returnedMount))
+        let relinquished = await waitForInitialPrefetch { coordinator.detailMounts[thread] == Set([overlappingMount]) }
+        XCTAssertTrue(relinquished)
+        XCTAssertTrue(coordinator.isDisplayingThread(thread), "one mounted copy cannot hide another")
+        coordinator.presentation.onAction?(.detailVisibility(thread, false, mount: overlappingMount))
+        let hidden = await waitForInitialPrefetch { !coordinator.ingestionOpenDetails.contains(thread) }
+        XCTAssertTrue(hidden)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testMountedDetailCanReallyHideAfterBackgroundAndActivation() async throws {
+        let (coordinator, thread, _, _) = try await makeBackgroundReplacementFixture()
+        // RootView's task captures this stamp for its deferred visibility end.
+        let surface = coordinator.presentation.surfaceGeneration
+        await coordinator.setApplicationActive(false)
+        coordinator.ingestionOpenDetails.remove(thread)
+        coordinator.presentation.onAction?(.detailVisibility(thread, true))
+        coordinator.presentation.onAction?(.detailVisibility(thread, false))
+        await coordinator.setApplicationActive(true)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(coordinator.presentation.surfaceGeneration, surface, "activity does not replace a mounted surface")
+        XCTAssertTrue(coordinator.ingestionOpenDetails.contains(thread), "a mount survives activation but its queued pre-activation hide is stale")
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        // A still-mounted task's later real hide must remain effective.
+        coordinator.presentation.onAction?(.detailVisibility(thread, false))
+        let hidden = await waitForInitialPrefetch { !coordinator.ingestionOpenDetails.contains(thread) }
+        XCTAssertTrue(hidden)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    private func transitionAsContentView(_ coordinator: AgentCenterV2Coordinator, active: Bool) async {
+        await coordinator.configureNotificationDelivery(enabled: true, applicationActive: active)
+        await coordinator.setApplicationActive(active)
+    }
+
+    @MainActor
+    func testProductionNotificationOrderCannotPublishQueuedHideOnActivation() async throws {
+        let (coordinator, thread, _, _) = try await makeBackgroundReplacementFixture()
+        let old = coordinator.presentation.threadSnapshots[thread]?.messages
+        await transitionAsContentView(coordinator, active: false)
+        let token = coordinator.presentationHolds[thread]?.token
+        coordinator.presentation.onAction?(.detailVisibility(thread, false))
+        await transitionAsContentView(coordinator, active: true)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertTrue(coordinator.applicationActive)
+        XCTAssertTrue(coordinator.ingestionOpenDetails.contains(thread))
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testNotificationOnlyConfigurationCannotActivateOrResumeHiddenHold() async throws {
+        let (coordinator, thread, _, _) = try await makeBackgroundReplacementFixture()
+        coordinator.setSurfaceDemand(false)
+        await transitionAsContentView(coordinator, active: false)
+        let token = coordinator.presentationHolds[thread]?.token
+        // Preference refreshes can observe the new phase before its lifecycle callback.
+        await coordinator.configureNotificationDelivery(enabled: true, applicationActive: true)
+        XCTAssertFalse(coordinator.applicationActive)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        await transitionAsContentView(coordinator, active: true)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread], "activation while hidden cannot arm a timer")
+        await coordinator.configureNotificationDelivery(enabled: false, applicationActive: true)
+        XCTAssertTrue(coordinator.applicationActive)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testClosedOrCancelledResyncHandoverKeepsRowsPastItsDeadline() async throws {
+        for cancelled in [false, true] {
+            let (coordinator, thread, binding, handle) = try await makeBackgroundReplacementFixture()
+            let host = try XCTUnwrap(coordinator.ingestionHosts.values.first { $0.threads[thread] != nil })
+            let connection = try XCTUnwrap(host.connection)
+            let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+            let due = try XCTUnwrap(coordinator.presentationHoldDeadlineDueTimes[thread])
+            let retiredDeadline = try XCTUnwrap(coordinator.presentationHoldDeadlines[thread])
+            let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+            await handle.hold("unsubscribe")
+            await connection.onResync?("thread")
+            let gated = await waitForInitialPrefetch { await handle.heldCount("unsubscribe") == 1 }
+            XCTAssertTrue(gated)
+            XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+            let read = try XCTUnwrap(coordinator.projectionTasks[thread])
+            if cancelled {
+                read.cancel()
+                try await handle.release("unsubscribe")
+            } else {
+                await handle.cancel() // relay EOF, not a typed source refusal
+            }
+            await read.value
+            let protection = try XCTUnwrap(coordinator.presentationHolds[thread])
+            XCTAssertNotEqual(protection.token, token, "the interrupted read owns no remaining gate")
+            XCTAssertNil(protection.ownerTaskID)
+            XCTAssertTrue(protection.suspended && protection.protectingDiscardedProjection)
+            XCTAssertTrue(retiredDeadline.isCancelled)
+            XCTAssertNotNil(coordinator.presentationHoldDeadlines[thread])
+            XCTAssertEqual(coordinator.presentationHoldDeadlineDueTimes[thread], due, "protection cannot extend the wait")
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+            try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old, "lifecycle cannot publish discarded staging")
+            let next = try AppleInitialPrefetchTestHandle(epoch: "after-interruption-\(cancelled)")
+            await handle.reconnect(to: next)
+            coordinator.closeIngestionHosts()
+            coordinator.refreshVisibleTranscript(thread)
+            for count in 1...2 {
+                let filling = await waitForInitialPrefetch {
+                    XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+                    return await next.historyRequests == count
+                }
+                XCTAssertTrue(filling)
+                try await next.releaseHistory()
+            }
+            let healed = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil && coordinator.presentationHolds[thread] == nil }
+            XCTAssertTrue(healed)
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+            try await ContinuousClock().sleep(until: due.advanced(by: .seconds(1)))
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old, "no retired timer may publish later")
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testInterruptedProjectionProtectionPublishesByInheritedDeadline() async throws {
+        let (coordinator, thread, _, _) = try await makeBackgroundReplacementFixture()
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        let due = try XCTUnwrap(coordinator.presentationHoldDeadlineDueTimes[thread])
+        coordinator.protectInterruptedReplacement(thread, token: token)
+        coordinator.cancelInitialPrefetch(thread)
+        XCTAssertFalse(coordinator.ingestionHosts.values.contains { $0.bootstrapped.contains(thread) })
+        XCTAssertEqual(coordinator.presentationHoldDeadlineDueTimes[thread], due)
+        try await ContinuousClock().sleep(until: due.advanced(by: .seconds(1)))
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertNil(coordinator.presentationHoldDeadlineDueTimes[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRetainedResyncPublishesByItsOriginalDeadline() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first { $0.threads[thread] != nil })
+        await host.connection?.onResync?("thread")
+        let staged = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(staged)
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        let due = try XCTUnwrap(coordinator.presentationHoldDeadlineDueTimes[thread])
+        let clock = ContinuousClock()
+        try await clock.sleep(until: due.advanced(by: .seconds(-1)))
+        await handle.hold("unsubscribe")
+        await host.connection?.onResync?("thread")
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        let gated = await waitForInitialPrefetch { await handle.heldCount("unsubscribe") == 1 }
+        XCTAssertTrue(gated)
+        await handle.hold("bootstrap")
+        try await handle.release("unsubscribe")
+        let successor = await waitForInitialPrefetch {
+            guard let next = coordinator.presentationHolds[thread]?.token, next != token else { return false }
+            return await handle.heldCount("bootstrap") == 1
+        }
+        XCTAssertTrue(successor, "the successor must replace the suspended token before the deadline")
+        XCTAssertEqual(coordinator.presentationHoldDeadlineDueTimes[thread], due, "a new token inherits the running deadline")
+        try await clock.sleep(until: due.advanced(by: .seconds(1)))
+        XCTAssertNil(coordinator.presentationHolds[thread], "resync at seven seconds cannot postpone the original eight-second deadline")
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        XCTAssertNil(coordinator.presentationHoldDeadlineDueTimes[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        try await handle.release("bootstrap")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSecondResyncProtectsStagedCoreUntilSuccessorUnsubscribeReplies() async throws {
+        let (coordinator, thread, binding, handle) = try await makeBackgroundReplacementFixture()
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await handle.hold("unsubscribe")
+        await host.connection?.onResync?("thread")
+        let gated = await waitForInitialPrefetch { await handle.heldCount("unsubscribe") == 1 }
+        XCTAssertTrue(gated)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertEqual(coordinator.bridge.threadSnapshots[thread]?.messages.count, 1)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        try await handle.releaseHistory() // the retired, unanswered before
+        try await handle.release("unsubscribe")
+        for count in 4...5 {
+            let waiting = await waitForInitialPrefetch {
+                XCTAssertGreaterThanOrEqual(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? 0, old.count)
+                return await handle.historyRequests == count
+            }
+            XCTAssertTrue(waiting)
+            XCTAssertNotEqual(coordinator.presentationHolds[thread]?.token, token)
+            try await handle.releaseHistory()
+        }
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testResyncSuccessorRefusalEndsItsCapturedHandoverProtection() async throws {
+        let (coordinator, thread, _, handle) = try await makeBackgroundReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await handle.hold("unsubscribe")
+        await host.connection?.onResync?("thread")
+        let gated = await waitForInitialPrefetch { await handle.heldCount("unsubscribe") == 1 }
+        XCTAssertTrue(gated)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        coordinator.presentationHoldDeadlines.removeValue(forKey: thread)?.cancel()
+        coordinator.presentationHoldDeadlineDueTimes.removeValue(forKey: thread)
+        try await handle.failHeld("unsubscribe", code: "fixtureRefused")
+        let done = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(done)
+        XCTAssertNil(coordinator.presentationHolds[thread], "failure cleanup, not the cancelled deadline, releases the captured token")
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    private func replacementEvictionPage(_ number: Int, version: UInt64, bootstrap: Bool, order: UInt64? = nil) throws -> AgentProjectionPage {
+        let transaction = try AgentIngestionWindowTransaction(lane: bootstrap ? .bootstrap : .before, version: version,
+            segmentID: "eviction-\(number)", before: "before-\(number)", after: "after-\(number)", hasOlder: true, hasNewer: !bootstrap)
+        return AgentProjectionPage(sourceIdentity: "initial-fixture", from: bootstrap ? nil : "before-\(number + 1)",
+            records: [AgentProjectionRecord(sequence: order ?? UInt64(number), recordID: "message-\(number)",
+                record: .object(["type": .string("assistant"), "text": .string("Page \(number)")]))!],
+            cursor: "before-\(number)", hasMore: true,
+            ingestion: .init(epoch: "eviction-return", requestID: UUID().uuidString, operation: bootstrap ? .bootstrap : .history,
+                liveCursor: bootstrap ? "live-1" : nil, window: transaction)!)!
+    }
+
+    @MainActor
+    func testRebasedBootstrapTranslatesHeldCoverageBeforePositionsAreReplaced() async throws {
+        let (coordinator, thread, _, _) = try await makeLoadedReplacementFixture()
+        let old = coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID)
+        let token = try XCTUnwrap(coordinator.beginReplacementHold(thread))
+        for (number, order) in [(10, 3), (9, 2), (8, 1)] {
+            let page = try replacementEvictionPage(number, version: UInt64(11 - number), bootstrap: number == 10, order: UInt64(order))
+            let result = await coordinator.apply(page: page, to: thread, owningHold: token)
+            XCTAssertTrue(result.accepted)
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), old)
+            if number > 8 {
+                XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token, "a smaller rebased page cannot satisfy old numeric bounds")
+                XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-8"), 8)
+            }
+        }
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-8"), 1)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testQueuedEvictionCannotRetireFreshReturnWindowOrItsHold() async throws {
+        let (coordinator, thread, _, _) = try await makeBackgroundReplacementFixture()
+        let old = coordinator.presentation.threadSnapshots[thread]?.messages
+        await transitionAsContentView(coordinator, active: false)
+        // Force Core's same eviction queue without invoking platform OS teardown.
+        await coordinator.runtime.memoryWarning()
+        await transitionAsContentView(coordinator, active: true)
+        let token = try XCTUnwrap(coordinator.beginReplacementHold(thread))
+        let page = try replacementEvictionPage(10, version: 1, bootstrap: true)
+        let accepted = await coordinator.runtime.apply(page: page, to: thread)
+        XCTAssertTrue(accepted.accepted, "the old eviction now predates a restored Core window")
+        let duplicate = await coordinator.apply(page: page, to: thread, owningHold: token)
+        XCTAssertTrue(duplicate.accepted)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-8"), 8)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        for number in [9, 8] {
+            let result = await coordinator.apply(page: try replacementEvictionPage(number, version: UInt64(11 - number), bootstrap: false),
+                to: thread, owningHold: token)
+            XCTAssertTrue(result.accepted)
+        }
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-8", "message-9", "message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testForegroundCacheEvictionKeepsReplacementAndPresentedPositions() async throws {
+        let (coordinator, thread, _, handle) = try await makeBackgroundReplacementFixture()
+        let old = coordinator.presentation.threadSnapshots[thread]?.messages
+        let token = coordinator.presentationHolds[thread]?.token
+        await coordinator.runtime.memoryWarning()
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        let remaining = await coordinator.runtime.takeIngestionEvictions()
+        XCTAssertTrue(remaining.isEmpty, "lifecycle/common refresh consumes evictions without waiting for a page")
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-8"), 8)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        try await handle.releaseHistory() // rejected against the evicted Core window
+        for count in 4...5 {
+            let waiting = await waitForInitialPrefetch {
+                XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+                return await handle.historyRequests == count
+            }
+            XCTAssertTrue(waiting, "cache rejection must bootstrap and refill without input")
+            try await handle.releaseHistory()
+        }
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-8", "message-9", "message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testOrdinaryClosedHostDisposalCannotRetireHiddenSuspension() async throws {
+        let (coordinator, thread, binding, _) = try await makeBackgroundReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts[AppleAgentIngestionHostKey(sessionID: binding.liveSessionID, binding: binding)])
+        let connection = try XCTUnwrap(host.connection)
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        coordinator.setSurfaceDemand(false)
+        let token = try XCTUnwrap(coordinator.presentationHolds[thread]?.token)
+        await connection.close()
+        // A delayed transport borrower can still dispose its old registered alias.
+        coordinator.ingestionHosts[AppleAgentIngestionHostKey(sessionID: binding.liveSessionID, binding: binding)] = host
+        let source = try XCTUnwrap(coordinator.sessionRoutes[binding.liveSessionID]?.source)
+        do {
+            _ = try await coordinator.nativeHost(source: source, context: binding)
+            XCTFail("A hidden surface cannot open a replacement host")
+        } catch {
+            XCTAssertEqual(error as? AgentActionError, .unavailable, "The stale alias is discarded before hidden-surface admission is refused: \(error)")
+        }
+        XCTAssertFalse(coordinator.ingestionHosts.values.contains { $0 === host })
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        try await refreshHiddenLifecycle(coordinator, thread: thread, binding: binding)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.suspended, true)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertEqual(coordinator.presentedTranscriptPositions[thread]?.position(of: "message-8"), 8)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testNonSeekingSearchKeepsAnUnchangedSubscribeAcknowledgment() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux, seeks: false)
+        coordinator.requestNewerPage(thread, latest: true)
+        let opened = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil && coordinator.presentation.threadSnapshots[thread]?.messages.count == 1 }
+        XCTAssertTrue(opened)
+        await coordinator.cancelInitialPrefetch(thread)?.value
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.interestTask?.value
+        await handle.hold("subscribe")
+        host.interests.removeValue(forKey: thread)
+        coordinator.scheduleNativeInterests()
+        let subscribed = await waitForInitialPrefetch { await handle.heldCount("subscribe") == 1 }
+        XCTAssertTrue(subscribed)
+        let reads = await handle.operations, unsubscribes = await handle.unsubscribes
+        coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "Page 3", sequence: 3))
+        let abandoned = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil && coordinator.presentation.searchLanding == nil }
+        XCTAssertTrue(abandoned)
+        let beforeAck = await handle.operations
+        XCTAssertEqual(beforeAck, reads, "no projection request can precede the held subscribe ACK")
+        try await handle.release("subscribe")
+        await host.interestTask?.value
+        let after = await handle.operations, controls = await handle.unsubscribes
+        XCTAssertEqual(after, reads, "the non-seeking search did not reopen the window")
+        XCTAssertEqual(controls, unsubscribes, "the cached read still wants the watch whose ACK was held")
+        XCTAssertEqual(host.interests[thread], true)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testNativePlaceResyncKeepsHEADLandingAndReadCount() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        coordinator.refreshVisibleTranscript(thread)
+        for count in 1...2 {
+            let waiting = await waitForInitialPrefetch { await handle.historyRequests == count }
+            XCTAssertTrue(waiting)
+            try await handle.releaseHistory()
+        }
+        let loaded = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(loaded)
+        await coordinator.runtime.setIngestionViewportAnchor("message-9", for: thread)
+        coordinator.visibleTranscriptBounds[thread] = ("message-8", "message-10")
+        let old = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]).messages
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await handle.hold("seek")
+        await host.connection?.onResync?("thread")
+        let seeking = await waitForInitialPrefetch { await handle.heldCount("seek") == 1 }
+        XCTAssertTrue(seeking)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, old)
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement, "native places retain HEAD's hold")
+        try await handle.release("seek")
+        let restored = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(restored)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-9"])
+        XCTAssertEqual(coordinator.presentation.searchLanding?.recordID, "message-9")
+        XCTAssertEqual(coordinator.presentation.searchLanding?.marked, false)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.ingestionWindow?.atLiveHead, false)
+        let operations = await handle.operations
+        XCTAssertEqual(Array(operations.suffix(2)), ["bootstrap", "seek"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testKeptPlaceOnAConnectionWithoutSeekUsesFollowerReplacement() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        await coordinator.runtime.setIngestionViewportAnchor("message-9", for: thread)
+        let second = try AppleInitialPrefetchTestHandle(epoch: "place-interrupted")
+        await handle.reconnect(to: second)
+        await second.hold("seek")
+        coordinator.closeIngestionHosts()
+        coordinator.refreshVisibleTranscript(thread)
+        let seeking = await waitForInitialPrefetch { await second.heldCount("seek") == 1 }
+        XCTAssertTrue(seeking)
+        coordinator.closeIngestionHosts()
+        let closed = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(coordinator.readerPlaces[thread]?.recordID, "message-9")
+        let third = try AppleInitialPrefetchTestHandle(seeks: false, epoch: "no-seek")
+        await second.reconnect(to: third)
+        coordinator.refreshVisibleTranscript(thread)
+        let refilling = await waitForInitialPrefetch { await third.historyRequests == 1 }
+        XCTAssertTrue(refilling)
+        XCTAssertNotNil(coordinator.presentationHolds[thread]?.replacement, "local place is nil even though a saved place exists")
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-8", "message-9", "message-10"])
+        try await third.releaseHistory()
+        let more = await waitForInitialPrefetch { await third.historyRequests == 2 }
+        XCTAssertTrue(more)
+        try await third.releaseHistory()
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        let operations = await third.operations
+        XCTAssertEqual(operations, ["bootstrap", "before", "before"])
+        XCTAssertNil(coordinator.presentation.searchLanding)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRetryableReplacementReadEndsHoldAndExistingFillCanContinue() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        coordinator.refreshVisibleTranscript(thread)
+        for count in 1...2 {
+            let waiting = await waitForInitialPrefetch { await handle.historyRequests == count }
+            XCTAssertTrue(waiting)
+            try await handle.releaseHistory()
+        }
+        let loaded = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(loaded)
+        coordinator.visibleTranscriptBounds[thread] = ("message-8", "message-10")
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let started = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(started)
+        try await handle.failHistoryForRetry()
+        let retried = await waitForInitialPrefetch(attempts: 1_000) { await handle.historyRequests == 4 }
+        XCTAssertTrue(retried)
+        XCTAssertNil(coordinator.presentationHolds[thread], "failure ends stale presentation")
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement, "no target survives its hold")
+        try await handle.releaseHistory()
+        let retryFinished = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(retryFinished)
+        coordinator.requestOlderPage(thread, fill: true)
+        let continuing = await waitForInitialPrefetch(attempts: 1_000) { await handle.historyRequests == 5 }
+        XCTAssertTrue(continuing, "the existing view fill path can continue after Retry")
+        try await handle.releaseHistory()
+        // The view's fill is an ordinary projection read, not the initial prefetch.
+        let settled = await waitForInitialPrefetch {
+            coordinator.projectionTasks[thread] == nil && coordinator.initialPrefetchTasks[thread] == nil
+                && coordinator.presentationHolds[thread] == nil
+        }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-8", "message-9", "message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRetryActionAtLiveHeadClearsManualFailureAndReadsNewest() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first { $0.threads[thread] != nil })
+        let status = try AgentIngestionReadStatus.decode(.object(["v": .number(1), "state": .string("failed"),
+            "domain": .string("source"), "recovery": .string("manual"), "code": .string("sourceMissing")]))
+        coordinator.handleNativeReadStatus(status, threadID: thread, host: host)
+        XCTAssertTrue(coordinator.presentation.threadSnapshots[thread]?.ingestionWindow?.atLiveHead == true)
+        XCTAssertEqual(coordinator.presentation.ingestionReadStatuses[thread]?.recovery, .manual)
+        await handle.hold("bootstrap")
+        coordinator.presentation.onAction?(.returnToLatest(thread))
+        let reading = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+        XCTAssertTrue(reading, "Retry at the live head must issue a newest read")
+        XCTAssertNil(coordinator.presentation.ingestionReadStatuses[thread])
+        try await handle.release("bootstrap")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testReplacementHoldEndsOnManualFailureAndDeselect() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        coordinator.refreshVisibleTranscript(thread)
+        let waiting = await waitForInitialPrefetch { await handle.heldHistoryCount == 1 }
+        XCTAssertTrue(waiting)
+        coordinator.beginReplacementHold(thread)
+        XCTAssertNotNil(coordinator.presentationHolds[thread])
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        let status = try AgentIngestionReadStatus.decode(.object(["v": .number(1), "state": .string("failed"),
+            "domain": .string("source"), "recovery": .string("manual"), "code": .string("sourceMissing")]))
+        coordinator.handleNativeReadStatus(status, threadID: thread, host: host)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        coordinator.beginReplacementHold(thread)
+        let other = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "other-selection")!
+        await coordinator.runtime.register(.init(id: other, providerName: "Claude", availability: .init(content: false,
+            status: true, actions: false, spawn: false, fork: false, search: false)))
+        coordinator.presentation.onAction?(.select(other))
+        let deselected = await waitForInitialPrefetch { coordinator.presentationHolds.isEmpty }
+        XCTAssertTrue(deselected)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testReplacementPresentationDeadlineDropsItsTarget() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        coordinator.refreshVisibleTranscript(thread)
+        let waiting = await waitForInitialPrefetch { await handle.heldHistoryCount == 1 }
+        XCTAssertTrue(waiting)
+        coordinator.visibleTranscriptBounds[thread] = ("message-10", "message-10")
+        coordinator.beginReplacementHold(thread)
+        XCTAssertNotNil(coordinator.presentationHolds[thread])
+        let expired = await waitForInitialPrefetch(attempts: 2_000) { coordinator.presentationHolds[thread] == nil }
+        XCTAssertTrue(expired)
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement, "the deadline drops the target with its hold")
+        XCTAssertNil(coordinator.presentationHoldDeadlines[thread])
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first { $0.threads[thread] != nil })
+        XCTAssertTrue(host.initialPrefetchStarted.contains(thread), "the surviving owner still owns this bootstrap's budget")
+        try await handle.releaseHistory()
+        let second = await waitForInitialPrefetch { await handle.historyRequests == 2 }
+        XCTAssertTrue(second)
+        try await handle.releaseHistory()
+        let completed = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(completed)
+        XCTAssertNil(coordinator.initialPrefetchTaskIDs[thread])
+        XCTAssertTrue(host.initialPrefetchStarted.contains(thread), "finishing the budget keeps it spent after its owner exits")
+        for _ in 0..<2 {
+            coordinator.refreshVisibleTranscript(thread)
+            let refreshed = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+            XCTAssertTrue(refreshed)
+            XCTAssertNil(coordinator.initialPrefetchTasks[thread], "a refresh cannot grant another ordinary budget")
+            let reads = await handle.operations
+            XCTAssertEqual(reads, ["bootstrap", "before", "before"])
+        }
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testDifferentConversationBootstrapCannotRemainBehindReplacementHold() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        coordinator.refreshVisibleTranscript(thread)
+        let waiting = await waitForInitialPrefetch { await handle.heldHistoryCount == 1 }
+        XCTAssertTrue(waiting)
+        let owner = coordinator.beginReplacementHold(thread)
+        let transaction = try AgentIngestionWindowTransaction(lane: .bootstrap, version: 1, segmentID: "other", before: "other-before", after: "other-after")
+        let page = AgentProjectionPage(sourceIdentity: "different-conversation", records: [
+            AgentProjectionRecord(sequence: 0, recordID: "other", record: .object(["type": .string("assistant"), "text": .string("other")]))!
+        ], cursor: nil, hasMore: false, ingestion: .init(epoch: "initial-epoch", requestID: "other-bootstrap", operation: .bootstrap,
+            liveCursor: "other-live", window: transaction)!)!
+        let applied = await coordinator.apply(page: page, to: thread, owningHold: owner)
+        XCTAssertTrue(applied.accepted)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["other"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    private func makeLoadedReplacementFixture(prompts: Bool = false, provider: AgentProviderID = .claude,
+                                              sourceIdentity: String = "initial-fixture") async throws
+        -> (AgentCenterV2Coordinator, AgentThreadID, AgentTerminalBinding, AppleInitialPrefetchTestHandle) {
+        let fixture = try await makeInitialPrefetchFixture(transport: .sshTmux, prompts: prompts, provider: provider)
+        let (coordinator, thread, _, handle) = fixture
+        await handle.setWindowSourceIdentity(sourceIdentity)
+        coordinator.refreshVisibleTranscript(thread)
+        let started = ContinuousClock.now
+        for count in 1...2 {
+            let waiting = await waitForInitialPrefetch { await handle.historyRequests == count }
+            if !waiting {
+                let operations = await handle.operations, held = await handle.heldHistoryCount
+                XCTFail("history request \(count) never came, \(started.duration(to: .now)) in: operations=\(operations) held=\(held) "
+                    + "openConnections=\(coordinator.ingestionHosts.values.map { $0.connection.map { !$0.isClosed } ?? false }) "
+                    + "prefetching=\(coordinator.initialPrefetchTasks[thread] != nil) rows=\(coordinator.presentation.threadSnapshots[thread]?.messages.count ?? -1)")
+            }
+            XCTAssertTrue(waiting)
+            try await handle.releaseHistory()
+        }
+        let loaded = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(loaded)
+        coordinator.visibleTranscriptBounds[thread] = ("message-8", "message-10")
+        return fixture
+    }
+
+    @MainActor
+    func testPromptScanRecoversOnFreshTranscriptPageWithoutWaitingForBackoff() async throws {
+        for partial in [false, true] {
+            let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture(prompts: true)
+            let delays = ApplePromptRetryTestDelays()
+            coordinator.promptScanRetrySleep = { try await delays.sleep($0, held: true) }
+            if partial { await relay.rejectPromptContinuations(["staleBinding"]) }
+            else { await relay.rejectPromptRequests(["staleBinding"]) }
+
+            coordinator.scanUserPrompts(thread)
+            let waiting = await waitForInitialPrefetch { await delays.values.count == 1 }
+            XCTAssertTrue(waiting)
+            let firstScan = await relay.promptCursors
+            XCTAssertEqual(firstScan.count, partial ? 2 : 1)
+            XCTAssertEqual(coordinator.presentation.promptIndexes[thread]?.scanned.map(\.recordID) ?? [],
+                           partial ? ["prompt-2"] : [])
+            XCTAssertNotEqual(coordinator.presentation.promptIndexes[thread]?.scanComplete, true)
+
+            let fresh = try AppleInitialPrefetchTestHandle(prompts: true, epoch: "prompt-reconnect", holdHistory: false)
+            await relay.reconnect(to: fresh)
+            let old = try XCTUnwrap(coordinator.ingestionHosts.values.first { $0.threads[thread] != nil }?.connection)
+            await old.close(error: AppleAgentPlatformError.staleBinding)
+            coordinator.refreshVisibleTranscript(thread)
+            let recovered = await waitForInitialPrefetch {
+                coordinator.presentation.promptIndexes[thread]?.scanComplete == true &&
+                    coordinator.promptScanTasks[thread] == nil
+            }
+            XCTAssertTrue(recovered)
+            XCTAssertEqual(coordinator.presentation.promptIndexes[thread]?.scanned.map(\.recordID), ["prompt-2", "prompt-1"])
+            let freshCursors = await fresh.promptCursors
+            XCTAssertEqual(freshCursors, [nil, "next_thread"])
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testPromptListRescansOnTheConnectionAfterTheBackground() async throws {
+        let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture(prompts: true)
+        coordinator.scanUserPrompts(thread)
+        let scanned = await waitForInitialPrefetch {
+            coordinator.presentation.promptIndexes[thread]?.scanComplete == true && coordinator.promptScanTasks[thread] == nil
+        }
+        XCTAssertTrue(scanned)
+        XCTAssertEqual(coordinator.presentation.promptIndexes[thread]?.scanned.map(\.recordID), ["prompt-2", "prompt-1"])
+
+        // Away, the person prompts the agent from another device. The host
+        // service they share outlives this connection and keeps its epoch.
+        let fresh = try AppleInitialPrefetchTestHandle(prompts: true, holdHistory: false)
+        await fresh.sendNewerPrompt()
+        await relay.reconnect(to: fresh)
+        await coordinator.setApplicationActive(false)
+        await coordinator.setApplicationActive(true)
+        coordinator.presentation.onAction?(.refreshTranscript(thread))
+        let reopened = await waitForInitialPrefetch {
+            await fresh.operations.contains("bootstrap") && coordinator.initialPrefetchTasks[thread] == nil
+        }
+        XCTAssertTrue(reopened)
+        // Opening the list asks again.
+        coordinator.scanUserPrompts(thread, requested: true)
+        let rescanned = await waitForInitialPrefetch {
+            coordinator.presentation.promptIndexes[thread]?.scanned.first?.recordID == "prompt-3" &&
+                coordinator.promptScanTasks[thread] == nil
+        }
+        let freshCursors = await fresh.promptCursors
+        XCTAssertTrue(rescanned, "the list kept its scan from before the background; fresh cursors \(freshCursors)")
+        XCTAssertEqual(coordinator.presentation.promptIndexes[thread]?.scanned.map(\.recordID), ["prompt-3", "prompt-2", "prompt-1"])
+        // One scan on the new connection; a later request on it keeps that list.
+        coordinator.scanUserPrompts(thread, requested: true)
+        let settled = await waitForInitialPrefetch { coordinator.promptScanTasks[thread] == nil }
+        XCTAssertTrue(settled)
+        let cursors = await fresh.promptCursors
+        XCTAssertEqual(cursors, [nil, "next_thread"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testFirstForegroundPromptScanFailureRecoversOnFreshPage() async throws {
+        let (coordinator, thread, _, old) = try await makeLoadedReplacementFixture(prompts: true)
+        let delays = ApplePromptRetryTestDelays()
+        coordinator.promptScanRetrySleep = { try await delays.sleep($0, held: true) }
+        let next = try AppleInitialPrefetchTestHandle(prompts: true, epoch: "prompt-foreground", holdHistory: false)
+        await next.rejectPromptRequests(["staleBinding"])
+        await old.reconnect(to: next)
+
+        await coordinator.setApplicationActive(false)
+        XCTAssertTrue(coordinator.ingestionOpenDetails.contains(thread))
+        await coordinator.setApplicationActive(true)
+        let waiting = await waitForInitialPrefetch { await delays.values == [.seconds(1)] }
+        XCTAssertTrue(waiting)
+        let failed = await next.promptCursors
+        XCTAssertEqual(failed, [nil])
+        XCTAssertNotEqual(coordinator.presentation.promptIndexes[thread]?.scanComplete, true)
+        coordinator.refreshVisibleTranscript(thread)
+        let recovered = await waitForInitialPrefetch { coordinator.presentation.promptIndexes[thread]?.scanComplete == true }
+        XCTAssertTrue(recovered)
+        let cursors = await next.promptCursors
+        XCTAssertEqual(cursors, [nil, nil, "next_thread"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testPromptScanWaitsForSeekAndWatchAcksOnRetainedRelay() async throws {
+        for seek in [false, true] {
+            let (coordinator, thread, binding, relay) = try await makeLoadedReplacementFixture(prompts: true)
+            let delays = ApplePromptRetryTestDelays()
+            coordinator.promptScanRetrySleep = { try await delays.sleep($0, held: true) }
+            let host = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: binding.liveSessionID, binding: binding)])
+            let peer = try XCTUnwrap(host.connection)
+            let subscribed = await waitForInitialPrefetch { peer.isSubscribed("thread") }
+            XCTAssertTrue(subscribed)
+            await relay.rejectPromptRequests(["staleBinding"])
+            coordinator.scanUserPrompts(thread)
+            let waiting = await waitForInitialPrefetch { await delays.values.count == 1 }
+            XCTAssertTrue(waiting)
+
+            await relay.hold("window.ack")
+            if seek {
+                coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "Page 3", sequence: 3))
+            } else {
+                let window = try XCTUnwrap(coordinator.presentation.threadSnapshots[thread]?.ingestionWindow)
+                let cursor = try XCTUnwrap(window.liveCursor)
+                try await relay.appendWatch(handle: "thread", windowVersion: Decimal(window.version), cursor: cursor)
+            }
+            let needsAck = await waitForInitialPrefetch { await relay.heldCount("window.ack") == 1 }
+            XCTAssertTrue(needsAck)
+            let before = await relay.promptCursors
+            XCTAssertEqual(before, [nil])
+            try await relay.release("window.ack")
+            let recovered = await waitForInitialPrefetch { coordinator.presentation.promptIndexes[thread]?.scanComplete == true }
+            XCTAssertTrue(recovered)
+            let cursors = await relay.promptCursors
+            XCTAssertEqual(cursors, [nil, nil, "next_thread"])
+            XCTAssertTrue(host.connection === peer)
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testBusyPromptContinuationKeepsTheCursor() async throws {
+        let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture(prompts: true)
+        let delays = ApplePromptRetryTestDelays()
+        coordinator.promptScanRetrySleep = { try await delays.sleep($0, held: true) }
+        await relay.rejectPromptContinuations(["busy"])
+        coordinator.scanUserPrompts(thread)
+        let recovered = await waitForInitialPrefetch { coordinator.presentation.promptIndexes[thread]?.scanComplete == true }
+        XCTAssertTrue(recovered)
+        let cursors = await relay.promptCursors, fallback = await delays.values
+        XCTAssertEqual(cursors, [nil, "next_thread", "next_thread"])
+        XCTAssertTrue(fallback.isEmpty)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testPromptScanCloseAndUnsupportedStopRecovery() async throws {
+        for unsupported in [false, true] {
+            let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture(prompts: true)
+            let delays = ApplePromptRetryTestDelays()
+            coordinator.promptScanRetrySleep = { try await delays.sleep($0, held: true) }
+            await relay.rejectPromptRequests([unsupported ? "searchUnsupported" : "staleBinding"])
+            coordinator.scanUserPrompts(thread)
+            if !unsupported {
+                let waiting = await waitForInitialPrefetch { await delays.values.count == 1 }
+                XCTAssertTrue(waiting)
+                coordinator.presentation.onAction?(.detailVisibility(thread, false, mount: nil))
+            }
+            let stopped = await waitForInitialPrefetch { coordinator.promptScanTasks[thread] == nil }
+            XCTAssertTrue(stopped)
+            XCTAssertNil(coordinator.promptScanRecoveries[thread])
+            let requests = await relay.promptCursors
+            XCTAssertEqual(requests, [nil])
+            let fallback = await delays.values
+            XCTAssertEqual(fallback, unsupported ? [] : [.seconds(1)])
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testSourcePromptRefusalCanBeRecheckedByCanonicalHistoryOrListOpen() async throws {
+        for requested in [false, true] {
+            let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture(
+                prompts: true, provider: .codex, sourceIdentity: "codex-appserver:fixture")
+            await relay.rejectPromptRequests(["searchUnsupported"])
+            coordinator.scanUserPrompts(thread)
+            let stopped = await waitForInitialPrefetch {
+                coordinator.promptScanRefusals[thread]?.sourceLevel == true && coordinator.promptScanTasks[thread] == nil
+            }
+            XCTAssertTrue(stopped)
+            if requested {
+                coordinator.presentation.onAction?(.scanPrompts(thread))
+            } else {
+                await relay.setWindowSourceIdentity("codex-history:fixture")
+                coordinator.requestNewerPage(thread, latest: true)
+            }
+            let recovered = await waitForInitialPrefetch { coordinator.presentation.promptIndexes[thread]?.scanComplete == true }
+            XCTAssertTrue(recovered)
+            let cursors = await relay.promptCursors
+            XCTAssertEqual(cursors, [nil, nil, "next_thread"])
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testPromptScanFallbackIsBoundedAndLeavesOneLatePageRetry() async throws {
+        let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture(prompts: true)
+        let delays = ApplePromptRetryTestDelays()
+        coordinator.promptScanRetrySleep = { try await delays.sleep($0, held: false) }
+        await relay.rejectPromptRequests(Array(repeating: "staleBinding", count: 6))
+        coordinator.scanUserPrompts(thread)
+        let exhausted = await waitForInitialPrefetch {
+            await relay.promptCursors.count == 5 && !coordinator.presentation.scanningPromptThreads.contains(thread)
+        }
+        XCTAssertTrue(exhausted)
+        let fallback = await delays.values
+        XCTAssertEqual(fallback, [.seconds(1), .seconds(3), .seconds(10), .seconds(30)])
+        let recovery = try XCTUnwrap(coordinator.promptScanRecoveries[thread])
+        recovery.pageSucceeded()
+        recovery.pageSucceeded()
+        let lateFailed = await waitForInitialPrefetch {
+            await relay.promptCursors.count == 6 && !coordinator.presentation.scanningPromptThreads.contains(thread)
+        }
+        XCTAssertTrue(lateFailed)
+        coordinator.presentation.onAction?(.scanPrompts(thread))
+        let finished = await waitForInitialPrefetch { coordinator.presentation.promptIndexes[thread]?.scanComplete == true }
+        XCTAssertTrue(finished)
+        let requests = await relay.promptCursors
+        XCTAssertEqual(requests, Array(repeating: nil, count: 7) + ["next_thread"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSameSourceRewindEndsHoldWithinBudgetAndRestoresLiveInterest() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await handle.rewind(to: 9)
+        await host.connection?.onResync?("thread")
+        for count in 3...4 {
+            let waiting = await waitForInitialPrefetch { await handle.historyRequests == count }
+            XCTAssertTrue(waiting)
+            try await handle.releaseHistory()
+        }
+        let settled = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil && host.interests[thread] == true }
+        XCTAssertTrue(settled)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement)
+        let operations = await handle.operations
+        XCTAssertLessThanOrEqual(operations.count - 3, 4, "replacement plus ordinary prefetch stays bounded")
+        try await Task.sleep(for: .milliseconds(100))
+        let after = await handle.operations
+        XCTAssertEqual(after, operations, "a removed tail cannot cause alternating reads")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSendEndsReplacementHoldWithoutWaitingForRefill() async throws {
+        let (coordinator, thread, binding, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let waiting = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(waiting)
+        let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "send now", queueWhenWorking: false)!
+        let lease = try await coordinator.runtime.acquireLease(threadID: thread, action: .send, binding: binding, textRequest: request)
+        try await coordinator.prepareOutgoingReceipt(lease)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"])
+        await coordinator.runtime.releaseLease(lease, result: .failed)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSendAlreadyPendingWhenBootstrapFinishesCannotStrandAHold() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await handle.hold("bootstrap")
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+        XCTAssertTrue(reading)
+        XCTAssertNotNil(coordinator.presentationHolds[thread])
+        coordinator.presentation.pendingSends[thread] = UUID()
+        try await handle.release("bootstrap")
+        let released = await waitForInitialPrefetch {
+            coordinator.projectionTasks[thread] == nil && coordinator.initialPrefetchTasks[thread] == nil && host.interests[thread] == true
+        }
+        XCTAssertTrue(released)
+        XCTAssertNil(coordinator.initialPrefetchTaskIDs[thread])
+        XCTAssertFalse(host.initialPrefetchStarted.contains(thread), "the retiring owner returns its unused ordinary budget")
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement)
+        coordinator.presentation.pendingSends.removeValue(forKey: thread)
+        coordinator.refreshVisibleTranscript(thread)
+        let ordinary = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(ordinary, "ordinary initial prefetch remains armed")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRefusedReaderPlaceIsClearedRegardlessOfHoldKind() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        await coordinator.runtime.setIngestionViewportAnchor("message-9", for: thread)
+        await handle.refuseSeeks("seekRecordMoved")
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let settled = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil && coordinator.readerPlaces[thread] == nil }
+        XCTAssertTrue(settled)
+        let seeks = await handle.seekRequests
+        XCTAssertEqual(seeks.count, 1)
+        XCTAssertNil(coordinator.readerPlaces[thread])
+        XCTAssertNil(coordinator.presentation.searchLanding)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testRetiredReplacementOwnerCannotReleaseNewerHold() async throws {
+        let (coordinator, thread, _, _) = try await makeLoadedReplacementFixture()
+        let oldToken = coordinator.beginReplacementHold(thread)
+        let old = try XCTUnwrap(oldToken)
+        coordinator.endReplacementHold(thread, token: old, shows: false)
+        let newToken = coordinator.beginReplacementHold(thread)
+        let newer = try XCTUnwrap(newToken)
+        let rows = coordinator.presentation.threadSnapshots[thread]?.messages
+        coordinator.endReplacementHold(thread, token: old, shows: true)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, newer)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, rows)
+        coordinator.endReplacementHold(thread, token: newer, shows: false)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testGatedOldPageCannotDriveANewerReplacementHold() async throws {
+        let (coordinator, thread, _, _) = try await makeLoadedReplacementFixture()
+        let old = try XCTUnwrap(coordinator.beginReplacementHold(thread))
+        let gate = AppleSearchTestGate()
+        let transaction = try AgentIngestionWindowTransaction(lane: .bootstrap, version: 1, segmentID: "old-read",
+            before: "old-before", after: "old-after")
+        let page = AgentProjectionPage(sourceIdentity: "initial-fixture", records: [
+            AgentProjectionRecord(sequence: 1, recordID: "stale-read-row", record: .object([
+                "type": .string("assistant"), "text": .string("old read")]))!
+        ], cursor: nil, hasMore: false, ingestion: .init(epoch: "initial-epoch", requestID: "gated-old-read", operation: .bootstrap,
+            liveCursor: "old-live", window: transaction)!)!
+        let oldRead = Task { @MainActor in
+            await gate.wait()
+            return await coordinator.apply(page: page, to: thread, owningHold: old)
+        }
+        let waiting = await waitForInitialPrefetch { await gate.isWaiting }
+        XCTAssertTrue(waiting)
+        coordinator.endReplacementHold(thread, token: old, shows: false)
+        let newer = try XCTUnwrap(coordinator.beginReplacementHold(thread))
+        let before = coordinator.presentation.threadSnapshots[thread]?.messages
+        await gate.release()
+        let result = await oldRead.value
+        XCTAssertTrue(result.accepted, "Core may accept the retired read's bootstrap")
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, newer)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.replacement?.pages, 0)
+        XCTAssertNil(coordinator.presentationHolds[thread]?.positions.position(of: "stale-read-row"))
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, before)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSendActionPublishesBeforeCancellingReplacementPrefetch() async throws {
+        let (coordinator, thread, binding, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(reading)
+        let request = AgentCenterV2PresentationModel.ComposerSend(id: UUID(), threadID: thread, binding: binding,
+            text: "send now", queueWhenWorking: false, composerVerification: .required,
+            draftToReplace: "send now", replacementDraft: "", sendAnywayGeneration: 0)
+        coordinator.presentation.pendingSends[thread] = request.id
+        coordinator.presentation.onAction?(.send(request))
+        let finished = await waitForInitialPrefetch { coordinator.presentation.pendingSends[thread] == nil }
+        XCTAssertTrue(finished)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"],
+            "the send action publishes before cancellation even when its terminal adapter is unavailable")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testNewerPullDuringReplacementIsIgnored() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let reading = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(reading)
+        let owner = coordinator.presentationHolds[thread]?.token
+        coordinator.requestNewerPage(thread)
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, owner)
+        XCTAssertFalse(coordinator.initialPrefetchTasks[thread]?.isCancelled ?? true)
+        try await handle.releaseHistory()
+        let covering = await waitForInitialPrefetch { await handle.historyRequests == 4 }
+        XCTAssertTrue(covering)
+        try await handle.releaseHistory()
+        let done = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] == nil }
+        XCTAssertTrue(done)
+        let operations = await handle.operations
+        XCTAssertEqual(Array(operations.suffix(3)), ["bootstrap", "before", "before"])
+        XCTAssertFalse(operations.contains("after"))
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testPullOlderDuringReplacementWaitsForCoverage() async throws {
+        let (coordinator, thread, _, handle) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.connection?.onResync?("thread")
+        let waiting = await waitForInitialPrefetch { await handle.historyRequests == 3 }
+        XCTAssertTrue(waiting)
+        let token = coordinator.presentationHolds[thread]?.token
+        coordinator.requestOlderPage(thread)
+        XCTAssertTrue(coordinator.pendingHistoryRequests.contains(thread))
+        XCTAssertEqual(coordinator.presentationHolds[thread]?.token, token)
+        XCTAssertFalse(coordinator.initialPrefetchTasks[thread]?.isCancelled ?? true)
+        try await handle.releaseHistory()
+        let covering = await waitForInitialPrefetch { await handle.historyRequests == 4 }
+        XCTAssertTrue(covering)
+        try await handle.releaseHistory()
+        let pulled = await waitForInitialPrefetch { await handle.historyRequests == 5 }
+        XCTAssertTrue(pulled)
+        XCTAssertNil(coordinator.presentationHolds[thread])
+        XCTAssertFalse(coordinator.pendingHistoryRequests.contains(thread))
+        try await handle.releaseHistory()
+        let settled = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.first?.recordID, "message-7")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testLegacySearchSeekHoldKeepsHEADCloseBehavior() async throws {
+        let (coordinator, thread, _, handle) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+        await coordinator.bridge.refresh(thread)
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        await handle.hold("seek")
+        coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "Page 3", sequence: 3))
+        let seeking = await waitForInitialPrefetch { await handle.heldCount("seek") == 1 }
+        XCTAssertTrue(seeking)
+        XCTAssertNotNil(coordinator.presentationHolds[thread])
+        XCTAssertNil(coordinator.presentationHolds[thread]?.replacement)
+        let before = coordinator.presentation.threadSnapshots[thread]?.messages
+        coordinator.closeIngestionHosts()
+        XCTAssertNotNil(coordinator.presentationHolds[thread], "only the legacy seek task owns its release")
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages, before)
+        let closed = await waitForInitialPrefetch { coordinator.projectionTasks[thread] == nil }
+        XCTAssertTrue(closed)
+        XCTAssertTrue(coordinator.presentationHolds.isEmpty)
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-10"], "HEAD publishes the bootstrap when an explicit search seek is interrupted")
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testPrefetchFixtureInventoryOwnsASeparateExecFromDetail() async throws {
+        let (coordinator, thread, binding, _) = try await makeLoadedReplacementFixture()
+        let source = try XCTUnwrap(coordinator.sessionRoutes[binding.liveSessionID]?.source)
+        let (inventoryHost, inventory) = try await AppleAgentIngestionConnection.withSearchDeadline(.seconds(2)) {
+            try await coordinator.nativeHost(source: source)
+        }
+        let (detailHost, detail) = try await coordinator.nativeHost(source: source, context: binding)
+        XCTAssertFalse(inventoryHost === detailHost)
+        XCTAssertEqual(inventory.contextScope, "0000000000000002")
+        XCTAssertEqual(detail.contextScope, "0000000000000001")
+        let listed = try await inventory.request(["kind": .string("inventory"), "limit": .number(500)])
+        XCTAssertTrue(listed.inventory.isEmpty)
+        await inventory.close()
+        XCTAssertFalse(detail.isClosed, "cancelling inventory cannot close the detail exec")
+        let heartbeat = try await detail.request(["kind": .string("heartbeat")])
+        XCTAssertEqual(heartbeat.object["kind"]?.stringValue, "ack")
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-8", "message-9", "message-10"])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testPaneThreadReturnsFromDetachedHistoryToTheNewestPage() async throws {
+        let (coordinator, thread, binding, _) = try await makeInitialPrefetchFixture(transport: .ssh)
+        let presentation = coordinator.presentation
+        coordinator.requestNewerPage(thread, latest: true)
+        let loaded = await waitForInitialPrefetch(attempts: 1_000) {
+            coordinator.projectionTasks[thread] == nil && presentation.threadSnapshots[thread]?.messages.map(\.recordID) == ["message-10"]
+        }
+        XCTAssertTrue(loaded)
+        coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "Page 3", sequence: 3, sourceOffset: 4096))
+        let detached = await waitForInitialPrefetch(attempts: 1_000) {
+            coordinator.projectionTasks[thread] == nil && presentation.threadSnapshots[thread]?.ingestionWindow?.atLiveHead == false
+        }
+        XCTAssertTrue(detached)
+        let source = try XCTUnwrap(coordinator.sessionRoutes[binding.liveSessionID]?.source)
+        coordinator.threadRoutes[thread] = .init(registrationID: source.registrationID,
+            location: .init(sessionID: binding.liveSessionID, hostName: "fixture", transportLabel: "ssh",
+                tmuxSessionName: nil, windowID: nil, windowName: nil, paneID: nil),
+            profile: .builtInClaudeCode, binding: binding, sourceIdentity: "fixture")
+        XCTAssertTrue(coordinator.openPaneThread(sessionID: binding.liveSessionID, paneID: nil))
+        let newest = await waitForInitialPrefetch(attempts: 1_000) {
+            coordinator.projectionTasks[thread] == nil && presentation.threadSnapshots[thread]?.ingestionWindow?.atLiveHead == true
+                && presentation.threadSnapshots[thread]?.messages.map(\.recordID) == ["message-10"]
+        }
+        XCTAssertTrue(newest)
+        XCTAssertNil(presentation.searchLanding)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testInterestChangesAreRelayLocalAndSubscribeDetailsBeforeCards() async throws {
+        let (coordinator, detail, binding, handle) = try await makeInitialPrefetchFixture(transport: .ssh)
+        let route = try XCTUnwrap(coordinator.projectionRoutes[detail])
+        let (host, _) = try await coordinator.nativeHost(source: route.source, context: binding)
+        let (other, _) = try await coordinator.nativeHost(source: route.source)
+        XCTAssertFalse(host === other)
+        func card(_ id: String) -> AgentThreadID {
+            AgentThreadID(hostID: detail.hostID, providerID: .claude, providerSessionID: id)!
+        }
+        host.threads[card("a")] = "a"
+        host.threads[card("b")] = "b"
+        other.threads[card("c")] = "c"
+        coordinator.ingestionVisibleCards.insert(card("a"))
+        await handle.hold("subscribe")
+        coordinator.scheduleNativeInterests()
+        let held = await waitForInitialPrefetch { await handle.heldCount("subscribe") == 1 }
+        XCTAssertTrue(held)
+        let revision = host.interestRevision
+        coordinator.ingestionVisibleCards.insert(card("c"))
+        coordinator.scheduleNativeInterests()
+        await other.interestTask?.value
+        XCTAssertEqual(other.interests[card("c")], false)
+        XCTAssertEqual(host.interestRevision, revision)
+
+        coordinator.ingestionVisibleCards.insert(card("b"))
+        coordinator.scheduleNativeInterests()
+        XCTAssertGreaterThan(host.interestRevision, revision)
+        try await handle.release("subscribe")
+        await host.interestTask?.value
+        let subscriptions = await handle.subscribedHandles, unsubscribes = await handle.unsubscribes
+        XCTAssertEqual(subscriptions, ["thread", "a", "b"])
+        XCTAssertEqual(unsubscribes, 0, "the detail still wanted its in-flight subscription")
+        coordinator.scheduleNativeInterests()
+        XCTAssertNil(host.interestTask)
+        XCTAssertNil(other.interestTask)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testReadJoinsOnlyItsOwnInterestControlAndRestoresItsFastWatchOnce() async throws {
+        for sameHandle in [true, false] {
+            let (coordinator, thread, binding, handle) = try await makeInitialPrefetchFixture(transport: .ssh)
+            let route = try XCTUnwrap(coordinator.projectionRoutes[thread])
+            let (host, _) = try await coordinator.nativeHost(source: route.source, context: binding)
+            if !sameHandle {
+                coordinator.ingestionOpenDetails.remove(thread)
+                let card = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "card")!
+                host.threads[card] = "card"
+                coordinator.ingestionVisibleCards.insert(card)
+            }
+            await handle.hold("subscribe")
+            coordinator.scheduleNativeInterests()
+            let subscribing = await waitForInitialPrefetch { await handle.heldCount("subscribe") == 1 }
+            XCTAssertTrue(subscribing)
+            coordinator.ingestionOpenDetails.insert(thread)
+            await handle.hold("bootstrap")
+            coordinator.refreshVisibleTranscript(thread)
+            if sameHandle {
+                let joining = await waitForInitialPrefetch { coordinator.projectionStages[thread] == "interest" }
+                XCTAssertTrue(joining)
+                let pending = await handle.heldCount("bootstrap")
+                XCTAssertEqual(pending, 0)
+            } else {
+                let reading = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+                XCTAssertTrue(reading, "a held sibling control must allow the bootstrap through")
+            }
+            try await handle.release("subscribe")
+            await host.interestTask?.value
+            let reading = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+            XCTAssertTrue(reading)
+            let drained = await handle.unsubscribes
+            XCTAssertEqual(drained, 1, "the read owns one exact-handle drain")
+            let revision = host.interestRevision
+            host.initialPrefetchStarted.insert(thread) // Isolate the foreground read's reconciliation.
+            try await handle.release("bootstrap")
+            await coordinator.projectionTasks[thread]?.value
+            await host.interestTask?.value
+            XCTAssertEqual(host.interestRevision, revision + 1)
+            XCTAssertEqual(host.interests[thread], true)
+            let subscriptions = await handle.subscribedHandles
+            XCTAssertEqual(subscriptions, [sameHandle ? "thread" : "card", "thread"])
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testCoreBudgetEvictionKeepsReaderPlaceAndRetriesRemoteRelease() async throws {
+        let (coordinator, thread, _, relay) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts.values.first)
+        await host.interestTask?.value
+        let mount = UUID()
+        coordinator.presentation.onAction?(.detailVisibility(thread, true, mount: mount))
+        let mounted = await waitForInitialPrefetch { coordinator.detailMounts[thread]?.contains(mount) == true }
+        XCTAssertTrue(mounted)
+        coordinator.openSearchResult(.init(threadID: thread, recordID: "message-3", excerpt: "", sequence: 3))
+        await coordinator.projectionTasks[thread]?.value
+        let landed = await coordinator.runtime.ingestionReaderPlace(for: thread)
+        XCTAssertEqual(landed?.recordID, "message-3")
+        coordinator.setSurfaceDemand(false)
+        coordinator.presentation.onAction?(.detailVisibility(thread, false, mount: mount))
+        coordinator.outgoingReceiptLeases[thread] = UUID()
+        let text = String(repeating: "x", count: 12_000)
+        let records = (1...8).map { AgentProjectionRecord(sequence: UInt64($0), recordID: "row-\($0)",
+            record: .object(["type": .string("message"), "role": .string("assistant"),
+                             "blocks": .array([.object(["type": .string("text"), "text": .string(text)])])]))! }
+        let window = try AgentIngestionWindowTransaction(lane: .bootstrap, version: 1, segmentID: "head",
+            before: "before", after: "after", hasOlder: false, hasNewer: false)
+        let page = AgentProjectionPage(sourceIdentity: "pressure", from: nil, records: records, cursor: nil, hasMore: false,
+            ingestion: .init(epoch: "pressure", requestID: "pressure", operation: .bootstrap, liveCursor: "live", window: window)!)!
+        for index in 0..<4 {
+            let other = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "pressure-\(index)")!
+            await coordinator.runtime.register(.init(id: other, providerName: "Claude", availability: .init(content: true,
+                status: true, actions: false, spawn: false, fork: false, search: false)))
+            await coordinator.bridge.select(threadID: other)
+            let applied = await coordinator.runtime.apply(page: page, to: other)
+            XCTAssertTrue(applied.accepted)
+        }
+        await coordinator.runtime.configure(budget: .init(perThreadBytes: 1 << 20, globalBytes: 1 << 20))
+        await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+        let missing = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+        XCTAssertNil(missing)
+        XCTAssertTrue(host.evictedWindows.contains(thread), "the receipt still owns this handle")
+        await relay.hold("window.release")
+        coordinator.outgoingReceiptLeases.removeValue(forKey: thread)
+        coordinator.scheduleNativeInterests()
+        let releasing = await waitForInitialPrefetch { await relay.heldCount("window.release") == 1 }
+        XCTAssertTrue(releasing)
+        XCTAssertTrue(host.evictedWindows.contains(thread))
+        try await relay.failHeld("window.release", code: "windowBusy")
+        let finished = await waitForInitialPrefetch { !host.evictedWindows.contains(thread) }
+        XCTAssertTrue(finished)
+        let releases = await relay.releasedHandles
+        XCTAssertEqual(releases, ["thread"])
+        coordinator.presentation.selectedThreadID = thread
+        coordinator.setSurfaceDemand(true, restoring: thread)
+        coordinator.refreshVisibleTranscript(thread)
+        await coordinator.projectionTasks[thread]?.value
+        let seeks = await relay.seekRequests
+        XCTAssertEqual(seeks.map { $0["recordID"] }, [.string("message-3"), .string("message-3")])
+        XCTAssertEqual(seeks.last?["seekToken"]?.stringValue, landed?.seekToken)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testReceiptArmedDuringWatchDrainRetainsTheWindow() async throws {
+        let (coordinator, thread, binding, handle) = try await makeLoadedReplacementFixture()
+        let key = AppleAgentIngestionHostKey(sessionID: binding.liveSessionID, binding: binding)
+        let host = try XCTUnwrap(coordinator.ingestionHosts[key])
+        await host.interestTask?.value
+        await handle.hold("unsubscribe")
+        coordinator.ingestionOpenDetails.remove(thread)
+        let peer = try XCTUnwrap(host.connection)
+        let reclaim = Task { try await coordinator.releaseNativeWindow(thread, host: host, connection: peer, evicted: false) }
+        let draining = await waitForInitialPrefetch { await handle.heldCount("unsubscribe") == 1 }
+        XCTAssertTrue(draining)
+        let request = try XCTUnwrap(AgentTextSendRequest(threadID: thread, binding: binding, text: "send", queueWhenWorking: false))
+        let lease = try await coordinator.runtime.acquireLease(threadID: thread, action: .send, binding: binding, textRequest: request)
+        try await coordinator.prepareOutgoingReceipt(lease)
+        try await handle.release("unsubscribe")
+        let released = try await reclaim.value
+        XCTAssertFalse(released)
+        await host.interestTask?.value
+        let window = await coordinator.runtime.ingestionWindowSnapshot(for: thread)
+        XCTAssertEqual(window?.retainsOutgoing, true)
+        XCTAssertTrue(host.bootstrapped.contains(thread), "the remote window still belongs to the pending receipt")
+        await coordinator.runtime.releaseLease(lease)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    /// A search result opening in a thread the reader already has open: until
+    /// the landing's page is accepted, the same connection's optional work
+    /// (another open thread's older pages, its Codex title and its prompt-list
+    /// continuation) waits, and then resumes. Another connection never waits.
+    @MainActor
+    func testOptionalReadsWaitForALandingOnTheirOwnRelay() async throws {
+        for expireCursor in [false, true] {
+            let (coordinator, foreground, binding, handle) = try await makeInitialPrefetchFixture(transport: .ssh, prompts: true)
+            let (_, independent, _, otherHandle) = try await makeInitialPrefetchFixture(transport: .ssh, coordinator: coordinator)
+            coordinator.presentation.selectedThreadID = foreground
+            coordinator.requestNewerPage(foreground, latest: true)
+            for count in 1...2 {
+                let paged = await waitForInitialPrefetch { await handle.historyRequests == count }
+                XCTAssertTrue(paged)
+                try await handle.releaseHistory()
+            }
+            let opened = await waitForInitialPrefetch {
+                coordinator.initialPrefetchTasks[foreground] == nil && coordinator.projectionTasks[foreground] == nil
+            }
+            XCTAssertTrue(opened)
+
+            let source = try XCTUnwrap(coordinator.projectionRoutes[foreground]?.source)
+            let (host, _) = try await coordinator.nativeHost(source: source, context: binding)
+            let codex = AgentThreadID(hostID: foreground.hostID, providerID: .codex, providerSessionID: "sibling")!
+            host.threads[codex] = "sibling"
+            coordinator.historicalRoutes[codex] = .init(transcriptRef: "sibling", providerID: .codex, binding: binding, source: source)
+            await coordinator.bridge.register(.init(id: codex, providerName: "Codex",
+                availability: .init(content: true, status: false, actions: false, spawn: false, fork: false, search: true)))
+            await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+            coordinator.presentation.selectedThreadID = foreground
+            coordinator.ingestionOpenDetails.insert(codex)
+
+            await handle.hold("search")
+            coordinator.scanUserPrompts(codex)
+            let scanning = await waitForInitialPrefetch { await handle.heldCount("search") == 1 }
+            XCTAssertTrue(scanning)
+            await handle.hold("seek")
+            coordinator.openSearchResult(.init(threadID: foreground, recordID: "message-3", excerpt: "Page 3", sequence: 3))
+            let seeking = await waitForInitialPrefetch { await handle.heldCount("seek") == 1 }
+            XCTAssertTrue(seeking)
+
+            coordinator.projectHistoricalIfNeeded(codex)
+            if expireCursor { await handle.rejectPromptContinuations(["busy", "cursorExpired"]) }
+            try await handle.release("search")
+            let optionalPending = await waitForInitialPrefetch {
+                coordinator.initialPrefetchTasks[codex] != nil && host.metadataTasks[codex] != nil &&
+                    coordinator.presentation.promptIndexes[codex]?.scanned.map(\.recordID) == ["prompt-2"]
+            }
+            XCTAssertTrue(optionalPending)
+            coordinator.requestNewerPage(independent, latest: true)
+            for count in 1...2 {
+                let paged = await waitForInitialPrefetch { await otherHandle.historyRequests == count }
+                XCTAssertTrue(paged, "the other connection can complete its ordinary prefetch")
+                try await otherHandle.releaseHistory()
+            }
+            let history = await handle.historyRequests, summaries = await handle.summaries, cursors = await handle.promptCursors
+            XCTAssertEqual(history, 2, "only the reader's own earlier pages")
+            XCTAssertTrue(summaries.isEmpty)
+            XCTAssertEqual(cursors, [nil])
+            XCTAssertEqual(coordinator.presentation.searchLanding?.recordID, "message-3")
+
+            try await handle.release("seek")
+            let landed = await waitForInitialPrefetch { coordinator.projectionTasks[foreground] == nil }
+            XCTAssertTrue(landed)
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[foreground]?.messages.map(\.recordID), ["message-3"])
+            for count in 3...4 {
+                let resumed = await waitForInitialPrefetch { await handle.historyRequests == count }
+                XCTAssertTrue(resumed)
+                try await handle.releaseHistory()
+            }
+            let finished = await waitForInitialPrefetch {
+                coordinator.initialPrefetchTasks[codex] == nil && host.metadataTasks[codex] == nil &&
+                    coordinator.presentation.promptIndexes[codex]?.scanComplete == true
+            }
+            XCTAssertTrue(finished)
+            let resumedSummaries = await handle.summaries, resumedCursors = await handle.promptCursors
+            XCTAssertEqual(resumedSummaries, ["sibling"])
+            XCTAssertEqual(resumedCursors, expireCursor ? [nil, "next_sibling", "next_sibling", nil, "next_sibling"] : [nil, "next_sibling"])
+            XCTAssertEqual(coordinator.presentation.promptIndexes[codex]?.scanned.map(\.recordID), ["prompt-2", "prompt-1"])
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testDeferredPrefetchResumesWhenSiblingBootstrapFailsOrIsCancelled() async throws {
+        for cancel in [false, true] {
+            let (coordinator, thread, binding, handle) = try await makeInitialPrefetchFixture(transport: .ssh)
+            let route = try XCTUnwrap(coordinator.projectionRoutes[thread])
+            let (host, _) = try await coordinator.nativeHost(source: route.source, context: binding)
+            let sibling = AgentThreadID(hostID: thread.hostID, providerID: .claude, providerSessionID: "blocked")!
+            coordinator.historicalRoutes[sibling] = .init(transcriptRef: "blocked", providerID: .claude,
+                                                         binding: binding, source: route.source)
+            host.threads[sibling] = "blocked"
+            // A second open detail (another iPad window): a card's discovery
+            // read would not hold optional work back.
+            coordinator.ingestionOpenDetails.insert(sibling)
+            await handle.hold("bootstrap", thread: "blocked")
+            coordinator.projectHistoricalIfNeeded(sibling)
+            let blocked = await waitForInitialPrefetch { await handle.heldCount("bootstrap") == 1 }
+            XCTAssertTrue(blocked)
+            coordinator.refreshVisibleTranscript(thread)
+            let pending = await waitForInitialPrefetch { coordinator.initialPrefetchTasks[thread] != nil }
+            XCTAssertTrue(pending)
+            // Long enough for an undeferred prefetch to reach the host.
+            try await Task.sleep(for: .milliseconds(300))
+            let before = await handle.historyRequests
+            XCTAssertEqual(before, 0)
+            if cancel {
+                let owner = try XCTUnwrap(coordinator.projectionTasks[sibling])
+                owner.cancel()
+                await owner.value
+                try await handle.release("bootstrap")
+            } else {
+                try await handle.failHeld("bootstrap", code: "unavailable")
+            }
+            for count in 1...2 {
+                let resumed = await waitForInitialPrefetch { await handle.historyRequests == count }
+                XCTAssertTrue(resumed)
+                try await handle.releaseHistory()
+            }
+            await coordinator.initialPrefetchTasks[thread]?.value
+            XCTAssertEqual(coordinator.presentation.threadSnapshots[thread]?.messages.map(\.recordID), ["message-8", "message-9", "message-10"])
+            await coordinator.setExperimentEnabled(false)
+        }
     }
 
     @MainActor
     private func makeInitialPrefetchFixture(transport: AgentTransportKind, initialResolveFailures: Int? = nil,
                                             resolveFailure: (code: String, state: String, recovery: String) = ("sourceMissing", "failed", "manual"),
-                                            seeks: Bool = true) async throws
+                                            seeks: Bool = true, prompts: Bool = false, provider: AgentProviderID = .claude,
+                                            heartbeatSleep: (@Sendable (Duration) async throws -> Void)? = nil,
+                                            coordinator existing: AgentCenterV2Coordinator? = nil) async throws
         -> (AgentCenterV2Coordinator, AgentThreadID, AgentTerminalBinding, AppleInitialPrefetchTestHandle) {
         let metadata = AppleAgentMetadataRepository(fileURL: FileManager.default.temporaryDirectory
             .appendingPathComponent("agent-initial-prefetch-\(UUID()).json"))
-        let coordinator = AgentCenterV2Coordinator(metadata: metadata)
-        await coordinator.setExperimentEnabled(true)
-        coordinator.setSurfaceDemand(true)
+        let coordinator = existing ?? AgentCenterV2Coordinator(metadata: metadata)
+        if let heartbeatSleep { coordinator.heartbeatSleep = heartbeatSleep }
+        if existing == nil {
+            await coordinator.setExperimentEnabled(true)
+            coordinator.setSurfaceDemand(true)
+        }
         let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 4,
             incarnation: AgentIncarnationToken("initial-prefetch")!, transport: transport, agentPID: 42, capabilities: [.observe, .send])
-        let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "initial-prefetch")!
-        let handle = try AppleInitialPrefetchTestHandle(resolveFailures: initialResolveFailures ?? 0, resolveFailure: resolveFailure, seeks: seeks)
+        let thread = AgentThreadID(hostID: UUID(), providerID: provider, providerSessionID: "initial-prefetch")!
+        let handle = try AppleInitialPrefetchTestHandle(resolveFailures: initialResolveFailures ?? 0, resolveFailure: resolveFailure,
+                                                       seeks: seeks, prompts: prompts)
         let source = AgentSessionSource(registrationID: UUID(), sessionID: binding.liveSessionID,
             discover: { .success([]) }, observe: { _ in nil }, inspect: { _ in nil },
             send: { _, _ in false }, jump: { _ in },
-            projectorExecAvailability: { _, _ in .available(.init { _ in await handle.opened() }) }, readCarrier: { binding })
+            projectorExecAvailability: { _, _ in .available(.init { request in try await handle.open(request) }) }, readCarrier: { binding })
         coordinator.sessionRoutes[binding.liveSessionID] = .init(hostID: thread.hostID, hostDisplayLabel: "fixture",
             source: source, profiles: { [] }, carrierGeneration: 4)
-        let route = AppleAgentProjectionRoute(transcriptRef: "fixture", providerID: .claude, binding: binding, source: source)
+        // The thread's live route: a send's receipt needs it as well as the
+        // transcript route (b916d2993), as on a terminal that runs the agent.
+        coordinator.threadRoutes[thread] = .init(registrationID: source.registrationID,
+            location: .init(sessionID: binding.liveSessionID, hostName: "fixture", transportLabel: "\(transport)",
+                tmuxSessionName: nil, windowID: nil, windowName: nil, paneID: nil),
+            profile: provider == .codex ? .builtInCodexCLI : .builtInClaudeCode, binding: binding, sourceIdentity: "fixture")
+        let route = AppleAgentProjectionRoute(transcriptRef: "fixture", providerID: provider, binding: binding, source: source)
         if initialResolveFailures == nil { coordinator.projectionRoutes[thread] = route }
         else { coordinator.initialProjectionRoutes[thread] = route }
-        await coordinator.runtime.register(.init(id: thread, providerName: "Claude",
+        await coordinator.runtime.register(.init(id: thread, providerName: provider == .codex ? "Codex" : "Claude",
             availability: .init(content: true, status: true, actions: true, spawn: false, fork: false, search: true)), binding: binding)
         coordinator.presentation.selectedThreadID = thread
         coordinator.ingestionOpenDetails.insert(thread)
         let (host, _) = try await coordinator.nativeHost(source: source, context: binding)
         if initialResolveFailures == nil { host.threads[thread] = "thread" }
         return (coordinator, thread, binding, handle)
+    }
+
+    @MainActor
+    func testHiddenFrontierFollowsTheLiveActionAndLocator() async throws {
+        for replaceLocator in [false, true] {
+            let (coordinator, thread, binding, relay) = try await makeInitialPrefetchFixture(transport: .sshTmux)
+            await relay.hold("receipt.frontier")
+            let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "delayed receipt", queueWhenWorking: false)!
+            let lease = try await coordinator.runtime.acquireLease(threadID: thread, action: .send, binding: binding, textRequest: request)
+            let prepare = Task { try await coordinator.prepareOutgoingReceipt(lease) }
+            let waiting = await waitForInitialPrefetch { await relay.heldCount("receipt.frontier") == 1 }
+            XCTAssertTrue(waiting)
+            coordinator.setSurfaceDemand(false)
+            if replaceLocator {
+                let route = try XCTUnwrap(coordinator.projectionRoutes[thread])
+                coordinator.projectionRoutes[thread] = .init(transcriptRef: "moved", providerID: .claude, binding: binding, source: route.source)
+            }
+            try await relay.release("receipt.frontier")
+            try await prepare.value
+            try await coordinator.runtime.markOutgoingDispatched(lease)
+            await coordinator.runtime.releaseLease(lease, result: .verified)
+            let outgoing = await coordinator.runtime.snapshot(for: thread)?.outgoingMessages
+            XCTAssertEqual(outgoing?.first?.status, replaceLocator ? .sentUnconfirmed : .awaitingReceipt)
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testSendAfterLocatorChangeUsesNewFrontierBeforeProjection() async throws {
+        let (coordinator, thread, binding, relay) = try await makeLoadedReplacementFixture()
+        let host = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: binding.liveSessionID, binding: binding)])
+        let previous = try XCTUnwrap(host.handleLocators[thread])
+        coordinator.threadRoutes[thread]?.lifecycleEvent = .init(version: 9, provider: "claude", event: "Stop", state: .idle,
+            reason: "", timestampNanoseconds: 2, providerSessionID: thread.providerSessionID, turnID: "", notificationType: "",
+            permissionMode: "", agentPID: binding.agentPID, transcriptRef: "/fixture/moved")
+        coordinator.projectionRoutes.removeValue(forKey: thread)
+        let reads = await relay.operations
+        await relay.resolveTo("moved")
+        let send = try XCTUnwrap(AgentTextSendRequest(threadID: thread, binding: binding, text: "after move", queueWhenWorking: false))
+        let lease = try await coordinator.runtime.acquireLease(threadID: thread, action: .send, binding: binding, textRequest: send)
+        try await coordinator.prepareOutgoingReceipt(lease)
+        let locators = await relay.resolvedLocators, handles = await relay.frontierHandles, after = await relay.operations
+        XCTAssertEqual(locators.last, "/fixture/moved")
+        XCTAssertEqual(handles, ["moved"])
+        XCTAssertEqual(after, reads)
+        XCTAssertEqual(host.threads[thread], "thread")
+        XCTAssertEqual(host.handleLocators[thread], previous)
+        try await coordinator.runtime.markOutgoingDispatched(lease)
+        await coordinator.runtime.releaseLease(lease, result: .verified)
+        let sent = await coordinator.runtime.snapshot(for: thread)?.outgoingMessages
+        XCTAssertEqual(sent?.first?.status, .awaitingReceipt)
+        await coordinator.setExperimentEnabled(false)
     }
 
     @MainActor
@@ -1459,6 +5513,7 @@ final class AppleAgentServicesTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let coordinator = AgentCenterV2Coordinator(metadata: AppleAgentMetadataRepository(fileURL: directory.appendingPathComponent("metadata.json")))
         await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
         let hostID = UUID(), registrationID = UUID()
         let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
             incarnation: AgentIncarnationToken("directory-fixture")!, transport: .sshTmux,
@@ -1498,6 +5553,7 @@ final class AppleAgentServicesTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let coordinator = AgentCenterV2Coordinator(metadata: AppleAgentMetadataRepository(fileURL: directory.appendingPathComponent("metadata.json")))
         await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
         let hostID = UUID(), registrationID = UUID()
         let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
             incarnation: AgentIncarnationToken("directory-fixture")!, transport: .sshTmux,
@@ -1563,8 +5619,26 @@ final class AppleAgentServicesTests: XCTestCase {
             await coordinator.setApplicationActive(true)
             try await waitForInventory(factory, count: 2, coordinator: coordinator)
             coordinator.setSurfaceDemand(false)
+            await factory.catalog.add("created-while-hidden")
             coordinator.setSurfaceDemand(true)
-            try await waitForInventory(factory, count: 3, coordinator: coordinator)
+            let refreshed = await waitForInitialPrefetch { await factory.inventoryRequests == 3 && coordinator.inventoryTasks.isEmpty }
+            XCTAssertTrue(refreshed)
+            let passes = await factory.inventoryRequests
+            XCTAssertEqual(passes, 3)
+            let card = try XCTUnwrap(coordinator.historicalRoutes.keys.first { $0.providerSessionID == "created-while-hidden" })
+            let key = AppleAgentIngestionHostKey(sessionID: source.sessionID)
+            let oldPeer = try XCTUnwrap(coordinator.ingestionHosts[key]?.connection)
+            coordinator.ingestionVisibleCards.insert(card)
+            coordinator.setSurfaceDemand(false)
+            await oldPeer.close()
+            coordinator.setSurfaceDemand(true)
+            let restored = await waitForInitialPrefetch {
+                coordinator.ingestionHosts[key]?.interests[card] == false && coordinator.inventoryTasks.isEmpty
+            }
+            XCTAssertTrue(restored)
+            XCTAssertFalse(coordinator.ingestionHosts[key]?.connection === oldPeer)
+            let restoredPasses = await factory.inventoryRequests
+            XCTAssertEqual(restoredPasses, 4)
             await coordinator.setExperimentEnabled(false)
             XCTAssertTrue(coordinator.inventoryRetryTasks.isEmpty)
         }
@@ -1856,7 +5930,10 @@ final class AppleAgentServicesTests: XCTestCase {
             }
             try await Task.sleep(for: .milliseconds(500))
         }
-        func reopen() { coordinator.setSurfaceDemand(false); coordinator.setSurfaceDemand(true) }
+        func reopen() {
+            coordinator.setSurfaceDemand(false)
+            coordinator.setSurfaceDemand(true)
+        }
         // Registered with the surface closed: each runs its first pass.
         coordinator.setSurfaceDemand(true)
         try await settle(2)
@@ -2042,7 +6119,9 @@ final class AppleAgentServicesTests: XCTestCase {
         let interim = await pollUntil { presentation.searchSnapshot.results.map(\.recordID) == ["jsonl:1:2:0"] }
         XCTAssertTrue(interim, "the first reply's row shows while the host reads on")
         XCTAssertTrue(presentation.isSearching, "the spinner stays until the search ends")
-        let held = await gate.isWaiting
+        // The host writes the first reply and then waits at the gate, on its
+        // own actor: the row can show before it has got there.
+        let held = await pollUntil { await gate.isWaiting }
         XCTAssertTrue(held, "precondition: the second reply is still held")
         await gate.release()
         let ended = await pollUntil { !presentation.isSearching }
@@ -2725,6 +6804,117 @@ final class AppleAgentServicesTests: XCTestCase {
                 XCTAssertEqual(writes, 1, "an image paste must never be replayed")
             }
         }
+    }
+
+    @MainActor
+    func testClaudeImageReturnAcknowledgmentOutlivesAnInconclusiveDepartureCheck() async throws {
+        for (recordsReceipt, retained, rebind) in [(true, false, false), (false, false, false), (false, true, false), (false, false, true)] {
+            let core = AgentCenterRuntime()
+            let bridge = AppleAgentCenterRuntimeBridge(runtime: core, titleGenerator: nil)
+            let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "inline-image-ack")!
+            let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+                incarnation: AgentIncarnationToken("inline-image-ack")!, transport: .sshTmux,
+                tmuxSession: "rig", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+            let summary = AgentThreadSummary(id: thread, providerName: "Claude", availability: .init(content: true,
+                status: true, actions: true, spawn: false, fork: false, search: true))
+            await core.register(summary, binding: binding)
+            let request = try XCTUnwrap(AgentTextSendRequest(threadID: thread, binding: binding,
+                text: "\"/tmp/shot.png\" Caption.", queueWhenWorking: false))
+            let rule = String(repeating: "─", count: 36)
+            var keys: [AppleAgentTerminalKey] = []
+            var writes = 0
+            var checkedDeparture = false
+            let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+                inspect: { _ in
+                    if !keys.isEmpty {
+                        if !checkedDeparture, rebind {
+                            let replacement = AgentTerminalBinding(liveSessionID: binding.liveSessionID, carrierGeneration: 2,
+                                incarnation: binding.incarnation, transport: .sshTmux, tmuxSession: "rig", windowID: "@1",
+                                paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+                            await core.register(summary, binding: replacement)
+                        }
+                        if !checkedDeparture, recordsReceipt {
+                            let record = AgentProjectionRecord(sequence: 1, recordID: "inline-image",
+                                record: .object(["type": .string("message"), "provider": .string("claude"), "role": .string("user"),
+                                    "blocks": .array([
+                                        .object(["type": .string("text"), "text": .string("Caption.[Image #1]")]),
+                                        .object(["type": .string("attachment"), "name": .string("Image"), "mediaType": .string("image")])
+                                    ])]),
+                                receiptSourceIdentity: "jsonl:fixture", receiptSourceOffset: 100)!
+                            _ = await core.apply(page: AgentProjectionPage(sourceIdentity: "claude-chain:fixture", records: [record],
+                                cursor: nil, hasMore: false, ingestion: .init(epoch: "epoch", requestID: "received", operation: .bootstrap,
+                                    liveCursor: "received", sourceEnd: 200))!, to: thread)
+                        }
+                        let firstDepartureRead = !checkedDeparture
+                        checkedDeparture = true
+                        guard retained, firstDepartureRead else { throw AppleAgentInspectionUnavailable.capture }
+                    }
+                    let line = writes == 0 ? "❯ " : "❯ Caption.[Image #1]"
+                    let visible = [rule, line, rule, "  ⏸ manual mode on"].joined(separator: "\n")
+                    return .init(observation: .init(binding: binding, liveTail: visible), composerText: line,
+                        composerRow: 1, composerVisibleText: visible, composerCursorVisible: true)
+                }, sendText: { _, _, _, _ in writes += 1; return true },
+                sendKey: { key, _, _ in keys.append(key); return true },
+                verifySubmission: { _, _, _ in false }, openExactBinding: { _ in .staleBinding }),
+                readinessInterval: .milliseconds(10), submissionVerificationWindow: .milliseconds(300))
+            let result = await bridge.submit(request, terminal: adapter, prepareReceipt: { lease in
+                try await core.armOutgoing(lease, frontier: AgentOutgoingFrontier(actionID: lease.token, serviceEpoch: "epoch",
+                    provider: .claude, providerSessionID: thread.providerSessionID, sourceIdentity: "jsonl:fixture",
+                    sourceEnd: 100, consistency: .observedPrefix)!)
+            })
+            if retained || rebind {
+                let expected: AgentActionError = retained ? .verificationFailed : .staleBinding
+                if case .failure(let error) = result { XCTAssertEqual(error, expected) }
+                else { XCTFail("Retained or revoked submission reported success") }
+                XCTAssertEqual(bridge.lastActionError, expected)
+            } else {
+                try result.get()
+                XCTAssertNil(bridge.lastActionError)
+            }
+            XCTAssertEqual(writes, 1)
+            XCTAssertEqual(keys, [.return])
+            XCTAssertTrue(checkedDeparture)
+            XCTAssertEqual(bridge.threadSnapshots[thread]?.outgoingMessages?.map(\.status), [recordsReceipt ? .observed : .unconfirmed])
+        }
+    }
+
+    @MainActor
+    func testClaudeTextThenImageSubmitsWithCustomStatusLine() async throws {
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+            incarnation: AgentIncarnationToken("image-test")!, transport: .sshTmux,
+            tmuxSession: "rig", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+        let thread = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "image-test")!
+        let request = try XCTUnwrap(AgentTextSendRequest(threadID: thread, binding: binding,
+            text: "Inspect the pixel\n\"/tmp/shot.png\"", queueWhenWorking: false))
+        let rule = String(repeating: "─", count: 56)
+        let footer = [rule, "  Fixture status", "  ⏸ manual mode on"]
+        var writes = 0
+        var keys: [AppleAgentTerminalKey] = []
+        var verifications = 0
+        let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+            inspect: { _ in
+                let rows = writes == 0 ? [rule, "❯ "] : [rule, "❯\u{a0}Inspect the pixel", "  [Image #1]"]
+                let visible = (rows + footer).joined(separator: "\n")
+                return .init(observation: .init(binding: binding, liveTail: visible), composerText: rows.last,
+                    composerRow: rows.count - 1, composerVisibleText: visible, composerCursorVisible: true)
+            }, sendText: { bytes, purpose, _, _ in
+                writes += 1
+                XCTAssertEqual(AppleAgentTerminalInputPolicy.bytes(bytes, purpose: purpose, provider: "claude", bracketedPasteEnabled: false),
+                    Data("\u{1b}[200~Inspect the pixel\n\u{1b}[201~\u{1b}[200~\"/tmp/shot.png\"\u{1b}[201~".utf8))
+                return true
+            }, sendKey: { key, _, _ in keys.append(key); return true },
+            verifySubmission: { _, text, _ in
+                verifications += 1
+                let visible = ([rule, "❯ "] + footer).joined(separator: "\n") + " · ← for agents"
+                return AgentComposerEvidence.presence(provider: "claude", visibleText: visible,
+                    cursorLine: "❯ ", text: text, cursorRow: 1) == .absent
+            }, openExactBinding: { _ in .staleBinding }))
+        try await adapter.sendText(request)
+        try await adapter.sendReturn(binding: binding)
+        try await adapter.verifySubmission(threadID: thread, binding: binding)
+        XCTAssertEqual(writes, 1)
+        XCTAssertEqual(keys, [.return])
+        XCTAssertEqual(verifications, 1)
     }
 
     @MainActor
@@ -3535,6 +7725,47 @@ final class AppleAgentServicesTests: XCTestCase {
         }
     }
 
+    /// A `!` send leaves Codex (0.169) in shell mode: no `›` glyph, only the
+    /// command. Send presses Return there; Queue is refused before typing,
+    /// since no key queues a shell command.
+    @MainActor
+    func testBangSendReturnsInShellModeAndQueueIsRefusedBeforeTyping() async throws {
+        for queue in [false, true] {
+            let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+                incarnation: AgentIncarnationToken("bang-test")!, transport: .sshTmux,
+                tmuxSession: "rig", windowID: "@1", paneID: "%2", agentPID: 42, capabilities: [.observe, .send])
+            let thread = AgentThreadID(hostID: UUID(), providerID: .codex, providerSessionID: "bang-test")!
+            let request = AgentTextSendRequest(threadID: thread, binding: binding, text: "!echo hi", queueWhenWorking: queue)!
+            var inserted = false
+            var writes = 0
+            var keys: [AppleAgentTerminalKey] = []
+            let adapter = AppleAgentTerminalAdapter(binding: binding, operations: .init(
+                inspect: { _ in
+                    let screen = inserted ? "! echo hi\n\n  gpt-6-sol default · /repo\n                 Shell mode" : "› \n\ngpt-6-sol default · /repo"
+                    return .init(observation: .init(binding: binding, liveTail: screen), composerText: inserted ? "! echo hi" : "› ",
+                                 queueSupported: true, composerRow: 0, composerCursorVisible: true)
+                },
+                sendText: { _, _, _, _ in writes += 1; inserted = true; return true },
+                sendKey: { key, _, _ in keys.append(key); return true },
+                verifySubmission: { _, _, _ in true }, openExactBinding: { _ in .staleBinding }
+            ), readinessWindow: .milliseconds(200), readinessInterval: .milliseconds(20))
+            if queue {
+                do { try await adapter.sendText(request); XCTFail("a queued shell command was typed") }
+                catch {
+                    let refusal = try XCTUnwrap(error as? AppleAgentSendNotWritten)
+                    XCTAssertEqual(refusal.reason, "input-policy")
+                    XCTAssertFalse(refusal.allowsSendAnyway)
+                }
+                XCTAssertEqual(writes, 0)
+            } else {
+                try await adapter.sendText(request)
+                try await adapter.sendReturn(binding: binding)
+                XCTAssertEqual(writes, 1)
+            }
+            XCTAssertEqual(keys, queue ? [] : [.return])
+        }
+    }
+
     @MainActor
     func testTerminalSendUsesFreshInputGuardWithoutWaitingForDraftRendering() async throws {
         for scenario in ["already-present", "unchanged", "wrapped"] {
@@ -4019,7 +8250,7 @@ final class AppleAgentServicesTests: XCTestCase {
         XCTAssertEqual(model.capabilityNotice, "Not sent — the terminal changed. Nothing was typed; your message is back in the box.")
     }
 
-    func testContentFreeNotificationCarriesOnlyOpaqueRouteData() {
+    func testGenericNotificationCarriesOnlyOpaqueRouteData() {
         let event = AgentAttentionEvent(
             threadID: makeThreadID(),
             routeToken: AgentRouteToken(rawValue: UUID(uuidString: "A11CE000-0000-4000-8000-000000000010")!),
@@ -4029,7 +8260,7 @@ final class AppleAgentServicesTests: XCTestCase {
 
         let content = AppleAgentNotificationPolicy.content(for: event, presentation: .init())
 
-        XCTAssertEqual(content.title, "agent needs input")
+        XCTAssertEqual(content.title, "Agent Needs Input")
         XCTAssertEqual(content.body, "Open Tessera to continue.")
         XCTAssertEqual(content.userInfo[AppleAgentNotificationPolicy.kindKey], AppleAgentNotificationPolicy.kind)
         XCTAssertEqual(content.userInfo[AppleAgentNotificationPolicy.routeTokenKey], event.routeToken.rawValue.uuidString)
@@ -4402,7 +8633,13 @@ final class AppleAgentServicesTests: XCTestCase {
             connection.onReadStatus = { thread, status in
                 XCTAssertEqual(thread, "thread"); XCTAssertTrue(status.isProgress); statuses += 1
             }
-            let request = Task { try await connection.request(["kind": .string("summary"), "thread": .string("thread")], deadline: .milliseconds(400)) }
+            // Three progress gaps of 0.6 s outlast the 1.5 s idle deadline only if
+            // each progress renews it; each gap tolerates 0.9 s of scheduling delay.
+            // (The old 0.4 s deadline with 0.2 s gaps expired on a loaded simulator
+            // running a UI lane beside it, gate33.)
+            let deadline = Duration.milliseconds(1500), gap = Duration.milliseconds(600)
+            let started = ContinuousClock.now
+            let request = Task { try await connection.request(["kind": .string("summary"), "thread": .string("thread")], deadline: deadline) }
             for _ in 0..<200 {
                 if await handle.summaryRequestID != nil { break }
                 try await Task.sleep(for: .milliseconds(5))
@@ -4411,16 +8648,19 @@ final class AppleAgentServicesTests: XCTestCase {
             let sent = try XCTUnwrap(sentRequest)
             XCTAssertEqual(sent["readProgress"], .bool(true))
             for index in 1...3 {
-                try await Task.sleep(for: .milliseconds(200))
+                try await Task.sleep(for: gap)
                 try await handle.readProgress(id: sent["id"]!, sequence: String(UInt64.max - UInt64(3 - index)), bytes: String(UInt64.max - UInt64(3 - index)))
                 for _ in 0..<200 {
                     if statuses >= index { break }
                     try await Task.sleep(for: .milliseconds(5))
                 }
-                XCTAssertEqual(statuses, index)
+                XCTAssertEqual(statuses, index, "\(transport)")
             }
+            XCTAssertGreaterThan(ContinuousClock.now - started, deadline, "the reply must come after the first deadline would have expired")
             try await handle.replyHeldSummary()
-            _ = try await request.value
+            // XCTest's "caught error" can name an error a later try? swallowed;
+            // report the one that escaped, with its transport.
+            do { _ = try await request.value } catch { XCTFail("\(transport): the renewed request failed: \(error)") }
             XCTAssertEqual(statuses, 3)
             XCTAssertFalse(connection.isClosed)
             await connection.close()
@@ -4774,33 +9014,42 @@ final class AppleAgentServicesTests: XCTestCase {
                 XCTAssertTrue(applied.accepted)
                 host.bootstrapped.insert(thread)
                 coordinator.ingestionVisibleCards.insert(thread)
+                coordinator.committedWindowPeers[thread] = ObjectIdentifier(connection)
                 if !capacityArrivesDuringRelease {
                     host.pausedThreads.insert(thread)
                     coordinator.presentation.ingestionCapacityThreads.insert(thread)
                 }
-                coordinator.scheduleNativeInterests()
+                let release = Task { try await coordinator.releaseNativeWindow(thread, host: host, connection: connection, evicted: false) }
                 for _ in 0..<200 {
                     if await handle.sentKinds.contains("window.release") { break }
                     try await Task.sleep(for: .milliseconds(5))
                 }
                 if capacityArrivesDuringRelease {
-                    let revision = host.interestRevision
                     await connection.onCapacity?("thread")
                     for _ in 0..<200 {
                         if host.pausedThreads.contains(thread) { break }
                         try await Task.sleep(for: .milliseconds(5))
                     }
-                    XCTAssertGreaterThan(host.interestRevision, revision)
+                    XCTAssertTrue(host.capacityDuringRelease.contains(thread))
+                } else {
+                    // A sibling arriving during the ACK does not renew this window's old pause.
+                    let sibling = AgentThreadID(hostID: hostID, providerID: .claude, providerSessionID: "sibling")!
+                    host.threads[sibling] = "sibling"
+                    coordinator.ingestionVisibleCards.insert(sibling)
+                    coordinator.scheduleNativeInterests()
                 }
                 try await handle.replyHeldWindowRelease()
+                let released = try await release.value
+                XCTAssertTrue(released)
                 await host.interestTask?.value
                 XCTAssertEqual(host.pausedThreads.contains(thread), capacityArrivesDuringRelease,
                     "release must clear only the pause it began with on \(transport)")
                 XCTAssertEqual(coordinator.presentation.ingestionCapacityThreads.contains(thread), capacityArrivesDuringRelease)
                 XCTAssertFalse(host.bootstrapped.contains(thread), "confirmed remote release still retires its old window")
                 let interests = await handle.subscribeInterests
-                XCTAssertEqual(interests, capacityArrivesDuringRelease ? [] : ["slow"],
+                XCTAssertEqual(interests, capacityArrivesDuringRelease ? [] : ["slow", "slow"],
                     "visible card must resume only after its own old capacity pause is released")
+                XCTAssertEqual(host.interests[thread], capacityArrivesDuringRelease ? nil : false)
                 let window = await core.ingestionWindowSnapshot(for: thread)
                 XCTAssertNil(window)
                 await coordinator.setExperimentEnabled(false)
@@ -4821,6 +9070,38 @@ final class AppleAgentServicesTests: XCTestCase {
         let heartbeat = try await connection.request(["kind": .string("heartbeat")])
         XCTAssertEqual(heartbeat.object["kind"]?.stringValue, "ack")
         XCTAssertFalse(connection.isClosed)
+        await connection.close()
+    }
+
+    @MainActor
+    func testOlderWatchCompletionCannotDrainANewerTransaction() async throws {
+        let relay = try AppleWindowTestHandle(heldRequestKinds: ["window.ack"])
+        let connection = try await AppleAgentIngestionConnection.open(factory: .init { _ in relay }, binding: makeBinding())
+        let snapshot = try JSONDecoder().decode(AgentIngestionWindowSnapshot.self, from: Data(#"{"version":1,"epoch":"fixture","viewportSegmentIDs":["head"],"headSegmentID":"head","hasOlder":false,"hasNewer":false,"atLiveHead":true,"liveCursor":"live","transition":"bootstrap","retainsOutgoing":false}"#.utf8))
+        let newer = try JSONDecoder().decode(AgentIngestionWindowSnapshot.self, from: Data(#"{"version":2,"epoch":"fixture","viewportSegmentIDs":["head"],"headSegmentID":"head","hasOlder":false,"hasNewer":false,"atLiveHead":true,"liveCursor":"live-2","transition":"revisions","retainsOutgoing":false}"#.utf8))
+        connection.onWindowPage = { _, page in .init(snapshot: page.ingestion?.window?.version == 2 ? newer : snapshot, accepted: true) }
+        for (index, transaction) in ["watch_first", "watch_next"].enumerated() {
+            try await relay.watchWindow(transaction, version: index + 1)
+            let committing = await waitForInitialPrefetch { await relay.sentRequestIDs("window.ack").count == index + 1 }
+            XCTAssertTrue(committing)
+        }
+        let stop = Task { try await connection.request(["kind": .string("unsubscribe"), "thread": .string("thread")]) }
+        let acks = await relay.sentRequestIDs("window.ack")
+        let response: (String, Int) -> [String: AgentJSONValue] = { id, version in
+            ["kind": .string("window.acked"), "id": .string(id), "thread": .string("thread"),
+             "windowVersion": .number(Decimal(version)), "liveCursor": .string(version == 1 ? "live" : "live-2")]
+        }
+        try await relay.inject(response(try XCTUnwrap(acks.first), 1))
+        let finishedFirst = await waitForInitialPrefetch { connection.hasAcknowledgedWindow("thread") }
+        XCTAssertTrue(finishedFirst)
+        _ = try await connection.request(["kind": .string("heartbeat")])
+        let early = await relay.sentRequestIDs("unsubscribe")
+        XCTAssertTrue(early.isEmpty)
+        XCTAssertTrue(connection.isCommittingWatch("thread"))
+        try await relay.inject(response(try XCTUnwrap(acks.last), 2))
+        _ = try await stop.value
+        XCTAssertFalse(connection.isCommittingWatch("thread"))
+        XCTAssertTrue(connection.ownsWindow("thread", snapshot: newer))
         await connection.close()
     }
 
@@ -4857,9 +9138,11 @@ final class AppleAgentServicesTests: XCTestCase {
             _ = try await connection.request(["kind": .string("heartbeat")])
             XCTAssertFalse(connection.isClosed)
             _ = try await connection.request(["kind": .string("subscribe"), "thread": .string("thread")])
-            await handle.rejectReads(2)
-            _ = try await connection.request(["kind": .string("summary"), "thread": .string("thread")])
+            // Six refusals outlast the old four retries: a cold index slice can
+            // hold both host slots for over a second.
             await handle.rejectReads(6)
+            _ = try await connection.request(["kind": .string("summary"), "thread": .string("thread")])
+            await handle.rejectReads(AppleAgentIngestionConnection.busyRetries + 2)
             do {
                 _ = try await connection.request(["kind": .string("summary"), "thread": .string("thread")])
                 XCTFail("Busy retries must remain bounded")
@@ -4867,6 +9150,362 @@ final class AppleAgentServicesTests: XCTestCase {
             let remaining = await handle.busyReads
             XCTAssertEqual(remaining, 1)
             await connection.close()
+        }
+    }
+
+    @MainActor
+    func testWarmRequiresCurrentInstallationAndExistingCarrierAndRanksTwoScopedTargets() async throws {
+        for capability in [false, true] {
+            let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+            await coordinator.setExperimentEnabled(true)
+            let binding = makeBinding()
+            let hostID = UUID(), registration = UUID()
+            let relay = try AppleWindowTestHandle(contextScope: "0000000000000001", extraCapabilities: capability ? ["warm.v1"] : [])
+            var ready = false, opens = 0
+            let source = AgentSessionSource(registrationID: registration, sessionID: binding.liveSessionID,
+                discover: { .success([]) }, observe: { _ in nil }, inspect: { _ in nil },
+                send: { _, _ in XCTFail("speculation wrote terminal input"); return false }, jump: { _ in },
+                projectorExecAvailability: { _, _ in XCTFail("speculation requested the renewable factory"); return .unavailable(.staleCarrier) },
+                readCarrier: { binding })
+            let key = AppleAgentIngestionHostKey(sessionID: source.sessionID)
+            func recent(_ name: String, provider: AgentProviderID = .claude, scope: String = "0000000000000001") -> AppleAgentWarmTarget {
+                .init(thread: AgentThreadID(hostID: hostID, providerID: provider, providerSessionID: name)!,
+                      locator: "/fixture/" + name, scope: scope, registrationID: registration, key: key,
+                      installationKey: source.lifecycleIntegrationCacheKey)
+            }
+            coordinator.recentWarmTargets = [recent("codex", provider: .codex), recent("foreign", scope: "0000000000000002"),
+                recent("new", provider: .pi), recent("selected"), recent("older")]
+            let selected = recent("selected").thread
+            await coordinator.bridge.register(.init(id: selected, providerName: "Claude",
+                availability: .init(content: true, status: false, actions: false, spawn: false, fork: false, search: false)))
+            await coordinator.synchronizePresentation(refreshLaunchSuggestions: false)
+            coordinator.presentation.selectedThreadID = selected
+            coordinator.registerSessionSource(source, hostID: hostID, existingExec: { _, current in
+                guard ready, current(binding) else { return .unavailable(.sideChannelUnavailable) }
+                return .available(.init { _ in await MainActor.run { opens += 1 }; return relay })
+            }, profiles: { [] })
+            coordinator.noteWarmInstallation(.current, source: source)
+            XCTAssertTrue(coordinator.warmAttempts.isEmpty)
+            coordinator.noteWarmInstallation(.outdated(version: 37), source: source)
+            ready = true
+            coordinator.agentCarrierChanged(sessionID: source.sessionID, registrationID: registration, connected: true)
+            XCTAssertTrue(coordinator.warmAttempts.isEmpty)
+            coordinator.noteWarmInstallation(.current, source: source)
+            let attempt = try XCTUnwrap(coordinator.warmAttempts[hostID])
+            await attempt.task?.value
+            let hint = await relay.lastRequest("warm")
+            if capability {
+                let targets = try XCTUnwrap(hint?["targets"]?.arrayValue)
+                XCTAssertEqual(targets.compactMap { $0.objectValue?["sessionID"]?.stringValue }, ["selected", "new"])
+                XCTAssertEqual(targets.compactMap { $0.objectValue?["provider"]?.stringValue }, ["claude", "pi"])
+                XCTAssertEqual(hint?["recent"], .number(0))
+            } else { XCTAssertNil(hint) }
+            coordinator.agentCarrierChanged(sessionID: source.sessionID, registrationID: registration, connected: true)
+            await attempt.task?.value
+            let secondCarrier = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 4,
+                incarnation: binding.incarnation, transport: .ssh, capabilities: [.observe])
+            let second = AgentSessionSource(registrationID: UUID(), sessionID: secondCarrier.liveSessionID,
+                discover: { .success([]) }, observe: { _ in nil }, inspect: { _ in nil },
+                send: { _, _ in false }, jump: { _ in }, readCarrier: { secondCarrier })
+            coordinator.registerSessionSource(second, hostID: hostID, existingExec: { _, _ in
+                XCTFail("a second session on the host tried to open a speculative channel")
+                return .unavailable(.sideChannelUnavailable)
+            }, profiles: { [] })
+            coordinator.noteWarmInstallation(.current, source: second)
+            XCTAssertTrue(coordinator.warmAttempts[hostID] === attempt)
+            let traffic = await relay.sentKinds
+            XCTAssertEqual(traffic.filter { $0 != "heartbeat" }, capability ? ["warm"] : [])
+            XCTAssertEqual(opens, 1)
+            XCTAssertFalse(coordinator.hasSurfaceDemand)
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
+    func testQueuedWarmYieldsAtWriteToForegroundReadThenUsesRecentFallback() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let binding = makeBinding(), hostID = UUID(), gate = AppleSearchTestGate()
+        let relay = try AppleWindowTestHandle(contextScope: "0000000000000001", extraCapabilities: ["warm.v1"], heartbeatGate: gate)
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: binding.liveSessionID, discover: { .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, send: { _, _ in false }, jump: { _ in },
+            projectorExecAvailability: { _, _ in .available(.init { _ in relay }) }, readCarrier: { binding })
+        coordinator.sessionRoutes[source.sessionID] = .init(hostID: hostID, hostDisplayLabel: "", source: source, profiles: { [] },
+            carrierGeneration: 4, existingExec: { _, _ in .available(.init { _ in XCTFail("existing relay should be reused"); return relay }) })
+        let (_, connection) = try await coordinator.nativeHost(source: source)
+        let blocker = Task { try await connection.request(["kind": .string("heartbeat")]) }
+        let writing = await waitForInitialPrefetch { await gate.isWaiting }
+        XCTAssertTrue(writing)
+        coordinator.noteWarmInstallation(.current, source: source)
+        let attempt = try XCTUnwrap(coordinator.warmAttempts[hostID])
+        let borrowed = await waitForInitialPrefetch { connection.warmWaitingToWrite }
+        XCTAssertTrue(borrowed)
+        let thread = AgentThreadID(hostID: hostID, providerID: .claude, providerSessionID: "foreground")!
+        let owner = UUID()
+        coordinator.projectionTaskIDs[thread] = owner
+        coordinator.projectionTasks[thread] = Task {}
+        coordinator.waitingProjectionReads[owner] = (AppleAgentIngestionHostKey(sessionID: source.sessionID), connection)
+        await gate.release()
+        _ = try await blocker.value
+        await attempt.task?.value
+        var hints = await relay.sentRequestIDs("warm")
+        XCTAssertTrue(hints.isEmpty)
+        coordinator.projectionTaskIDs.removeValue(forKey: thread)
+        coordinator.projectionTasks.removeValue(forKey: thread)
+        coordinator.waitingProjectionReads.removeValue(forKey: owner)
+        coordinator.scheduleWarm(sessionID: source.sessionID)
+        await attempt.task?.value
+        let sent = await relay.lastRequest("warm")
+        hints = await relay.sentRequestIDs("warm")
+        XCTAssertEqual(hints.count, 1)
+        XCTAssertEqual(sent?["targets"], .array([]))
+        XCTAssertEqual(sent?["recent"], .number(1))
+        let key = AppleAgentIngestionHostKey(sessionID: source.sessionID)
+        let discovered = AppleAgentWarmTarget(thread: thread, locator: "/fixture/known", scope: connection.contextScope,
+            registrationID: source.registrationID, key: key, installationKey: source.lifecycleIntegrationCacheKey)
+        coordinator.recentWarmTargets = [discovered]
+        coordinator.scheduleWarm(sessionID: source.sessionID)
+        await attempt.task?.value
+        let refinement = await relay.lastRequest("warm")
+        XCTAssertEqual(refinement?["targets"], .array([discovered.wire]))
+        XCTAssertEqual(refinement?["recent"], .number(1))
+        coordinator.recentWarmTargets.removeAll()
+        coordinator.scheduleWarm(sessionID: source.sessionID)
+        await attempt.task?.value
+        let refined = await relay.sentRequestIDs("warm")
+        XCTAssertEqual(refined.count, 2)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testSpeculativeMoshHelloRecordsCapabilitiesWithoutStartingDiscovery() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        await coordinator.setExperimentEnabled(true)
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 4,
+            incarnation: AgentIncarnationToken("warm-test")!, transport: .mosh, capabilities: [.observe])
+        let relay = try AppleWindowTestHandle(piSessions: true, openCodeSessions: true, kimiSessions: true, extraCapabilities: ["warm.v1"])
+        var discoveries = 0
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: binding.liveSessionID, discover: { discoveries += 1; return .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, send: { _, _ in false }, jump: { _ in },
+            projectorExecAvailability: { _, _ in XCTFail("requested a renewable carrier"); return .unavailable(.staleCarrier) },
+            readCarrier: { binding })
+        let hostID = UUID()
+        coordinator.sessionRoutes[source.sessionID] = .init(hostID: hostID, hostDisplayLabel: "", source: source, profiles: { [] },
+            carrierGeneration: 4, existingExec: { _, _ in .available(.init { _ in relay }) })
+        coordinator.sessionReadCarriers[source.sessionID] = binding
+        coordinator.noteWarmInstallation(.current, source: source)
+        let attempt = try XCTUnwrap(coordinator.warmAttempts[hostID])
+        await attempt.task?.value
+        let peer = try XCTUnwrap(attempt.host?.connection)
+        XCTAssertTrue(peer.supportsPiSessions && peer.supportsOpenCodeSessions && peer.supportsKimiSessions)
+        XCTAssertNil(coordinator.sessionRefreshTasks[source.sessionID])
+        XCTAssertEqual(discoveries, 0)
+        XCTAssertNil(coordinator.sessionConformingProviders[source.sessionID])
+        let hints = await relay.sentRequestIDs("warm")
+        XCTAssertEqual(hints.count, 1)
+        _ = try await coordinator.nativeHost(source: source)
+        XCTAssertTrue(coordinator.sessionConformingProviders[source.sessionID]?.contains(.pi) == true)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testWaitingForegroundReadPreventsSpeculativeExecReservation() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        await coordinator.setExperimentEnabled(true)
+        let binding = makeBinding(), hostID = UUID(), relay = try AppleWindowTestHandle(extraCapabilities: ["warm.v1"])
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: binding.liveSessionID, discover: { .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, send: { _, _ in false }, jump: { _ in }, readCarrier: { binding })
+        var opens = 0
+        coordinator.registerSessionSource(source, hostID: hostID, existingExec: { _, _ in
+            .available(.init { _ in await MainActor.run { opens += 1 }; return relay })
+        }, profiles: { [] })
+        let thread = AgentThreadID(hostID: hostID, providerID: .claude, providerSessionID: "waiting")!
+        let owner = UUID()
+        coordinator.projectionTaskIDs[thread] = owner
+        coordinator.projectionTasks[thread] = Task {}
+        coordinator.waitingProjectionReads[owner] = (AppleAgentIngestionHostKey(sessionID: binding.liveSessionID), nil)
+        coordinator.noteWarmInstallation(.current, source: source)
+        await coordinator.warmAttempts[hostID]?.task?.value
+        XCTAssertTrue(coordinator.ingestionHosts.isEmpty)
+        XCTAssertEqual(opens, 0)
+        coordinator.projectionTaskIDs.removeValue(forKey: thread)
+        coordinator.projectionTasks.removeValue(forKey: thread)
+        coordinator.waitingProjectionReads.removeValue(forKey: owner)
+        coordinator.scheduleWarm(sessionID: source.sessionID)
+        await coordinator.warmAttempts[hostID]?.task?.value
+        XCTAssertEqual(opens, 1)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testCurrentInstallationQualifiesWarmBeforePaneInspectionAndRetiresWithRegistration() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        await coordinator.setExperimentEnabled(true)
+        let binding = makeBinding(), hostID = UUID()
+        var inspect: CheckedContinuation<AgentCurrentIntegrationTarget?, Never>?
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: binding.liveSessionID,
+            discover: { .success([]) }, observe: { _ in nil }, inspect: { _ in nil },
+            automaticallyProbeLifecycleIntegration: true, probeLifecycleIntegration: { .current },
+            inspectCurrentIntegration: { await withCheckedContinuation { inspect = $0 } },
+            send: { _, _ in false }, jump: { _ in }, readCarrier: { binding })
+        let old = try AppleWindowTestHandle(extraCapabilities: ["warm.v1"], holdHello: true)
+        coordinator.registerSessionSource(source, hostID: hostID, existingExec: { _, _ in .available(.init { _ in old }) }, profiles: { [] })
+        let opening = await waitForInitialPrefetch {
+            let hello = await old.waitingForHello
+            return inspect != nil && hello
+        }
+        XCTAssertTrue(opening)
+        let oldTask = try XCTUnwrap(coordinator.warmAttempts[hostID]?.task)
+        XCTAssertEqual(coordinator.warmInstallations[source.sessionID], source.registrationID)
+        let nextRelay = try AppleWindowTestHandle(extraCapabilities: ["warm.v1"])
+        let next = AgentSessionSource(registrationID: UUID(), sessionID: source.sessionID, discover: { .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, automaticallyProbeLifecycleIntegration: false,
+            send: { _, _ in false }, jump: { _ in }, readCarrier: { binding })
+        coordinator.registerSessionSource(next, hostID: hostID, existingExec: { _, _ in .available(.init { _ in nextRelay }) }, profiles: { [] })
+        inspect?.resume(returning: nil)
+        await oldTask.value
+        coordinator.noteWarmInstallation(.current, source: source)
+        XCTAssertNil(coordinator.warmInstallations[source.sessionID])
+        XCTAssertNil(coordinator.warmAttempts[hostID])
+        let retiredClosed = await old.isClosed, retiredHints = await old.sentRequestIDs("warm")
+        XCTAssertTrue(retiredClosed)
+        XCTAssertTrue(retiredHints.isEmpty)
+        coordinator.noteWarmInstallation(.current, source: next)
+        await coordinator.warmAttempts[hostID]?.task?.value
+        let hints = await nextRelay.sentRequestIDs("warm")
+        XCTAssertEqual(hints.count, 1)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testDisableDuringWarmHelloRetiresOnlyThatOpening() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))
+        await coordinator.setExperimentEnabled(true)
+        let relay = try AppleWindowTestHandle(holdHello: true)
+        let binding = makeBinding(), hostID = UUID()
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: binding.liveSessionID, discover: { .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, send: { _, _ in false }, jump: { _ in }, readCarrier: { binding })
+        coordinator.registerSessionSource(source, hostID: hostID, existingExec: { _, _ in .available(.init { _ in relay }) }, profiles: { [] })
+        coordinator.noteWarmInstallation(.current, source: source)
+        let opening = try XCTUnwrap(coordinator.warmAttempts[hostID]?.task)
+        let hello = await waitForInitialPrefetch { await relay.waitingForHello }
+        XCTAssertTrue(hello)
+        await coordinator.setExperimentEnabled(false)
+        await opening.value
+        let closed = await relay.isClosed, traffic = await relay.sentKinds
+        XCTAssertTrue(closed)
+        XCTAssertTrue(traffic.isEmpty)
+        XCTAssertTrue(coordinator.ingestionHosts.isEmpty)
+        XCTAssertTrue(coordinator.warmAttempts.isEmpty)
+    }
+
+    @MainActor
+    func testReadTimingNegotiationAndOptionalIntegerFields() async throws {
+        let fixture = AgentJSONValue.object(["queueMs": .number(0), "runMs": .number(17), "slices": .number(2), "indexMs": .string("invalid")])
+        for advertised in [false, true] {
+            let relay = try AppleWindowTestHandle(autoBootstrap: true,
+                extraCapabilities: advertised ? ["read.timing.v1"] : [], pageTiming: fixture)
+            let connection = try await AppleAgentIngestionConnection.open(factory: .init { _ in relay }, binding: makeBinding())
+            let reply = try await connection.request(["kind": .string("window.read"), "thread": .string("thread"),
+                "operation": .string("bootstrap"), "windowVersion": .number(0), "readTiming": .bool(true)])
+            let request = await relay.lastRequest("window.read")
+            XCTAssertEqual(request?["readTiming"], advertised ? .bool(true) : nil)
+            var timing = AgentOpenTiming()
+            timing.note(reply.timing, records: 0, bytesRead: nil)
+            timing.note(reply.timing, records: 0, bytesRead: nil)
+            let fields = timing.line(provider: "claude", direction: "latest", result: "ok")
+            XCTAssertTrue(fields.contains(advertised ? "hostQueueMs=0 hostRunMs=34 hostSlices=4 hostIndexMs=-"
+                                                     : "hostQueueMs=- hostRunMs=- hostSlices=- hostIndexMs=-"))
+            await connection.close()
+        }
+        let malformed = AppleAgentIngestionConnection.HostTiming(.object(["slices": .number(1.5), "runMs": .number(-1)]))
+        XCTAssertNil(malformed.slices)
+        XCTAssertNil(malformed.runMs)
+    }
+
+    /// The open-timing line adds up the host's costs per page and names stages
+    /// in first-entry order. It carries only fixed tokens and numbers, never
+    /// titles, paths, prompts or host names.
+    func testOpenTimingLineIsContentFreeAndAddsUpHostCosts() {
+        var timing = AgentOpenTiming()
+        timing.initial = true; timing.concurrent = 3; timing.retry = 1
+        timing.enter("connection"); timing.enter("resolve"); timing.enter("read"); timing.enter("connection")
+        timing.note(AppleAgentIngestionConnection.ReadTiming(busyRetries: 2, queued: .milliseconds(150),
+            hostWait: .milliseconds(1600), stream: .milliseconds(4), frameBytes: 1234), records: 100, bytesRead: 131_116_768)
+        timing.note(AppleAgentIngestionConnection.ReadTiming(busyRetries: 1, queued: .milliseconds(50),
+            hostWait: .milliseconds(400), stream: .milliseconds(6), frameBytes: 766), records: 50, bytesRead: nil)
+        let line = timing.line(provider: "claude", direction: "latest", result: "ok")
+        XCTAssertTrue(line.hasPrefix("v2-open-timing provider=claude direction=latest initial=true result=ok totalMs="), line)
+        for field in ["concurrent=3", "retry=1", "pages=2", "busy=3", "queuedMs=200", "hostWaitMs=2000", "streamMs=10",
+                      "hostReadBytes=131116768", "records=150", "frameBytes=2000"] {
+            XCTAssertTrue(line.split(separator: " ").contains(Substring(field)), "\(field) missing: \(line)")
+        }
+        let stages = line.split(separator: " ").first { $0.hasPrefix("stages=") }.map(String.init) ?? ""
+        XCTAssertEqual(stages.dropFirst("stages=".count).split(separator: ",").map { $0.split(separator: ":")[0] },
+                       ["queued", "connection", "resolve", "read"])
+        XCTAssertNil(line.range(of: #"[^A-Za-z0-9=:,. _-]"#, options: .regularExpression), line)
+    }
+
+    /// Several threads opened at once on one host: the host admits two reads
+    /// per client, so a third waits for a permit instead of spending its busy
+    /// retries and failing into the read-retry ladder. A cancelled waiter
+    /// gives its turn back, and closing fails the rest.
+    @MainActor
+    func testReadsBeyondTwoWaitForAPermitInsteadOfFailingBusy() async throws {
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 4,
+            incarnation: AgentIncarnationToken("window-test")!, transport: .ssh, capabilities: [.observe])
+        let handle = try AppleWindowTestHandle(heldRequestKinds: ["resolve"])
+        let connection = try await AppleAgentIngestionConnection.open(factory: .init { _ in handle }, binding: binding)
+        /// nil once answered; "cancelled" or the ingestion code otherwise.
+        func resolve(_ n: Int) -> Task<String?, Never> {
+            Task { @MainActor in
+                do {
+                    _ = try await connection.request(["kind": .string("resolve"), "provider": .string("claude"),
+                                                      "transcriptRef": .string("t\(n)")])
+                    return nil
+                } catch is CancellationError { return "cancelled" }
+                catch AgentIngestionError.remote(let code) { return code }
+                catch { return "other" }
+            }
+        }
+        func admitted(_ count: Int) async -> [String] {
+            for _ in 0..<200 {
+                let refs = await handle.sentResolves().map(\.ref)
+                if refs.count >= count { return refs }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return await handle.sentResolves().map(\.ref)
+        }
+        let first = resolve(1), second = resolve(2)
+        let firstTwo = await admitted(2)
+        XCTAssertEqual(Set(firstTwo), ["t1", "t2"])
+        let third = resolve(3)
+        try await Task.sleep(for: .milliseconds(100))
+        let whileFull = await handle.sentResolves().map(\.ref)
+        XCTAssertEqual(whileFull.count, 2, "A third read must wait for a permit, not race the host's admission")
+        third.cancel()
+        let cancelled = await third.value
+        XCTAssertEqual(cancelled, "cancelled")
+        let fourth = resolve(4)
+        try await Task.sleep(for: .milliseconds(50))
+        let fifth = resolve(5)
+        try await Task.sleep(for: .milliseconds(50))
+        let resolves = await handle.sentResolves()
+        let firstID = try XCTUnwrap(resolves.first { $0.ref == "t1" }?.id)
+        try await handle.inject(["kind": .string("error"), "code": .string("sourceMissing"), "id": .string(firstID)])
+        let firstResult = await first.value
+        XCTAssertEqual(firstResult, "sourceMissing")
+        let afterRelease = await admitted(3)
+        XCTAssertEqual(afterRelease.count, 3, "The released permit goes to one waiter; a cancelled one took none")
+        XCTAssertEqual(afterRelease.last, "t4", "Waiters are served in order")
+        try await Task.sleep(for: .milliseconds(100))
+        let stillThree = await handle.sentResolves().count
+        XCTAssertEqual(stillThree, 3)
+        await connection.close(error: AgentIngestionError.remote("disconnected"))
+        for task in [second, fourth, fifth] {
+            let result = await task.value
+            XCTAssertEqual(result, "disconnected")
         }
     }
 
@@ -5108,6 +9747,265 @@ final class AppleAgentServicesTests: XCTestCase {
     }
 
     @MainActor
+    private func scopedPaneFixture(_ scopes: [Int: Int], holdHistory: Bool = true) async throws
+        -> (AgentCenterV2Coordinator, AgentSessionSource, [(id: AgentThreadID, route: AppleAgentProjectionRoute)], AppleScopedReaderTestFactory) {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("agent-scopes-\(UUID()).json")))
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let session = UUID(), host = UUID(), factory = AppleScopedReaderTestFactory(scopes, holdHistory: holdHistory)
+        let token = try XCTUnwrap(AgentIncarnationToken("fixture-carrier"))
+        let carrier = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 4, incarnation: token,
+                                          transport: .sshTmux, capabilities: [.observe])
+        let source = AgentSessionSource(registrationID: UUID(), sessionID: session, discover: { .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, automaticallyProbeLifecycleIntegration: false,
+            send: { _, _ in false }, jump: { _ in },
+            projectorExecAvailability: { _, _ in .available(.init { try await factory.open($0) }) }, readCarrier: { carrier })
+        coordinator.sessionRoutes[session] = .init(hostID: host, hostDisplayLabel: "fixture",
+            source: source, profiles: { [] }, carrierGeneration: 4)
+        var panes: [(id: AgentThreadID, route: AppleAgentProjectionRoute)] = []
+        for pid in scopes.keys.sorted() {
+            let id = try XCTUnwrap(AgentThreadID(hostID: host, providerID: .claude, providerSessionID: "pane-\(pid)"))
+            let binding = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 4, incarnation: token,
+                transport: .sshTmux, tmuxSession: "rig", windowID: "1", paneID: "\(pid)", agentPID: pid, capabilities: [.observe, .send])
+            let location = AgentLocation(sessionID: session, hostName: "fixture", transportLabel: "ssh",
+                tmuxSessionName: "rig", windowID: 1, windowName: "rig", paneID: pid)
+            let locator = Data(("/" + id.providerSessionID).utf8).base64EncodedString().trimmingCharacters(in: CharacterSet(charactersIn: "="))
+            let route = AppleAgentProjectionRoute(transcriptRef: locator, providerID: .claude, binding: binding, source: source)
+            coordinator.threadRoutes[id] = .init(registrationID: source.registrationID, location: location, profile: .builtInClaudeCode,
+                binding: binding, sourceIdentity: "fixture", lifecycleEvent: .init(version: 9, provider: "claude", event: "Stop",
+                    state: .idle, reason: "", timestampNanoseconds: 1, providerSessionID: id.providerSessionID,
+                    turnID: "", notificationType: "", permissionMode: "", agentPID: pid, transcriptRef: locator))
+            await coordinator.runtime.register(.init(id: id, providerName: "Claude", availability: .init(content: true, status: true,
+                actions: true, spawn: false, fork: false, search: true)), binding: binding)
+            panes.append((id, route))
+        }
+        return (coordinator, source, panes, factory)
+    }
+
+    @MainActor
+    func testPlainMoshLeaseCallbackPreservesTheOpeningThatRenewsSSH() async throws {
+        let coordinator = AgentCenterV2Coordinator(metadata: .init(fileURL: FileManager.default.temporaryDirectory
+            .appendingPathComponent("mosh-renewal-\(UUID()).json")))
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let leases = MoshAgentReadCarrier<Int>(close: { _ in })
+        leases.replace(with: 1)
+        let registration = UUID(), session = UUID()
+        let carrier = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 4, incarnation: makeBinding().incarnation,
+            transport: .mosh, capabilities: [.observe])
+        let process = AgentTerminalBinding(liveSessionID: session, carrierGeneration: 4, incarnation: carrier.incarnation,
+            transport: .mosh, agentPID: 42, capabilities: [.observe])
+        var events: [Bool] = []
+        leases.onChange = { ready in
+            events.append(ready)
+            coordinator.agentCarrierChanged(sessionID: session, registrationID: registration, connected: ready, transport: .mosh)
+        }
+        let source = AgentSessionSource(registrationID: registration, sessionID: session, discover: { .success([]) },
+            observe: { _ in nil }, inspect: { _ in nil }, automaticallyProbeLifecycleIntegration: false,
+            send: { _, _ in false }, jump: { _ in }, projectorExecAvailability: { _, _ in .available(.init { request in
+                let hello = try XCTUnwrap(JSONDecoder().decode(AgentJSONValue.self, from: request.stdin.dropFirst(4)).objectValue)
+                let renew = hello["contextPID"] != nil
+                let lease = try await leases.acquire(isUsable: { $0 == 2 || !renew }, open: { 2 })
+                return try AppleWindowTestHandle(epoch: "lease-\(lease.value)", contextScope: String(format: "%016x", lease.value))
+            }) }, readCarrier: { carrier })
+        coordinator.sessionRoutes[session] = .init(hostID: UUID(), hostDisplayLabel: "fixture", source: source,
+                                                  profiles: { [] }, carrierGeneration: 4)
+        let (_, old) = try await coordinator.nativeHost(source: source)
+        let (host, next) = try await coordinator.nativeHost(source: source, context: process)
+        let closed = await waitForInitialPrefetch { old.isClosed }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(events, [false, true])
+        XCTAssertEqual(next.epoch, "lease-2")
+        XCTAssertTrue(coordinator.ingestionHosts[.init(sessionID: session, binding: process)] === host)
+        _ = try await next.request(["kind": .string("heartbeat")])
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testFourthSelectedScopeRetiresIdleLRUAndReopensItsReaderPlace() async throws {
+        let (coordinator, source, panes, factory) = try await scopedPaneFixture([41: 2, 42: 3, 43: 4])
+        let catalog = try await coordinator.nativeHost(source: source)
+        let oldest = panes[0], recent = panes[1], selected = panes[2]
+        for pane in [oldest, recent] {
+            coordinator.projectDiscoveredTranscript(pane.id, route: pane.route)
+            await coordinator.projectionTasks[pane.id]?.value
+        }
+        let oldestKey = AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: oldest.route.binding)
+        let old = try XCTUnwrap(coordinator.ingestionHosts[oldestKey]?.connection)
+        coordinator.presentation.selectedThreadID = oldest.id
+        coordinator.openSearchResult(.init(threadID: oldest.id, recordID: "message-3", excerpt: "", sequence: 3))
+        await coordinator.projectionTasks[oldest.id]?.value
+        coordinator.presentation.finishSearchLanding(try XCTUnwrap(coordinator.presentation.searchLanding))
+        coordinator.readerPlaces.removeValue(forKey: oldest.id) // The detached place is still in Core.
+        coordinator.noteWindowSelection(recent.id)
+        _ = try await coordinator.nativeHost(source: source)
+        let catalogRelay = try await factory.relay(1)
+        try await catalogRelay.injectFrame([["kind": .string("page.begin"), "id": .string("watch_catalog"),
+            "thread": .string("catalog-1"), "sourceIdentity": .string("initial-fixture"), "operation": .string("bootstrap")]])
+        _ = try await catalog.1.request(["kind": .string("heartbeat")])
+        XCTAssertTrue(catalog.1.hasPendingTransaction)
+        coordinator.ingestionOpenDetails.insert(oldest.id)
+        let send = try XCTUnwrap(AgentTextSendRequest(threadID: recent.id, binding: recent.route.binding, text: "fixture", queueWhenWorking: false))
+        let lease = try await coordinator.runtime.acquireLease(threadID: recent.id, action: .send, binding: recent.route.binding, textRequest: send)
+        let protected = await coordinator.runtime.ingestionWindowSnapshot(for: recent.id)
+        XCTAssertEqual(protected?.retainsOutgoing, true)
+        coordinator.presentation.selectedThreadID = selected.id
+        coordinator.refreshVisibleTranscript(selected.id)
+        await coordinator.projectionTasks[selected.id]?.value
+        let stillOccupied = await factory.opened
+        XCTAssertEqual(stillOccupied, [1, 2, 3], "a displayed reader, an unresolved send and a partial watch page own the relays")
+        try await catalogRelay.injectFrame([["kind": .string("page.end"), "id": .string("watch_catalog"),
+            "thread": .string("catalog-1"), "records": .number(0), "hasNewer": .bool(false), "hasOlder": .bool(false),
+            "liveCursor": .string("live"), "window": .object(["lane": .string("bootstrap"), "version": .number(1),
+                "segmentID": .string("head"), "before": .string("b"), "after": .string("a"),
+                "hasOlder": .bool(false), "hasNewer": .bool(false)])]])
+        let idle = await waitForInitialPrefetch { !catalog.1.hasPendingTransaction }
+        XCTAssertTrue(idle)
+        await coordinator.runtime.releaseLease(lease)
+        coordinator.ingestionOpenDetails.remove(oldest.id)
+        coordinator.presentation.selectedThreadID = selected.id
+        coordinator.ingestionOpenDetails.insert(selected.id)
+        coordinator.refreshVisibleTranscript(selected.id)
+        await coordinator.projectionTasks[selected.id]?.value
+        let admissions = await factory.opened
+        XCTAssertEqual(admissions, [1, 2, 3, 4])
+        XCTAssertTrue(old.isClosed)
+        XCTAssertEqual(Set(coordinator.ingestionHosts.values.map(ObjectIdentifier.init)).count, 3)
+        XCTAssertEqual(coordinator.readerPlaces[oldest.id]?.recordID, "message-3")
+        XCTAssertEqual(coordinator.projectionRoutes[oldest.id]?.transcriptRef, oldest.route.transcriptRef)
+        XCTAssertEqual(coordinator.ingestionScopes[oldestKey], "0000000000000002")
+        XCTAssertEqual(coordinator.presentation.threadSnapshots[selected.id]?.messages.last?.recordID, "message-10")
+        coordinator.ingestionOpenDetails.remove(selected.id)
+        coordinator.cancelInitialPrefetch(selected.id)
+        coordinator.presentation.selectedThreadID = oldest.id
+        coordinator.ingestionOpenDetails.insert(oldest.id)
+        coordinator.refreshVisibleTranscript(oldest.id)
+        await coordinator.projectionTasks[oldest.id]?.value
+        let reopened = try await factory.relay(2)
+        let seeks = await reopened.seekRequests
+        XCTAssertEqual(seeks.last?["recordID"], .string("message-3"))
+        XCTAssertFalse(coordinator.ingestionHosts[oldestKey]?.connection === old)
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    @MainActor
+    func testVisibleInventoryReclaimsOneIdleRelayAfterSelectedWork() async throws {
+        let (coordinator, source, panes, factory) = try await scopedPaneFixture([41: 2, 42: 3, 43: 4], holdHistory: false)
+        addTeardownBlock { await coordinator.setExperimentEnabled(false) }
+        coordinator.heartbeatSleep = { _ in try await Task.sleep(for: .seconds(60)) }
+        let key = AppleAgentIngestionHostKey(sessionID: source.sessionID)
+        let inventoryKey = "\(source.sessionID.uuidString):native"
+        @MainActor func refreshInventory() async {
+            coordinator.inventoryRetryAfter[inventoryKey] = .distantPast
+            coordinator.startInventory(sessionID: source.sessionID)
+            await coordinator.inventoryTasks[inventoryKey]?.value
+        }
+        await refreshInventory()
+        let catalogue = try XCTUnwrap(coordinator.ingestionHosts[key]?.connection)
+        let listed = try XCTUnwrap(AgentThreadID(hostID: panes[0].id.hostID, providerID: .claude, providerSessionID: "catalog-1"))
+        XCTAssertNotNil(coordinator.historicalRoutes[listed])
+        var peers: [AppleAgentIngestionConnection] = []
+        coordinator.presentation.setThreadDetailVisible(true)
+        for pane in panes {
+            coordinator.presentation.selectedThreadID = pane.id
+            coordinator.ingestionOpenDetails = [pane.id]
+            coordinator.refreshVisibleTranscript(pane.id)
+            await coordinator.projectionTasks[pane.id]?.value
+            await coordinator.initialPrefetchTasks[pane.id]?.value
+            let host = try XCTUnwrap(coordinator.ingestionHosts[.init(sessionID: source.sessionID, binding: pane.route.binding)])
+            await host.interestTask?.value
+            XCTAssertTrue(host.bootstrapped.contains(pane.id))
+            peers.append(try XCTUnwrap(host.connection))
+        }
+        let opened = await factory.opened
+        XCTAssertEqual(opened, [1, 2, 3, 4])
+        XCTAssertTrue(catalogue.isClosed)
+        XCTAssertNil(coordinator.ingestionHosts[key])
+
+        let selected = panes[2]
+        let relay = try await factory.relay(4)
+        await relay.hold("window.ack")
+        coordinator.requestOlderPage(selected.id)
+        let ackPending = await waitForInitialPrefetch { await relay.heldCount("window.ack") == 1 }
+        XCTAssertTrue(ackPending)
+        coordinator.presentation.setThreadDetailVisible(false)
+        coordinator.presentation.onAction?(.detailVisibility(selected.id, false, mount: nil))
+        let onList = await waitForInitialPrefetch { !coordinator.isDisplayingThread(selected.id) }
+        XCTAssertTrue(onList)
+        let siblingsIdle = await waitForInitialPrefetch {
+            panes.prefix(2).allSatisfy { pane in
+                guard let host = coordinator.ingestionHosts[.init(sessionID: source.sessionID, binding: pane.route.binding)] else { return false }
+                return host.interestTask == nil && host.connection?.hasPendingTransaction == false
+            }
+        }
+        XCTAssertTrue(siblingsIdle)
+        await refreshInventory()
+        XCTAssertNil(coordinator.ingestionHosts[key], "a visible list yields until the selected page's ACK finishes")
+        try await relay.release("window.ack")
+        await coordinator.projectionTasks[selected.id]?.value
+
+        let send = try XCTUnwrap(AgentTextSendRequest(threadID: selected.id, binding: selected.route.binding, text: "fixture", queueWhenWorking: false))
+        let lease = try await coordinator.runtime.acquireLease(threadID: selected.id, action: .send, binding: selected.route.binding, textRequest: send)
+        coordinator.presentation.pendingSends[selected.id] = lease.token
+        await refreshInventory()
+        XCTAssertNil(coordinator.ingestionHosts[key], "a send on this endpoint has priority even when two other scopes are idle")
+        let retry = try XCTUnwrap(coordinator.inventoryRetryTasks[source.sessionID])
+        await coordinator.runtime.releaseLease(lease)
+        coordinator.presentation.pendingSends.removeValue(forKey: selected.id)
+
+        await retry.value
+        await coordinator.inventoryTasks[inventoryKey]?.value
+        let restored = try XCTUnwrap(coordinator.ingestionHosts[key])
+        let admissions = await factory.opened
+        XCTAssertEqual(admissions, [1, 2, 3, 4, 1])
+        XCTAssertEqual(restored.threads[listed], "catalog-1")
+        XCTAssertEqual(coordinator.nativeInventoryWorked[source.sessionID], true)
+        XCTAssertTrue(peers[0].isClosed)
+        XCTAssertFalse(peers[1].isClosed)
+        XCTAssertFalse(peers[2].isClosed)
+        XCTAssertEqual(Set(coordinator.ingestionHosts.values.map(ObjectIdentifier.init)).count, 3)
+    }
+
+    @MainActor
+    func testReturnInventoryRestoresBothLivePIDWatchesOnSuccessorPeer() async throws {
+        for scope in [1, 2] {
+            let (coordinator, source, panes, _) = try await scopedPaneFixture([41: scope, 42: scope])
+            let selected = panes[0], sibling = panes[1]
+            let catalog = try await coordinator.nativeHost(source: source)
+            let original = try await coordinator.nativeHost(source: source, context: selected.route.binding)
+            for pane in panes {
+                coordinator.projectDiscoveredTranscript(pane.id, route: pane.route)
+                await coordinator.projectionTasks[pane.id]?.value
+            }
+            let siblingKey = AppleAgentIngestionHostKey(sessionID: source.sessionID, binding: sibling.route.binding)
+            XCTAssertTrue(coordinator.ingestionHosts[siblingKey] === original.0)
+            coordinator.presentation.selectedThreadID = selected.id
+            coordinator.ingestionOpenDetails.insert(selected.id)
+            coordinator.ingestionVisibleCards.insert(sibling.id)
+            coordinator.scheduleNativeInterests()
+            await original.0.interestTask?.value
+            XCTAssertEqual(original.0.interests[sibling.id], false)
+            coordinator.setSurfaceDemand(false)
+            await original.0.interestTask?.value
+            await original.1.close()
+            if catalog.0 !== original.0 { await catalog.1.close() }
+            coordinator.setSurfaceDemand(true, restoring: selected.id)
+            let restored = await waitForInitialPrefetch {
+                guard let host = coordinator.ingestionHosts[siblingKey] else { return false }
+                return host !== original.0 && host.interests[selected.id] == true && host.interests[sibling.id] == false &&
+                    coordinator.nativeInventoryWorked[source.sessionID] == true && coordinator.inventoryTasks.isEmpty
+            }
+            XCTAssertTrue(restored)
+            let host = try XCTUnwrap(coordinator.ingestionHosts[siblingKey])
+            let peer = try XCTUnwrap(host.connection)
+            XCTAssertTrue(peer.isSubscribed(sibling.id.providerSessionID))
+            XCTAssertFalse(host.bootstrapped.contains(sibling.id))
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    @MainActor
     func testProcessContextsShareOnlyAdmittedServiceAndKeepSiblingWaiters() async throws {
         for transport: AgentTransportKind in [.ssh, .sshTmux, .mosh, .moshTmux] {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("agent-context-\(UUID())")
@@ -5132,11 +10030,21 @@ final class AppleAgentServicesTests: XCTestCase {
             coordinator.sessionRoutes[carrier.liveSessionID] = AppleAgentSessionRoute(hostID: UUID(), hostDisplayLabel: "fixture",
                 source: source, profiles: { [] }, carrierGeneration: 4)
             let baseline = try await coordinator.nativeHost(source: source)
+            let pinned = AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: "pinned")!
+            _ = try await coordinator.nativeHost(source: source, context: context(99))
+            coordinator.historicalRoutes[pinned] = .init(transcriptRef: "/fixture/pinned", providerID: .claude,
+                binding: context(99), source: source)
             let first = Task { try await coordinator.nativeHost(source: source, context: context(42)) }
             let second = Task { try await coordinator.nativeHost(source: source, context: context(42)) }
             let cancelled = Task { try await coordinator.nativeHost(source: source, context: context(42)) }
             for _ in 0..<100 { if await factory.pending { break }; try await Task.sleep(for: .milliseconds(10)) }
             let pending = await factory.pending; XCTAssertTrue(pending)
+            do {
+                _ = try await coordinator.nativeHost(source: source, context: context(100))
+                XCTFail("the held hello and two established relays already occupy three channels")
+            } catch { XCTAssertEqual(error as? AgentIngestionError, .capacityExceeded) }
+            let occupied = await factory.contexts
+            XCTAssertEqual(occupied, [0, 99, 42])
             cancelled.cancel(); await factory.release()
             let a = try await first.value, b = try await second.value
             XCTAssertTrue(a.0 === baseline.0 && b.0 === baseline.0)
@@ -5145,6 +10053,17 @@ final class AppleAgentServicesTests: XCTestCase {
             XCTAssertTrue(reused.0 === baseline.0)
             let other = try await coordinator.nativeHost(source: source, context: context(99))
             XCTAssertFalse(other.0 === baseline.0)
+            let lateOpen = Task { try await coordinator.nativeHost(source: source, context: context(43)) }
+            let opening = await waitForInitialPrefetch { await factory.pending }
+            XCTAssertTrue(opening)
+            lateOpen.cancel()
+            _ = await lateOpen.result
+            do {
+                _ = try await coordinator.nativeHost(source: source, context: context(100),
+                    existingExec: (carrier, .init { try await factory.open($0) }))
+                XCTFail("a cancelled factory still owns its channel reservation until it returns")
+            } catch { XCTAssertEqual(error as? AgentIngestionError, .capacityExceeded) }
+            await factory.release()
             let borrowedAgain = try await coordinator.nativeHost(source: source)
             XCTAssertTrue(borrowedAgain.0 === baseline.0, "An admitted connection must not be replaced by a new alias")
             let thread = AgentThreadID(hostID: UUID(), providerID: .codex, providerSessionID: "collision")!
@@ -5158,7 +10077,7 @@ final class AppleAgentServicesTests: XCTestCase {
             XCTAssertThrowsError(try coordinator.claimNativeThread(thread, host: other.0))
             _ = try await baseline.1.request(["kind": .string("heartbeat")])
             let requests = await factory.contexts
-            XCTAssertEqual(requests, [0, 42, 99], "Only the initial context sends a PID; retained history reuses its connection")
+            XCTAssertEqual(requests, [0, 99, 42, 43], "only new contexts open channels")
             let abandoned = Task { try await coordinator.nativeHost(source: source, context: context(200)) }
             for _ in 0..<100 { if await factory.contexts.contains(200) { break }; try await Task.sleep(for: .milliseconds(10)) }
             abandoned.cancel()
@@ -5190,18 +10109,46 @@ final class AppleAgentServicesTests: XCTestCase {
             _ = try await upgraded.1.request(["kind": .string("heartbeat")])
             coordinator.closeIngestionHosts()
             await factory.allowProcesses()
-            for pid in 100..<108 {
+            for pid in 100..<103 {
                 _ = try await coordinator.nativeHost(source: source, context: context(pid))
             }
             for host in coordinator.ingestionHosts.values { if let connection = host.connection { await connection.close() } }
-            let ninth = try await coordinator.nativeHost(source: source, context: context(108))
-            XCTAssertFalse(ninth.1.isClosed, "Closed scopes must not consume all eight admission slots")
+            let next = try await coordinator.nativeHost(source: source, context: context(103))
+            XCTAssertFalse(next.1.isClosed, "closed scopes release their channel")
             coordinator.closeIngestionHosts()
             await coordinator.setExperimentEnabled(false)
             for _ in 0..<100 { if await factory.allClosed { break }; try await Task.sleep(for: .milliseconds(10)) }
             let closed = await factory.allClosed; XCTAssertTrue(closed)
         }
     }
+}
+
+/// Each exec opens a fresh peer. Only its hello identifies which PID roots coincide.
+private actor AppleScopedReaderTestFactory {
+    let scopes: [Int: Int]
+    let holdHistory: Bool
+    private(set) var opened: [Int] = []
+    private var latest: [Int: AppleInitialPrefetchTestHandle] = [:]
+    init(_ scopes: [Int: Int], holdHistory: Bool) {
+        self.scopes = scopes
+        self.holdHistory = holdHistory
+    }
+
+    func open(_ request: AgentExecRequest) throws -> AppleInitialPrefetchTestHandle {
+        let hello = try XCTUnwrap(JSONDecoder().decode(AgentJSONValue.self, from: request.stdin.dropFirst(4)).objectValue)
+        let scope: Int
+        if let known = hello["contextScope"]?.stringValue { scope = try XCTUnwrap(Int(known, radix: 16)) }
+        else if let pid = hello["contextPID"]?.numberValue { scope = try XCTUnwrap(scopes[NSDecimalNumber(decimal: pid).intValue]) }
+        else { scope = 1 }
+        let sessions = scopes.filter { $0.value == scope }.keys.map { "pane-\($0)" }
+        let peer = try AppleInitialPrefetchTestHandle(epoch: "scope-\(scope)", scope: String(format: "%016x", scope),
+                                                      sessions: sessions + ["catalog-\(scope)"], holdHistory: holdHistory)
+        opened.append(scope)
+        latest[scope] = peer
+        return peer
+    }
+
+    func relay(_ scope: Int) throws -> AppleInitialPrefetchTestHandle { try XCTUnwrap(latest[scope]) }
 }
 
 private actor AppleContextTestFactory {
@@ -5224,7 +10171,7 @@ private actor AppleContextTestFactory {
         } else if processExited { throw AgentIngestionError.remote("contextProcessUnavailable") }
         contexts.append(pid)
         if pid == 200 { try await Task.sleep(for: .seconds(30)) }
-        if pid == 42 { await withCheckedContinuation { gate = $0 } }
+        if pid == 42 || pid == 43 { await withCheckedContinuation { gate = $0 } }
         let epoch = pid >= 99 ? "scope_\(pid)" : "fixture"
         let handle = try AppleWindowTestHandle(epoch: serviceGeneration == 0 ? epoch : "\(epoch)_\(serviceGeneration)",
             contextScope: pid >= 99 ? String(format: "%016x", pid) : "0000000000000001")
@@ -5317,10 +10264,12 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
     private let heldRequestKinds: Set<String>
     private let requestRejections: [String: String]
     private let windowAckGate: AppleSearchTestGate?
+    private let heartbeatGate: AppleSearchTestGate?
     /// Answers a search in two replies, the second only once released.
     private let searchSecondReplyGate: AppleSearchTestGate?
     private let catalog: AppleInventoryTestCatalog?
     private let autoBootstrap: Bool
+    private let pageTiming: AgentJSONValue?
     private(set) var summaryRequestID: AgentJSONValue?
     private var frames: [AgentExecFrame]
     private var waiter: CheckedContinuation<AgentExecFrame?, Error>?
@@ -5330,6 +10279,16 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
     private(set) var sentKinds: [String] = []
     private var sentRequests: [[String: AgentJSONValue]] = []
     func lastRequest(_ kind: String) -> [String: AgentJSONValue]? { sentRequests.last { $0["kind"]?.stringValue == kind } }
+    func sentRequestIDs(_ kind: String) -> [String] {
+        sentRequests.filter { $0["kind"]?.stringValue == kind }.compactMap { $0["id"]?.stringValue }
+    }
+    /// `transcriptRef` → request ID of each admitted resolve, in admission order.
+    func sentResolves() -> [(ref: String, id: String)] {
+        sentRequests.filter { $0["kind"]?.stringValue == "resolve" }.compactMap { request in
+            guard let ref = request["transcriptRef"]?.stringValue, let id = request["id"]?.stringValue else { return nil }
+            return (ref, id)
+        }
+    }
     private(set) var subscribeInterests: [String] = []
     private(set) var busyReads = 0
     func rejectReads(_ count: Int) { busyReads = count }
@@ -5342,7 +10301,8 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
          windowAckGate: AppleSearchTestGate? = nil, searchSecondReplyGate: AppleSearchTestGate? = nil, autoBootstrap: Bool = false,
          holdSubscribeAcknowledgments: Bool = false, holdWindowReleases: Bool = false,
          heldRequestKinds: Set<String> = [], requestRejections: [String: String] = [:],
-         catalog: AppleInventoryTestCatalog? = nil) throws {
+         catalog: AppleInventoryTestCatalog? = nil, extraCapabilities: [String] = [], pageTiming: AgentJSONValue? = nil,
+         holdHello: Bool = false, heartbeatGate: AppleSearchTestGate? = nil) throws {
         self.epoch = epoch
         self.inventoryRows = inventoryRows
         self.inventoryPadding = inventoryPadding
@@ -5354,18 +10314,26 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
         self.heldRequestKinds = heldRequestKinds
         self.requestRejections = requestRejections
         self.windowAckGate = windowAckGate
+        self.heartbeatGate = heartbeatGate
         self.searchSecondReplyGate = searchSecondReplyGate
         self.catalog = catalog
         self.autoBootstrap = autoBootstrap
+        self.pageTiming = pageTiming
+        var capabilities: [AgentJSONValue] = [.string("bounded.windows")]
+        if partitions { capabilities.append(.string("window.partitions")) }
+        if piSessions { capabilities.append(.string("pi.sessions.v1-v3")) }
+        if openCodeSessions { capabilities.append(.string("opencode.sqlite.v1-v2")) }
+        if kimiSessions { capabilities.append(.string("kimi.wire.v1.4-v1.5")) }
+        if readProgress { capabilities.append(.string("read.progress.v1")) }
+        if search { capabilities.append(.string("search.v1")) }
+        capabilities.append(contentsOf: extraCapabilities.map(AgentJSONValue.string))
         let hello = try AgentIngestionFramer.encode(.object(["kind": .string("hello"), "id": .string("hello"),
-            "serviceEpoch": .string(epoch), "contextScope": .string(contextScope), "v": .number(Decimal(version)), "capabilities": .array(
-                [.string("bounded.windows")] + (partitions ? [.string("window.partitions")] : []) +
-                (piSessions ? [.string("pi.sessions.v1-v3")] : []) +
-                (openCodeSessions ? [.string("opencode.sqlite.v1-v2")] : []) +
-                (kimiSessions ? [.string("kimi.wire.v1.4-v1.5")] : []) +
-                (readProgress ? [.string("read.progress.v1")] : []) + (search ? [.string("search.v1")] : []))]))
-        frames = [AgentExecFrame(carrierGeneration: 4, kind: .stdout(hello))!]
+            "serviceEpoch": .string(epoch), "contextScope": .string(contextScope), "v": .number(Decimal(version)),
+            "capabilities": .array(capabilities)]))
+        frames = holdHello ? [] : [AgentExecFrame(carrierGeneration: 4, kind: .stdout(hello))!]
     }
+
+    var waitingForHello: Bool { waiter != nil }
 
     func nextFrame() async throws -> AgentExecFrame? {
         if !frames.isEmpty { return frames.removeFirst() }
@@ -5378,6 +10346,7 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
         let kind = value["kind"]!.stringValue!
         sentKinds.append(kind)
         sentRequests.append(value)
+        if kind == "heartbeat", let heartbeatGate { await heartbeatGate.wait() }
         if let code = requestRejections[kind] {
             try inject(["kind": .string("error"), "id": value["id"]!, "code": .string(code)])
             return
@@ -5462,12 +10431,22 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
             }
             return
         }
-        if kind == "window.ack", let windowAckGate { await windowAckGate.wait() }
+        if kind == "window.ack" {
+            if let windowAckGate { await windowAckGate.wait() }
+            let cursor = value["windowVersion"]?.numberValue == 1 ? "live" : "receipt-live"
+            try inject(["kind": .string("window.acked"), "id": value["id"]!, "thread": value["thread"]!,
+                        "windowVersion": value["windowVersion"]!, "liveCursor": .string(cursor)])
+            return
+        }
         if kind == "summary" {
             if holdSummaries { summaryRequestID = value["id"]; return }
             try inject(["kind": .string("summary"), "id": value["id"]!, "thread": .string("thread"),
                 "revision": .string("metadata"), "modified": .number(1),
                 "records": .array([.object(["type": .string("session-title"), "title": .string("External Codex title")])])])
+            return
+        }
+        if kind == "window.release" {
+            try inject(["kind": .string("window.released"), "id": value["id"]!, "thread": value["thread"]!])
             return
         }
         if kind == "window.cancel" { didCancel = true }
@@ -5481,14 +10460,24 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
 
     func cancel() { closed = true; waiter?.resume(returning: nil); waiter = nil }
 
-    func watchWindow(_ id: String) throws {
+    func watchWindow(_ id: String, version: Int = 1) throws {
+        if version > 1 {
+            try inject(["kind": .string("page.begin"), "id": .string(id), "thread": .string("thread"),
+                        "sourceIdentity": .string("fixture"), "operation": .string("updates"), "from": .string("live")])
+            try inject(["kind": .string("page.end"), "id": .string(id), "thread": .string("thread"), "records": .number(0),
+                        "hasNewer": .bool(false), "liveCursor": .string("live-2"),
+                        "window": .object(["lane": .string("revisions"), "version": .number(Decimal(version))])])
+            return
+        }
         try inject(["kind": .string("page.begin"), "id": .string(id), "thread": .string("thread"),
             "sourceIdentity": .string("fixture"), "operation": .string("bootstrap")])
-        try inject(["kind": .string("page.end"), "id": .string(id), "thread": .string("thread"),
+        var end: [String: AgentJSONValue] = ["kind": .string("page.end"), "id": .string(id), "thread": .string("thread"),
             "records": .number(0), "historyCursor": .null, "hasOlder": .bool(false), "hasNewer": .bool(false),
             "liveCursor": .string("live"), "window": .object([
                 "lane": .string("bootstrap"), "version": .number(1), "segmentID": .string("head"),
-                "before": .string("begin"), "after": .string("end"), "hasOlder": .bool(false), "hasNewer": .bool(false)])])
+                "before": .string("begin"), "after": .string("end"), "hasOlder": .bool(false), "hasNewer": .bool(false)])]
+        end["timing"] = pageTiming
+        try inject(end)
     }
 
     func replyHeldSubscription() throws {
@@ -5498,7 +10487,7 @@ private actor AppleWindowTestHandle: AppleAgentStreamingExecHandle {
 
     func replyHeldWindowRelease() throws {
         guard !pendingWindowReleaseIDs.isEmpty else { return }
-        try inject(["kind": .string("ack"), "id": pendingWindowReleaseIDs.removeFirst()])
+        try inject(["kind": .string("window.released"), "id": pendingWindowReleaseIDs.removeFirst(), "thread": .string("thread")])
     }
 
     func replyHeldSummary() throws {
@@ -5564,17 +10553,56 @@ private actor AppleSilentTestHandle: AppleAgentStreamingExecHandle {
     func cancel() { closed = true; waiter?.resume(returning: nil); waiter = nil }
 }
 
+private actor ApplePromptRetryTestDelays {
+    private(set) var values: [Duration] = []
+
+    func sleep(_ duration: Duration, held: Bool) async throws {
+        values.append(duration)
+        if held { try await Task.sleep(for: .seconds(3_600)) }
+    }
+}
+
 private actor AppleInitialPrefetchTestHandle: AppleAgentStreamingExecHandle {
     private var frames: [AgentExecFrame] = []
     private var waiter: CheckedContinuation<AgentExecFrame?, Error>?
+    private let holdHistory: Bool
     private var heldHistory: [[String: AgentJSONValue]] = []
     private var historyCancellations: [String: AgentJSONValue] = [:]
     private var closed = false
     private var resolveFailures: Int
     private(set) var resolveRequests = 0
+    private(set) var resolvedLocators: [String] = []
+    private(set) var frontierHandles: [String] = []
     private(set) var operations: [String] = []
     private(set) var acknowledgedVersions: [Int] = []
     private(set) var unsubscribes = 0
+    private(set) var subscribedHandles: [String] = []
+    private(set) var subscriptions: [[String: AgentJSONValue]] = []
+    private(set) var releasedHandles: [String] = []
+    private(set) var heartbeats = 0
+    private var liveCursors: [String: String] = [:]
+    private var pendingAppend = false
+    private var bootstrapRefusals = 0
+    private var busyBootstraps = 0
+    func rejectBusyBootstraps(_ count: Int) { busyBootstraps = count }
+    private var expireNextFastWindow = false
+    private var manualAfterFastAck = false
+    func failNextFastSubscriptionAfterAck() { manualAfterFastAck = true }
+    private var resolvedHandle = "thread"
+    private(set) var bootstrapHandles: [String] = []
+    func resolveTo(_ handle: String) { resolvedHandle = handle }
+    func expireOnNextFastSubscription() { expireNextFastWindow = true }
+    func appendOnNextFastSubscription() { pendingAppend = true }
+    func refuseNextBootstraps(_ count: Int) { bootstrapRefusals = count }
+    private(set) var summaries: [String] = []
+    private(set) var promptCursors: [String?] = []
+    /// A prompt sent from another device: the newest a scan finds.
+    private var newerPrompt = false
+    func sendNewerPrompt() { newerPrompt = true }
+    private var promptRequestErrors: [String] = []
+    func rejectPromptRequests(_ codes: [String]) { promptRequestErrors = codes }
+    private var promptErrors: [String] = []
+    func rejectPromptContinuations(_ codes: [String]) { promptErrors = codes }
     /// Each `window.read` seek, as sent.
     private(set) var seekRequests: [[String: AgentJSONValue]] = []
     /// A seek the host refuses with this status-less code.
@@ -5582,10 +10610,10 @@ private actor AppleInitialPrefetchTestHandle: AppleAgentStreamingExecHandle {
     func refuseSeeks(_ code: String?) { seekRefusal = code }
     /// Requests (by read operation or kind) held unanswered until released,
     /// after the first `skipping` of them pass.
-    private var holding: [String: Int] = [:]
+    private var holding: [String: (skip: Int, thread: String?)] = [:]
     private var held: [[String: AgentJSONValue]] = []
     private(set) var windowCancels: [String] = []
-    func hold(_ kind: String, skipping: Int = 0) { holding[kind] = skipping }
+    func hold(_ kind: String, skipping: Int = 0, thread: String? = nil) { holding[kind] = (skipping, thread) }
     func heldCount(_ kind: String) -> Int { held.filter { ($0["operation"] ?? $0["kind"])?.stringValue == kind }.count }
     func release(_ kind: String) throws {
         holding.removeValue(forKey: kind)
@@ -5593,59 +10621,114 @@ private actor AppleInitialPrefetchTestHandle: AppleAgentStreamingExecHandle {
         held.removeAll { ($0["operation"] ?? $0["kind"])?.stringValue == kind }
         for request in requests { try send(try AgentIngestionFramer.encode(.object(request))) }
     }
+    func failHeld(_ kind: String, code: String) throws {
+        holding.removeValue(forKey: kind)
+        let requests = held.filter { ($0["operation"] ?? $0["kind"])?.stringValue == kind }
+        held.removeAll { ($0["operation"] ?? $0["kind"])?.stringValue == kind }
+        for request in requests {
+            try inject(["kind": .string("error"), "id": request["id"]!, "thread": request["thread"] ?? .string("thread"), "code": .string(code)])
+        }
+    }
     var historyRequests: Int { operations.filter { $0 == "before" }.count }
     var heldHistoryCount: Int { heldHistory.count }
 
     private let resolveFailure: (code: String, state: String, recovery: String)
+    private var sessions: [String]
+    func addInventorySession(_ session: String) { sessions.append(session) }
+    private var newestNumber = 10
+    func rewind(to number: Int) { newestNumber = number }
+    private var windowSourceIdentity = "initial-fixture"
+    func setWindowSourceIdentity(_ identity: String) { windowSourceIdentity = identity }
     private let epoch: String
     /// The handle the next connection opens: this one, until a test hands
     /// the fixture another (a reconnect).
     private var successor: AppleInitialPrefetchTestHandle?
+    private var detailOpened = false
+    var waitingForFrame: Bool { waiter != nil }
     func reconnect(to next: AppleInitialPrefetchTestHandle) { successor = next }
-    func opened() async -> AppleInitialPrefetchTestHandle {
-        guard let successor else { return self }
-        return await successor.opened()
+
+    func open(_ request: AgentExecRequest) async throws -> any AppleAgentStreamingExecHandle {
+        guard case .ingestionHost = request.program else { throw AppleAgentPlatformError.streamingExecUnavailable }
+        let hello = try JSONDecoder().decode(AgentJSONValue.self, from: request.stdin.dropFirst(4)).objectValue!
+        if hello["contextPID"]?.numberValue == 42 || hello["contextScope"]?.stringValue == "0000000000000001" {
+            return try await opened()
+        }
+        // Return inventory runs beside the detail. Give it a dedicated stream
+        // and scope so pooling cannot move the scripted detail onto its relay.
+        return try AppleWindowTestHandle(epoch: "inventory-\(UUID())", contextScope: "0000000000000002")
+    }
+
+    private func opened() async throws -> AppleInitialPrefetchTestHandle {
+        if let successor { return try await successor.opened() }
+        guard !detailOpened else { throw AppleAgentPlatformError.streamingExecUnavailable }
+        detailOpened = true
+        return self
     }
 
     init(resolveFailures: Int = 0,
          resolveFailure: (code: String, state: String, recovery: String) = ("sourceMissing", "failed", "manual"),
-         seeks: Bool = true, epoch: String = "initial-epoch") throws {
+         seeks: Bool = true, prompts: Bool = false, search: Bool = false, epoch: String = "initial-epoch", holdHello: Bool = false,
+         scope: String = "0000000000000001", sessions: [String] = [], holdHistory: Bool = true) throws {
         self.resolveFailures = resolveFailures
+        self.sessions = sessions
+        self.holdHistory = holdHistory
         self.resolveFailure = resolveFailure
         self.epoch = epoch
+        var capabilities: [AgentJSONValue] = [.string("bounded.windows"), .string("window.partitions")]
+        if seeks { capabilities.append(.string("window.seek.v1")) }
+        if prompts { capabilities.append(.string("prompts.v1")) }
+        if search { capabilities.append(.string("search.v1")) }
         let hello = try AgentIngestionFramer.encode(.object(["kind": .string("hello"), "id": .string("hello"),
-            "serviceEpoch": .string(epoch), "contextScope": .string("0000000000000001"), "v": .number(3),
-            "capabilities": .array([.string("bounded.windows"), .string("window.partitions")] + (seeks ? [.string("window.seek.v1")] : []))]))
-        frames.append(AgentExecFrame(carrierGeneration: 4, kind: .stdout(hello))!)
+            "serviceEpoch": .string(epoch), "contextScope": .string(scope), "v": .number(3),
+            "capabilities": .array(capabilities)]))
+        if !holdHello { frames.append(AgentExecFrame(carrierGeneration: 4, kind: .stdout(hello))!) }
     }
 
     func nextFrame() async throws -> AgentExecFrame? {
         if !frames.isEmpty { return frames.removeFirst() }
         if closed { return nil }
+        guard waiter == nil else { throw AppleAgentPlatformError.malformedStreamFrame }
         return try await withCheckedThrowingContinuation { waiter = $0 }
     }
 
     func send(_ bytes: Data) throws {
         let value = try JSONDecoder().decode(AgentJSONValue.self, from: bytes.dropFirst(4)).objectValue!
-        if let kind = (value["operation"] ?? value["kind"])?.stringValue, let skipping = holding[kind] {
-            if skipping > 0 { holding[kind] = skipping - 1 } else {
+        if let kind = (value["operation"] ?? value["kind"])?.stringValue, let gate = holding[kind],
+           gate.thread == nil || gate.thread == value["thread"]?.stringValue {
+            if gate.skip > 0 { holding[kind]?.skip -= 1 } else {
                 held.append(value)
                 return
             }
         }
         switch value["kind"]?.stringValue {
+        case "inventory" where !sessions.isEmpty:
+            try inject(["kind": .string("inventory.begin"), "id": value["id"]!])
+            for session in sessions {
+                try inject(["kind": .string("inventory.thread"), "id": value["id"]!, "provider": .string("claude"),
+                            "sessionID": .string(session), "thread": .string(session), "transcriptRef": .string("/" + session)])
+            }
+            try inject(["kind": .string("inventory.end"), "id": value["id"]!, "hasMore": .bool(false)])
         case "resolve":
             resolveRequests += 1
+            if let locator = value["transcriptRef"]?.stringValue { resolvedLocators.append(locator) }
             if resolveFailures > 0 {
                 resolveFailures -= 1
                 try inject(["kind": .string("error"), "id": value["id"]!, "code": .string(resolveFailure.code),
                     "status": .object(["v": .number(1), "state": .string(resolveFailure.state), "domain": .string("source"),
                         "recovery": .string(resolveFailure.recovery), "code": .string(resolveFailure.code)])])
+            } else if !sessions.isEmpty {
+                let session = try XCTUnwrap(sessions.first { session in
+                    let locator = Data(("/" + session).utf8).base64EncodedString().trimmingCharacters(in: CharacterSet(charactersIn: "="))
+                    return value["transcriptRef"] == .string(locator)
+                })
+                try inject(["kind": .string("resolved"), "id": value["id"]!, "thread": .string(session),
+                            "provider": .string("claude"), "sessionID": .string(session)])
             } else {
-                try inject(["kind": .string("resolved"), "id": value["id"]!, "thread": .string("thread"),
-                    "provider": .string("claude"), "sessionID": .string("initial-prefetch")])
+                try inject(["kind": .string("resolved"), "id": value["id"]!, "thread": .string(resolvedHandle),
+                            "provider": value["provider"]!, "sessionID": .string("initial-prefetch")])
             }
         case "receipt.frontier":
+            frontierHandles.append(try XCTUnwrap(value["thread"]?.stringValue))
             try inject(["kind": .string("receipt.frontier"), "id": value["id"]!, "frontier": .object([
                 "version": .number(1), "actionID": value["actionID"]!, "serviceEpoch": .string(epoch),
                 "provider": .string("claude"), "providerSessionID": .string("initial-prefetch"),
@@ -5653,6 +10736,19 @@ private actor AppleInitialPrefetchTestHandle: AppleAgentStreamingExecHandle {
         case "window.read":
             let operation = value["operation"]!.stringValue!
             operations.append(operation)
+            if operation == "bootstrap" { bootstrapHandles.append(value["thread"]!.stringValue!) }
+            if operation == "bootstrap", busyBootstraps > 0 {
+                busyBootstraps -= 1
+                try inject(["kind": .string("error"), "id": value["id"]!, "code": .string("busy")])
+                return
+            }
+            if operation == "bootstrap", bootstrapRefusals > 0 {
+                bootstrapRefusals -= 1
+                try inject(["kind": .string("error"), "id": value["id"]!, "thread": value["thread"]!, "code": .string("windowCapacity"),
+                    "status": .object(["v": .number(1), "state": .string("resourceLimited"), "domain": .string("host"),
+                        "recovery": .string("manual"), "code": .string("windowCapacity")])])
+                return
+            }
             if operation == "seek" {
                 seekRequests.append(value)
                 if let seekRefusal {
@@ -5660,19 +10756,94 @@ private actor AppleInitialPrefetchTestHandle: AppleAgentStreamingExecHandle {
                     return
                 }
             }
-            if operation == "before" { heldHistory.append(value) }
+            if operation == "before", holdHistory { heldHistory.append(value) }
             else { try page(value) }
         case "window.ack":
+            try inject(["kind": .string("window.acked"), "id": value["id"]!, "thread": value["thread"]!,
+                        "windowVersion": value["windowVersion"]!, "liveCursor": .string(liveCursors[value["thread"]!.stringValue!] ?? "live-1")])
             acknowledgedVersions.append(NSDecimalNumber(decimal: value["windowVersion"]!.numberValue!).intValue)
+        case "window.release":
+            releasedHandles.append(value["thread"]!.stringValue!)
+            try inject(["kind": .string("window.released"), "id": value["id"]!, "thread": value["thread"]!])
+        case "heartbeat":
+            heartbeats += 1
+            try inject(["kind": .string("ack"), "id": value["id"]!])
         case "window.cancel":
             windowCancels.append(value["transaction"]!.stringValue!)
             historyCancellations[value["transaction"]!.stringValue!] = value["id"]!
+        case "subscribe":
+            subscriptions.append(value)
+            subscribedHandles.append(value["thread"]!.stringValue!)
+            if manualAfterFastAck, value["interest"] == .string("fast") {
+                manualAfterFastAck = false
+                try injectFrame([["kind": .string("ack"), "id": value["id"]!],
+                    ["kind": .string("resyncRequired"), "thread": value["thread"]!,
+                     "status": .object(["v": .number(1), "state": .string("failed"), "domain": .string("source"),
+                                        "recovery": .string("manual"), "code": .string("sourceMissing")])]])
+                return
+            }
+            try inject(["kind": .string("ack"), "id": value["id"]!])
+            if expireNextFastWindow, value["interest"] == .string("fast") {
+                expireNextFastWindow = false
+                liveCursors.removeValue(forKey: value["thread"]!.stringValue!)
+                try inject(["kind": .string("resyncRequired"), "thread": value["thread"]!, "reason": .string("windowMissing")])
+                return
+            }
+            if pendingAppend, value["interest"] == .string("fast") {
+                pendingAppend = false
+                try appendWatch(handle: value["thread"]!.stringValue!, windowVersion: value["windowVersion"]!.numberValue!,
+                    cursor: value["liveCursor"]!.stringValue!)
+            }
+        case "summary":
+            summaries.append(value["thread"]!.stringValue!)
+            try inject(["kind": .string("summary"), "id": value["id"]!, "thread": value["thread"]!,
+                "revision": .string("metadata"), "modified": .number(1), "records": .array([])])
+        case "search":
+            let cursor = value["cursor"]?.stringValue
+            promptCursors.append(cursor)
+            if !promptRequestErrors.isEmpty {
+                let code = promptRequestErrors.removeFirst()
+                if code == "searchUnsupported", let thread = value["threads"]?.arrayValue?.first {
+                    let id = value["id"]!
+                    try inject(["kind": .string("search.begin"), "id": id])
+                    try inject(["kind": .string("search.skipped"), "id": id, "thread": thread, "code": .string(code)])
+                    try inject(["kind": .string("search.end"), "id": id, "records": .number(0)])
+                } else {
+                    try inject(["kind": .string("error"), "id": value["id"]!, "code": .string(code)])
+                }
+                return
+            }
+            if cursor != nil, !promptErrors.isEmpty {
+                try inject(["kind": .string("error"), "id": value["id"]!, "code": .string(promptErrors.removeFirst())])
+                return
+            }
+            let thread = try XCTUnwrap(value["threads"]?.arrayValue?.first?.stringValue ?? cursor.map { String($0.dropFirst("next_".count)) })
+            let orders = cursor != nil ? [1] : newerPrompt ? [3, 2] : [2]
+            try inject(["kind": .string("search.begin"), "id": value["id"]!])
+            for order in orders {
+                try inject(["kind": .string("search.record"), "id": value["id"]!, "thread": .string(thread),
+                    "recordID": .string("prompt-\(order)"), "order": .number(Decimal(order)), "revision": .number(1),
+                    "record": .object(["type": .string("message"), "role": .string("user"),
+                        "blocks": .array([.object(["type": .string("text"), "text": .string("Prompt \(order)")])])])])
+            }
+            var end: [String: AgentJSONValue] = ["kind": .string("search.end"), "id": value["id"]!,
+                                                 "records": .number(Decimal(orders.count))]
+            if cursor == nil { end["cursor"] = .string("next_" + thread) }
+            try inject(end)
         case "unsubscribe":
             unsubscribes += 1
             try inject(["kind": .string("ack"), "id": value["id"]!])
         default:
             try inject(["kind": .string("ack"), "id": value["id"]!])
         }
+    }
+
+    func failHistoryForRetry() throws {
+        guard !heldHistory.isEmpty else { return }
+        let request = heldHistory.removeFirst()
+        try inject(["kind": .string("error"), "id": request["id"]!, "thread": .string("thread"), "code": .string("windowCapacity"),
+            "status": .object(["v": .number(1), "state": .string("retryable"), "domain": .string("host"),
+                "recovery": .string("retryRead"), "code": .string("windowCapacity")])])
     }
 
     func releaseHistory() throws {
@@ -5684,40 +10855,68 @@ private actor AppleInitialPrefetchTestHandle: AppleAgentStreamingExecHandle {
         }
     }
 
+    func appendWatch(handle: String, windowVersion: Decimal, cursor: String) throws {
+        let thread = AgentJSONValue.string(handle), id = AgentJSONValue.string("watch_append")
+        let version = windowVersion + 1
+        try inject(["kind": .string("page.begin"), "id": id, "thread": thread, "sourceIdentity": .string(windowSourceIdentity),
+                    "operation": .string("updates"), "from": .string(cursor)])
+        try inject(["kind": .string("page.record"), "id": id, "thread": thread, "recordID": .string("message-11"),
+            "order": .number(11), "revision": .number(1), "record": .object(["type": .string("message"), "role": .string("assistant"),
+                "blocks": .array([.object(["type": .string("text"), "text": .string("Page 11")])])])])
+        liveCursors[thread.stringValue!] = "appended"
+        try inject(["kind": .string("page.end"), "id": id, "thread": thread, "records": .number(1), "hasNewer": .bool(false),
+            "liveCursor": .string("appended"), "window": .object(["lane": .string("head"), "version": .number(version),
+                "segmentID": .string("head-11"), "before": .string("before-11"), "after": .string("after-11"),
+                "hasOlder": .bool(true), "hasNewer": .bool(false)])])
+    }
+
     private func page(_ request: [String: AgentJSONValue]) throws {
         let operation = request["operation"]!.stringValue!
+        let thread = request["thread"]!
         let version = (request["windowVersion"]?.numberValue ?? 0) + 1
         var begin: [String: AgentJSONValue] = ["kind": .string("page.begin"), "id": request["id"]!,
-            "thread": .string("thread"), "sourceIdentity": .string("initial-fixture"),
+            "thread": thread, "sourceIdentity": .string(windowSourceIdentity),
             "operation": .string(operation == "bootstrap" ? "bootstrap" : operation == "head" ? "updates" : "history")]
         if let cursor = request["cursor"] { begin["from"] = cursor }
         try inject(begin)
         if operation == "head" {
-            try inject(["kind": .string("page.end"), "id": request["id"]!, "thread": .string("thread"),
+            liveCursors[thread.stringValue!] = "live-\(version)"
+            try inject(["kind": .string("page.end"), "id": request["id"]!, "thread": thread,
                 "records": .number(0), "hasNewer": .bool(false), "liveCursor": .string("live-\(version)"),
                 "window": .object(["lane": .string("revisions"), "version": .number(version)])])
             return
         }
-        let number = operation == "bootstrap" ? 10
+        let number = operation == "bootstrap" ? newestNumber
             : operation == "seek" ? NSDecimalNumber(decimal: request["order"]!.numberValue!).intValue
+            : operation == "after" ? Int(request["cursor"]!.stringValue!.dropFirst(6))! + 1
             : Int(request["cursor"]!.stringValue!.dropFirst(7))! - 1
-        try inject(["kind": .string("page.record"), "id": request["id"]!, "thread": .string("thread"),
+        var row: [String: AgentJSONValue] = ["kind": .string("page.record"), "id": request["id"]!, "thread": thread,
             "recordID": .string("message-\(number)"), "order": .number(Decimal(number)), "revision": .number(1),
             "seekToken": .string(String(format: "%016lx:u-%ld", number, number)),
             "record": .object(["type": .string("message"), "role": .string("assistant"),
-                "blocks": .array([.object(["type": .string("text"), "text": .string("Page \(number)")])])])])
-        var end: [String: AgentJSONValue] = ["kind": .string("page.end"), "id": request["id"]!, "thread": .string("thread"),
+                "blocks": .array([.object(["type": .string("text"), "text": .string("Page \(number)")])])])]
+        if windowSourceIdentity.hasPrefix("codex-history:") { row["sourceOffset"] = .number(Decimal(number)) }
+        try inject(row)
+        var end: [String: AgentJSONValue] = ["kind": .string("page.end"), "id": request["id"]!, "thread": thread,
             "records": .number(1), "historyCursor": .string("before-\(number)"), "hasOlder": .bool(true),
-            "window": .object(["lane": .string(operation == "bootstrap" ? "bootstrap" : operation == "seek" ? "seek" : "before"), "version": .number(version),
+            "window": .object(["lane": .string(operation == "bootstrap" ? "bootstrap" : operation == "seek" ? "seek" : operation == "after" ? "after" : "before"), "version": .number(version),
                 "segmentID": .string("segment-\(number)"), "before": .string("before-\(number)"), "after": .string("after-\(number)"),
-                "hasOlder": .bool(true), "hasNewer": .bool(operation != "bootstrap")])]
-        if operation == "bootstrap" { end["hasNewer"] = .bool(false); end["liveCursor"] = .string("live-1") }
+                "hasOlder": .bool(true), "hasNewer": .bool(operation != "bootstrap" && number < newestNumber)])]
+        if operation == "bootstrap" { liveCursors[thread.stringValue!] = "live-1"; end["hasNewer"] = .bool(false); end["liveCursor"] = .string("live-1") }
         try inject(end)
     }
 
     private func inject(_ fields: [String: AgentJSONValue]) throws {
-        var value = fields; value["serviceEpoch"] = .string(epoch)
-        let frame = AgentExecFrame(carrierGeneration: 4, kind: .stdout(try AgentIngestionFramer.encode(.object(value))))!
+        try injectFrame([fields])
+    }
+
+    func injectFrame(_ objects: [[String: AgentJSONValue]]) throws {
+        var bytes = Data()
+        for var value in objects {
+            value["serviceEpoch"] = .string(epoch)
+            bytes.append(try AgentIngestionFramer.encode(.object(value)))
+        }
+        let frame = AgentExecFrame(carrierGeneration: 4, kind: .stdout(bytes))!
         if let pending = waiter { waiter = nil; pending.resume(returning: frame) } else { frames.append(frame) }
     }
 
@@ -5728,4 +10927,108 @@ private actor AppleInitialPrefetchTestHandle: AppleAgentStreamingExecHandle {
 /// awaited send returns.
 private final class DispatchHop: @unchecked Sendable {
     var duration: Duration = .zero
+}
+
+/// Raised by the test while the receipt hook is held; read by the fake terminal.
+private final class PromptFlag: @unchecked Sendable {
+    var raised = false
+}
+
+private actor AppleReceiptExpiryGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var released = false
+    private let entered = XCTestExpectation(description: "gate entered")
+    var waiting: Bool { continuation != nil }
+    func hold() async {
+        guard !released else { return }
+        await withCheckedContinuation { continuation = $0; entered.fulfill() }
+    }
+    func waitUntilHeld() async {
+        let result = await XCTWaiter.fulfillment(of: [entered], timeout: 5)
+        XCTAssertEqual(result, .completed)
+    }
+    func release() { released = true; continuation?.resume(); continuation = nil }
+}
+
+/// Frozen elapsed time with explicit sleep-registration/cancellation barriers.
+/// XCTest timeouts are watchdogs only; elapsed policy time advances explicitly.
+private final class AppleReceiptTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    private var sleepers: [UUID: (ContinuousClock.Instant, CheckedContinuation<Void, Error>)] = [:]
+    private var starts = 0
+    private var cancellations = 0
+    private var startObservers: [(Int, XCTestExpectation)] = []
+    private var cancelObservers: [(Int, XCTestExpectation)] = []
+    var now: ContinuousClock.Instant { lock.withLock { instant } }
+    var pendingSleeps: Int { lock.withLock { sleepers.count } }
+
+    func advance(by duration: Duration) {
+        let ready: [CheckedContinuation<Void, Error>] = lock.withLock {
+            instant += duration
+            let ids = sleepers.filter { $0.value.0 <= instant }.map(\.key)
+            return ids.compactMap { sleepers.removeValue(forKey: $0)?.1 }
+        }
+        ready.forEach { $0.resume() }
+    }
+
+    func sleep(until deadline: ContinuousClock.Instant) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let immediate: Bool = lock.withLock {
+                    let immediate = Task.isCancelled || deadline <= instant
+                    if !immediate { sleepers[id] = (deadline, continuation) }
+                    // Publish the phase only after committing the registration:
+                    // a woken destroy test can now cancel a registered sleeper.
+                    starts += 1
+                    startObservers.filter { $0.0 <= starts }.forEach { $0.1.fulfill() }
+                    startObservers.removeAll { $0.0 <= starts }
+                    return immediate
+                }
+                if immediate {
+                    if Task.isCancelled { continuation.resume(throwing: CancellationError()) }
+                    else { continuation.resume() }
+                }
+            }
+        }, onCancel: {
+            let continuation = self.lock.withLock {
+                let removed = self.sleepers.removeValue(forKey: id)?.1
+                if removed != nil {
+                    self.cancellations += 1
+                    self.cancelObservers.filter { $0.0 <= self.cancellations }.forEach { $0.1.fulfill() }
+                    self.cancelObservers.removeAll { $0.0 <= self.cancellations }
+                }
+                return removed
+            }
+            continuation?.resume(throwing: CancellationError())
+        })
+        try Task.checkCancellation()
+    }
+
+    func waitForSleeps(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        let expectation = XCTestExpectation(description: "sleep registration \(count)")
+        lock.withLock {
+            if starts >= count { expectation.fulfill() }
+            else { startObservers.append((count, expectation)) }
+        }
+        let result = await XCTWaiter.fulfillment(of: [expectation], timeout: 5)
+        XCTAssertEqual(result, .completed, file: file, line: line)
+    }
+
+    func waitForCancellations(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        let expectation = XCTestExpectation(description: "sleep cancellation \(count)")
+        lock.withLock {
+            if cancellations >= count { expectation.fulfill() }
+            else { cancelObservers.append((count, expectation)) }
+        }
+        let result = await XCTWaiter.fulfillment(of: [expectation], timeout: 5)
+        XCTAssertEqual(result, .completed, file: file, line: line)
+    }
+}
+
+private actor AppleSnapshotReadCounter {
+    private var count = 0
+    func next() -> Int { count += 1; return count }
 }

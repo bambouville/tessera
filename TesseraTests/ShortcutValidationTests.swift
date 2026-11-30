@@ -36,7 +36,7 @@ final class ShortcutValidationTests: XCTestCase {
     func testCommandRejectionExplainsTerminalKeyOwnership() {
         XCTAssertEqual(
             BindingRejection.needsCommand.detail,
-            String(localized: "without ⌘, the terminal and the programs in it keep this key.")
+            String(localized: "Without ⌘, the terminal and the programs in it keep this key.")
         )
     }
 

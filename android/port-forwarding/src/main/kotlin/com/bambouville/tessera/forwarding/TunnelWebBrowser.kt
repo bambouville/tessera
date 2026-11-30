@@ -9,7 +9,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +104,7 @@ fun TunnelWebBrowser(
  * The browser itself, outside any dialog, so a test (and a future split-pane
  * presentation) can host it directly.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TunnelWebBrowserContent(
     target: SharedForwardedWebTarget,
@@ -124,53 +130,54 @@ internal fun TunnelWebBrowserContent(
             .background(tokens.bg)
             .safeDrawingPadding(),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(tokens.panelBg)
-                .padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            TesseraIconButton(
-                icon = TesseraIcons.ChevronLeft,
-                contentDescription = stringResource(R.string.forwarding_browser_back),
-                onClick = { webView?.goBack() },
-                enabled = state.canGoBack,
-                modifier = Modifier.testTag("tunnel-browser-back"),
-            )
-            TesseraIconButton(
-                icon = TesseraIcons.ChevronRight,
-                contentDescription = stringResource(R.string.forwarding_browser_forward),
-                onClick = { webView?.goForward() },
-                enabled = state.canGoForward,
-            )
-            TesseraIconButton(
-                icon = if (state.isLoading) TesseraIcons.Close else TesseraIcons.Refresh,
-                contentDescription = stringResource(
-                    if (state.isLoading) R.string.forwarding_browser_stop else R.string.forwarding_browser_reload,
-                ),
-                onClick = {
-                    val view = webView ?: return@TesseraIconButton
-                    if (state.isLoading) view.stopLoading() else reload(view, state)
-                },
-            )
-
-            Address(
-                url = state.displayUrl,
-                ruleLabel = ruleLabel,
-                secure = target.isSecure,
-                modifier = Modifier.weight(1f),
-            )
-
-            TesseraButton(
-                text = stringResource(R.string.forwarding_browser_done),
-                onClick = onDismiss,
-                style = TesseraButtonStyle.Primary,
-                compact = true,
-                modifier = Modifier.testTag("tunnel-browser-done"),
-            )
-        }
+        // A Material top app bar, as a Chrome custom tab draws one: close,
+        // the address, then back, forward and reload.
+        TopAppBar(
+            navigationIcon = {
+                TesseraIconButton(
+                    icon = TesseraIcons.Close,
+                    contentDescription = stringResource(R.string.forwarding_browser_done),
+                    onClick = onDismiss,
+                    prominent = true,
+                    modifier = Modifier.testTag("tunnel-browser-done"),
+                )
+            },
+            title = {
+                Address(
+                    url = state.displayUrl,
+                    ruleLabel = ruleLabel,
+                    secure = target.isSecure,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            actions = {
+                TesseraIconButton(
+                    icon = TesseraIcons.ChevronLeft,
+                    contentDescription = stringResource(R.string.forwarding_browser_back),
+                    onClick = { webView?.goBack() },
+                    enabled = state.canGoBack,
+                    modifier = Modifier.testTag("tunnel-browser-back"),
+                )
+                TesseraIconButton(
+                    icon = TesseraIcons.ChevronRight,
+                    contentDescription = stringResource(R.string.forwarding_browser_forward),
+                    onClick = { webView?.goForward() },
+                    enabled = state.canGoForward,
+                )
+                TesseraIconButton(
+                    icon = if (state.isLoading) TesseraIcons.Close else TesseraIcons.Refresh,
+                    contentDescription = stringResource(
+                        if (state.isLoading) R.string.forwarding_browser_stop else R.string.forwarding_browser_reload,
+                    ),
+                    onClick = {
+                        val view = webView ?: return@TesseraIconButton
+                        if (state.isLoading) view.stopLoading() else reload(view, state)
+                    },
+                )
+            },
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = tokens.bg),
+        )
         TesseraHairline()
 
         Box(modifier = Modifier.fillMaxWidth().weight(1f)) {
@@ -211,19 +218,20 @@ private fun Address(
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalTesseraTokens.current
+    // One line, so a large font cannot outgrow the app bar's fixed height.
     Column(
         modifier = modifier
-            .background(tokens.inputBg, RoundedCornerShape(7.dp))
-            .border(1.dp, tokens.border, RoundedCornerShape(7.dp))
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .background(tokens.inputBgSoft, RoundedCornerShape(20.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                // Insecure is the normal case for a tunnel — the SSH channel is
-                // the encryption — so the state is stated, never warned about.
-                text = if (secure) "🔒 " else "⇄ ",
-                style = TesseraType.rowMicro,
-                color = tokens.fgMuted,
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            // Insecure is the normal case for a tunnel — the SSH channel is
+            // the encryption — so the state is stated, never warned about.
+            Icon(
+                if (secure) TesseraIcons.Lock else TesseraIcons.Tunnels,
+                contentDescription = null,
+                tint = tokens.fgMuted,
+                modifier = Modifier.size(14.dp),
             )
             Text(
                 text = url,
@@ -231,11 +239,12 @@ private fun Address(
                 color = tokens.fg,
                 maxLines = 1,
                 overflow = TextOverflow.MiddleEllipsis,
-                modifier = Modifier.testTag("tunnel-browser-address"),
+                modifier = Modifier.weight(1f, fill = false).testTag("tunnel-browser-address"),
             )
-        }
-        if (ruleLabel.isNotBlank()) {
-            Text(text = ruleLabel, style = TesseraType.rowMicro, color = tokens.fgMuted, maxLines = 1)
+            if (ruleLabel.isNotBlank()) {
+                Text(text = "· $ruleLabel", style = TesseraType.rowMicro, color = tokens.fgMuted, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 160.dp))
+            }
         }
     }
 }
@@ -253,8 +262,7 @@ private fun Failure(failure: String, onRetry: () -> Unit) {
         Column(
             modifier = Modifier
                 .widthIn(max = 420.dp)
-                .background(tokens.panelBg, RoundedCornerShape(10.dp))
-                .border(1.dp, tokens.border, RoundedCornerShape(10.dp))
+                .background(tokens.inputBgSoft, RoundedCornerShape(16.dp))
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),

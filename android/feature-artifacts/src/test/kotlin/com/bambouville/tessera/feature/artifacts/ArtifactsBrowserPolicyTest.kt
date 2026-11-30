@@ -15,9 +15,52 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ArtifactsBrowserPolicyTest {
+    @Test fun changesetAddressEditingOwnsLettersNavigationAndEscape() {
+        val commands = mapOf(
+            KeyEvent.KEYCODE_C to ChangesetKey.Comment, KeyEvent.KEYCODE_F to ChangesetKey.Full,
+            KeyEvent.KEYCODE_J to ChangesetKey.NextChange, KeyEvent.KEYCODE_U to ChangesetKey.Split,
+            KeyEvent.KEYCODE_V to ChangesetKey.Viewed, KeyEvent.KEYCODE_ESCAPE to ChangesetKey.Escape,
+        )
+        for ((code, action) in commands) {
+            for (reviewEditing in listOf(false, true)) for (modified in listOf(false, true)) {
+                assertNull(artifactChangesetKey(code, reviewEditing, modified, editingAddress = true))
+            }
+            assertEquals(action, artifactChangesetKey(code, editingReview = false, modified = false, editingAddress = false))
+        }
+        assertEquals(ChangesetKey.Escape, artifactChangesetKey(KeyEvent.KEYCODE_ESCAPE, true, false, false))
+        assertNull(artifactChangesetKey(KeyEvent.KEYCODE_C, true, false, false))
+    }
+
     private fun tab(
         id: String, target: SharedArtifactsTarget, host: String = "h", label: String = "devbox", pinned: Boolean = false,
     ) = SharedArtifactTab(id, host, label, target, SharedArtifactsKind.Docs, id, "quickOpen", "dev", 1, 1, pinned, null, false, null)
+
+    @Test fun forwardedLocationsRoundTripRemoteIdentityWithoutTrustingAnotherOrigin() {
+        val page = SharedArtifactsTarget.Page("https", 8001, "/a")
+        val local = "https://127.0.0.1:45555/a"
+        val current = "https://127.0.0.1:45555/b?q=%2F#two"
+        val remote = "https://localhost:8001/b?q=%2F#two"
+        assertEquals(remote, artifactCommittedPageUrl(page, current, local))
+        for (foreign in listOf("https://127.0.0.1:45556/b", "http://127.0.0.1:45555/b", "https://example.org:45555/b")) {
+            assertNull(artifactCommittedPageUrl(page, foreign, local))
+        }
+        assertEquals(current, artifactPageReadingUrl(tab("p", page).copy(currentURL = remote), local))
+        assertNull(artifactPageReadingUrl(tab("p", page).copy(currentURL = "https://evil.test:8001/b"), local))
+        assertNull(artifactPageReadingUrl(tab("p", page).copy(currentURL = "https://localhost:9000/b"), local))
+        val through = SharedArtifactsTarget.Web("https://box.internal:8001/a", true)
+        assertEquals(current, artifactPageReadingUrl(tab("w", through).copy(currentURL = "https://box.internal:8001/b?q=%2F#two"), local))
+    }
+
+    @Test fun sameOriginFragmentMovesKeepForwardingButOtherHostsOriginsOrModesDoNot() {
+        val a = tab("a", SharedArtifactsTarget.Page("http", 8001, "/a"))
+        assertTrue(artifactKeepsPageForward(a, a.copy(target = SharedArtifactsTarget.Page("http", 8001, "/a#two"))))
+        assertFalse(artifactKeepsPageForward(a, a.copy(hostId = "other")))
+        assertFalse(artifactKeepsPageForward(a, a.copy(target = SharedArtifactsTarget.Page("http", 9000, "/a"))))
+        val web = tab("w", SharedArtifactsTarget.Web("http://box.internal:8001/a", true))
+        assertTrue(artifactKeepsPageForward(web, web.copy(target = SharedArtifactsTarget.Web("http://box.internal:8001/a#two", true))))
+        assertFalse(artifactKeepsPageForward(web, web.copy(target = SharedArtifactsTarget.Web("http://box.internal:8001/a#two", false))))
+        assertFalse(artifactKeepsPageForward(web, web.copy(target = SharedArtifactsTarget.Web("http://other.internal:8001/a", true))))
+    }
 
     @Test fun exactlyOneNewTabControlAndAtMostOneOverviewControlAtEveryWidth() {
         for (wide in listOf(false, true)) for (tabShown in listOf(false, true)) {
@@ -29,8 +72,8 @@ class ArtifactsBrowserPolicyTest {
             assertEquals(!wide && tabShown, chrome.menuNewTab)
             assertEquals(!chrome.overviewNewTab, chrome.menuNewTab)
         }
-        // The overview pane beside a wide tab is the overview; no back control is drawn.
-        assertEquals(0, artifactsChrome(wide = true, tabShown = true).visibleOverviewControls)
+        // Every width retains one back target beside the title pill.
+        assertEquals(1, artifactsChrome(wide = true, tabShown = true).visibleOverviewControls)
         assertEquals(1, artifactsChrome(wide = false, tabShown = true).visibleOverviewControls)
         assertEquals(0, artifactsChrome(wide = false, tabShown = false).visibleOverviewControls)
     }
@@ -205,6 +248,13 @@ class ArtifactsBrowserPolicyTest {
         assertNull(artifactShare(page, ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding), cached))
         val change = tab("c", SharedArtifactsTarget.Change("/a.md", "+x", "edit"))
         assertNull(artifactShare(change, ArtifactContent.Change("/a.md", "+x"), null))
+    }
+
+    @Test fun anEvictedExternalTabsAddressComesFromItsModel() {
+        val page = tab("e", SharedArtifactsTarget.Web("https://example.com/a")).copy(currentURL = "http://other.example/b#two")
+        assertEquals("http://other.example/b#two", artifactAddressText(page))
+        assertEquals("http://other.example/b#two", artifactTabAddress(page))
+        assertEquals("https://latest.example/c", artifactAddressText(page, "https://latest.example/c"))
     }
 }
 

@@ -189,6 +189,12 @@ PermitUserEnvironment no
 # fixture; production hosts remain free to reject it, which leaves raw action
 # capabilities unavailable as intended.
 AcceptEnv LC_TESSERA_ROUTE
+# mosh-server has no network timeout by default. A lane whose client dies
+# with its emulator or simulator leaves the server waiting forever for a
+# shutdown acknowledgement, and the native gate refuses an account with a
+# stray server. Lanes reap the servers they can prove are theirs; this
+# backstop ends the rest. No lane leaves a live client silent for an hour.
+SetEnv MOSH_SERVER_NETWORK_TMOUT=3600
 PrintMotd no
 UseDNS no
 MaxSessions 64

@@ -444,6 +444,26 @@ class TermuxTerminalSurfaceInstrumentedTest {
     }
 
     @Test
+    fun bindingAnotherOwnerEndsTheTextSelection() = withSizedSurface { surface ->
+        val owner = RenderOwner(windowId = 1, paneId = 11, epoch = 7)
+        surface.bind(owner)
+        surface.feed(owner, "https://example.invalid/selected\r\n".encodeToByteArray())
+        val view = surface.view
+        val down = SystemClock.uptimeMillis()
+        val select = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, 20f, 20f, 0)
+        try { view.startTextSelectionMode(select) } finally { select.recycle() }
+        assertTrue(view.isSelectingText)
+
+        surface.bind(owner)
+        assertTrue("rebinding the same owner keeps the selection", view.isSelectingText)
+
+        // A tmux window switch binds another pane: the old selection would
+        // otherwise sit over that pane's rows (peer r11 G-F7).
+        surface.bind(RenderOwner(windowId = 2, paneId = 22, epoch = 7))
+        assertFalse("another pane's bind ends the selection", view.isSelectingText)
+    }
+
+    @Test
     fun bindDuringAlternateScreenClearsMainTranscript() = withSizedSurface { surface ->
         repeat(80) { row -> surface.feed("primary-history-$row\r\n".encodeToByteArray()) }
         val emulator = surface.view.mEmulator

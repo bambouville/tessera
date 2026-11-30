@@ -864,6 +864,10 @@ int main() {
         const auto actual = snapshot(retained);
         Index fresh;
         const auto expected = snapshot(fresh);
+        if (actual.first != expected.first || actual.second != expected.second) {
+            std::cerr << "retained/fresh mismatch budget=" << budget << " retained=" << actual.first << " fresh=" << expected.first << '\n';
+            std::ifstream source(filename); std::cerr << source.rdbuf();
+        }
         assert(actual.first == expected.first);
         if (!actual.first.empty()) { previousSuccess = false; return; }
         assert(retained.size() == fresh.size());
@@ -944,6 +948,12 @@ int main() {
             const auto choice = appendRandom() % 8;
             cursor = std::min(graph.size(), cursor + (choice < 6 ? 3 : choice - 5));
             appendCuts.push_back(cursor);
+        }
+        // Preserve all original PRNG draws/cuts, then always refresh again
+        // after the final revision, when obsolete flags must stay ignored.
+        if (scenario % 6 == 0) {
+            graph.push_back(context(graph.size(), "post-revision", prior, false));
+            appendCuts.push_back(graph.size());
         }
         { std::ofstream file(filename); for (size_t i = 0; i < split; ++i) file << mixedLine(graph[i]); }
         for (const size_t budget : {size_t(128 * 1024 * 1024), size_t(4096), size_t(128)}) {

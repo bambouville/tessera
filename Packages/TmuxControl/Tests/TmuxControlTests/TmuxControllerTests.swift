@@ -720,6 +720,38 @@ final class TmuxControllerTests: XCTestCase {
         XCTAssertEqual(fed.bytes, Array("ready".utf8))
     }
 
+    func test_agentSocketDiagnosticReportsSplitMarkerBeforeControlMode() async {
+        let controller = TmuxController()
+        var outcomes: [String] = []
+        let marker = Array("__TESSERA_AGENT_SOCKET_ready__".utf8)
+        let dcs: [UInt8] = [0x1B, 0x50, 0x31, 0x30, 0x30, 0x30, 0x70]
+        controller.expectAgentSocketDiagnostic { outcomes.append($0) }
+        controller.ingest(marker)
+        XCTAssertTrue(outcomes.isEmpty)
+
+        controller.suppressPassthroughOutputUntilControlMode = true
+        controller.expectAgentSocketDiagnostic { outcomes.append($0) }
+        let echo = AutoTmuxScript.command(sessionName: "test", agentForwarding: true)
+        await controller.ingestCooperatively(Array(echo.utf8) + [0xFF, 0x80] + marker.prefix(24))
+        XCTAssertTrue(outcomes.isEmpty)
+        let laterMarker = Array("__TESSERA_AGENT_SOCKET_failed__".utf8)
+        await controller.ingestCooperatively(Array(marker.dropFirst(24)) + laterMarker + dcs)
+        XCTAssertEqual(outcomes, ["ready"])
+        XCTAssertEqual(controller.mode, .tmuxControl)
+    }
+
+    func test_agentSocketDiagnosticDiscardsPartialMarkerAfterDegrade() {
+        let controller = TmuxController()
+        var outcomes: [String] = []
+        controller.suppressPassthroughOutputUntilControlMode = true
+        controller.expectAgentSocketDiagnostic { outcomes.append($0) }
+        controller.ingest(Array("__TESSERA_AGENT_SOCKET_".utf8))
+        controller.suppressPassthroughOutputUntilControlMode = false
+        controller.suppressPassthroughOutputUntilControlMode = true
+        controller.ingest(Array("ready__ __TESSERA_AGENT_SOCKET_failed__".utf8))
+        XCTAssertTrue(outcomes.isEmpty)
+    }
+
     func test_ingest_tmuxOutputInSideChannelModeIsDropped() {
         let (controller, fed, _) = makeController(controlPath: .sideChannel)
 
@@ -2009,6 +2041,46 @@ final class TmuxControllerTests: XCTestCase {
             ).displayName,
             "logs"
         )
+    }
+
+    /// tmux keeps an APC string as the pane title; a program's kitty graphics
+    /// probe must not become the tab's label (device report 2026-11-24).
+    func test_windowInfoDisplayNameIgnoresAGraphicsProbeTitle() {
+        for probe in ["Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", "Ga=q,i=1", "Gi=31,s=1,v=1,a=q,t=d,f=24;", " Gf=100,a=T;iVBORw0KGgo= "] {
+            XCTAssertEqual(
+                TmuxController.WindowInfo(id: WindowId(3), windowName: "node", activePaneId: PaneId(8), activePaneTitle: probe).displayName,
+                "node", probe
+            )
+            XCTAssertEqual(
+                TmuxWindowSnapshot.agentDisplayName(windowID: WindowId(3), name: "build", activePaneTitle: probe,
+                                                    activePaneTitleIsDefault: false, activePaneCurrentCommand: "node",
+                                                    agentProvider: nil),
+                "build", probe
+            )
+        }
+        // tmux can derive the window name from the pane title too; the label
+        // then falls back to the window id rather than the payload.
+        XCTAssertEqual(
+            TmuxController.WindowInfo(id: WindowId(3), windowName: "Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA", activePaneId: PaneId(8),
+                                      activePaneTitle: "Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA").displayName,
+            WindowId(3).description
+        )
+        // The agent label takes the same path: provider, then window id.
+        for (provider, expected) in [("claude", "claude"), (nil, WindowId(3).description)] as [(String?, String)] {
+            XCTAssertEqual(
+                TmuxWindowSnapshot.agentDisplayName(windowID: WindowId(3), name: "Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA",
+                                                    activePaneTitle: "Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA",
+                                                    activePaneTitleIsDefault: false, activePaneCurrentCommand: "node",
+                                                    agentProvider: provider),
+                expected
+            )
+        }
+        for title in ["Go", "Git status", "G=1", "Gi=31 build", "GPU monitor", "Ga=b;not base64!"] {
+            XCTAssertEqual(
+                TmuxController.WindowInfo(id: WindowId(3), windowName: "node", activePaneId: PaneId(8), activePaneTitle: title).displayName,
+                title, title
+            )
+        }
     }
 
     func test_updateActiveWindowName_setsActivePaneTitleInTmuxMode() {

@@ -68,7 +68,7 @@ final class BootstrapManifestTests: XCTestCase {
 
     func test_agentCenterSyncPolicyKeepsRestoreAndWelcomeLocal() {
         XCTAssertEqual(BootstrapSyncClassification.appearancePreferences["agentCenterEnabled"], .syncable)
-        for field in ["agentCenterNotificationsEnabled", "hasSeenWelcome", "sessionRestorePolicy"] {
+        for field in ["agentCenterNotificationsEnabled", "agentCenterNotifyInputEnabled", "agentCenterNotifyFinishedEnabled", "agentCenterNotifyFailedEnabled", "agentCenterNotifyDetailsEnabled", "hasSeenWelcome", "sessionRestorePolicy"] {
             XCTAssertEqual(BootstrapSyncClassification.appearancePreferences[field], .neverSyncs)
         }
     }

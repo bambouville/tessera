@@ -1638,8 +1638,14 @@ object SharedTmuxCommands {
     fun renumberCommands(members: List<SharedTmuxSessionGroupMember>, attachedSessionId: Int): List<String>? =
         renumberPlan(members, attachedSessionId)?.let { it.mutationCommands + it.selectionRestoreCommands }
 
-    fun splitPane(id: String, horizontal: Boolean, before: Boolean): String {
-        val request = sharedWindowJSON(mapOf("op" to "splitPane", "paneId" to id, "horizontal" to horizontal, "before" to before))
+    fun splitPane(id: String, horizontal: Boolean, before: Boolean, sessionId: Int? = null, windowId: Int? = null): String {
+        require((sessionId == null) == (windowId == null))
+        val fields = mutableMapOf<String, Any>("op" to "splitPane", "paneId" to id, "horizontal" to horizontal, "before" to before)
+        if (sessionId != null && windowId != null) {
+            fields["sessionId"] = "$" + sessionId
+            fields["windowId"] = "@" + windowId
+        }
+        val request = sharedWindowJSON(fields)
         NativeLibraries.ensureLoaded()
         return NativeCoreBindings.tmuxWindowCommand(request.toDirectBuffer(), request.size)
     }
@@ -2009,6 +2015,8 @@ internal object NativeLibraries {
 }
 
 internal object NativeCoreBindings {
+    external fun sessionBarFit(input: java.nio.ByteBuffer, inputCount: Int): String
+    external fun paneThreadChipProject(input: java.nio.ByteBuffer, inputCount: Int): String
     external fun agentIngestionReadStatus(request: java.nio.ByteBuffer, requestCount: Int): String
     external fun agentInitialLoadPageCount(): Int
     external fun agentProcessProofTimeoutMilliseconds(): Long
@@ -2366,6 +2374,7 @@ internal object NativeCoreBindings {
     external fun agentMarkdownParseDocument(input: ByteBuffer?, inputCount: Int): String?
     external fun agentPageSearch(input: ByteBuffer, inputCount: Int): String
     external fun agentHostSearch(input: ByteBuffer, inputCount: Int): String
+    external fun agentHostPrompts(input: ByteBuffer, inputCount: Int): String
 
     external fun agentIntegrationParseConfigs(input: ByteBuffer, inputCount: Int): String
 
@@ -2648,6 +2657,7 @@ internal object NativeCoreBindings {
     external fun artifactsCachePresentation(request: ByteBuffer, requestCount: Int): String
     external fun artifactsDecodeState(request: ByteBuffer, requestCount: Int): String
     external fun artifactsKind(request: ByteBuffer, requestCount: Int): String
+    external fun artifactsSocks(request: ByteBuffer, requestCount: Int): String
 
     external fun tmuxSessionNameValidate(name: ByteBuffer?, nameCount: Int): Int
 

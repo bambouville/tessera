@@ -1,7 +1,7 @@
 {
-  "terminal grid %lld columns, %lld rows": {
+  "Terminal grid %lld columns, %lld rows": {
     "en": {
-      "value": "terminal grid %#@columns@, %#@rows@",
+      "value": "Terminal grid %#@columns@, %#@rows@",
       "subs": {
         "columns": { "argNum": 1, "one": "%lld column", "other": "%lld columns" },
         "rows": { "argNum": 2, "one": "%lld row", "other": "%lld rows" }
@@ -15,14 +15,14 @@
       }
     },
     "es": {
-      "value": "cuadrícula del terminal: %#@columns@, %#@rows@",
+      "value": "Cuadrícula del terminal: %#@columns@, %#@rows@",
       "subs": {
         "columns": { "argNum": 1, "one": "%lld columna", "other": "%lld columnas" },
         "rows": { "argNum": 2, "one": "%lld fila", "other": "%lld filas" }
       }
     },
     "fr": {
-      "value": "grille du terminal : %#@columns@, %#@rows@",
+      "value": "Grille du terminal : %#@columns@, %#@rows@",
       "subs": {
         "columns": { "argNum": 1, "one": "%lld colonne", "other": "%lld colonnes" },
         "rows": { "argNum": 2, "one": "%lld ligne", "other": "%lld lignes" }

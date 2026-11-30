@@ -321,4 +321,40 @@ class ArtifactPageForwarderFilesTest {
             assertTrue(files.acquired.isEmpty())
         } finally { forwarder.close("tab"); registration.close(); provider.close(); filesRegistration.close() }
     }
+    @Test fun reviewAvailabilityOnlyObservesOwnedBoundLeaseAndNeverAcquires() = runBlocking {
+        val host = UUID.randomUUID().toString()
+        val lease = Lease(); val files = Files(Slot(lease))
+        val registration = ArtifactLiveFilesRegistry.register(host, "mosh-session", files, sessionLive = { true })
+        val forwarder = forwarder()
+        try {
+            assertFalse(forwarder.reviewForwardAvailable("tab",expected.url))
+            assertTrue(files.acquired.isEmpty())
+            assertEquals(expected,forwarder.load(tab(host)))
+            assertTrue(forwarder.reviewForwardAvailable("tab",expected.url))
+            assertTrue(forwarder.reviewForwardAvailable("tab","https://127.0.0.1:45555/after-redirect"))
+            assertFalse(forwarder.reviewForwardAvailable("other-tab",expected.url))
+            assertFalse(forwarder.reviewForwardAvailable("tab","https://127.0.0.1:45556/"))
+            assertFalse(forwarder.reviewForwardAvailable("tab","https://example.org:45555/"))
+            lease.isOpen.value=false
+            assertFalse(forwarder.reviewForwardAvailable("tab",expected.url))
+            assertEquals(1,files.acquired.size);assertEquals(0,files.slot.connectionAttempts)
+        } finally { forwarder.close("tab");registration.close() }
+    }
+    @Test fun reviewAvailabilityTracksReusedRuleAndBoundAddressWithoutReplanning() = runBlocking {
+        val host = UUID.randomUUID().toString()
+        val bound = BoundForwardEndpoint("127.0.0.1",45555)
+        val states = MutableStateFlow(mapOf(planned.id to PortForwardingState(planned,PortForwardingStatus.Listening(bound))))
+        val registration = ArtifactLiveForwardingRegistry.register(host,UUID.randomUUID().toString(),states) { true }
+        val plan = SharedArtifactsForwardPlan.Reuse(planned.id.toString(),SharedForwardedWebTarget("http","127.0.0.1",45555,"http://127.0.0.1:45555"))
+        val forwarder = forwarder(plan,listOf(planned))
+        try {
+            assertTrue(forwarder.load(tab(host)) is ArtifactContent.ForwardedPage)
+            assertTrue(forwarder.reviewForwardAvailable("tab",expected.url))
+            states.value=mapOf(planned.id to PortForwardingState(planned,PortForwardingStatus.Listening(bound.copy(port=45556))))
+            assertFalse(forwarder.reviewForwardAvailable("tab",expected.url))
+            states.value=emptyMap()
+            assertFalse(forwarder.reviewForwardAvailable("tab",expected.url))
+        } finally { forwarder.close("tab");registration.close() }
+    }
+
 }

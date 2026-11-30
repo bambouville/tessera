@@ -2,7 +2,7 @@ import Foundation
 import TesseraCore
 
 @MainActor
-private final class AppleAgentSearchDeadline<Value: Sendable> {
+final class AppleAgentSearchDeadline<Value: Sendable> {
     var continuation: CheckedContinuation<Value, Error>?
     var work: Task<Void, Never>?
     var timer: Task<Void, Never>?
@@ -10,7 +10,7 @@ private final class AppleAgentSearchDeadline<Value: Sendable> {
     func finish(_ result: Result<Value, Error>) -> Bool {
         guard let continuation else { return false }
         self.continuation = nil
-        work?.cancel(); timer?.cancel(); work = nil; timer = nil
+        work?.cancel(); timer?.cancel(); timer = nil
         continuation.resume(with: result)
         return true
     }
@@ -31,28 +31,56 @@ final class AppleAgentIngestionHost {
     let binding: AgentTerminalBinding
     let registrationID: UUID
     let opening: Task<AppleAgentIngestionConnection, Error>
+    private let execDeadline = AppleAgentSearchDeadline<any AppleAgentStreamingExecHandle>()
     var connection: AppleAgentIngestionConnection?
+    var lastUse = ContinuousClock.now
     var threads: [AgentThreadID: String] = [:]
     private var handleClaims: [String: AgentThreadID] = [:]
     private var threadClaims: [AgentThreadID: String] = [:]
 
-    func reserveHandles(_ claims: [(AgentThreadID, String)]) throws {
+    func reserveHandles(_ claims: [(AgentThreadID, String)], changingSources: Set<AgentThreadID> = [],
+                        locators: [AgentThreadID: String] = [:]) throws {
         var handles = handleClaims
         var identities = threadClaims
         for (thread, handle) in claims {
-            guard handles[handle].map({ $0 == thread }) ?? true,
-                  identities[thread].map({ $0 == handle }) ?? true,
+            guard handles[handle].map({ $0 == thread }) ?? true else { throw AgentIngestionError.malformedFrame }
+            handles[handle] = thread
+            let replacesUnpublished = threads[thread] == nil && locators[thread] != nil &&
+                handleLocators[thread].map { $0 != locators[thread] } == true
+            if changingSources.contains(thread) && !replacesUnpublished { continue }
+            guard replacesUnpublished || identities[thread].map({ $0 == handle }) != false,
                   threads[thread].map({ $0 == handle }) ?? true
             else { throw AgentIngestionError.malformedFrame }
-            handles[handle] = thread
             identities[thread] = handle
         }
         handleClaims = handles
         threadClaims = identities
+        for (thread, locator) in locators where threads[thread] == nil { handleLocators[thread] = locator }
+    }
+
+    func retireHandle(_ handle: String, for thread: AgentThreadID) {
+        guard threads[thread] == handle else { return }
+        threads.removeValue(forKey: thread)
+        handleLocators.removeValue(forKey: thread)
+        threadClaims.removeValue(forKey: thread)
     }
     var claimedThreads = Set<AgentThreadID>()
     var openingWaiters = Set<UUID>()
     var bootstrapped: Set<AgentThreadID> = []
+    var handleLocators: [AgentThreadID: String] = [:]
+    // Oldest first. Reservations count until the bootstrap drains.
+    var windowOrder: [AgentThreadID] = []
+    var windowReservations = Set<AgentThreadID>()
+    var windowReleases: [AgentThreadID: Task<Bool, Error>] = [:]
+    var evictedWindows = Set<AgentThreadID>()
+    var drainingEvictions = Set<AgentThreadID>()
+    var capacityDuringRelease = Set<AgentThreadID>()
+    var parkedWatches = Set<AgentThreadID>()
+    var watchGeneration: UInt64 = 0
+    func touchWindow(_ thread: AgentThreadID) {
+        windowOrder.removeAll { $0 == thread }
+        windowOrder.append(thread)
+    }
     var initialPrefetchStarted = Set<AgentThreadID>()
     var metadataTasks: [AgentThreadID: (id: UUID, task: Task<Void, Never>)] = [:]
     var interests: [AgentThreadID: Bool] = [:]
@@ -60,17 +88,28 @@ final class AppleAgentIngestionHost {
     var interestRevision: UInt64 = 0
     var pausedThreads = Set<AgentThreadID>()
 
-    init(binding: AgentTerminalBinding, registrationID: UUID, factory: AppleAgentStreamingExecFactory, contextPID: Int? = nil, contextScope: String? = nil) {
+    let speculative: Bool
+    init(binding: AgentTerminalBinding, registrationID: UUID, factory: AppleAgentStreamingExecFactory, contextPID: Int? = nil, contextScope: String? = nil,
+         speculative: Bool = false, heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.binding = binding; self.registrationID = registrationID
-        opening = Task { try await AppleAgentIngestionConnection.open(factory: factory, binding: binding, contextPID: contextPID, contextScope: contextScope) }
+        self.speculative = speculative
+        let deadline = execDeadline
+        opening = Task { try await AppleAgentIngestionConnection.open(factory: factory, binding: binding, contextPID: contextPID,
+            contextScope: contextScope, execDeadline: deadline, heartbeatSleep: heartbeatSleep) }
     }
 
-    func close() {
+    @discardableResult
+    func close() -> Task<Void, Never> {
         interestTask?.cancel()
+        windowReleases.values.forEach { $0.cancel() }
         metadataTasks.values.forEach { $0.task.cancel() }
         metadataTasks.removeAll()
         opening.cancel()
-        Task { if let connection = try? await opening.value { await connection.close() } }
+        return Task {
+            if let connection = try? await opening.value { await connection.close() }
+            // A timed-out factory may still be returning its SSH channel for disposal.
+            await execDeadline.work?.value
+        }
     }
 }
 
@@ -80,9 +119,52 @@ final class AppleAgentIngestionHost {
 /// bearer credential, or transcript is exposed on a jump host.
 @MainActor
 final class AppleAgentIngestionConnection {
+    /// This connection among all opened: a host's service epoch outlives its
+    /// connections, and work done on one can need doing again on the next.
+    nonisolated let instanceID = UUID()
+    /// A page read's wall clock: admission retries, the wait for its first
+    /// page frame (host queue + read + transit) and the rest of its stream.
+    struct ReadTiming {
+        var busyRetries = 0
+        /// Waiting for a read permit, plus busy backoff.
+        var queued: Duration = .zero
+        var hostWait: Duration = .zero, stream: Duration = .zero
+        var frameBytes = 0
+        var host = HostTiming()
+    }
+
+    struct HostTiming {
+        var queueMs: Int?, runMs: Int?, slices: Int?, indexMs: Int?
+
+        init(_ value: AgentJSONValue? = nil) {
+            func integer(_ key: String) -> Int? {
+                guard let number = value?.objectValue?[key]?.numberValue,
+                      number >= 0, number <= Decimal(Int.max) else { return nil }
+                let result = NSDecimalNumber(decimal: number).intValue
+                return Decimal(result) == number ? result : nil
+            }
+            queueMs = integer("queueMs")
+            runMs = integer("runMs")
+            slices = integer("slices")
+            indexMs = integer("indexMs")
+        }
+
+        mutating func add(_ other: Self) {
+            func sum(_ a: Int?, _ b: Int?) -> Int? {
+                guard let a, let b else { return nil }
+                let total = a.addingReportingOverflow(b)
+                return total.overflow ? nil : total.partialValue
+            }
+            queueMs = sum(queueMs, other.queueMs)
+            runMs = sum(runMs, other.runMs)
+            slices = sum(slices, other.slices)
+            indexMs = sum(indexMs, other.indexMs)
+        }
+    }
     struct Reply {
         var object: [String: AgentJSONValue]
         var page: AgentProjectionPage?
+        var timing = ReadTiming()
         var inventory: [[String: AgentJSONValue]] = []
         /// A `search` response's frames, `search.begin` through `search.end`.
         var search: [[String: AgentJSONValue]] = []
@@ -99,6 +181,9 @@ final class AppleAgentIngestionConnection {
         let progressThread: String?
         let onReadStatus: (@MainActor (AgentIngestionReadStatus) -> Void)?
         var deadlineGeneration: UInt64 = 0
+        let registered = ContinuousClock.now
+        var firstPageFrame: ContinuousClock.Instant?
+        var pageBytes = 0
         var progressSequence: UInt64 = 0
         var progressBytes: UInt64 = 0
         var subscriptionRevoked = false
@@ -111,6 +196,9 @@ final class AppleAgentIngestionConnection {
     private let handle: any AppleAgentStreamingExecHandle
     private let binding: AgentTerminalBinding
     private var waiting: [String: Waiting] = [:]
+    var warmWaitingToWrite: Bool { waiting.values.contains { $0.fields["kind"] == .string("warm") && !$0.sendStarted } }
+    private var readPermits = 2
+    private var readWaiters: [(id: UUID, continuation: CheckedContinuation<Void, Error>)] = []
     private var framer = AgentIngestionFramer()
     private var pages: AgentIngestionPageDecoder?
     private var reader: Task<Void, Never>?
@@ -119,6 +207,7 @@ final class AppleAgentIngestionConnection {
     private var writeGeneration: UInt64 = 0
     private var queuedWrites = 0
     private var failure: Error?
+    private var closingHandle: Task<Void, Never>?
     private var abandoned: Set<String> = []
     private(set) var epoch: String?
     private(set) var contextScope: String?
@@ -126,31 +215,70 @@ final class AppleAgentIngestionConnection {
     private(set) var supportsOpenCodeSessions = false
     private(set) var supportsKimiSessions = false
     private(set) var supportsReadProgress = false
+    private(set) var supportsWarm = false
+    private(set) var supportsReadTiming = false
+    private var acknowledgedWindows: [String: (version: UInt64, cursor: String?, viewport: [String], head: String)] = [:]
+
+    func ownsWindow(_ handle: String, snapshot: AgentIngestionWindowSnapshot?) -> Bool {
+        guard !isClosed, let snapshot, snapshot.epoch == epoch, let ack = acknowledgedWindows[handle] else { return false }
+        return ack.version == snapshot.version && ack.cursor == snapshot.liveCursor &&
+            ack.viewport == snapshot.viewportSegmentIDs && ack.head == snapshot.headSegmentID
+    }
+    func hasAcknowledgedWindow(_ handle: String) -> Bool { acknowledgedWindows[handle] != nil }
+    private(set) var atWindowCapacity = false
     /// The host scans transcripts for a query itself (`search.v1`).
     private(set) var supportsSearch = false
+    /// The host lists a thread's user prompts (`prompts.v1`).
+    private(set) var supportsPrompts = false
     /// The host reads a window page around a search match (`window.seek.v1`).
     private(set) var supportsWindowSeek = false
     /// Largest viewport the host accepts in `window.ack`.
     private(set) var maxWindowSegments = AgentIngestionWindowCapacity.legacy.segments
     var isClosed: Bool { failure != nil }
+    private var receivingFrame = false
+    var hasPendingTransaction: Bool {
+        if receivingFrame || !waiting.isEmpty || !activeWatches.isEmpty || !activeControls.isEmpty ||
+            readPermits != 2 || !readWaiters.isEmpty || queuedWrites != 0 { return true }
+        // An unsolicited page can span several SSH frames before its commit starts.
+        do { try framer.finish(); try pages?.finish(); return false }
+        catch { return true }
+    }
     var onPage: (@MainActor (String, AgentProjectionPage) async -> Bool)?
     var onWindowPage: (@MainActor (String, AgentProjectionPage) async -> WindowCommit?)?
     private var windowLimits: [String: Int] = [:]
     private var pausedWatches: Set<String> = []
-    private var activeWatches: Set<String> = []
-    private var activeControls: Set<String> = []
+    private var activeWatches: [String: String] = [:]
+    private var watchWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
+    private var activeControls: [String: [CheckedContinuation<Void, Never>]] = [:]
     private var subscribedThreads: Set<String> = []
     private struct ReadProgress { let id: String; let sequence: UInt64; let bytes: UInt64 }
     private var displayedReadProgress: [String: ReadProgress] = [:]
-    private var watchDrainWrites: [String: (thread: String, bytes: Data)] = [:]
+    private var watchDrainWrites: [String: (thread: String, bytes: Data, beforeSend: (@MainActor () -> Bool)?)] = [:]
     var onResync: (@MainActor (String) async -> Void)?
     var onCapacity: (@MainActor (String) async -> Void)?
     var onReadStatus: (@MainActor (String, AgentIngestionReadStatus) async -> Void)?
     var onReadComplete: (@MainActor (String) async -> Void)?
     var onSummary: (@MainActor (String, AgentIngestionSummary) async -> Bool)?
     var onHook: (@MainActor (String, AgentIngestionHook) async -> Void)?
+    var onInventoryInvalidated: (@MainActor () -> Void)?
+    var onClose: (@MainActor () -> Void)?
 
     func isSubscribed(_ thread: String) -> Bool { !isClosed && subscribedThreads.contains(thread) }
+    func isCommittingWatch(_ thread: String) -> Bool { activeWatches[thread] != nil }
+    func waitForWatchCommit(_ thread: String) async {
+        guard !isClosed, isCommittingWatch(thread) else { return }
+        await withCheckedContinuation { watchWaiters[thread, default: []].append($0) }
+    }
+    func parkWatches() {
+        pausedWatches.formUnion(subscribedThreads)
+        pausedWatches.formUnion(activeControls.keys)
+    }
+
+    func waitForControl(_ thread: String) async {
+        while !isClosed && activeControls[thread] != nil {
+            await withCheckedContinuation { activeControls[thread]?.append($0) }
+        }
+    }
 
     private func finishReadProgress(_ id: String, thread: String) async {
         guard displayedReadProgress[thread]?.id == id else { return }
@@ -162,11 +290,11 @@ final class AppleAgentIngestionConnection {
         self.handle = handle; self.binding = binding
     }
 
-    static func withSearchDeadline<T: Sendable>(_ duration: Duration = .seconds(30),
+    static func withSearchDeadline<T: Sendable>(_ duration: Duration = .seconds(30), owner: AppleAgentSearchDeadline<T>? = nil,
         discard: @escaping @Sendable (T) async -> Void = { _ in },
         operation: @escaping @MainActor @Sendable () async throws -> T) async throws -> T {
         try Task.checkCancellation()
-        let state = AppleAgentSearchDeadline<T>()
+        let state = owner ?? AppleAgentSearchDeadline<T>()
         let result: T = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 state.continuation = continuation
@@ -187,7 +315,9 @@ final class AppleAgentIngestionConnection {
         return result
     }
 
-    static func open(factory: AppleAgentStreamingExecFactory, binding: AgentTerminalBinding, contextPID: Int? = nil, contextScope: String? = nil, openingDeadline: Duration = .seconds(15)) async throws -> AppleAgentIngestionConnection {
+    static func open(factory: AppleAgentStreamingExecFactory, binding: AgentTerminalBinding, contextPID: Int? = nil, contextScope: String? = nil, openingDeadline: Duration = .seconds(15),
+                     execDeadline: AppleAgentSearchDeadline<any AppleAgentStreamingExecHandle>? = nil,
+                     heartbeatSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) async throws -> AppleAgentIngestionConnection {
         var fields: [String: AgentJSONValue] = ["kind": .string("hello"), "id": .string("hello"), "v": .number(3)]
         if let contextScope {
             guard contextScope.count == 16, contextScope.allSatisfy({ "0123456789abcdef".contains($0) }) else { throw AgentIngestionError.malformedFrame }
@@ -203,7 +333,7 @@ final class AppleAgentIngestionConnection {
         // The hello deadline starts only after the SSH exec exists. Bound
         // opening too: a blackholed carrier can stall channel admission before
         // it ever provides a handle, retaining every coalesced borrower.
-        let handle = try await withSearchDeadline(openingDeadline, discard: { await $0.cancel() }) {
+        let handle = try await withSearchDeadline(openingDeadline, owner: execDeadline, discard: { await $0.cancel() }) {
             try await factory.open(request)
         }
         let connection = AppleAgentIngestionConnection(handle: handle, binding: binding)
@@ -225,8 +355,11 @@ final class AppleAgentIngestionConnection {
             connection.supportsOpenCodeSessions = reply.object["capabilities"]?.arrayValue?.contains(.string(AgentOpenCodeSQLiteAdapter.wireCapability)) == true
             connection.supportsKimiSessions = reply.object["capabilities"]?.arrayValue?.contains(.string(AgentKimiWireAdapter.wireCapability)) == true
             connection.supportsReadProgress = reply.object["capabilities"]?.arrayValue?.contains(.string("read.progress.v1")) == true
+            connection.supportsWarm = reply.object["capabilities"]?.arrayValue?.contains(.string("warm.v1")) == true
+            connection.supportsReadTiming = reply.object["capabilities"]?.arrayValue?.contains(.string("read.timing.v1")) == true
             connection.supportsSearch = reply.object["capabilities"]?.arrayValue?.contains(.string("search.v1")) == true
             connection.supportsWindowSeek = reply.object["capabilities"]?.arrayValue?.contains(.string("window.seek.v1")) == true
+            connection.supportsPrompts = reply.object["capabilities"]?.arrayValue?.contains(.string("prompts.v1")) == true
             connection.maxWindowSegments = helloMaxWindowSegments(reply.object)
             guard (contextPID == nil && contextScope == nil) || connection.contextScope != nil else {
                 throw AgentIngestionError.remote("contextScopeUnavailable")
@@ -234,7 +367,8 @@ final class AppleAgentIngestionConnection {
             connection.heartbeat = Task { [weak connection] in
                 while !Task.isCancelled {
                     do {
-                        try await Task.sleep(for: .seconds(10))
+                        try await heartbeatSleep(.seconds(10))
+                        try Task.checkCancellation()
                         guard let connection else { return }
                         _ = try await connection.request(["kind": .string("heartbeat")])
                     } catch {
@@ -247,33 +381,95 @@ final class AppleAgentIngestionConnection {
         } catch { await connection.close(error: error); throw error }
     }
 
-    func request(_ fields: [String: AgentJSONValue], deadline: Duration = .seconds(15),
+    func resolve(_ thread: AgentThreadID, locator: String, onReadStatus: (@MainActor (AgentIngestionReadStatus) -> Void)? = nil) async throws -> String {
+        let native = [.codex, .opencode].contains(thread.providerID) && locator.hasPrefix("native:")
+        let reply = try await request(["kind": .string("resolve"), "provider": .string(thread.providerID.rawValue),
+            native ? "nativeSessionID" : "transcriptRef": .string(native ? String(locator.dropFirst(7)) : locator)], onReadStatus: onReadStatus)
+        guard let handle = reply.object["thread"]?.stringValue, AgentIngestionRange.identifier(handle),
+              reply.object["provider"]?.stringValue == thread.providerID.rawValue,
+              reply.object["sessionID"]?.stringValue == thread.providerSessionID else { throw AgentIngestionError.remote("contextIdentityConflict") }
+        return handle
+    }
+
+    func request(_ fields: [String: AgentJSONValue], deadline: Duration = .seconds(15), beforeSend: (@MainActor () -> Bool)? = nil,
                  onReadStatus: (@MainActor (AgentIngestionReadStatus) -> Void)? = nil) async throws -> Reply {
         let retryable = ["resolve", "inventory", "window.read", "summary"].contains(fields["kind"]?.stringValue ?? "")
-        for attempt in 0...4 {
-            do { return try await requestOnce(fields, deadline: deadline, onReadStatus: onReadStatus) }
-            catch AgentIngestionError.remote("busy") where retryable && attempt < 4 {
+        var queued: Duration = .zero
+        // Even under the permit gate a read can meet `busy`: the host counts
+        // this client's own pending ACKs and controls against the same two
+        // slots while a cold index slice runs. Eight retries, backoff capped
+        // at 400 ms, outlast several slices (about 2.35 s) before the read
+        // fails into the slower read-retry ladder.
+        for attempt in 0...Self.busyRetries {
+            let waited = ContinuousClock.now
+            do {
+                if retryable { try await acquireRead() }
+                queued += .now - waited
+                defer { if retryable { releaseRead() } }
+                var reply = try await requestOnce(fields, deadline: deadline, beforeSend: beforeSend, onReadStatus: onReadStatus)
+                reply.timing.busyRetries = attempt
+                reply.timing.queued = queued
+                return reply
+            }
+            catch AgentIngestionError.remote("busy") where retryable && attempt < Self.busyRetries {
                 // Admission rejection only: no transaction was started. Never
                 // retry ACKs, controls, arbitrary errors, or terminal actions.
-                try await Task.sleep(for: .milliseconds(50 << attempt))
+                let slept = ContinuousClock.now
+                try await Task.sleep(for: .milliseconds(50 << min(attempt, 3)))
+                queued += .now - slept
             }
         }
         throw AgentIngestionError.remote("busy")
     }
 
-    private func requestOnce(_ fields: [String: AgentJSONValue], deadline: Duration,
+    static let busyRetries = 8
+
+    /// Two reads at a time, as Android's `reads` semaphore: the host admits
+    /// two per client, and a third read opened with them (several long
+    /// threads at once) only spends its busy retries, fails, and waits out
+    /// the read-retry ladder. A waiter holds no deadline; its read's deadline starts
+    /// once admitted. The permit is yielded across a busy backoff.
+    private func acquireRead() async throws {
+        if let failure { throw failure }
+        if readPermits > 0, readWaiters.isEmpty { readPermits -= 1; return }
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if let failure { continuation.resume(throwing: failure) }
+                else if Task.isCancelled { continuation.resume(throwing: CancellationError()) }
+                else { readWaiters.append((id, continuation)) }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.failReadWaiter(id, CancellationError()) }
+        }
+    }
+
+    private func failReadWaiter(_ id: UUID, _ error: Error) {
+        guard let index = readWaiters.firstIndex(where: { $0.id == id }) else { return }
+        readWaiters.remove(at: index).continuation.resume(throwing: error)
+    }
+
+    private func releaseRead() {
+        if readWaiters.isEmpty { readPermits += 1 }
+        else { readWaiters.removeFirst().continuation.resume() }
+    }
+
+    private func requestOnce(_ fields: [String: AgentJSONValue], deadline: Duration, beforeSend: (@MainActor () -> Bool)?,
                              onReadStatus: (@MainActor (AgentIngestionReadStatus) -> Void)?) async throws -> Reply {
         try Task.checkCancellation()
         if let failure { throw failure }
         guard waiting.count < 16 else { throw AgentIngestionError.capacityExceeded }
         let control = ["subscribe", "unsubscribe", "window.release"].contains(fields["kind"]?.stringValue ?? "")
             ? fields["thread"]?.stringValue : nil
-        if let control, !activeControls.insert(control).inserted { throw AgentIngestionError.remote("controlBusy") }
+        if let control {
+            guard activeControls[control] == nil else { throw AgentIngestionError.remote("controlBusy") }
+            activeControls[control] = []
+        }
         let priorWatchPause = control.map { pausedWatches.contains($0) }
         var controlCommitted = false
         defer {
             if let control {
-                activeControls.remove(control)
+                for waiter in activeControls.removeValue(forKey: control) ?? [] { waiter.resume() }
                 if !controlCommitted, !isClosed {
                     // An unsent abandonment or explicit remote rejection did
                     // not change the remote watch. Restore its local gate too.
@@ -284,6 +480,10 @@ final class AppleAgentIngestionConnection {
         }
         let id = UUID().uuidString
         var object = fields; object["id"] = .string(id)
+        object.removeValue(forKey: "readTiming")
+        if supportsReadTiming && ["window.read", "bootstrap", "history"].contains(fields["kind"]?.stringValue ?? "") {
+            object["readTiming"] = .bool(true)
+        }
         object.removeValue(forKey: "readProgress")
         if supportsReadProgress && ["window.read", "summary", "bootstrap", "history", "updates", "subscribe"].contains(fields["kind"]?.stringValue ?? "") {
             object["readProgress"] = .bool(true)
@@ -309,7 +509,7 @@ final class AppleAgentIngestionConnection {
                     do {
                         let drainThread = ["unsubscribe", "window.release"].contains(fields["kind"]?.stringValue ?? "")
                             ? fields["thread"]?.stringValue : nil
-                        try await self?.sendRequest(bytes, id: id, drainThread: drainThread)
+                        try await self?.sendRequest(bytes, id: id, drainThread: drainThread, beforeSend: beforeSend)
                     }
                     catch { await self?.close(error: error) }
                 }
@@ -328,7 +528,12 @@ final class AppleAgentIngestionConnection {
             throw error
         }
         controlCommitted = true
-        if fields["kind"]?.stringValue == "window.release", let control { windowLimits.removeValue(forKey: control) }
+        if fields["kind"]?.stringValue == "window.release", let control {
+            acknowledgedWindows.removeValue(forKey: control)
+            guard reply.object["kind"] == .string("window.released"), reply.object["thread"] == .string(control)
+            else { throw AgentIngestionError.malformedFrame }
+            windowLimits.removeValue(forKey: control)
+        }
         return reply
     }
 
@@ -356,10 +561,33 @@ final class AppleAgentIngestionConnection {
               snapshot.viewportSegmentIDs.count <= maxWindowSegments else {
             throw AgentIngestionError.staleEpoch
         }
-        try await send(AgentIngestionFramer.encode(.object([
-            "kind": .string("window.ack"), "id": .string("window_ack_" + UUID().uuidString), "thread": .string(thread),
+        let fields: [String: AgentJSONValue] = ["kind": .string("window.ack"), "thread": .string(thread),
             "transaction": .string(range.requestID), "windowVersion": .number(Decimal(snapshot.version)),
-            "viewport": .array(snapshot.viewportSegmentIDs.map(AgentJSONValue.string)), "head": .string(head)])))
+            "viewport": .array(snapshot.viewportSegmentIDs.map(AgentJSONValue.string)), "head": .string(head)]
+        // After Core accepts a page, retiring its display task must not abandon its ACK.
+        try await Task {
+            do {
+                for attempt in 0...Self.busyRetries {
+                    do {
+                        let reply = try await self.request(fields)
+                        guard reply.object["kind"] == .string("window.acked"), reply.object["thread"] == .string(thread),
+                              reply.object["windowVersion"] == fields["windowVersion"],
+                              reply.object["liveCursor"]?.stringValue == snapshot.liveCursor else { throw AgentIngestionError.staleEpoch }
+                        if range.requestID.hasPrefix("watch_"), self.activeWatches[thread] != range.requestID {
+                            guard self.activeWatches[thread] != nil, (self.acknowledgedWindows[thread]?.version ?? 0) < snapshot.version
+                            else { return }
+                        }
+                        self.acknowledgedWindows[thread] = (snapshot.version, snapshot.liveCursor, snapshot.viewportSegmentIDs, head)
+                        return
+                    } catch AgentIngestionError.remote("busy") where attempt < Self.busyRetries {
+                        try await Task.sleep(for: .milliseconds(50 << min(attempt, 3)))
+                    }
+                }
+            } catch {
+                try? await self.cancelWindow(range.requestID, thread: thread)
+                throw error
+            }
+        }.value
     }
 
     func cancelWindow(_ transaction: String, thread: String) async throws {
@@ -369,13 +597,21 @@ final class AppleAgentIngestionConnection {
     }
 
     func close(error: Error = CancellationError()) async {
-        guard failure == nil else { return }
+        if let closingHandle { await closingHandle.value; return }
         failure = error; reader?.cancel(); heartbeat?.cancel(); writeTail?.cancel()
+        let close = Task { await handle.cancel() }
+        closingHandle = close
+        onClose?()
         watchDrainWrites.removeAll()
+        let watches = watchWaiters
+        watchWaiters.removeAll()
+        for waiter in watches.values.joined() { waiter.resume() }
         displayedReadProgress.removeAll(); subscribedThreads.removeAll()
         let pending = waiting; waiting.removeAll()
         for request in pending.values { request.timeout?.cancel(); request.continuation.resume(throwing: error) }
-        await handle.cancel()
+        let readers = readWaiters; readWaiters.removeAll()
+        for reader in readers { reader.continuation.resume(throwing: error) }
+        await close.value
     }
 
     /// Hosts without `window.capacity.v1` accept four viewport segments. A
@@ -435,30 +671,32 @@ final class AppleAgentIngestionConnection {
         waiting[id] = request
     }
 
-    private func sendRequest(_ bytes: Data, id: String, drainThread: String? = nil) async throws {
+    private func sendRequest(_ bytes: Data, id: String, drainThread: String? = nil, beforeSend: (@MainActor () -> Bool)? = nil) async throws {
         guard waiting[id] != nil else { return }
-        if let drainThread, activeWatches.contains(drainThread) {
+        if let drainThread, isCommittingWatch(drainThread) {
             // Registered deadline remains active. Do not block the reader or
             // cancel a watch after Core commit but before its wire ACK.
-            watchDrainWrites[id] = (drainThread, bytes)
+            watchDrainWrites[id] = (drainThread, bytes, beforeSend)
             return
         }
-        try await send(bytes, requestID: id)
+        try await send(bytes, requestID: id, beforeSend: beforeSend)
     }
 
-    private func finishWatch(_ thread: String) {
-        activeWatches.remove(thread)
+    private func finishWatch(_ thread: String, transaction: String) {
+        guard activeWatches[thread] == transaction else { return }
+        activeWatches.removeValue(forKey: thread)
+        for waiter in watchWaiters.removeValue(forKey: thread) ?? [] { waiter.resume() }
         let writes = watchDrainWrites.filter { $0.value.thread == thread }
         for (id, write) in writes {
             watchDrainWrites.removeValue(forKey: id)
             Task {
-                do { try await sendRequest(write.bytes, id: id) }
+                do { try await sendRequest(write.bytes, id: id, drainThread: thread, beforeSend: write.beforeSend) }
                 catch { await close(error: error) }
             }
         }
     }
 
-    private func send(_ bytes: Data, requestID: String? = nil) async throws {
+    private func send(_ bytes: Data, requestID: String? = nil, beforeSend: (@MainActor () -> Bool)? = nil) async throws {
         if let failure { throw failure }
         guard queuedWrites < 32 else { throw AgentIngestionError.capacityExceeded }
         queuedWrites += 1
@@ -474,6 +712,12 @@ final class AppleAgentIngestionConnection {
                 // The request may expire while another write owns the SSH
                 // channel. Never emit an abandoned control from this queue.
                 guard var request = self.waiting[requestID] else { return }
+                if beforeSend?() == false {
+                    self.waiting.removeValue(forKey: requestID)
+                    request.timeout?.cancel()
+                    request.continuation.resume(throwing: CancellationError())
+                    return
+                }
                 request.sendStarted = true
                 self.waiting[requestID] = request
             }
@@ -509,6 +753,8 @@ final class AppleAgentIngestionConnection {
     }
 
     private func receive(_ data: Data) async throws {
+        receivingFrame = true
+        defer { receivingFrame = false }
         let value = try JSONDecoder().decode(AgentJSONValue.self, from: data)
         guard value.isBounded(), let object = value.objectValue, let kind = object["kind"]?.stringValue,
               let receivedEpoch = object["serviceEpoch"]?.stringValue else { throw AgentIngestionError.malformedFrame }
@@ -517,6 +763,7 @@ final class AppleAgentIngestionConnection {
             pages = try AgentIngestionPageDecoder(epoch: receivedEpoch); epoch = receivedEpoch
         }
         guard epoch == receivedEpoch else { throw AgentIngestionError.staleEpoch }
+        if kind == "summaryInvalidated" { onInventoryInvalidated?(); return }
         if kind == "read.progress" {
             guard supportsReadProgress, let id = object["id"]?.stringValue,
                   let thread = object["thread"]?.stringValue,
@@ -571,6 +818,7 @@ final class AppleAgentIngestionConnection {
                 return
             }
             guard summary.requestID.hasPrefix("watch_") else { throw AgentIngestionError.malformedFrame }
+            if pausedWatches.contains(thread) { try await acknowledge(summary.requestID); return }
             if let onSummary, await onSummary(thread, summary) { try await acknowledge(summary.requestID) }
             else {
                 try await send(AgentIngestionFramer.encode(.object(["kind": .string("unsubscribe"),
@@ -580,24 +828,46 @@ final class AppleAgentIngestionConnection {
             return
         }
         if kind.hasPrefix("page.") {
-            guard let complete = try pages?.accept(data), let id = complete.page.ingestion?.requestID else { return }
+            if let id = object["id"]?.stringValue, var request = waiting[id] {
+                if request.firstPageFrame == nil { request.firstPageFrame = .now }
+                request.pageBytes += data.count
+                waiting[id] = request
+            }
+            guard let complete = try pages?.accept(object, byteCount: data.count), let id = complete.page.ingestion?.requestID else { return }
             if abandoned.remove(id) != nil { return }
             await finishReadProgress(id, thread: complete.thread)
             if let request = waiting.removeValue(forKey: id) {
-                request.timeout?.cancel(); request.continuation.resume(returning: Reply(object: object, page: complete.page))
+                request.timeout?.cancel()
+                if request.fields["operation"] == .string("bootstrap") { atWindowCapacity = false }
+                let first = request.firstPageFrame ?? .now
+                let timing = ReadTiming(hostWait: first - request.registered, stream: .now - first, frameBytes: request.pageBytes,
+                    host: HostTiming(request.fields["readTiming"] == .bool(true) ? object["timing"] : nil))
+                request.continuation.resume(returning: Reply(object: object, page: complete.page, timing: timing))
             } else {
                 guard id.hasPrefix("watch_") else { throw AgentIngestionError.malformedFrame }
                 if pausedWatches.contains(complete.thread) {
                     if complete.page.ingestion?.window != nil { try await cancelWindow(id, thread: complete.thread) }
                     return
                 }
-                activeWatches.insert(complete.thread)
-                defer { finishWatch(complete.thread) }
+                activeWatches[complete.thread] = id
+                var awaitingAck = false
+                defer { if !awaitingAck { finishWatch(complete.thread, transaction: id) } }
                 if complete.page.ingestion?.window != nil, let onWindowPage,
                    let commit = await onWindowPage(complete.thread, complete.page) {
-                    if commit.accepted { try await acknowledgeWindow(complete.page, thread: complete.thread, snapshot: commit.snapshot) }
+                    if commit.accepted {
+                        awaitingAck = true
+                        // The reader must keep consuming frames to receive window.acked.
+                        Task {
+                            defer { finishWatch(complete.thread, transaction: id) }
+                            do { try await acknowledgeWindow(complete.page, thread: complete.thread, snapshot: commit.snapshot) }
+                            catch {
+                                if !isClosed { await onResync?(complete.thread) }
+                            }
+                        }
+                    }
                     else {
                         try await cancelWindow(id, thread: complete.thread)
+                        if pausedWatches.contains(complete.thread) { return }
                         if windowLimits[complete.thread] == 1 {
                             try await send(AgentIngestionFramer.encode(.object([
                                 "kind": .string("unsubscribe"), "id": .string(UUID().uuidString), "thread": .string(complete.thread)])))
@@ -617,6 +887,7 @@ final class AppleAgentIngestionConnection {
                     try await acknowledge(id)
                 } else {
                     if complete.page.ingestion?.window != nil { try await cancelWindow(id, thread: complete.thread) }
+                    if pausedWatches.contains(complete.thread) { return }
                     // Do not await a reply from inside the reader itself.
                     // Retire just this thread, then let its owner rebootstrap.
                     try await send(AgentIngestionFramer.encode(.object([
@@ -679,6 +950,10 @@ final class AppleAgentIngestionConnection {
             }
         }
         let errorStatus = kind == "error" ? try object["status"].map(AgentIngestionReadStatus.decode) : nil
+        if kind == "error", request.fields["operation"] == .string("bootstrap"),
+           (errorStatus?.code ?? object["code"]?.stringValue) == "windowCapacity" { atWindowCapacity = true }
+        if kind == "window.released", request.fields["kind"] == .string("window.release"),
+           object["thread"] == request.fields["thread"] { atWindowCapacity = false }
         waiting.removeValue(forKey: id); request.timeout?.cancel()
         if kind != "error", let thread = request.controlThread {
             if request.fields["kind"]?.stringValue == "subscribe" {

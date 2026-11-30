@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_sign_in">%1$s としてサインイン</string>
+    <string name="agent_sign_data">データに署名（%1$s）</string>
+    <string name="agent_sign_unknown">認識できないデータに署名</string>
+    <string name="agent_approval_description">%1$s\nHost：%2$s（%3$s）\n鍵：%4$s</string>
+    <string name="agent_approval_title">SSH 署名を承認</string>
+    <string name="agent_prompt_host">Host：%1$s（%2$s）</string>
+    <string name="agent_prompt_key">鍵：%1$s</string>
+    <string name="agent_prompt_claim">Host の要求：%1$s</string>
+</resources>

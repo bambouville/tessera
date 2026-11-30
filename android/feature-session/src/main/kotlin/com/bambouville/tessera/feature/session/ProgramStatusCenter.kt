@@ -66,6 +66,7 @@ data class ProgramStatusAgentPane(
     val windowId: Int?,
     val needsInput: Boolean,
     val unreadCompletion: Boolean,
+    val provider: String? = null,
 )
 
 /** App-owned Agent Center projection. Pass [NONE] when Agent Center is off. */
@@ -79,6 +80,13 @@ data class ProgramStatusAgentInput(
 
 /** Native live work owns the cue; otherwise urgency wins, native first on ties. */
 object ProgramAttentionMerge {
+    /** Only the bound agent's current root may affect the agent-only total. */
+    fun agentReport(program: SharedProgramStatusTerminalSnapshot?, provider: String?): SharedProgramStatusTerminalSnapshot? {
+        if (program == null || provider == null) return null
+        val root = program.entries.firstOrNull { !it.isHistorical && it.idPath.isEmpty() && it.app == provider }
+        return program.copy(entries = listOfNotNull(root), primaryEntry = root, latestUnreadResultToken = root?.resultToken)
+    }
+
     fun attention(
         agentNeedsInput: Boolean,
         agentUnreadCompletion: Boolean,
@@ -376,6 +384,7 @@ object ProgramStatusQueries {
     fun counts(
         sessions: Map<String, ProgramStatusSessionState>,
         agents: ProgramStatusAgentInput = ProgramStatusAgentInput.NONE,
+        agentsOnly: Boolean = false,
     ): ProgramAttentionCounts = ProgramAttentionCounts(needsInput = agents.waiting, finished = agents.finished).apply {
         // Agent Center's counts include agents with no live pane row; adjust
         // only where a bound agent's pane also reports, exactly as on iOS.
@@ -383,10 +392,11 @@ object ProgramStatusQueries {
             state.snapshot.terminals.forEach { terminal ->
                 val agent = agents.panes[ProgramStatusPaneRef(hostId, terminal.terminal.paneNumber)]
                 if (agent == null) {
-                    add(terminal.programAttention)
+                    if (!agentsOnly) add(terminal.programAttention)
                 } else {
                     val before = ProgramAttentionMerge.attention(agent.needsInput, agent.unreadCompletion, null)
-                    val merged = ProgramAttentionMerge.attention(agent.needsInput, agent.unreadCompletion, terminal)
+                    val merged = ProgramAttentionMerge.attention(agent.needsInput, agent.unreadCompletion,
+                        if (agentsOnly) ProgramAttentionMerge.agentReport(terminal, agent.provider) else terminal)
                     if (before?.tone != merged?.tone) {
                         add(before, -1)
                         add(merged)

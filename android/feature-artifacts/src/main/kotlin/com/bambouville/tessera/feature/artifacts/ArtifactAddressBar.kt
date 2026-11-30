@@ -15,6 +15,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -73,6 +74,8 @@ internal fun ArtifactAddressBar(
     onCancel: (tappedAway: Boolean) -> Unit,
     onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** How fresh the shown copy is ("Live", "Cached 12m ago", "Offline"); replaces a separate banner. */
+    freshness: String? = null,
 ) {
     val tokens = LocalTesseraTokens.current
     val shape = RoundedCornerShape(8.dp)
@@ -82,7 +85,7 @@ internal fun ArtifactAddressBar(
             modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .clip(shape).background(tokens.inputBg)
                 .border(1.dp, tokens.borderStrong, shape)
-                .semantics(mergeDescendants = true) { contentDescription = "$addressLabel, ${tab.hostLabel}, $address" }
+                .semantics(mergeDescendants = true) { contentDescription = "$addressLabel, ${tab.hostLabel}, $address" + (freshness?.let { ", $it" } ?: "") }
                 .clickable(role = Role.Button) { onEdit(artifactAddressEditValue(address)) }
                 .testTag("artifacts-address").padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -90,9 +93,23 @@ internal fun ArtifactAddressBar(
         ) {
             TesseraStatusDot(if (live) tokens.green else tokens.fgDim, size = 6.dp)
             Column(Modifier.weight(1f)) {
-                Text(tab.hostLabel, style = TesseraType.rowMicro, color = tokens.fgDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(address, style = TesseraType.rowMeta, color = tokens.fg,
-                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(tab.title, style = TesseraType.rowMeta, color = tokens.fg,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val webLabel = artifactWebLabel(tab, address)
+                if (webLabel == null) {
+                    val status = freshness ?: stringResource(
+                        if (tab.target is com.bambouville.tessera.core.bridge.SharedArtifactsTarget.Page) R.string.artifacts_forwarded
+                        else if (live) R.string.artifacts_badge_live else R.string.artifacts_badge_cached)
+                    Text("${tab.hostLabel} · $status", style = TesseraType.rowMicro,
+                        color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Let a long host yield space to the security/route label.
+                    Text(tab.hostLabel, Modifier.weight(1f, fill = false), style = TesseraType.rowMicro,
+                        color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(" · ", style = TesseraType.rowMicro, color = tokens.fgMuted)
+                    Text(webLabel,
+                        style = TesseraType.rowMicro, color = tokens.fgMuted)
+                }
             }
         }
         return
@@ -147,6 +164,51 @@ internal fun ArtifactAddressBar(
                 keyboardActions = KeyboardActions(onGo = { onSubmit(editing.text) }),
             )
         }
+        TextButton({ onCancel(false) }, Modifier.heightIn(min = 48.dp).testTag("artifacts-address-cancel")) {
+            Text(stringResource(R.string.artifacts_cancel), style = TesseraType.rowMicro, color = tokens.fgMuted)
+        }
     }
     LaunchedEffect(focus) { focus.requestFocus() }
+}
+
+
+@Composable
+internal fun artifactWebLabel(tab: SharedArtifactTab, currentUrl: String? = null): String? {
+    val target = tab.target as? com.bambouville.tessera.core.bridge.SharedArtifactsTarget.Web ?: return null
+    return if (target.throughHost) stringResource(R.string.artifacts_through_host, tab.hostLabel)
+    else if ((currentUrl ?: target.url).startsWith("http:", true)) stringResource(R.string.artifacts_external_not_secure)
+    else stringResource(R.string.artifacts_external)
+}
+
+/**
+ * The address bar's freshness: whether the host is live, and when an offline or
+ * saved copy was fetched. A forwarded page keeps its "Forwarded" label.
+ */
+@Composable
+internal fun artifactFreshness(
+    tab: SharedArtifactTab,
+    presentation: com.bambouville.tessera.core.bridge.SharedArtifactsCachePresentation,
+    live: Boolean,
+    nowMillis: Long,
+): String {
+    val target = tab.target
+    if (target is com.bambouville.tessera.core.bridge.SharedArtifactsTarget.Page) return stringResource(R.string.artifacts_forwarded)
+    val fetchedAt = presentation.fetchedAt
+    val justNow = fetchedAt != null && artifactAge(fetchedAt, nowMillis).unit == ArtifactAgeUnit.JustNow
+    val ago = fetchedAt?.takeUnless { justNow }?.let { artifactRelativeTime(it, nowMillis) }
+    return when (presentation.state) {
+        com.bambouville.tessera.core.bridge.SharedArtifactsCacheState.Live -> stringResource(R.string.artifacts_badge_live)
+        com.bambouville.tessera.core.bridge.SharedArtifactsCacheState.Cached -> when {
+            !live && justNow -> stringResource(R.string.artifacts_freshness_offline_cached_now)
+            !live -> ago?.let { stringResource(R.string.artifacts_freshness_offline_cached, it) } ?: stringResource(R.string.artifacts_offline)
+            justNow -> stringResource(R.string.artifacts_freshness_cached_now)
+            else -> ago?.let { stringResource(R.string.artifacts_freshness_cached, it) } ?: stringResource(R.string.artifacts_badge_cached)
+        }
+        com.bambouville.tessera.core.bridge.SharedArtifactsCacheState.Stale ->
+            if (presentation.canRefresh) stringResource(R.string.artifacts_freshness_changed)
+            else stringResource(R.string.artifacts_freshness_out_of_date)
+        com.bambouville.tessera.core.bridge.SharedArtifactsCacheState.Offline -> stringResource(R.string.artifacts_offline)
+        com.bambouville.tessera.core.bridge.SharedArtifactsCacheState.None ->
+            stringResource(if (live) R.string.artifacts_badge_live else R.string.artifacts_offline)
+    }
 }

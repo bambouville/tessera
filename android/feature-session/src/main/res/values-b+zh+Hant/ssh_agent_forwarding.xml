@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_sign_in">以 %1$s 身分登入</string>
+    <string name="agent_sign_data">簽署資料（%1$s）</string>
+    <string name="agent_sign_unknown">簽署無法辨識的資料</string>
+    <string name="agent_approval_description">%1$s\n主機：%2$s（%3$s）\n金鑰：%4$s</string>
+    <string name="agent_approval_title">核准 SSH 簽章</string>
+    <string name="agent_prompt_host">主機：%1$s（%2$s）</string>
+    <string name="agent_prompt_key">金鑰：%1$s</string>
+    <string name="agent_prompt_claim">主機要求：%1$s</string>
+</resources>

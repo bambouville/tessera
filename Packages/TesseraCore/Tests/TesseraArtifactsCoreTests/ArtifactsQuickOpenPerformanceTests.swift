@@ -209,7 +209,10 @@ final class ArtifactsQuickOpenPerformanceTests: XCTestCase {
                                     intent: intent))
             }
         }
-        for tab in state.tabs.sorted(by: ArtifactsOverview.recentFirst) {
+        for original in state.tabs.sorted(by: ArtifactsOverview.recentFirst) {
+            // A tab is matched by the page it shows now, not the page it was opened on.
+            var tab = original
+            tab.target = original.displayedTarget
             if spellsPort { guard case .page = tab.target else { continue } }
             var searchable = "\(tab.title) \(tab.target.path) \(tab.hostLabel) \(tab.hostLabel):\(tab.target.path)"
             var matchesPagePort = false
@@ -222,14 +225,18 @@ final class ArtifactsQuickOpenPerformanceTests: XCTestCase {
             guard needle.isEmpty || matchesPagePort || ArtifactsPaths.folded(searchable).contains(needle) else { continue }
             let intent: ArtifactsQuickOpenIntent
             switch tab.target {
+            case .web: continue // Web tabs have no Quick Open destination intent.
             case let .page(scheme, port, path):
                 if case let .page(host, newScheme, newPort, _) = parsed,
                    host == tab.hostID, scheme == newScheme, port == newPort { intent = parsed }
                 else { intent = .page(hostID: tab.hostID, scheme: scheme, port: port, path: path) }
             case let .file(path), let .change(path, _, _): intent = .file(hostID: tab.hostID, path: path)
             }
+            // A different page on an open tab's port opens beside it, so it names no tab to switch to.
+            var tabID: String? = tab.id
+            if case let .page(_, _, _, requested) = intent, requested != tab.target.path { tabID = nil }
             result.append(.init(kind: .openTab, title: tab.title, subtitle: "\(tab.hostLabel) · \(tab.target.path)",
-                                intent: intent, tabID: tab.id))
+                                intent: intent, tabID: tabID))
         }
         for recent in recents.sorted(by: {
             if $0.viewedAt != $1.viewedAt { return $0.viewedAt > $1.viewedAt }

@@ -4,6 +4,19 @@
     <string name="agent_notification_channel_description">智慧體中心的請求與完成通知</string>
     <string name="agent_notification_needs_input">智慧體等待輸入</string>
     <string name="agent_notification_finished">智慧體已完成</string>
+    <string name="agent_notification_failed">智慧體失敗</string>
     <string name="agent_notification_body">打開 Tessera 查看。</string>
     <string name="agent_notification_review">查看</string>
+    <string name="agent_notification_input_session_host">%3$s 上的 %1$s 工作階段「%2$s」需要處理</string>
+    <string name="agent_notification_input_session">%1$s 工作階段「%2$s」需要處理</string>
+    <string name="agent_notification_input_host">%2$s 上的 %1$s 工作階段需要處理</string>
+    <string name="agent_notification_input_agent">%1$s 工作階段需要處理</string>
+    <string name="agent_notification_finished_session_host">%3$s 上的 %1$s 工作階段「%2$s」剛剛完成</string>
+    <string name="agent_notification_finished_session">%1$s 工作階段「%2$s」剛剛完成</string>
+    <string name="agent_notification_finished_host">%2$s 上的 %1$s 工作階段剛剛完成</string>
+    <string name="agent_notification_finished_agent">%1$s 工作階段剛剛完成</string>
+    <string name="agent_notification_failed_session_host">%3$s 上的 %1$s 工作階段「%2$s」失敗</string>
+    <string name="agent_notification_failed_session">%1$s 工作階段「%2$s」失敗</string>
+    <string name="agent_notification_failed_host">%2$s 上的 %1$s 工作階段失敗</string>
+    <string name="agent_notification_failed_agent">%1$s 工作階段失敗</string>
 </resources>

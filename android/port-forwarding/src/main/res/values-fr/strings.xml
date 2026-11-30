@@ -1,39 +1,39 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="forwarding_title">redirection de ports</string>
+    <string name="forwarding_title">Redirection de ports</string>
     <string name="forwarding_intro">Les écouteurs locaux et dynamiques restent sur cet appareil. Les liaisons distantes se font côté serveur.</string>
-    <string name="forwarding_add">ajouter</string>
+    <string name="forwarding_add">Ajouter</string>
     <string name="forwarding_no_rules">Aucune règle de redirection.</string>
-    <string name="forwarding_enabled">activée</string>
-    <string name="forwarding_open">↗ ouvrir</string>
-    <string name="forwarding_edit">modifier</string>
-    <string name="forwarding_delete">supprimer</string>
-    <string name="forwarding_stop">arrêter</string>
-    <string name="forwarding_start">démarrer</string>
+    <string name="forwarding_enabled">Activée</string>
+    <string name="forwarding_open">Ouvrir</string>
+    <string name="forwarding_edit">Modifier</string>
+    <string name="forwarding_delete">Supprimer</string>
+    <string name="forwarding_stop">Arrêter</string>
+    <string name="forwarding_start">Démarrer</string>
     <string name="forwarding_summary_remote">%1$s → appareil %2$s</string>
-    <string name="forwarding_rule_title">règle de redirection</string>
-    <string name="forwarding_edit_title">modifier %1$s</string>
-    <string name="forwarding_cancel">annuler</string>
-    <string name="forwarding_save">enregistrer</string>
-    <string name="forwarding_label">libellé</string>
-    <string name="forwarding_optional">facultatif</string>
-    <string name="forwarding_bind_address">adresse de liaison</string>
-    <string name="forwarding_loopback_only">loopback uniquement</string>
-    <string name="forwarding_bind_port">port de liaison</string>
-    <string name="forwarding_bind_port_zero_allowed">port de liaison · 0 autorisé</string>
-    <string name="forwarding_remote_host">hôte distant</string>
-    <string name="forwarding_device_host">hôte de l\'appareil</string>
-    <string name="forwarding_target_port">port cible</string>
+    <string name="forwarding_rule_title">Règle de redirection</string>
+    <string name="forwarding_edit_title">Modifier %1$s</string>
+    <string name="forwarding_cancel">Annuler</string>
+    <string name="forwarding_save">Enregistrer</string>
+    <string name="forwarding_label">Libellé</string>
+    <string name="forwarding_optional">Facultatif</string>
+    <string name="forwarding_bind_address">Adresse de liaison</string>
+    <string name="forwarding_loopback_only">Loopback uniquement</string>
+    <string name="forwarding_bind_port">Port de liaison</string>
+    <string name="forwarding_bind_port_zero_allowed">Port de liaison · 0 autorisé</string>
+    <string name="forwarding_remote_host">Hôte distant</string>
+    <string name="forwarding_device_host">Hôte de l\'appareil</string>
+    <string name="forwarding_target_port">Port cible</string>
     <string name="forwarding_ports_whole_numbers">Les ports doivent être des nombres entiers.</string>
     <string name="forwarding_direction_local">Local</string>
     <string name="forwarding_direction_remote">Distant</string>
     <string name="forwarding_direction_dynamic">Dynamique</string>
     <string name="forwarding_status_stopped">Arrêtée</string>
     <string name="forwarding_status_starting">Démarrage</string>
-    <string name="forwarding_status_serving">répond · 0 active</string>
-    <string name="forwarding_status_nothing_serving">à l\'écoute · rien ne répond sur le port distant %1$s</string>
-    <string name="forwarding_status_checking">à l\'écoute · vérification…</string>
-    <string name="forwarding_status_listening">à l\'écoute · 0 active</string>
+    <string name="forwarding_status_serving">Répond · 0 active</string>
+    <string name="forwarding_status_nothing_serving">À l\'écoute · rien ne répond sur le port distant %1$s</string>
+    <string name="forwarding_status_checking">À l\'écoute · vérification…</string>
+    <string name="forwarding_status_listening">À l\'écoute · 0 active</string>
     <string name="forwarding_invalid_bind_address">Une adresse de liaison est requise.</string>
     <string name="forwarding_invalid_bind_port">Le port de liaison doit être valide.</string>
     <string name="forwarding_non_loopback_local_bind">Les redirections locale et dynamique doivent se lier au loopback.</string>
@@ -54,15 +54,15 @@
         <item quantity="many">Redirection de ports, %1$d avec réponse</item>
         <item quantity="other">Redirection de ports, %1$d avec réponse</item>
     </plurals>
-    <string name="forwarding_browser_back">retour</string>
-    <string name="forwarding_browser_forward">suivant</string>
-    <string name="forwarding_browser_stop">arrêter</string>
-    <string name="forwarding_browser_reload">recharger</string>
-    <string name="forwarding_browser_done">terminé</string>
-    <string name="forwarding_browser_no_answer">ce tunnel n\'a pas répondu</string>
-    <string name="forwarding_browser_check_rule">vérifiez que la règle écoute et que le service distant fonctionne.</string>
-    <string name="forwarding_browser_retry">réessayer</string>
-    <string name="forwarding_browser_connection_failed">la connexion a échoué</string>
+    <string name="forwarding_browser_back">Retour</string>
+    <string name="forwarding_browser_forward">Suivant</string>
+    <string name="forwarding_browser_stop">Arrêter</string>
+    <string name="forwarding_browser_reload">Recharger</string>
+    <string name="forwarding_browser_done">Terminé</string>
+    <string name="forwarding_browser_no_answer">Ce tunnel n\'a pas répondu</string>
+    <string name="forwarding_browser_check_rule">Vérifiez que la règle écoute et que le service distant fonctionne.</string>
+    <string name="forwarding_browser_retry">Réessayer</string>
+    <string name="forwarding_browser_connection_failed">La connexion a échoué</string>
     <plurals name="forwarding_status_active_connections">
         <item quantity="one">%1$d connexion active</item>
         <item quantity="many">%1$d connexions actives</item>
@@ -78,4 +78,7 @@
         <item quantity="many">%1$d tunnels actifs, %2$d avec réponse</item>
         <item quantity="other">%1$d tunnels actifs, %2$d avec réponse</item>
     </plurals>
+    <string name="forwarding_delete_body">Supprimer cette règle de redirection ? Sa configuration enregistrée sera supprimée.</string>
+
+    <string name="forwarding_rule_actions">Actions pour %1$s</string>
 </resources>

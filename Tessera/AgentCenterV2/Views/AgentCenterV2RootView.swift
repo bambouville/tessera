@@ -7,40 +7,40 @@ import TesseraCore
 /// feature does not recreate session/host navigation.
 struct AgentCenterV2RootView<Sidebar: View>: View {
     @Bindable var model: AgentCenterV2PresentationModel
-    @State private var compactPath: [AgentCenterV2NavigationRoute] = []
+    @Bindable private var reader: AgentCenterReaderPresentation
     @State private var isNarrowComposition = false
-    @State private var railThreadStates = AgentRailThreadStateStore()
+    @State private var layoutOwner = UUID()
     @State private var railPageHolder = AgentRailPageHolder()
-    @State private var threadPresentationStates: AgentThreadPresentationStore
     /// The settled fold while it is a laptop pose: see `AgentAnswerDeckPolicy.layout`.
     @State private var laptopFold: DuoFold?
-    /// Waiting rows' folded answers, shared by every layout's list.
-    @State private var answerFolds = AgentRowAnswerFolds()
-    /// Typed prompt answers, which outlive the detail across layouts.
-    @State private var promptAnswerDrafts = AgentPromptAnswerDrafts()
     @Environment(\.duoRailMode) private var duoRailMode
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     #if DEBUG
     @Environment(\.agentCenterLaptopFoldOverride) private var laptopFoldOverride
     #endif
     private let sidebar: Sidebar
     private let includesNavigationSidebar: Bool
     private let onNarrowComposition: (Bool) -> Void
+    private let onReaderLayoutChange: () -> Void
 
     init(
         model: AgentCenterV2PresentationModel,
         includesNavigationSidebar: Bool = true,
         onNarrowComposition: @escaping (Bool) -> Void = { _ in },
+        onReaderLayoutChange: @escaping () -> Void = {},
         @ViewBuilder sidebar: () -> Sidebar
     ) {
         self.model = model
-        _threadPresentationStates = State(initialValue: AgentThreadPresentationStore(isRetained: { [weak model] id in
-            guard let model else { return false }
-            return model.threadSnapshots[id] != nil || model.listSnapshot.threads.contains { $0.id == id }
-        }))
+        self.reader = model.readerPresentation
         self.includesNavigationSidebar = includesNavigationSidebar
         self.onNarrowComposition = onNarrowComposition
+        self.onReaderLayoutChange = onReaderLayoutChange
         self.sidebar = sidebar()
     }
+
+    #if DEBUG
+    var readingPresentationForTesting: AgentCenterReaderPresentation { reader }
+    #endif
 
     private var fileAttachmentPickerRequest: Binding<AgentCenterV2PresentationModel.AttachmentPickerRequest?> {
         Binding(
@@ -76,11 +76,11 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
             // fixture retains the full mockup's sidebar + list + detail gate.
             let layout = AgentAnswerDeckPolicy.layout(
                 width: proxy.size.width, includesNavigationSidebar: includesNavigationSidebar, railMode: duoRailMode,
-                laptop: fold != nil
+                laptop: fold != nil, compactHeight: verticalSizeClass == .compact
             )
             Group {
             if layout == .laptop, let fold {
-                AgentCenterV2LaptopView(model: model, fold: fold, answerFolds: $answerFolds)
+                AgentCenterV2LaptopView(model: model, fold: fold, answerFolds: $reader.answerFolds)
             } else if layout == .twoColumns {
                 HStack(spacing: 0) {
                     if includesNavigationSidebar {
@@ -89,7 +89,7 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
                         Divider()
                     }
                     AgentThreadListView(
-                        model: model, isCompact: false, answerFolds: $answerFolds,
+                        model: model, isCompact: false, answerFolds: $reader.answerFolds,
                         shownBesideThreadID: AgentAnswerDeckPolicy.threadShownBeside(
                             layout: layout, shown: model.selectedThreadForDetail?.summary.id)
                     )
@@ -99,8 +99,8 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
                 }
             } else {
                 AgentCenterV2NarrowRootView(
-                    model: model, path: $compactPath, railThreadStates: $railThreadStates,
-                    answerFolds: $answerFolds, pageHolder: railPageHolder
+                    model: model, path: $reader.compactPath, railThreadStates: $reader.railThreadStates,
+                    answerFolds: $reader.answerFolds, pageHolder: railPageHolder
                 )
             }
             }
@@ -110,15 +110,15 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
                 // thread open above fills the screen, the list behind ‹.
                 if previous == .laptop, next == .narrow {
                     if let id = model.selectedThreadForDetail?.summary.id {
-                        compactPath = [.thread(id)]
+                        reader.compactPath = [.thread(id)]
                     } else if let id = model.selectedCandidateID {
-                        compactPath = [.candidate(id)]
+                        reader.compactPath = [.candidate(id)]
                     }
                 }
                 apply(next)
             }
-            .onChange(of: compactPath) { _, path in
-                model.setThreadDetailVisible(AgentAnswerDeckPolicy.detailVisible(layout: layout, pushed: !path.isEmpty))
+            .onChange(of: reader.compactPath) { _, path in
+                updateReaderLayout(AgentAnswerDeckPolicy.detailVisible(layout: layout, pushed: !path.isEmpty))
             }
         }
         .stackBoundary()
@@ -126,14 +126,14 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
             let laptop = AgentAnswerDeckPolicy.isLaptop(fold) ? fold : nil
             if laptopFold != laptop { laptopFold = laptop }
         }
-        .environment(threadPresentationStates)
-        .environment(\.agentPromptAnswerDrafts, promptAnswerDrafts)
+        .environment(reader.threadPresentationStates)
+        .environment(\.agentPromptAnswerDrafts, reader.promptAnswerDrafts)
         .onChange(of: pushedRouteID, initial: true) { _, id in railPageHolder.pushes(id) }
         .onChange(of: retainedThreadIDs, initial: true) { _, ids in
             pruneRailThreadStates()
-            threadPresentationStates.prune(retaining: ids)
-            answerFolds.prune(retaining: ids)
-            promptAnswerDrafts.prune(retaining: ids)
+            reader.threadPresentationStates.prune(retaining: ids)
+            reader.answerFolds.prune(retaining: ids)
+            reader.promptAnswerDrafts.prune(retaining: ids)
         }
         .onChange(of: model.succession) { _, _ in
             pruneRailThreadStates()
@@ -146,20 +146,22 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
         // detail hidden.
         .task(id: detailTaskID) { [detailTaskID] in
             guard let threadID = detailTaskID else { return }
-            model.onAction?(.detailVisibility(threadID, true))
-            defer { model.onAction?(.detailVisibility(threadID, false)) }
-            while !Task.isCancelled {
+            let surfaceGeneration = model.surfaceGeneration
+            let mount = UUID()
+            model.onAction?(.detailVisibility(threadID, true, mount: mount))
+            defer { model.onAction?(.detailVisibility(threadID, false, mount: mount)) }
+            while !Task.isCancelled && model.surfaceGeneration == surfaceGeneration {
                 model.onAction?(.refreshTranscript(threadID))
                 do { try await Task.sleep(for: .seconds(3)) }
                 catch { return }
             }
         }
-        .onDisappear { model.setThreadDetailVisible(false) }
+        .onDisappear { updateReaderLayout(nil) }
         .background {
             let threadID = model.selectedThreadForDetail?.summary.id ?? model.selectedThreadID ?? pushedRouteID
             AgentRailPageReconciler(
                 holder: railPageHolder, routeID: pushedRouteID, threadID: threadID,
-                selection: threadID.map { railThreadStates[$0, inheriting: model.succession].selection }
+                selection: threadID.map { reader.railThreadStates[$0, inheriting: model.succession].selection }
                     ?? .extra("files")
             )
             .equatable()
@@ -193,15 +195,7 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
                     }
                 })
             .overlay {
-                if model.loadingAttachmentPhotos {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Button("Cancel", role: .cancel) { model.cancelLoadingAttachmentPhotos() }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityIdentifier("agent-center-v2-cancel-photo-load")
-                    }
-                    .padding(20).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                }
+                AgentPhotoLoadingHUD(model: model)
             }
         }
         .alert(
@@ -212,7 +206,7 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
             )
         ) {
             if model.sendAnywayCandidate != nil {
-                Button("Send anyway") { model.sendAnyway() }
+                Button("Send Anyway") { model.sendAnyway() }
                     .accessibilityIdentifier("agent-center-send-anyway")
             }
             Button("OK", role: .cancel) { model.capabilityNotice = nil }
@@ -220,12 +214,15 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
             Text(model.capabilityNotice ?? "")
         }
         .background(AgentCenterV2KeyboardCommands(model: model))
+        .screenShortcutContext(.agent(focus: model.keyboardFocus, detail: model.threadDetailVisible,
+            listNavigation: model.allowsListNavigationShortcuts, promptDigits: model.allowsPromptDigitShortcuts),
+            activation: String(describing: model.keyboardFocus), fallback: true)
         .overlay(alignment: .topLeading) {
             #if DEBUG
             // Keep the production-shell navigation contract on a distinct
             // inert element. Applying the identifier to this root container
             // would overwrite the identifiers of every descendant control.
-            Text("agent center")
+            Text(verbatim: "agent center")
                 .font(.system(size: 1))
                 .foregroundStyle(.clear)
                 .frame(width: 1, height: 1)
@@ -238,10 +235,15 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
     }
 
     private func apply(_ layout: AgentCenterLayout) {
-        model.setThreadDetailVisible(AgentAnswerDeckPolicy.detailVisible(layout: layout, pushed: !compactPath.isEmpty))
+        updateReaderLayout(AgentAnswerDeckPolicy.detailVisible(layout: layout, pushed: !reader.compactPath.isEmpty))
         // Laptop pose stacks one column at a time, as the narrow stack does.
         isNarrowComposition = layout != .twoColumns
         onNarrowComposition(layout != .twoColumns)
+    }
+
+    private func updateReaderLayout(_ detailVisible: Bool?) {
+        model.updateReaderLayout(layoutOwner, detailVisible: detailVisible)
+        onReaderLayoutChange()
     }
 
     /// The laptop fold in this view's space: the settled pose, or the
@@ -262,13 +264,13 @@ struct AgentCenterV2RootView<Sidebar: View>: View {
 
     private func pruneRailThreadStates() {
         let succession = model.succession
-        railThreadStates.prune(retaining: retainedThreadIDs, inheriting: succession)
+        reader.railThreadStates.prune(retaining: retainedThreadIDs, inheriting: succession)
         model.didMigrateSuccession(succession)
     }
 
     /// The narrow stack's thread route, kept while two columns replace it.
     private var pushedRouteID: AgentThreadID? {
-        guard case .thread(let routeID) = compactPath.last else { return nil }
+        guard case .thread(let routeID) = reader.compactPath.last else { return nil }
         return routeID
     }
 }
@@ -289,10 +291,13 @@ private struct AgentPromptOverflowSheet: View {
                 }
                 .frame(minHeight: 44)
                 .disabled(model.answeringPromptThreads.contains(overflow.threadID))
+                .preventHiddenStatusBarScrollToTop()
             }
-            .navigationTitle(overflow.prompt.title)
+            .navigationTitle(AgentActivitySummary.promptHeadline(overflow.prompt, agent: AgentActivitySummary.agentName(
+                overflow.threadID.providerID,
+                fallback: model.threadSnapshots[overflow.threadID]?.summary.providerName ?? String(localized: "Agent"))))
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("cancel") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { SheetCloseButton { dismiss() } } }
         }
         .laptopSheetDetents([.medium, .large])
         .tint(T.accent)
@@ -306,48 +311,26 @@ private struct AgentCenterV2KeyboardCommands: View {
 
     var body: some View {
         Group {
-            command("search agent threads", key: "f", modifiers: [.command]) {
-                model.requestSearchFocus()
-            }
-            command("new agent", key: "n", modifiers: [.command]) {
-                model.openLaunch(.spawn)
-            }
+            command(.searchThreads) { model.requestSearchFocus() }
+            command(.newAgent) { model.openLaunch(.spawn) }
             if model.allowsListNavigationShortcuts {
-                command("previous agent thread", key: .upArrow, modifiers: []) {
-                    model.selectAdjacentThread(offset: -1)
-                }
-                command("next agent thread", key: .downArrow, modifiers: []) {
-                    model.selectAdjacentThread(offset: 1)
-                }
+                command(.previousThread) { model.selectAdjacentThread(offset: -1) }
+                command(.nextThread) { model.selectAdjacentThread(offset: 1) }
             }
             if model.allowsPromptDigitShortcuts {
-                command("answer default agent prompt", key: "1", modifiers: []) {
-                    model.answerPromptOption(0)
+                ForEach(Array(ScreenShortcut.answerOption.bindings.enumerated()), id: \.offset) { index, binding in
+                    Button(ScreenShortcut.answerOption.title) { model.answerPromptOption(index) }
+                        .keyboardShortcut(ScreenShortcut.equivalent(binding.key), modifiers: EventModifiers(binding.modifiers))
                 }
-                command("answer agent prompt option 2", key: "2", modifiers: []) { model.answerPromptOption(1) }
-                command("answer agent prompt option 3", key: "3", modifiers: []) { model.answerPromptOption(2) }
-                command("answer agent prompt option 4", key: "4", modifiers: []) { model.answerPromptOption(3) }
-                command("answer agent prompt option 5", key: "5", modifiers: []) { model.answerPromptOption(4) }
-                command("answer agent prompt option 6", key: "6", modifiers: []) { model.answerPromptOption(5) }
-                command("answer agent prompt option 7", key: "7", modifiers: []) { model.answerPromptOption(6) }
-                command("answer agent prompt option 8", key: "8", modifiers: []) { model.answerPromptOption(7) }
-                command("answer agent prompt option 9", key: "9", modifiers: []) { model.answerPromptOption(8) }
             }
-            // The composer's text view owns ⌘Return and ⌃Return (send) while
-            // it is focused; Return and ⇧Return stay newlines there.
             if model.keyboardFocus != .composer && model.keyboardFocus != .promptAnswer {
-                command("open exact agent terminal", key: .return, modifiers: [.command]) {
-                    if let id = model.selectedThreadID {
-                        model.onAction?(.openTerminal(id))
-                    } else if let id = model.selectedCandidateID {
-                        model.onAction?(.openCandidateTerminal(id))
-                    }
+                command(.openTerminal) {
+                    if let id = model.selectedThreadID { model.onAction?(.openTerminal(id)) }
+                    else if let id = model.selectedCandidateID { model.onAction?(.openCandidateTerminal(id)) }
                 }
             }
             if model.threadDetailVisible && (model.keyboardFocus == .composer || model.keyboardFocus == .action) {
-                command("interrupt agent", key: .escape, modifiers: []) {
-                    model.interruptSelectedThread()
-                }
+                command(.interrupt) { model.interruptSelectedThread() }
             }
         }
         .frame(width: 0, height: 0)
@@ -355,14 +338,10 @@ private struct AgentCenterV2KeyboardCommands: View {
         .accessibilityHidden(true)
     }
 
-    private func command(
-        _ title: String,
-        key: KeyEquivalent,
-        modifiers: EventModifiers,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(title, action: action)
-            .keyboardShortcut(key, modifiers: modifiers)
+    private func command(_ shortcut: ScreenShortcut, action: @escaping () -> Void) -> some View {
+        let binding = shortcut.bindings[0]
+        return Button(shortcut.title, action: action)
+            .keyboardShortcut(ScreenShortcut.equivalent(binding.key), modifiers: EventModifiers(binding.modifiers))
     }
 }
 
@@ -385,14 +364,26 @@ private struct AgentCenterV2NarrowRootView: View {
                 onOpenThread: { id in path = [.thread(id)] },
                 onOpenCandidate: { id in path = [.candidate(id)] }
             )
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(duoRailMode ? .inline : .automatic)
+            #if DEBUG
+            // Benchmarks open the window fixture without a tap: an
+            // automation tap loads the accessibility runtime, whose element
+            // updates then inflate every layout the benchmark measures.
+            .task {
+                guard ProcessInfo.processInfo.environment["TESSERA_AGENT_WINDOW_FIXTURE_OPEN"] == "1" else { return }
+                for _ in 0..<200 {
+                    if let id = model.listSnapshot.threads.first(where: { $0.id.providerSessionID == "bounded-window-fixture" })?.id {
+                        model.select(id); path = [.thread(id)]; return
+                    }
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
+            #endif
             .toolbarBackgroundVisibility(duoRailMode ? .hidden : .automatic, for: .navigationBar)
             .ignoresSafeArea(.container, edges: duoRailMode ? .top : [])
             .toolbar {
                 if duoRailMode {
                     AgentRailToolbar(
-                        items: AgentRailPolicy.items(screen: .board, hasSwitcher: openSwitcher != nil),
+                        items: AgentRailPolicy.items(screen: .board, hasSwitcher: openSwitcher != nil).filter { $0.item != .newAgent },
                         onOpenSwitcher: { openSwitcher?() },
                         onNewAgent: { model.openLaunch(.spawn) }
                     )
@@ -423,8 +414,12 @@ private struct AgentCenterV2NarrowRootView: View {
                         }
                     }
                     .ignoresSafeArea(.container, edges: duoRailMode ? .top : [])
+                    // The phone tab bar steps aside in a thread; on Duo it is the
+                    // rail, which keeps its sections and the thread's actions.
+                    .toolbar(duoRailMode ? .automatic : .hidden, for: .tabBar)
                 case .candidate:
                     AgentThreadDetailView(model: model, isCompact: true)
+                        .toolbar(duoRailMode ? .automatic : .hidden, for: .tabBar)
                 }
             }
         }
@@ -435,6 +430,9 @@ private struct AgentCenterV2NarrowRootView: View {
         // An open conversation is a task as a session is: its ■ stays on
         // the rail rather than in ⋯.
         .duoRailPrefersActions(duoRailMode && showsThread)
+        // The destinations' own .toolbar(.hidden, for: .tabBar) loses to the
+        // tab root's visibility, so the tab root applies this request.
+        .compactTabBarHidden(!duoRailMode && !path.isEmpty)
     }
 
     private var showsThread: Bool {
@@ -494,7 +492,7 @@ struct AgentRailPageReconciler: View, Equatable {
         if case let .tab(id) = resolved { selectedTabID = id }
         else { selectedTabID = nil }
         return Page(identity: identity,
-                    currentIdentity: owner.pageSession.pageIdentity(for: artifacts.tab(identity.tabID), store: artifacts),
+                    currentIdentity: ArtifactPageSession.pageIdentity(for: artifacts.tab(identity.tabID), store: artifacts),
                     selectedTabID: selectedTabID)
     }
 
@@ -509,16 +507,17 @@ struct AgentRailPageReconciler: View, Equatable {
     }
 }
 
-private struct AgentThreadArtifactScope<Content: View>: View {
+struct AgentThreadArtifactScope<Content: View>: View {
     let threadID: AgentThreadID
     @Binding var selection: DuoContextSelection
     @ViewBuilder var content: () -> Content
     @Environment(ArtifactsStore.self) private var artifacts: ArtifactsStore?
+    @State private var artifactOpener = StableOpenArtifactAction()
     @Environment(\.openArtifact) private var inheritedOpen
     @Environment(\.duoWorkspace) private var workspace
 
     var body: some View {
-        content().environment(\.openArtifact, OpenArtifactAction { request in
+        content().environment(\.openArtifact, artifactOpener.update { [workspace, threadID, artifacts, inheritedOpen, selection = $selection] request in
             // The laptop desk has no toggle to reveal its context: with no
             // desk to show it on (a tall draft), the browser opens the tab.
             let hasWorkspace = workspace.map {
@@ -533,7 +532,7 @@ private struct AgentThreadArtifactScope<Content: View>: View {
                 inheritedOpen?(request)
                 return
             }
-            selection = .tab(tabID)
+            selection.wrappedValue = .tab(tabID)
             if reveal { workspace?.toggleContext() }
         })
     }
@@ -568,20 +567,20 @@ struct AgentThreadDuoContextView: View {
         let filesSession = AgentRailPolicy.filesSessionID(
             binding: thread?.binding, hostID: hostID, connected: connected.map { ($0.id, $0.persistedHostID) }
         ).flatMap { id in connected.first { $0.id == id } }
-        var result = [DuoContextExtra(id: "files", title: "files", systemImage: "folder", content: {
+        var result = [DuoContextExtra(id: "files", title: "Files", systemImage: "folder", content: {
             if let hostID {
                 return AnyView(DuoFilesContext(hostID: hostID, directory: directory, markedPaths: markedPaths,
                                                onOpenFiles: filesSession.map { live in { connectFiles(through: live) } }))
             }
-            return AnyView(ContentUnavailableView("files offline", systemImage: "folder"))
+            return AnyView(ContentUnavailableView("Files offline", systemImage: "folder"))
         })]
         let liveSessionIDs = Set(connected.map(\.id))
         if AgentRailPolicy.hasTerminalExtra(binding: thread?.binding, liveSessionIDs: liveSessionIDs) {
-            result.append(DuoContextExtra(id: "terminal", title: "terminal", systemImage: "terminal", content: {
+            result.append(DuoContextExtra(id: "terminal", title: "Terminal", systemImage: "terminal", content: {
                 AnyView(Button {
                     model.onAction?(.openTerminal(threadID))
                 } label: {
-                    Label("open terminal", systemImage: "terminal")
+                    Label("Open Terminal", systemImage: "terminal")
                         .frame(minHeight: 44)
                 }
                 .accessibilityIdentifier("duo-agent-context-terminal"))
@@ -607,6 +606,13 @@ struct AgentThreadDuoContextView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// The regular shell's sidebar is hidden: the thread list's header leads
+    /// with its show control, so Agent Center needs no strip above it for the
+    /// shell's floating one (as the artifacts address bar does).
+    @Entry var agentCenterRevealSidebar: DuoSwitcherAction? = nil
+}
+
 #if DEBUG
 extension EnvironmentValues {
     /// A laptop fold, in global coordinates, for the host-free harness
@@ -616,7 +622,36 @@ extension EnvironmentValues {
 }
 #endif
 
-private enum AgentCenterV2NavigationRoute: Hashable {
+enum AgentCenterV2NavigationRoute: Hashable {
     case thread(AgentThreadID)
     case candidate(AgentSourceCandidateID)
+}
+
+/// Keep the picker HUD's material observation out of the root's long body.
+private struct AgentPhotoLoadingHUD: View {
+    @Bindable var model: AgentCenterV2PresentationModel
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
+    @Environment(\.designTokens) private var T
+
+    private var isVisible: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["TESSERA_DEBUG_PHOTO_LOADING_HUD"] == "1" { return true }
+        #endif
+        return model.loadingAttachmentPhotos
+    }
+
+    var body: some View {
+        if isVisible {
+            VStack(spacing: 12) {
+                ProgressView()
+                Button("Cancel", role: .cancel) { model.cancelLoadingAttachmentPhotos() }
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("agent-center-v2-cancel-photo-load")
+            }
+            .padding(20)
+            .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg,
+                           solidFill: T.opaquePanelBg,
+                           in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+    }
 }

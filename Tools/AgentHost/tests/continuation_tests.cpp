@@ -320,6 +320,7 @@ int main() {
         // An old absolute deadline must not abandon a slice that still makes
         // physical progress. Each intermediate result keeps read admission.
         large.continuationDeadline = std::chrono::steady_clock::now() - std::chrono::seconds(1);
+        large.timing.emplace();
         assert(worker.submit(std::move(large)));
         assert(worker.submit({1, "{\"kind\":\"window.cancel\",\"id\":\"cancel\",\"thread\":\"" + thread +
             "\",\"transaction\":\"read\"}", false, true}));
@@ -338,7 +339,17 @@ int main() {
                 assert(json::text(value, "kind") == "read.progress");
                 assert(json::text(json::get(value, "status"), "recovery") == "continue");
                 progressSequence = sequence; progressBytes = bytes;
-            } else completed.push_back(result.id);
+            } else {
+                completed.push_back(result.id);
+                if (result.id == "read") {
+                    simdjson::dom::parser parser;
+                    const auto end = parser.parse(result.frames.back()).value();
+                    const auto timing = json::get(end, "timing");
+                    assert(json::integer(timing, "slices") >= 2);
+                    assert(json::integer(timing, "indexMs") <= json::integer(timing, "runMs"));
+                    assert(static_cast<uint64_t>(json::integer(end, "bytesRead")) >= progressBytes);
+                }
+            }
         }
         assert(progressSequence > 0 && progressBytes > 0);
         assert((completed == std::vector<std::string>{"other", "read", "cancel"}));

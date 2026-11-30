@@ -60,6 +60,8 @@ interface ArtifactLiveFiles {
     /** Canonicalizes through the held channel; never opens Files or another route. */
     suspend fun realPathArtifactOnLiveChannel(path: String): String? = null
     suspend fun statArtifactOnLiveChannel(path: String): ArtifactRemoteStat?
+    suspend fun rawCommandOnLiveChannel(command: String, maximumBytes: Int): ChangesetExecResult? = null
+    suspend fun documentReviewCommand(command: String, maximumBytes: Int, stdin: ByteArray?): ChangesetExecResult? = null
     suspend fun probeOnLiveChannel(command: String): String?
     /** Never opens Files or a route; the returned lease owns its forwarding runtime. */
     suspend fun acquireForwardingLeaseOnLiveChannel(rule: PortForwardRule): PortForwardingLease? = null
@@ -172,6 +174,14 @@ object ArtifactLiveFilesRegistry {
         override suspend fun statArtifactOnLiveChannel(path: String): ArtifactRemoteStat? {
             if (!hasLiveArtifactChannel) return null
             return source.statArtifactOnLiveChannel(path)?.takeIf { hasLiveArtifactChannel }
+        }
+        override suspend fun rawCommandOnLiveChannel(command: String, maximumBytes: Int): ChangesetExecResult? {
+            if (!hasLiveArtifactChannel) return null
+            return source.rawCommandOnLiveChannel(command, maximumBytes)?.takeIf { hasLiveArtifactChannel }
+        }
+        override suspend fun documentReviewCommand(command: String, maximumBytes: Int, stdin: ByteArray?): ChangesetExecResult? {
+            if (!hasLiveArtifactChannel) return null
+            return source.documentReviewCommand(command, maximumBytes, stdin)?.takeIf { hasLiveArtifactChannel }
         }
         override suspend fun probeOnLiveChannel(command: String): String? {
             if (!hasLiveArtifactChannel) return null

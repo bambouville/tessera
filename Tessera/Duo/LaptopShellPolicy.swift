@@ -180,7 +180,9 @@ private struct LaptopSheetDetents: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .presentationDetents(LaptopSheetLayout.detents(
+            // iPhone sheets open full height, as Apple's do; in the Duo's
+            // laptop pose (an iPhone too) a half sheet still rests on the desk.
+            .presentationDetents(UIDevice.current.userInterfaceIdiom == .phone && desk == nil ? [.large] : LaptopSheetLayout.detents(
                 detents, desk: LaptopSheetLayout.restingDesk(desk: desk, calibration: calibration)
             ))
             .background {
@@ -210,11 +212,11 @@ extension CompactRootTab {
     /// The tab bar's label, for the sections that stand in for it.
     var sectionTitle: LocalizedStringKey {
         switch self {
-        case .hosts: return "hosts"
-        case .sessions: return "sessions"
-        case .agents: return "agents"
-        case .artifacts: return "artifacts"
-        case .settings: return "settings"
+        case .hosts: return "Hosts"
+        case .sessions: return "Sessions"
+        case .agents: return "Agents"
+        case .artifacts: return "Artifacts"
+        case .settings: return "Settings"
         }
     }
 
@@ -222,10 +224,10 @@ extension CompactRootTab {
     var sectionSymbol: String {
         switch self {
         case .hosts: return "server.rack"
-        case .sessions: return "rectangle.stack.fill"
+        case .sessions: return "terminal"
         case .agents: return "sparkles"
         case .artifacts: return "square.stack.3d.up"
-        case .settings: return "gearshape.fill"
+        case .settings: return "gearshape"
         }
     }
 
@@ -241,10 +243,48 @@ extension CompactRootTab {
     }
 }
 
+extension LaptopShellPolicy {
+    /// The compact tab bar is one bar shared by every tab, and the tab that
+    /// last set its visibility won: Agents loading behind a pushed artifact
+    /// page in landscape (as it asked for notifications) showed the bar over
+    /// the page's own toolbar. So the selected tab's request decides, and
+    /// every tab applies that one value. Laptop pose has no tab bar.
+    static func compactTabBarHidden<Tab: Hashable>(laptopPose: Bool, selected: Tab, requesting: Set<Tab>) -> Bool {
+        laptopPose || requesting.contains(selected)
+    }
+}
+
 extension View {
-    /// On a compact tab's content: laptop pose runs it to the bottom edge.
-    func laptopTabBarHidden(_ hidden: Bool) -> some View {
-        toolbarVisibility(hidden ? .hidden : .automatic, for: .tabBar)
+    /// On each compact tab's content: applies the shell's one tab bar
+    /// visibility (`LaptopShellPolicy.compactTabBarHidden`) and reports this
+    /// tab's own request (`compactTabBarHidden(_:)` from a pushed page) up.
+    ///
+    /// The tab root's visibility wins over a pushed destination's own
+    /// `.toolbar(.hidden, for: .tabBar)`, even when it is `.automatic`, so
+    /// every hide goes through here (iOS 27 simulator, 2026-11-22: a pushed
+    /// Agent Center thread and artifact page kept the bar in landscape).
+    func compactTabRoot(hidesTabBar: Bool, onRequest: @escaping (Bool) -> Void) -> some View {
+        modifier(CompactTabRoot(hidesTabBar: hidesTabBar, onRequest: onRequest))
+    }
+
+    /// From inside a compact tab: hide the tab bar while this is true.
+    func compactTabBarHidden(_ hidden: Bool) -> some View {
+        preference(key: CompactTabBarHiddenPreference.self, value: hidden)
+    }
+}
+
+struct CompactTabBarHiddenPreference: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+private struct CompactTabRoot: ViewModifier {
+    var hidesTabBar: Bool
+    var onRequest: (Bool) -> Void
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(CompactTabBarHiddenPreference.self) { onRequest($0) }
+            .toolbarVisibility(hidesTabBar ? .hidden : .automatic, for: .tabBar)
     }
 }
 
@@ -284,7 +324,7 @@ struct DuoTitleSwitcher<Title: View>: View {
             }
             .buttonStyle(.plain)
             .padding(.vertical, -Self.slop)
-            .accessibilityHint(Text("switcher"))
+            .accessibilityHint(Text("Switcher"))
             .accessibilityIdentifier(identifier)
         } else {
             title

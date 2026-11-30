@@ -1,6 +1,5 @@
 // Tessera/Settings/TerminalSettingsView.swift
-// Wave 1 stub — Codex-A fills body. Cursor style (block/bar/underline),
-// cursor blink toggle, scrollback slider (1000–50000). Wired to AppearancePreferences.
+// Native terminal controls keep the existing AppearancePreferences bindings.
 import SwiftUI
 import UIKit
 import UserNotifications
@@ -19,192 +18,91 @@ struct TerminalSettingsView: View {
     var body: some View {
         @Bindable var appearance = appearance
 
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsH("terminal")
-
-            Field(label: "preview") {
+        Form {
+            TerminalFontSettingsSection()
+            Section {
                 cursorPreview
-            }
-
-            Field(label: "cursor style") {
-                HStack(spacing: 8) {
+                Picker("Cursor Style", selection: $appearance.cursorStyle) {
                     ForEach(CursorStyleOption.allCases, id: \.rawValue) { style in
-                        cursorChip(
-                            style,
-                            selected: appearance.cursorStyle == style
-                        ) {
-                            appearance.cursorStyle = style
+                        Text(style.displayName).tag(style)
+                    }
+                }
+                .pickerStyle(.menu)
+                Toggle("Cursor Blink", isOn: $appearance.cursorBlink)
+            } header: {
+                Text("Cursor")
+            } footer: {
+                Text("Blink the terminal cursor")
+            }
+            Section {
+                Stepper(value: $appearance.scrollbackLines, in: 1000...50000, step: 1000) {
+                    LabeledContent("Scrollback Lines", value: "\(appearance.scrollbackLines)")
+                }
+                Toggle("Smooth Scrolling", isOn: $appearance.smoothScrollingEnabled)
+                if appearance.smoothScrollingEnabled {
+                    LabeledContent("Glide Speed") {
+                        Slider(value: $appearance.smoothScrollingSpeed,
+                               in: AppearancePreferences.smoothScrollingSpeedRange) {
+                            Text("Glide Speed")
+                        } minimumValueLabel: {
+                            Text("Slow")
+                        } maximumValueLabel: {
+                            Text("Fast")
                         }
                     }
                 }
+            } header: {
+                Text("Scrollback")
+            } footer: {
+                Text("Glide with momentum after trackpad flicks · scrollback only, apps like vim stay untouched")
             }
-
-            ToggleRow(
-                title: "cursor blink",
-                subtitle: "blink the terminal cursor",
-                isOn: $appearance.cursorBlink
-            )
-            .padding(.bottom, 18)
-
-            Field(label: "scrollback lines · \(appearance.scrollbackLines)") {
-                Slider(
-                    value: Binding(
-                        get: { Double(appearance.scrollbackLines) },
-                        set: { appearance.scrollbackLines = Int($0) }
-                    ),
-                    in: 1000...50000,
-                    step: 1000
-                )
-                .tint(T.accent)
-            }
-            .padding(.bottom, 18)
-
-            ToggleRow(
-                title: "smooth scrolling",
-                subtitle: "glide with momentum after trackpad flicks · scrollback only, apps like vim stay untouched",
-                isOn: $appearance.smoothScrollingEnabled
-            )
-            .padding(.bottom, appearance.smoothScrollingEnabled ? 12 : 24)
-
-            if appearance.smoothScrollingEnabled {
-                Field(label: "glide speed") {
-                    HStack(spacing: 12) {
-                        Text("slow")
-                            .font(Typography.tesseraMono(size: 11))
-                            .foregroundStyle(T.fgMuted)
-                        Slider(
-                            value: $appearance.smoothScrollingSpeed,
-                            in: AppearancePreferences.smoothScrollingSpeedRange
-                        )
-                        .tint(T.accent)
-                        Text("fast")
-                            .font(Typography.tesseraMono(size: 11))
-                            .foregroundStyle(T.fgMuted)
-                    }
-                }
-                .padding(.bottom, 24)
-            }
-
-            // §program status — OSC 7501 reports from the programs
-            // themselves. Deterministic, so on by default, and independent
-            // of Agent Center's experimental fallback parsing.
-            SettingsH("program status")
-                .padding(.top, 6)
-
-            ToggleRow(
-                title: "program status",
-                subtitle: "show needs input, finished and failed on tabs and session lists when programs report it (OSC 7501) · works without agent center",
+            SettingsFormToggle(
+                title: "Program Status",
+                subtitle: "Show needs input, finished and failed on tabs and session lists when programs report it (OSC 7501) · works without Agent Center",
                 isOn: $appearance.programStatusEnabled
             )
-            .padding(.bottom, 24)
-
-            // §agent scroll lock — opt into the working-agent scroll freeze
-            // per provider. Detection, cards, and attention notifications are
-            // untouched; only the frozen viewport goes away.
-            SettingsH("agent scroll lock")
-                .padding(.top, 6)
-
-            Text("hold the terminal still while an agent is working, so streaming output stays put. requires agent center.")
-                .font(Typography.tesseraMono(size: 11))
-                .foregroundStyle(T.fgDim)
-                .lineSpacing(2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 14)
-
-            ToggleRow(
-                title: "claude code",
-                subtitle: "freeze scrolling while claude code is working",
-                isOn: $appearance.agentScrollLockClaudeCodeEnabled
-            )
-            .disabled(!appearance.agentCenterEnabled)
-            .padding(.bottom, 12)
-
-            ToggleRow(
-                title: "codex",
-                subtitle: "freeze scrolling while codex is working",
-                isOn: $appearance.agentScrollLockCodexEnabled
-            )
-            .disabled(!appearance.agentCenterEnabled)
-            .padding(.bottom, 24)
-
-            SettingsH("startup")
-                .padding(.top, 6)
-
-            Group {
+            Section {
                 if isPhone {
-                    ToggleRow(
-                        title: "restore on launch",
-                        subtitle: "reopen restorable saved-host sessions automatically",
-                        isOn: Binding(
-                            get: { appearance.sessionRestorePolicy != .never },
-                            set: {
-                                appearance.sessionRestorePolicy = $0 ? .always : .never
-                            }
-                        )
-                    )
+                    Toggle("Restore on Launch", isOn: Binding(
+                        get: { appearance.sessionRestorePolicy != .never },
+                        set: { appearance.sessionRestorePolicy = $0 ? .always : .never }
+                    ))
                 } else {
-                    Field(label: "previous connections", sub: startupPolicyDescription) {
-                        HStack(spacing: 8) {
-                            ForEach(SessionRestorePolicy.allCases, id: \.rawValue) { policy in
-                                startupPolicyChip(
-                                    policy,
-                                    selected: appearance.sessionRestorePolicy == policy
-                                ) {
-                                    appearance.sessionRestorePolicy = policy
-                                }
-                            }
+                    Picker("Previous Connections", selection: $appearance.sessionRestorePolicy) {
+                        ForEach(SessionRestorePolicy.allCases, id: \.rawValue) { policy in
+                            Text(policy.displayName).tag(policy)
                         }
                     }
+                    .pickerStyle(.menu)
+                }
+            } header: {
+                Text("Startup")
+            } footer: {
+                Text(startupPolicyDescription)
+            }
+            Section {
+                Toggle("Sound", isOn: $appearance.bellSoundEnabled)
+                Toggle("Visual Flash", isOn: $appearance.bellVisualEnabled)
+                Toggle("Notify When Backgrounded", isOn: $appearance.bellNotificationEnabled)
+                    .onChange(of: appearance.bellNotificationEnabled) { _, newValue in
+                        guard newValue else { return }
+                        Task {
+                            if await bellController.requestPermission().deniedBeforeAsking { showDenialSheet = true }
+                        }
+                    }
+                Button("Test Bell", action: testBell)
+            } header: {
+                Text("Bell")
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Soft tink when the terminal emits BEL · mixes with music")
+                    Text("Accent glow + dot on the tmux tab pill that bell'd")
+                    Text("Banner when any program emits terminal BEL while Tessera isn't focused")
                 }
             }
-            .padding(.bottom, 24)
-
-            // §bell — terminal BEL signaling. Precise provider lifecycle
-            // notifications live with Agent Center in Experimental settings.
-            SettingsH("bell")
-                .padding(.top, 6)
-
-            ToggleRow(
-                title: "sound",
-                subtitle: "soft tink when the terminal emits BEL · mixes with music",
-                isOn: $appearance.bellSoundEnabled
-            )
-
-            ToggleRow(
-                title: "visual flash",
-                subtitle: "accent glow + dot on the tmux tab pill that bell'd",
-                isOn: $appearance.bellVisualEnabled
-            )
-
-            ToggleRow(
-                title: "notify when backgrounded",
-                subtitle: "banner when any program emits terminal BEL while tessera isn't focused",
-                isOn: $appearance.bellNotificationEnabled
-            )
-            .onChange(of: appearance.bellNotificationEnabled) { _, newValue in
-                guard newValue else { return }
-                Task {
-                    if await bellController.requestPermission().deniedBeforeAsking { showDenialSheet = true }
-                }
-            }
-            .padding(.bottom, 12)
-
-            Button(action: testBell) {
-                Text("test bell")
-                    .font(Typography.tesseraMono(size: 12))
-                    .foregroundStyle(T.accent)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 14)
-                    .background(T.accentSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(T.accent.opacity(0.7), lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .formStyle(.grouped)
+        .stackBoundary()
         .sheet(isPresented: $showDenialSheet) {
             NotificationPermissionDenialSheet(
                 detail: String(localized: "Tessera can't send terminal-bell banners while iOS notifications are off. Turn notifications on in Settings, then come back.")
@@ -238,11 +136,11 @@ struct TerminalSettingsView: View {
     private var startupPolicyDescription: LocalizedStringKey {
         switch appearance.sessionRestorePolicy {
         case .ask:
-            return "ask before reopening saved-host sessions on fresh launch"
+            return "Ask before reopening saved-host sessions on fresh launch"
         case .always:
-            return "reopen restorable saved-host sessions without prompting"
+            return "Reopen restorable saved-host sessions without prompting"
         case .never:
-            return "do not remember previous saved-host sessions"
+            return "Do not remember previous saved-host sessions"
         }
     }
 
@@ -252,7 +150,7 @@ struct TerminalSettingsView: View {
     private var cursorPreview: some View {
         HStack(alignment: .center, spacing: 0) {
             Text(verbatim: "$ echo hello")
-                .font(Typography.tesseraMono(size: appearance.fontSize))
+                .font(Typography.code(size: appearance.fontSize))
                 .foregroundStyle(.white.opacity(0.85))
 
             BlinkingCursor(
@@ -272,49 +170,7 @@ struct TerminalSettingsView: View {
         )
     }
 
-    private func cursorChip(
-        _ style: CursorStyleOption,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(style.displayName)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(selected ? T.accent : T.fgMuted)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity)
-                .background(selected ? T.accentSoft : T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(selected ? T.accent : T.border, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-    }
 
-    private func startupPolicyChip(
-        _ policy: SessionRestorePolicy,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            Text(policy.displayName)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(selected ? T.accent : T.fgMuted)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity)
-                .background(selected ? T.accentSoft : T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(selected ? T.accent : T.border, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 /// Renders one of three cursor shapes inside a fixed mono-cell-sized box,
@@ -374,54 +230,25 @@ private struct BlinkingCursor: View {
 /// Sends them straight to Settings.app for tessera so they can flip
 /// it back on without hunting through the menu tree.
 struct NotificationPermissionDenialSheet: View {
-    /// Already resolved by the caller — each surface explains its own feature.
     let detail: String
-
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.designTokens) private var T
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("notifications denied")
-                .font(Typography.sheetTitle)
-                .foregroundStyle(T.fg)
-
+        ScrollView {
             Text(verbatim: detail)
-                .font(Typography.tesseraMono(size: 13))
-                .foregroundStyle(T.fgMuted)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                    dismiss()
-                } label: {
-                    Text("open settings")
-                        .font(Typography.tesseraMono(size: 13, weight: .medium))
-                        .foregroundStyle(T.fg)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 16)
-                        .background(T.accentSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(T.accent, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-
-                Button("not now") { dismiss() }
-                    .font(Typography.tesseraMono(size: 13))
-                    .foregroundStyle(T.fgMuted)
-                    .buttonStyle(.plain)
-            }
-
-            Spacer(minLength: 0)
+                .font(.body).frame(maxWidth: .infinity, alignment: .leading).padding(24)
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(T.presentationBg)
+        .modifier(NativeSheetActions(title: Text("Notifications Denied"), cancelIsClose: true, onCancel: { dismiss() }) {
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+                dismiss()
+            }
+            .modifier(NativeButtonStyle(prominent: true))
+            .accessibilityIdentifier("notification-denied-open-settings")
+        })
+        .presentationDetents([.large])
+        .stackBoundary()
     }
 }

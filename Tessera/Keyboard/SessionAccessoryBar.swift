@@ -272,12 +272,12 @@ struct SessionAccessoryBar: View {
                 accessibilityValue: { item in
                     if item.isModifier {
                         return armedState(for: item)
-                            ? String(localized: "armed")
-                            : String(localized: "not armed")
+                            ? String(localized: "Armed")
+                            : String(localized: "Not armed")
                     }
                     return Self.canFire(item, applies: customShortcutApplies)
                         ? nil
-                        : String(localized: "out of scope")
+                        : String(localized: "Out of scope")
                 }
             ) { item, lifted, pressed in
                 chipView(item, lifted: lifted, pressed: pressed)
@@ -330,8 +330,8 @@ struct SessionAccessoryBar: View {
                 }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isPill ? "Open accessory bar" : "Fold accessory bar")
-        .accessibilityValue(isPill && attention ? String(localized: "agent waiting") : "")
+        .accessibilityLabel(isPill ? "Open Accessory Bar" : "Fold Accessory Bar")
+        .accessibilityValue(isPill && attention ? String(localized: "Agent waiting") : "")
         .accessibilityIdentifier("duo-accessory-bar-chevron")
         .padding(outerEdge, 4)
         .padding(innerEdge, isPill ? 4 : 0)
@@ -408,8 +408,8 @@ struct SessionAccessoryBar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(
             isPhone
-                ? (softwareKeyboardVisible ? "Hide keyboard" : "Show keyboard")
-                : "Hide accessory bar"
+                ? (softwareKeyboardVisible ? "Hide Keyboard" : "Show Keyboard")
+                : "Hide Accessory Bar"
         )
         .padding(outerEdge, isPhone ? 4 : 12)
         .padding(innerEdge, isPill && !showsChevron ? 4 : 0)
@@ -471,7 +471,7 @@ struct SessionAccessoryBar: View {
         switch item.label(appearance.modifierNotation) {
         case .text(let label):
             Text(label)
-                .font(Typography.tesseraMono(size: label.count > 2 ? 12 : 14, weight: .medium))
+                .font(Typography.ui(size: label.count > 2 ? 12 : 14, weight: .medium))
         case .symbol(let name):
             Image(systemName: name)
                 .font(.system(size: 17, weight: .medium))

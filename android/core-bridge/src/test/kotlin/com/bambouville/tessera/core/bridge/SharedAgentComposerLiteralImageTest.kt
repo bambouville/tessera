@@ -4,6 +4,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SharedAgentComposerLiteralImageTest {
+    @Test fun narrowStockFooterConfirmsOnlyAnEmptyComposer() {
+        val rule = "─".repeat(36)
+        val draft = "\"/tmp/a.png\" Caption."
+        for (footer in listOf("  ⏸ manual mode on · esc to inter…", "  ⏸ manual mode on · ? for shortc…")) {
+            fun assess(line: String, status: String) = SharedAgentComposerEvidence.assess(
+                "claude", listOf("❯ Caption.[Image #1]", rule, line, rule, status).joinToString("\n"),
+                line, draft, false, cursorRow = 2,
+            )
+            assertEquals(SharedAgentComposerEvidence.Assessment.ABSENT, assess("❯\u00a0", footer))
+            assertEquals(SharedAgentComposerEvidence.Assessment.UNAVAILABLE, assess("❯\u00a0Caption.", footer))
+            assertEquals(SharedAgentComposerEvidence.Assessment.UNAVAILABLE, assess("❯\u00a0", "  ⏸ manual mode on · deploy on en…"))
+        }
+    }
+
     @Test fun optionalLiteralImageModeRequiresEveryPathUnconverted() {
         val text = "\"/tmp/a.png\"\n\"/tmp/b.png\""
         for ((body, normal, literal) in listOf(

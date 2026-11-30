@@ -59,3 +59,22 @@ object SharedAgentHostSearch {
             output.optLong("oversizedRecords", 0))
     }
 }
+
+/** One Agent Host prompt scan (`prompts.v1`), classified by shared Core. */
+object SharedAgentHostPrompts {
+    /** [prompts]: newest first. [skipped]: the host's skip codes for the thread. */
+    data class Reply(val prompts: JSONArray, val skipped: List<String>, val cursor: String?, val oversizedRecords: Long)
+
+    fun prompts(wire: ByteArray, epoch: String, requestID: String, thread: String, threadID: JSONObject): Reply {
+        require(wire.size <= 4_194_304)
+        val input = JSONObject().put("wire", Base64.getEncoder().encodeToString(wire))
+            .put("epoch", epoch).put("requestID", requestID).put("thread", thread).put("threadID", threadID)
+            .toString().encodeToByteArray()
+        require(input.size <= 6_000_000)
+        NativeLibraries.ensureLoaded()
+        val output = JSONObject(NativeCoreBindings.agentHostPrompts(input.toDirectBuffer(), input.size))
+        val skipped = output.getJSONArray("skipped").let { codes -> (0 until codes.length()).map { codes.getString(it) } }
+        return Reply(output.getJSONArray("prompts").withoutRoundedOrders(), skipped,
+            output.optString("cursor").takeIf { output.has("cursor") && !output.isNull("cursor") }, output.optLong("oversizedRecords", 0))
+    }
+}
