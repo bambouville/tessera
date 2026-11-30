@@ -50025,47 +50025,6 @@
         }
       }
     },
-    "Links and file paths in the terminal open with a tap, in Artifacts or the browser.": {
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Links und Dateipfade im Terminal lassen sich per Tippen in Artifacts oder im Browser öffnen."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toca un enlace o una ruta de archivo del terminal para abrirlo en Artifacts o en el navegador."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Touchez un lien ou un chemin de fichier dans le terminal pour l’ouvrir dans Artifacts ou le navigateur."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ターミナルのリンクやファイルパスをタップすると、Artifacts またはブラウザで開きます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "轻点终端中的链接和文件路径，即可在 Artifacts 或浏览器中打开。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點一下終端機中的連結和檔案路徑，即可在 Artifacts 或瀏覽器中開啟。"
-          }
-        }
-      }
-    },
     "Liquid Glass": {
       "comment": "Surface material choice in Appearance settings",
       "extractionState": "extracted_with_value",
@@ -61962,6 +61921,47 @@
           "stringUnit": {
             "state": "translated",
             "value": "開啟終端機"
+          }
+        }
+      }
+    },
+    "Open Terminal Links": {
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Links im Terminal öffnen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abrir enlaces del terminal"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrir les liens du terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルのリンクを開く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开终端链接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟終端機連結"
           }
         }
       }
@@ -85674,47 +85674,6 @@
         }
       }
     },
-    "Tap Terminal Links": {
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Links im Terminal antippen"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tocar enlaces del terminal"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Toucher les liens du terminal"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ターミナルのリンクをタップ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "轻点终端链接"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "點一下終端機連結"
-          }
-        }
-      }
-    },
     "Tap a palette chip to add · tap a preview chip to remove · long-press a preview chip to drag-reorder · dimmed palette entries are already on the bar\nshortcuts you write appear under Your Shortcuts — add one from Keyboard Shortcuts above\n⌘ is different from the other modifiers: it runs a Tessera shortcut instead of sending anything to the remote, so app shortcuts work without a hardware keyboard": {
       "extractionState": "extracted_with_value",
       "localizations": {
@@ -100383,6 +100342,47 @@
           "stringUnit": {
             "state": "translated",
             "value": "右上"
+          }
+        }
+      }
+    },
+    "Touch and hold a link or file path in the terminal to open it in Artifacts or the browser, or to copy it.": {
+      "extractionState": "extracted_with_value",
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Halte einen Link oder Dateipfad im Terminal gedrückt, um ihn in Artifacts oder im Browser zu öffnen oder zu kopieren."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mantén pulsado un enlace o una ruta de archivo del terminal para abrirlo en Artifacts o en el navegador, o para copiarlo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maintenez le doigt sur un lien ou un chemin de fichier du terminal pour l’ouvrir dans Artifacts ou le navigateur, ou pour le copier."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルのリンクやファイルパスを長押しすると、Artifacts またはブラウザで開いたり、コピーしたりできます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长按终端中的链接或文件路径，即可在 Artifacts 或浏览器中打开，或者复制。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長按終端機中的連結或檔案路徑，即可在 Artifacts 或瀏覽器中開啟，或是複製。"
           }
         }
       }

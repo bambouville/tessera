@@ -266,8 +266,8 @@
     <string name="app_whats_new_changes_body">Artifacts muestra el diff del árbol de trabajo. Comenta las líneas; el agente recibirá tus notas al terminar su turno.</string>
     <string name="app_whats_new_comments_title">Comentar documentos y páginas</string>
     <string name="app_whats_new_comments_body">Anota un archivo Markdown o una página reenviada y envía tus notas a un agente.</string>
-    <string name="app_whats_new_links_title">Tocar enlaces del terminal</string>
-    <string name="app_whats_new_links_body">Toca un enlace o una ruta de archivo del terminal para abrirlo en Artifacts o en el navegador.</string>
+    <string name="app_whats_new_links_title">Abrir enlaces del terminal</string>
+    <string name="app_whats_new_links_body">Mantén pulsado un enlace o una ruta de archivo del terminal para abrirlo en Artifacts o en el navegador, o para copiarlo.</string>
     <string name="app_whats_new_forwarding_title">Reenvío de agente</string>
     <string name="app_whats_new_forwarding_body">Permite que un host use tu clave para git y SSH. Cada firma requiere tu huella o tu rostro.</string>
     <string name="app_whats_new_threads_title">Del panel al hilo</string>

@@ -256,8 +256,8 @@
     <string name="app_whats_new_changes_body">Artifacts で作業ツリーの差分を表示。行に付けたコメントは、エージェントのターン終了時に届きます。</string>
     <string name="app_whats_new_comments_title">文書やページにコメント</string>
     <string name="app_whats_new_comments_body">Markdown ファイルや転送したページに注釈を付け、エージェントに送れます。</string>
-    <string name="app_whats_new_links_title">ターミナルのリンクをタップ</string>
-    <string name="app_whats_new_links_body">ターミナルのリンクやファイルパスをタップすると、Artifacts またはブラウザで開きます。</string>
+    <string name="app_whats_new_links_title">ターミナルのリンクを開く</string>
+    <string name="app_whats_new_links_body">ターミナルのリンクやファイルパスを長押しすると、Artifacts またはブラウザで開いたり、コピーしたりできます。</string>
     <string name="app_whats_new_forwarding_title">エージェント転送</string>
     <string name="app_whats_new_forwarding_body">ホストが git や SSH でキーを使えるようにします。署名のたびに指紋または顔で認証します。</string>
     <string name="app_whats_new_threads_title">ペインからスレッドへ</string>

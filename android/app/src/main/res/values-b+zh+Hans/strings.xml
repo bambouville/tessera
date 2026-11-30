@@ -256,8 +256,8 @@
     <string name="app_whats_new_changes_body">Artifacts 显示工作树的差异。在行上添加评论，智能体会在本轮结束时收到。</string>
     <string name="app_whats_new_comments_title">评论文档和页面</string>
     <string name="app_whats_new_comments_body">为 Markdown 文件或转发的页面添加批注，并将笔记发送给智能体。</string>
-    <string name="app_whats_new_links_title">轻点终端链接</string>
-    <string name="app_whats_new_links_body">轻点终端中的链接和文件路径，即可在 Artifacts 或浏览器中打开。</string>
+    <string name="app_whats_new_links_title">打开终端链接</string>
+    <string name="app_whats_new_links_body">长按终端中的链接或文件路径，即可在 Artifacts 或浏览器中打开，或者复制。</string>
     <string name="app_whats_new_forwarding_title">代理转发</string>
     <string name="app_whats_new_forwarding_body">允许主机使用你的密钥进行 git 和 SSH 操作。每次签名都需要通过指纹或面部认证。</string>
     <string name="app_whats_new_threads_title">从窗格到对话</string>

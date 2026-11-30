@@ -262,8 +262,8 @@
     <string name="app_whats_new_changes_body">Artifacts shows a working tree\'s diff. Comment on lines; they reach the agent when its turn ends.</string>
     <string name="app_whats_new_comments_title">Comment on docs and pages</string>
     <string name="app_whats_new_comments_body">Mark up a Markdown file or a forwarded page and send your notes to an agent.</string>
-    <string name="app_whats_new_links_title">Tap terminal links</string>
-    <string name="app_whats_new_links_body">Links and file paths in the terminal open with a tap, in Artifacts or the browser.</string>
+    <string name="app_whats_new_links_title">Open terminal links</string>
+    <string name="app_whats_new_links_body">Touch and hold a link or file path in the terminal to open it in Artifacts or the browser, or to copy it.</string>
     <string name="app_whats_new_forwarding_title">Agent forwarding</string>
     <string name="app_whats_new_forwarding_body">Let a host use your key for git and SSH. Every signature asks for your fingerprint or face.</string>
     <string name="app_whats_new_threads_title">Pane to thread</string>

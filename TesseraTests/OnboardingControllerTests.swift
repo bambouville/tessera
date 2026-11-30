@@ -271,7 +271,7 @@ final class OnboardingControllerTests: XCTestCase {
             title.locale = Locale(identifier: "en")
             return String(localized: title)
         }, [
-            "A New Look", "Review an Agent's Changes", "Comment on Docs and Pages", "Tap Terminal Links",
+            "A New Look", "Review an Agent's Changes", "Comment on Docs and Pages", "Open Terminal Links",
             "Agent Forwarding", "Pane to Thread", "Prompt Bar", "Icons in Any Font"
         ])
     }
