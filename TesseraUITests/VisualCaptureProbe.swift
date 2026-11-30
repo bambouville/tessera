@@ -1874,7 +1874,7 @@ final class VisualCaptureProbe: XCTestCase {
             base.withOffset(CGVector(dx: up.dx * 0.45, dy: up.dy * 0.45)).press(forDuration: 0.05,
                 thenDragTo: base.withOffset(CGVector(dx: up.dx * 1.5, dy: up.dy * 1.5)), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
-        for title in ["Review an Agent's Changes", "Comment on Docs and Pages", "Tap Terminal Links",
+        for title in ["Review an Agent's Changes", "Comment on Docs and Pages", "Open Terminal Links",
                       "Agent Forwarding", "Pane to Thread", "Icons in Any Font"] {
             let row = app.staticTexts[title]
             for _ in 0..<20 {

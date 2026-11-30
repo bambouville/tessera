@@ -12,7 +12,7 @@ android {
         targetSdk {
             version = release(37)
         }
-        versionCode = 9
+        versionCode = 10
         versionName = "0.4.2"
         // The shared core and Mosh are built for arm64 only. Without this,
         // dependency .so files for other ABIs make Play serve the app to

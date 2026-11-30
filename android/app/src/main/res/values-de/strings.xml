@@ -261,8 +261,8 @@
     <string name="app_whats_new_changes_body">Artifacts zeigt den Diff eines Arbeitsverzeichnisses. Zeilenkommentare erreichen den Agenten am Ende seines Durchgangs.</string>
     <string name="app_whats_new_comments_title">Dokumente und Seiten kommentieren</string>
     <string name="app_whats_new_comments_body">Markdown-Dateien oder weitergeleitete Seiten mit Anmerkungen versehen und an einen Agenten senden.</string>
-    <string name="app_whats_new_links_title">Links im Terminal antippen</string>
-    <string name="app_whats_new_links_body">Links und Dateipfade im Terminal lassen sich per Tippen in Artifacts oder im Browser öffnen.</string>
+    <string name="app_whats_new_links_title">Links im Terminal öffnen</string>
+    <string name="app_whats_new_links_body">Halte einen Link oder Dateipfad im Terminal gedrückt, um ihn in Artifacts oder im Browser zu öffnen oder zu kopieren.</string>
     <string name="app_whats_new_forwarding_title">Agent-Weiterleitung</string>
     <string name="app_whats_new_forwarding_body">Ein Host kann deinen Schlüssel für git und SSH nutzen. Jede Signatur erfordert deinen Fingerabdruck oder dein Gesicht.</string>
     <string name="app_whats_new_threads_title">Vom Bereich zum Thread</string>

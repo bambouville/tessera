@@ -266,8 +266,8 @@
     <string name="app_whats_new_changes_body">Artifacts affiche le diff d’un répertoire de travail. Commentez les lignes : l’agent reçoit vos remarques à la fin de son tour.</string>
     <string name="app_whats_new_comments_title">Commenter les documents et les pages</string>
     <string name="app_whats_new_comments_body">Annotez un fichier Markdown ou une page transférée et envoyez vos notes à un agent.</string>
-    <string name="app_whats_new_links_title">Toucher les liens du terminal</string>
-    <string name="app_whats_new_links_body">Touchez un lien ou un chemin de fichier dans le terminal pour l’ouvrir dans Artifacts ou le navigateur.</string>
+    <string name="app_whats_new_links_title">Ouvrir les liens du terminal</string>
+    <string name="app_whats_new_links_body">Maintenez le doigt sur un lien ou un chemin de fichier du terminal pour l’ouvrir dans Artifacts ou le navigateur, ou pour le copier.</string>
     <string name="app_whats_new_forwarding_title">Transfert d’agent</string>
     <string name="app_whats_new_forwarding_body">Autorisez un hôte à utiliser votre clé pour git et SSH. Chaque signature nécessite votre empreinte digitale ou votre visage.</string>
     <string name="app_whats_new_threads_title">Du volet au fil</string>

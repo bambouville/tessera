@@ -256,8 +256,8 @@
     <string name="app_whats_new_changes_body">Artifacts 顯示工作樹的差異。在行上加入註解，智慧體會在本輪結束時收到。</string>
     <string name="app_whats_new_comments_title">註解文件和頁面</string>
     <string name="app_whats_new_comments_body">為 Markdown 檔案或轉送的頁面加入標註，並將筆記傳送給智慧體。</string>
-    <string name="app_whats_new_links_title">點一下終端機連結</string>
-    <string name="app_whats_new_links_body">點一下終端機中的連結和檔案路徑，即可在 Artifacts 或瀏覽器中開啟。</string>
+    <string name="app_whats_new_links_title">開啟終端機連結</string>
+    <string name="app_whats_new_links_body">長按終端機中的連結或檔案路徑，即可在 Artifacts 或瀏覽器中開啟，或是複製。</string>
     <string name="app_whats_new_forwarding_title">代理程式轉送</string>
     <string name="app_whats_new_forwarding_body">允許主機使用你的金鑰進行 git 和 SSH 操作。每次簽署都需要透過指紋或臉部認證。</string>
     <string name="app_whats_new_threads_title">從窗格到對話串</string>

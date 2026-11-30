@@ -115,7 +115,7 @@ class OnboardingInstrumentedTest {
             }
         }
         // Sentence case, as the native-design copy has it.
-        listOf("Review an agent's changes", "Comment on docs and pages", "Tap terminal links",
+        listOf("Review an agent's changes", "Comment on docs and pages", "Open terminal links",
             "Agent forwarding", "Pane to thread", "Icons in any font").forEach { title ->
             compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
         }

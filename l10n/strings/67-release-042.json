@@ -47,21 +47,21 @@
     "zh-Hans": "为 Markdown 文件或转发的页面添加批注，并将笔记发送给智能体。",
     "zh-Hant": "為 Markdown 檔案或轉送的頁面加入標註，並將筆記傳送給智慧體。"
   },
-  "Tap Terminal Links": {
-    "fr": "Toucher les liens du terminal",
-    "de": "Links im Terminal antippen",
-    "es": "Tocar enlaces del terminal",
-    "ja": "ターミナルのリンクをタップ",
-    "zh-Hans": "轻点终端链接",
-    "zh-Hant": "點一下終端機連結"
+  "Open Terminal Links": {
+    "fr": "Ouvrir les liens du terminal",
+    "de": "Links im Terminal öffnen",
+    "es": "Abrir enlaces del terminal",
+    "ja": "ターミナルのリンクを開く",
+    "zh-Hans": "打开终端链接",
+    "zh-Hant": "開啟終端機連結"
   },
-  "Links and file paths in the terminal open with a tap, in Artifacts or the browser.": {
-    "fr": "Touchez un lien ou un chemin de fichier dans le terminal pour l’ouvrir dans Artifacts ou le navigateur.",
-    "de": "Links und Dateipfade im Terminal lassen sich per Tippen in Artifacts oder im Browser öffnen.",
-    "es": "Toca un enlace o una ruta de archivo del terminal para abrirlo en Artifacts o en el navegador.",
-    "ja": "ターミナルのリンクやファイルパスをタップすると、Artifacts またはブラウザで開きます。",
-    "zh-Hans": "轻点终端中的链接和文件路径，即可在 Artifacts 或浏览器中打开。",
-    "zh-Hant": "點一下終端機中的連結和檔案路徑，即可在 Artifacts 或瀏覽器中開啟。"
+  "Touch and hold a link or file path in the terminal to open it in Artifacts or the browser, or to copy it.": {
+    "fr": "Maintenez le doigt sur un lien ou un chemin de fichier du terminal pour l’ouvrir dans Artifacts ou le navigateur, ou pour le copier.",
+    "de": "Halte einen Link oder Dateipfad im Terminal gedrückt, um ihn in Artifacts oder im Browser zu öffnen oder zu kopieren.",
+    "es": "Mantén pulsado un enlace o una ruta de archivo del terminal para abrirlo en Artifacts o en el navegador, o para copiarlo.",
+    "ja": "ターミナルのリンクやファイルパスを長押しすると、Artifacts またはブラウザで開いたり、コピーしたりできます。",
+    "zh-Hans": "长按终端中的链接或文件路径，即可在 Artifacts 或浏览器中打开，或者复制。",
+    "zh-Hant": "長按終端機中的連結或檔案路徑，即可在 Artifacts 或瀏覽器中開啟，或是複製。"
   },
   "Agent Forwarding": {
     "fr": "Transfert d’agent",
