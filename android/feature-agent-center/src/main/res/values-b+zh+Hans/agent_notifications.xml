@@ -4,6 +4,19 @@
     <string name="agent_notification_channel_description">智能体中心的请求与完成通知</string>
     <string name="agent_notification_needs_input">智能体等待输入</string>
     <string name="agent_notification_finished">智能体已完成</string>
+    <string name="agent_notification_failed">智能体失败</string>
     <string name="agent_notification_body">打开 Tessera 查看。</string>
     <string name="agent_notification_review">查看</string>
+    <string name="agent_notification_input_session_host">%3$s 上的 %1$s 会话“%2$s”需要处理</string>
+    <string name="agent_notification_input_session">%1$s 会话“%2$s”需要处理</string>
+    <string name="agent_notification_input_host">%2$s 上的 %1$s 会话需要处理</string>
+    <string name="agent_notification_input_agent">%1$s 会话需要处理</string>
+    <string name="agent_notification_finished_session_host">%3$s 上的 %1$s 会话“%2$s”刚刚完成</string>
+    <string name="agent_notification_finished_session">%1$s 会话“%2$s”刚刚完成</string>
+    <string name="agent_notification_finished_host">%2$s 上的 %1$s 会话刚刚完成</string>
+    <string name="agent_notification_finished_agent">%1$s 会话刚刚完成</string>
+    <string name="agent_notification_failed_session_host">%3$s 上的 %1$s 会话“%2$s”失败</string>
+    <string name="agent_notification_failed_session">%1$s 会话“%2$s”失败</string>
+    <string name="agent_notification_failed_host">%2$s 上的 %1$s 会话失败</string>
+    <string name="agent_notification_failed_agent">%1$s 会话失败</string>
 </resources>

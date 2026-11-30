@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_title_status_needs_input">attend une saisie</string>
+    <string name="agent_title_status_needs_approval">attend une approbation</string>
+    <string name="agent_title_status_needs_answer">attend une réponse</string>
+    <string name="agent_title_status_sign_in_needed">connexion requise</string>
+    <string name="agent_title_status_failed">échec</string>
+    <string name="agent_title_status_finished">terminé</string>
+    <string name="agent_title_status_working">en cours</string>
+    <string name="agent_title_status_ready">prêt</string>
+</resources>

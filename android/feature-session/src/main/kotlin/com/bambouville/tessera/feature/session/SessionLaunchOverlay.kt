@@ -99,7 +99,7 @@ internal fun SessionLaunchOverlay(
                     strokeWidth = 2.dp,
                     modifier = Modifier.width(28.dp),
                 )
-                Text(stringResource(phase.caption), style = TesseraType.code, color = tokens.fg)
+                Text(stringResource(phase.caption), style = TesseraType.body, color = tokens.fg)
                 subtitle?.takeIf(String::isNotBlank)?.let {
                     Text(it, style = TesseraType.rowMeta, color = tokens.fgMuted, maxLines = 1)
                 }

@@ -21,7 +21,7 @@
     <string name="agent_platform_endpoint_uploads_unavailable">無法上傳檔案</string>
     <string name="agent_platform_endpoint_process_occupancy_unavailable">此終端機無法取得程序佔用狀態</string>
     <string name="agent_platform_endpoint_process_root_unavailable">根程序無法使用</string>
-    <string name="agent_platform_endpoint_mosh_process_root_unavailable">mosh 根程序無法使用</string>
+    <string name="agent_platform_endpoint_mosh_process_root_unavailable">Mosh 根程序無法使用</string>
     <string name="agent_platform_endpoint_foreground_shell_proof_unavailable">無法證明前景 shell</string>
     <string name="agent_platform_endpoint_fresh_terminal_evidence_unavailable">無法取得終端機的最新狀態</string>
     <string name="agent_platform_endpoint_terminal_capture_unavailable">無法擷取終端機畫面</string>

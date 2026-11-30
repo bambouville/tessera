@@ -37,6 +37,38 @@ class ArtifactContentLoaderTest {
     private val tab = SharedArtifactTab("t", "h", "dev", SharedArtifactsTarget.File("/work/a.txt"), SharedArtifactsKind.Docs,
         "a.txt", "files", null, 1, 1, false, null, false, null)
 
+    @Test fun offlineHtmlUsesTheSameServingOriginAndMissingCacheStaysOffline() = runBlocking {
+        val slot = Slot()
+        val files = Files(slot)
+        val html = tab.copy(target = SharedArtifactsTarget.File("/work/index.html"))
+        val loader = ArtifactContentLoader(temporary.newFolder(), { files }, key = { key }, viewer = { SharedArtifactsViewer.Html })
+        assertEquals(ArtifactContent.Unavailable(ArtifactUnavailable.Offline), loader.load(html, 0).content)
+        loader.cacheFile(html).apply { parentFile!!.mkdirs(); writeText("<h1>cached</h1>") }
+        val offline = loader.load(html, 1).content as ArtifactContent.ServedPage
+        assertTrue(offline.interceptor.isCachedCopy)
+        assertEquals("https://t.artifact.tessera.invalid/index.html", offline.url)
+        assertEquals(offline.url, offline.interceptor.copyForWebView().pageUrl)
+        assertTrue(offline.interceptor.copyForWebView().isCachedCopy)
+        assertEquals(0, files.reads)
+        assertEquals(0, slot.connectionAttempts)
+        slot.currentOrNull = "<h1>live</h1>".encodeToByteArray()
+        val live = loader.load(html, 2).content as ArtifactContent.ServedPage
+        assertEquals(offline.url, live.url)
+        assertFalse(live.interceptor.isCachedCopy)
+        assertTrue(offline.interceptor !== live.interceptor)
+        assertEquals(1, files.reads)
+    }
+
+    @Test fun offlineMarkdownAndTextContinueToUseDocuments() = runBlocking {
+        for ((extension, viewer) in listOf("md" to SharedArtifactsViewer.Markdown, "txt" to SharedArtifactsViewer.Text)) {
+            val document = tab.copy(target = SharedArtifactsTarget.File("/work/readme.$extension"))
+            val loader = ArtifactContentLoader(temporary.newFolder(), { null }, key = { key }, viewer = { viewer })
+            loader.cacheFile(document).apply { parentFile!!.mkdirs(); writeText("saved") }
+            val content = loader.load(document, 1).content as ArtifactContent.Document
+            assertEquals("saved", content.file.readText())
+        }
+    }
+
     private class Slot {
         var currentOrNull: ByteArray? = null
         var connectionAttempts = 0

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "blocks": [
+    {"shellCommand": {"command": "ls", "outputTruncated": false}},
+    {"shellCommand": {"command": "printf 'ok'", "output": "ok", "exitCode": 0, "outputTruncated": false}},
+    {"shellCommand": {"command": "false", "output": "failure\n", "exitCode": 7, "outputTruncated": true}}
+  ]
+}

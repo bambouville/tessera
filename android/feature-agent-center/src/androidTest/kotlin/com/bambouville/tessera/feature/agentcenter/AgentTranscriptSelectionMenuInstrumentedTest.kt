@@ -12,8 +12,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -77,8 +80,8 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
         return text
     }
 
-    private fun install(sessionConnected: Boolean) {
-        val shown = detail()
+    private fun install(sessionConnected: Boolean, link: String = LINK_TEXT) {
+        val shown = detail(link)
         val actions = AgentTranscriptSelectionActions(
             isSessionConnected = { sessionConnected },
             onPathAction = { _, action, selection -> routed += action to selection },
@@ -104,8 +107,13 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
 
     // --- Floating toolbar (a platform ActionMode window, read through accessibility) ---
 
-    private fun windowNodes(): List<AccessibilityNodeInfo> {
+    /**
+     * Fails closed on an empty window list, except while polling: the list is
+     * briefly empty as the toolbar's window comes up, and a wait must retry.
+     */
+    private fun windowNodes(polling: Boolean = false): List<AccessibilityNodeInfo> {
         val windows = automation.windows
+        if (polling && windows.isEmpty()) return emptyList()
         check(windows.isNotEmpty()) { "UiAutomation reported no windows; the interactive-windows flag was not applied" }
         val nodes = mutableListOf<AccessibilityNodeInfo>()
         fun walk(node: AccessibilityNodeInfo?) {
@@ -113,12 +121,23 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
             nodes += node
             for (index in 0 until node.childCount) walk(node.getChild(index))
         }
-        windows.forEach { walk(it.root) }
+        // System windows (navigation bar, taskbar, status bar) carry their own
+        // "Back" and would answer for the toolbar's overflow Back.
+        windows.filter { it.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM }.forEach { walk(it.root) }
         return nodes
     }
 
-    private fun toolbarNode(label: String): AccessibilityNodeInfo? =
-        windowNodes().firstOrNull { it.text?.toString() == label || it.contentDescription?.toString() == label }
+    private fun toolbarNode(label: String, polling: Boolean = true): AccessibilityNodeInfo? =
+        windowNodes(polling).firstOrNull { it.text?.toString() == label || it.contentDescription?.toString() == label }
+
+    /** The label of the open overflow's close button, if the overflow is open. */
+    private fun overflowClose(): String? = windowNodes(polling = true).firstNotNullOfOrNull { node ->
+        listOfNotNull(node.text?.toString(), node.contentDescription?.toString()).firstOrNull { it in OVERFLOW_CLOSE }
+    }
+
+    private fun anyToolbarItem(): Boolean = windowNodes(polling = true).any {
+        it.text?.toString() in MENU_LABELS || it.contentDescription?.toString() == OVERFLOW
+    }
 
     private fun visibleLabels(): Set<String> =
         windowNodes().mapNotNull { it.text?.toString() }.filter { it in MENU_LABELS }.toSet()
@@ -129,16 +148,34 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
      * so the overflow's items count too; the toolbar is left on its main row.
      */
     private fun awaitToolbar(): Set<String> {
-        compose.waitUntil(10_000) { toolbarNode("Copy") != null }
+        // A link's menu (Open in Artifacts, open in browser, Copy, …) can put Copy
+        // behind the overflow button even on a tablet.
+        try {
+            compose.waitUntil(10_000) { anyToolbarItem() }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            // Leave evidence of what was on screen instead of only a timeout.
+            screenshot("await-toolbar-timeout")
+            val seen = windowNodes(polling = true).mapNotNull { it.text?.toString() ?: it.contentDescription?.toString() }
+            throw AssertionError("no selection toolbar; window labels: ${seen.take(40)}", timeout)
+        }
         // One more beat so a toolbar rebuilt by onPrepareActionMode has settled.
         compose.waitForIdle(); instrumentation.waitForIdleSync()
         val labels = visibleLabels()
         if (toolbarNode(OVERFLOW) == null) return labels
         press(OVERFLOW)
-        compose.waitUntil(5_000) { toolbarNode(OVERFLOW_BACK) != null }
+        try {
+            compose.waitUntil(5_000) { overflowClose() != null }
+        } catch (timeout: androidx.compose.ui.test.ComposeTimeoutException) {
+            screenshot("overflow-timeout")
+            val seen = windowNodes(polling = true).mapNotNull { node ->
+                (node.text ?: node.contentDescription)?.let { "$it${if (node.isClickable) "*" else ""}" }
+            }
+            throw AssertionError("the toolbar overflow did not open; app window labels: ${seen.take(40)}", timeout)
+        }
         val overflowed = visibleLabels()
-        press(OVERFLOW_BACK)
-        compose.waitUntil(5_000) { toolbarNode("Copy") != null }
+        press(checkNotNull(overflowClose()) { "the open overflow has no close button" })
+        // Back to the main row, whichever of its items a phone keeps visible.
+        compose.waitUntil(5_000) { overflowClose() == null && anyToolbarItem() }
         return labels + overflowed
     }
 
@@ -151,7 +188,7 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
     }
 
     private fun press(label: String) {
-        val node = checkNotNull(toolbarNode(label)) { "no toolbar item $label" }
+        val node = checkNotNull(toolbarNode(label, polling = false)) { "no toolbar item $label" }
         val target = generateSequence(node) { it.parent }.firstOrNull { it.isClickable } ?: node
         assertTrue("toolbar item $label did not accept a click", target.performAction(AccessibilityNodeInfo.ACTION_CLICK))
         compose.waitForIdle(); instrumentation.waitForIdleSync()
@@ -203,18 +240,121 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
     @Test fun selectAllOnALoopbackLinkOffersOnlyOpenAndOpensAPageTab() {
         install(sessionConnected = true)
         longPress(LINK_TEXT)
-        // Smart selection may already grow the word to the whole link.
-        if ("Select all" in awaitToolbar()) clickToolbar("Select all")
-        val labels = awaitToolbar()
-        screenshot("toolbar-link")
-        assertTrue("Open in Artifacts missing: $labels", OPEN in labels)
-        assertFalse("a link is never revealed: $labels", REVEAL in labels)
-        clickToolbar(OPEN)
+        // Annotated links use the same dropdown for touch-hold and right-click:
+        // Foundation's clickable link overlay cannot start parent text selection.
+        awaitLinkDropdown()
+        screenshot("dropdown-link-long-press")
+        assertTrue("Copy must stay",compose.onAllNodesWithText("Copy").fetchSemanticsNodes().isNotEmpty())
+        assertTrue("loopback must hide browser",compose.onAllNodesWithText(BROWSER).fetchSemanticsNodes().isEmpty())
+        assertTrue("a link is never revealed",compose.onAllNodesWithText(REVEAL).fetchSemanticsNodes().isEmpty())
+        assertTrue("holding must not tap-open the link",opened.isEmpty())
+        compose.onNodeWithText(OPEN).performClick()
         compose.waitUntil(5_000) { opened.isNotEmpty() }
         assertEquals(listOf<ArtifactOpenRequest>(ArtifactOpenRequest.Page(
             "fixture-host", "http", 5173, "/app", ArtifactOpenOrigin.TerminalLink, "fixture-live",
         )), opened)
         assertEquals(clipboardBefore, clipboardText())
+        longPress(LINK_TEXT)
+        awaitLinkDropdown()
+        compose.onNodeWithText("Copy").performClick()
+        compose.waitUntil(5_000) { clipboardText()==LINK_TEXT }
+        assertEquals("Copy takes the full destination",LINK_TEXT,clipboardText())
+    }
+
+    @Test fun publicLinkKeepsBrowserAndCopyInItsTouchHoldMenu() {
+        val address = "https://localhost.example.com/article"
+        install(sessionConnected = true, link = address)
+        longPress(address)
+        awaitLinkDropdown()
+        assertTrue(compose.onAllNodesWithText(BROWSER).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithText("Copy").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(compose.onAllNodesWithText(REVEAL).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText(OPEN).performClick()
+        compose.waitUntil(5_000) { opened.isNotEmpty() }
+        assertEquals(listOf<ArtifactOpenRequest>(ArtifactOpenRequest.Web(
+            "fixture-host", address, ArtifactOpenOrigin.TerminalLink, "fixture-live",
+        )), opened)
+    }
+
+    @Test fun fileLinkTapAndTouchHoldOpenTheSameArtifact() {
+        install(sessionConnected = false, link = "[test report](file:///srv/my%20report%23L12.#intro)")
+        compose.onNodeWithText("test report").performTouchInput { click(Offset(18f, height / 2f)) }
+        compose.waitUntil(5_000) { opened.size == 1 }
+        longPress("test report")
+        awaitLinkDropdown()
+        compose.onNodeWithText(OPEN).performClick()
+        compose.waitUntil(5_000) { opened.size == 2 }
+        val expected = ArtifactOpenRequest.File("fixture-host", "/srv/my report#L12.", ArtifactOpenOrigin.TerminalSelection, "fixture-live")
+        assertEquals(listOf(expected, expected), opened)
+        assertTrue(routed.isEmpty())
+    }
+
+    private fun awaitLinkDropdown() {
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText(OPEN).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun rightClickOnALinkShowsItsDropdownAndTapStillOpensThePage() {
+        install(sessionConnected = true)
+        // Inject a real touch tap, exercising LinkAnnotation's gesture rather
+        // than only invoking a semantics click listener. Do this before Copy's
+        // system clipboard overlay can cover the transcript.
+        compose.onNodeWithText(LINK_TEXT).performTouchInput { click(Offset(18f,height/2f)) }
+        compose.waitUntil(5_000) { opened.isNotEmpty() }
+        assertEquals(listOf<ArtifactOpenRequest>(ArtifactOpenRequest.Page(
+            "fixture-host", "http", 5173, "/app", ArtifactOpenOrigin.TerminalLink, "fixture-live",
+        )), opened)
+        compose.onNodeWithText(LINK_TEXT).performMouseInput { rightClick(Offset(18f,height/2f)) }
+        awaitLinkDropdown()
+        assertTrue("loopback must hide browser",compose.onAllNodesWithText(BROWSER).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText(REVEAL).fetchSemanticsNodes().isEmpty())
+        screenshot("dropdown-link-right-click")
+        compose.onNodeWithText("Copy").performClick()
+        compose.waitUntil(5_000) { clipboardText()==LINK_TEXT }
+        assertEquals("right-click and Copy do not activate the link",1,opened.size)
+    }
+
+    /** A link set flush against prose on both sides, and its laid-out text. */
+    private fun edgeLayout(): Pair<androidx.compose.ui.test.SemanticsNodeInteraction, TextLayoutResult> {
+        val node = compose.onNodeWithText(EDGE_TEXT)
+        val layouts = mutableListOf<TextLayoutResult>()
+        checkNotNull(node.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action).invoke(layouts)
+        return node to layouts.single()
+    }
+
+    // The nearest caret over a glyph's trailing half is the next character's
+    // offset; a hold must resolve the character actually under the finger.
+    @Test fun holdingTheTrailingHalfOfALinksLastCharacterOpensItsDropdown() {
+        install(sessionConnected = true)
+        val (node, layout) = edgeLayout()
+        val last = layout.getBoundingBox(EDGE_LINK_END - 1)
+        node.performTouchInput { longClick(Offset(last.left + last.width * 0.8f, last.center.y)) }
+        awaitLinkDropdown()
+        assertTrue("holding must not tap-open the link", opened.isEmpty())
+    }
+
+    // Foundation's link overlay widens a short link's touch target past its
+    // glyphs; a hold there must reach the link's menu rather than do nothing.
+    @Test fun holdingBesideAShortLinkOpensItsDropdown() {
+        install(sessionConnected = true)
+        val (node, layout) = edgeLayout()
+        val before = layout.getBoundingBox(EDGE_LINK_START - 1)
+        node.performTouchInput { longClick(Offset(before.left + before.width * 0.8f, before.center.y)) }
+        awaitLinkDropdown()
+        assertTrue("holding must not tap-open the link", opened.isEmpty())
+    }
+
+    @Test fun holdingProseAwayFromALinkKeepsTheSelectionMenu() {
+        install(sessionConnected = true)
+        val (node, layout) = edgeLayout()
+        val first = layout.getBoundingBox(0)
+        node.performTouchInput { longClick(first.center) }
+        awaitToolbar()
+        assertTrue("prose away from the link keeps the selection menu",
+            compose.onAllNodesWithText(BROWSER).fetchSemanticsNodes(atLeastOneRootRequired = false).isEmpty())
+        assertTrue(opened.isEmpty())
     }
 
     @Test fun proseAndTheComposerKeepTheirPlainMenus() {
@@ -258,7 +398,7 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
         assertEquals(clipboardBefore, clipboardText())
     }
 
-    private fun detail(): AgentThreadDetail {
+    private fun detail(link: String): AgentThreadDetail {
         val row = AgentThreadRow(
             key = "fixture-host:claude:thread", title = "Fixture", provider = "Claude", model = null, preview = null,
             status = "working", attention = "none", location = "~/app", queuedCount = null, isFork = false,
@@ -270,7 +410,8 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
             live = listOf(
                 AgentBlock("assistant", PROSE_TEXT, kind = "text", recordID = "prose"),
                 AgentBlock("assistant", PATH_TEXT, kind = "text", recordID = "path"),
-                AgentBlock("assistant", LINK_TEXT, kind = "text", recordID = "link"),
+                AgentBlock("assistant", link, kind = "text", recordID = "link"),
+                AgentBlock("assistant", EDGE_MARKDOWN, kind = "text", recordID = "edge"),
             ),
             activity = emptyList(), changes = emptyList(),
             binding = SharedAgentValue.ObjectValue(mapOf(
@@ -286,11 +427,17 @@ class AgentTranscriptSelectionMenuInstrumentedTest {
         const val PATH_TEXT = "README.md"
         const val LINK_TEXT = "http://localhost:5173/app"
         const val PROSE_TEXT = "plain prose sentence"
+        const val EDGE_MARKDOWN = "see[app](http://localhost:5173/app)now"
+        const val EDGE_TEXT = "seeappnow"
+        const val EDGE_LINK_START = 3
+        const val EDGE_LINK_END = 6
         const val OPEN = "Open in Artifacts"
         const val REVEAL = "Reveal in Files"
-        val MENU_LABELS = setOf("Cut", "Copy", "Paste", "Select all", "Share", OPEN, REVEAL)
+        const val BROWSER = "Open in browser"
+        val MENU_LABELS = setOf("Cut", "Copy", "Paste", "Select all", "Share", OPEN, REVEAL, BROWSER)
         // The platform floating toolbar's overflow button, closed and open.
         const val OVERFLOW = "More options"
-        const val OVERFLOW_BACK = "Back"
+        /** The open overflow's close button: "Close overflow" on Android 16, "Back" before. */
+        val OVERFLOW_CLOSE = setOf("Close overflow", "Back")
     }
 }

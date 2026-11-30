@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera — compact browser chrome</title>
+<style>
+  @font-face{font-family:TesseraMono;src:url("data:font/woff2;base64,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") format("woff2");font-weight:100 800;font-display:swap}
+  /* DesignTokens.make(.dark, .blue) */
+  :root{
+    --bg:#000; --sidebar-bg:rgba(210,210,214,.18); --sidebar-border:rgba(255,255,255,.06);
+    --panel:#0a0a0a; --input:#141414; --input-soft:#1c1c1e;
+    --fg:#fff; --fg-muted:rgba(235,235,245,.60); --fg-dim:rgba(235,235,245,.35); --fg-faint:rgba(235,235,245,.18);
+    --accent:#5b9fff; --accent-soft:rgba(91,159,255,.14);
+    --green:#30d158; --red:#ff453a; --amber:#ff9f0a;
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.14);
+    --chrome-solid:#1c1c1e; --page:#17181b;
+    --mono:TesseraMono,ui-monospace,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:var(--page);font-family:var(--mono);color:var(--fg);-webkit-font-smoothing:antialiased}
+  body{padding-bottom:90px}
+  .wrap{max-width:1260px;margin:0 auto;padding:0 24px}
+  b{font-weight:500}
+  svg.i{width:1em;height:1em;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+  svg.i.f{fill:currentColor;stroke:none}
+
+  /* ---------- page furniture ---------- */
+  .masthead{padding:48px 0 6px}
+  .kick{font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:var(--fg-dim)}
+  .masthead h1{font-size:26px;font-weight:500;letter-spacing:.2px;margin-top:10px}
+  .lead{font-size:12.5px;line-height:1.78;color:#9a9aa2;margin-top:14px;max-width:900px}
+  .lead b{color:#d5d5dc}
+  .sec{margin-top:48px}
+  .sec-h{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--fg-dim);padding-bottom:10px;
+         border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .sec-h .r{margin-left:auto;text-transform:none;letter-spacing:0}
+  .cap{font-size:11px;line-height:1.7;color:#9a9aa2;margin-top:12px;max-width:900px}
+  .cap b{color:#d5d5dc}
+  .specbar{display:flex;flex-wrap:wrap;margin-top:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .specbar > div{flex:1;min-width:200px;padding:12px 16px;border-right:1px solid var(--border)}
+  .specbar > div:last-child{border-right:0}
+  .specbar .k{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim)}
+  .specbar .v{font-size:12.5px;color:var(--fg);margin-top:5px}
+  .specbar .n{font-size:10px;color:var(--fg-dim);margin-top:4px;line-height:1.55}
+
+  /* open questions */
+  .oq{margin-top:18px;border:1px solid rgba(255,159,10,.35);border-radius:10px;background:rgba(255,159,10,.05);padding:14px 16px}
+  .oq h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--amber);font-weight:500}
+  .oq ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:12px 28px}
+  .oq li{font-size:11.5px;line-height:1.6;color:#d5d5dc;padding-left:28px;position:relative}
+  .oq li > .qn{position:absolute;left:0;top:1px}
+  .oq li span.o{display:block;color:#9a9aa2;font-size:10.5px;margin-top:3px}
+  .oq li span.o b{color:var(--amber);font-weight:400}
+  .qn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:9px;
+      border:1px dashed var(--amber);color:var(--amber);font:10px var(--mono);background:var(--page);flex:none}
+  .q{position:relative;outline:1px dashed rgba(255,159,10,.75);outline-offset:3px;border-radius:6px}
+  .q > .qn{position:absolute;top:-13px;right:-13px;z-index:40}
+  .q > .qn + .qn{right:8px}
+
+  /* ---------- device frames ---------- */
+  .boards{display:flex;gap:24px;margin-top:18px;align-items:flex-start;overflow-x:auto;padding:14px 0 6px}
+  .board{flex:none}
+  .board.p402{width:402px}
+  .board.p360{width:360px}
+  .board .lbl{font-size:10px;color:var(--fg-dim);margin-bottom:8px;letter-spacing:.4px;line-height:1.5;min-height:30px;max-width:1194px}
+  .board.p402 .lbl,.board.p360 .lbl{min-height:62px}
+  .board .lbl b{color:#d5d5dc}
+  .dev{position:relative;background:var(--bg);border:1px solid var(--border-strong);overflow:hidden;display:flex;flex-direction:column}
+  .ipad{width:1194px;height:834px;border-radius:22px}
+  .ipad.crop{border-radius:22px 22px 0 0;border-bottom:0}
+  .ipad.crop::after{content:"";position:absolute;left:0;right:0;bottom:0;height:56px;background:linear-gradient(rgba(23,24,27,0),var(--page));pointer-events:none;z-index:20}
+  .phone{width:402px;height:844px;border-radius:44px}
+  .droid{width:360px;height:780px;border-radius:26px}
+
+  /* session bar (SessionTmuxChrome) */
+  .chrome{padding:8px 10px;height:48px;flex:none;position:relative;z-index:5}
+  .bar{height:32px;border-radius:13px;display:flex;align-items:center;padding:0 4px;border:.5px solid var(--border);
+       background:var(--chrome-solid)}
+  .bi{width:44px;height:32px;flex:0 0 44px;display:inline-flex;align-items:center;justify-content:center;color:var(--fg-muted);font-size:16px}
+  .bi.t{font:19px var(--sans)}
+  .bi.red{color:var(--red)}
+  .host{display:flex;align-items:center;gap:6px;white-space:nowrap;padding:0 4px;font-size:12px;font-weight:500;flex:none}
+  .host i{width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+  .host em{font:600 10px var(--sans);font-style:normal;letter-spacing:.5px;color:var(--fg-muted)}
+  .host em s{text-decoration:none;font:11px var(--mono);color:var(--fg-dim);margin-right:6px}
+  .strip{display:flex;align-items:center;gap:6px;flex:1;min-width:0;padding:0 4px;overflow:hidden}
+  .wt{display:flex;align-items:center;flex:none;height:24px;border-radius:12px;color:var(--fg-muted);position:relative}
+  .wt.on{background:var(--accent-soft);color:var(--fg)}
+  .wt .ws{display:flex;align-items:center;gap:6px;padding-left:11px;font-size:12px;white-space:nowrap}
+  .wt.on .ws{font-weight:500}
+  .wt .sk{font-size:10.5px;color:var(--fg-faint);font-weight:400}
+  .wt.on .sk{color:var(--accent)}
+  .wt .wc{width:28px;text-align:center;font:12px var(--sans);color:var(--fg-faint)}
+  .sp{font-size:10px;color:var(--fg-muted);display:inline-flex}
+  .sp.am{color:var(--amber)}
+  .sp.gr{color:var(--green)}
+  .wt.res .ws{color:var(--green)}
+  .gap{flex:0 0 8px}
+  .chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:12px;font-size:10px;font-weight:500;margin:0 4px;white-space:nowrap;flex:none}
+  .chip.gr{color:var(--green);background:rgba(48,209,88,.12);border:1px solid rgba(48,209,88,.36)}
+  .chip.am{color:var(--amber);background:rgba(255,159,10,.12);border:1px solid rgba(255,159,10,.36)}
+
+  /* the new control */
+  .tpill{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:12px;border:1px solid var(--border-strong);
+         color:var(--fg);font-size:10px;font-weight:500;margin:0 4px;white-space:nowrap;flex:none;cursor:pointer;background:transparent;font-family:var(--mono)}
+  .tpill svg{font-size:11px;color:var(--fg-muted)}
+  .tpill:hover{background:var(--input-soft)}
+  .tglyph{cursor:pointer}
+  .tglyph svg{font-size:17px}
+  .flash{animation:flash 1.1s ease-out}
+  @keyframes flash{0%,60%{box-shadow:0 0 0 3px rgba(91,159,255,.75)}100%{box-shadow:0 0 0 3px rgba(91,159,255,0)}}
+
+  /* terminal */
+  .term{flex:1;min-height:0;padding:10px 18px;font-size:13px;line-height:1.5;color:#d6d6dc;white-space:pre;overflow:hidden}
+  .term .d{color:var(--fg-dim)} .term .g{color:var(--green)} .term .a{color:var(--accent)} .term .w{color:#fff}
+  .term .cur{background:#d6d6dc;color:#000}
+  .phone .term,.droid .term{font-size:10.5px;padding:8px 12px;white-space:pre-wrap}
+
+  /* split panes (PaneGridView + PaneHeaderView) */
+  .grid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:0}
+  .pane{display:flex;flex-direction:column;min-width:0;min-height:0;cursor:pointer;border-right:.5px solid var(--border-strong);border-bottom:.5px solid var(--border-strong)}
+  .pane.l{grid-row:1 / span 2}
+  .ph{height:20px;flex:none;display:flex;align-items:center;gap:4px;padding-right:6px;background:rgba(255,255,255,.055);
+      border-bottom:.5px solid var(--border);font-size:10.5px;font-weight:500;color:var(--fg-muted);position:relative}
+  .ph .x{width:20px;text-align:center;font:9px var(--sans);color:var(--fg-dim);flex:none}
+  .ph .sp{font-size:9px}
+  .hq{display:inline-flex;align-items:center;gap:4px}
+  .pane.focus .ph{background:rgba(255,255,255,.10);color:var(--fg)}
+  .pane.focus .ph .x{color:var(--accent)}
+  .pane.focus .ph::after{content:"";position:absolute;left:0;right:0;bottom:-.5px;height:1.2px;background:var(--accent)}
+  .pane .term{font-size:12px;padding:8px 12px}
+  .readout{margin-top:10px;font-size:11px;color:#9a9aa2;min-height:18px}
+  .readout b{color:#d5d5dc}
+
+  /* Agent Center landing (AgentCenterV2RootView) */
+  .ac{flex:1;min-height:0;display:grid;grid-template-columns:260px 300px minmax(0,1fr)}
+  .side{border-right:.5px solid var(--sidebar-border);background:rgba(210,210,214,.08);display:flex;flex-direction:column;padding:10px 8px}
+  .brand{display:flex;align-items:center;gap:10px;padding:6px 6px 0;font-size:18px}
+  .logo{display:grid;grid-template:1fr 1fr/1fr 1fr;gap:2px;width:17px;height:17px}
+  .logo i{background:var(--fg);border-radius:1.5px}
+  .kk{padding:16px 6px 7px;font-size:11px;color:var(--fg-muted);letter-spacing:.4px}
+  .srow{display:flex;gap:8px;align-items:flex-start;padding:10px 8px;border-radius:8px;min-height:54px;font-size:12px}
+  .srow i{width:7px;height:7px;border-radius:50%;background:var(--green);margin-top:5px;flex:none}
+  .srow small{display:block;font-size:10px;color:var(--fg-dim);margin-top:3px}
+  .sbot{margin-top:auto;padding-top:8px;border-top:.5px solid var(--sidebar-border)}
+  .nav{display:flex;gap:10px;align-items:center;height:44px;padding:0 10px;font-size:12px;border-radius:8px;color:var(--fg-muted)}
+  .nav svg{font-size:15px}
+  .nav.on{background:var(--accent-soft);color:var(--fg)}
+  .tl{border-right:.5px solid var(--border);padding:12px 8px;overflow:hidden}
+  .tl h3{font-size:20px;font-weight:500;padding:6px 8px 10px}
+  .tl .grp{font-size:10px;color:var(--fg-dim);letter-spacing:.6px;padding:12px 8px 6px;display:flex;gap:6px;align-items:center}
+  .trow{padding:10px 10px;border-radius:9px;display:flex;gap:9px;align-items:flex-start;min-height:56px}
+  .trow.on{background:var(--input-soft);box-shadow:inset 0 0 0 .5px var(--border-strong)}
+  .trow .sp{margin-top:3px;font-size:11px}
+  .trow .tt{font-size:12.5px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .trow .ts{font-size:10px;color:var(--fg-dim);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .trow > div{min-width:0}
+  .cv{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .cvh{display:flex;align-items:center;gap:10px;padding:18px 20px 12px;border-bottom:.5px solid var(--border);flex:none}
+  .cvh > div{flex:1;min-width:0}
+  .cvh h2{font-size:15px;font-weight:500}
+  .cvh p{margin-top:6px;color:var(--fg-dim);font-size:10px}
+  .opane{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 10px;border-radius:7px;background:var(--accent-soft);color:var(--accent);
+         font:500 10px var(--mono);border:0;cursor:pointer;flex:none}
+  .opane svg{font-size:13px}
+  .msgs{flex:1;min-height:0;padding:18px 22px;display:flex;flex-direction:column;gap:12px;justify-content:flex-end;overflow:hidden}
+  .um{align-self:flex-end;max-width:70%;background:var(--input-soft);border-radius:14px;padding:10px 13px;font:13.5px/1.5 var(--sans);color:var(--fg)}
+  .agm{font:13.5px/1.6 var(--sans);color:#e4e4ea;max-width:82%}
+  .tool{display:flex;align-items:center;gap:9px;border:.5px solid var(--border);border-radius:9px;background:var(--panel);padding:8px 11px;font-size:11px;color:var(--fg-muted);max-width:82%}
+  .tool svg{font-size:13px;color:var(--fg-dim)}
+  .tool b{color:var(--fg);font-weight:400}
+  .tool .r{margin-left:auto;color:var(--fg-dim);font-size:10px;white-space:nowrap}
+  .tool .r .p{color:var(--green)} .tool .r .m{color:var(--red)}
+  .comp{flex:none;margin:0 20px 18px;border:.5px solid var(--border-strong);border-radius:12px;background:var(--input);min-height:46px;display:flex;align-items:center;padding:0 8px 0 14px;font:13px var(--sans);color:var(--fg-dim)}
+  .comp .send{margin-left:auto;width:30px;height:30px;border-radius:15px;background:var(--input-soft);display:flex;align-items:center;justify-content:center;color:var(--fg-dim);font:14px var(--sans)}
+
+  /* tab menu (UIMenu) */
+  .menus{display:flex;gap:40px;margin-top:22px;flex-wrap:wrap;align-items:flex-start}
+  .menu-fig{width:300px}
+  .menu-fig .lbl{font-size:10px;color:var(--fg-dim);margin-bottom:10px;line-height:1.5;min-height:30px}
+  .anchor{display:inline-flex;margin-bottom:8px}
+  .menu{width:262px;border-radius:13px;background:rgba(36,36,38,.96);border:.5px solid var(--border-strong);overflow:hidden;font:15px var(--sans);color:var(--fg)}
+  .menu .mt{font:11px var(--sans);color:var(--fg-dim);padding:8px 16px 4px}
+  .menu .mi{display:flex;align-items:center;min-height:44px;padding:0 16px;border-top:.5px solid var(--border)}
+  .menu .mi:first-child,.menu .mt + .mi{border-top:0}
+  .menu .mi svg,.menu .mi .g{margin-left:auto;font-size:16px;color:var(--fg)}
+  .menu .mi small{display:block;font-size:11px;color:var(--fg-dim);margin-top:1px}
+  .menu .mi.new{background:rgba(91,159,255,.10)}
+  .menu .mi.red,.menu .mi.red .g{color:var(--red)}
+  .menu .sepr{height:8px;background:rgba(0,0,0,.35);border-top:.5px solid var(--border)}
+  .menu .pal{display:grid;grid-template-columns:repeat(4,1fr);border-top:0}
+  .menu .pal span{height:44px;display:flex;align-items:center;justify-content:center;border-left:.5px solid var(--border);font-size:17px;color:var(--fg)}
+  .menu .pal span:first-child{border-left:0}
+  .keys{display:flex;align-items:center;gap:10px;font-size:11.5px;color:#d5d5dc;line-height:1.7;max-width:440px}
+  .kbd{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 7px;border-radius:6px;border:1px solid var(--border-strong);background:var(--input);font:12px var(--sans);color:var(--fg)}
+  .keyfig{padding:16px 18px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+  .keyfig p{font-size:11px;line-height:1.7;color:#9a9aa2;margin-top:10px}
+  .keyfig p b{color:#d5d5dc}
+
+  /* phones */
+  .phone .chrome,.droid .chrome{height:60px;padding:8px 10px}
+  .phone .chrome{margin-top:50px}
+  .droid .chrome{margin-top:30px}
+  .phone .bar,.droid .bar{height:44px;border-radius:16px;padding:0 5px}
+  .phone .bi{height:44px}
+  .droid .bi{height:48px;width:40px;flex-basis:40px}.droid .bi.tglyph{width:48px;flex-basis:48px}.droid .bar{height:48px}
+  .phone .host,.droid .host{flex:1;min-width:44px;overflow:hidden}
+  .island{position:absolute;top:12px;left:50%;width:112px;height:32px;margin-left:-56px;border-radius:16px;background:#0b0b0c;border:.5px solid var(--border)}
+  .kb{flex:none;height:262px;background:var(--input-soft);border-top:.5px solid var(--border-strong);padding:0 6px 8px}
+  .kb .acc{display:flex;justify-content:space-around;align-items:center;height:42px;font-size:11px;color:var(--fg-muted)}
+  .kb .row{display:flex;gap:5px;justify-content:center;margin-top:8px}
+  .kb .row i{flex:1;max-width:34px;height:40px;border-radius:5px;background:rgba(255,255,255,.14)}
+  .kb .row i.w{max-width:150px;flex:4}
+  .pnav{flex:none;margin-top:50px;height:48px;display:flex;align-items:center;padding:0 6px}
+  .pnav .back{display:flex;align-items:center;gap:2px;height:44px;padding:0 10px 0 6px;color:var(--accent);font:16px var(--sans)}
+  .pnav .back b{font:24px var(--sans);font-weight:300;margin-top:-3px}
+  .pnav .sp2{flex:1}
+  .pnav .nb{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--accent);font-size:18px;cursor:pointer}
+  .phead{padding:2px 18px 12px;border-bottom:.5px solid var(--border);flex:none}
+  .phead h2{font-size:14px;font-weight:500}
+  .phead p{margin-top:5px;font-size:9.5px;color:var(--fg-muted)}
+  .phone .msgs{padding:14px 16px;gap:10px}
+  .phone .um,.phone .agm{font-size:13px;max-width:92%}
+  .phone .tool{max-width:100%}
+  .phone .comp{margin:0 12px 10px}
+  .tabbar{flex:none;height:78px;display:flex;padding:8px 6px 0;border-top:.5px solid var(--border);background:#000}
+  .tabbar div{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;font:10px var(--sans);color:var(--fg-dim)}
+  .tabbar div svg{font-size:21px}
+  .tabbar div.on{color:var(--accent)}
+  .gest{position:absolute;bottom:8px;left:50%;width:120px;margin-left:-60px;height:4px;border-radius:2px;background:rgba(255,255,255,.5)}
+  .phone .gest{width:134px;margin-left:-67px;height:5px}
+
+  /* states */
+  .states{margin-top:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .st{display:grid;grid-template-columns:330px 150px minmax(0,1fr);align-items:center;border-top:1px solid var(--border);min-height:52px}
+  .st:first-child{border-top:0}
+  .st > div{padding:10px 16px;font-size:11.5px;line-height:1.55;color:#d5d5dc}
+  .st > div:last-child{color:#9a9aa2;font-size:11px}
+  .st.h > div{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim)}
+  .st .no{color:var(--fg-dim);font-size:11px}
+
+  /* The glyph carries this pane's state; words beside it describe others. */
+  .chip.live{color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);cursor:pointer;font-family:inherit}
+  .chip.live:hover{background:var(--input-soft)}
+  .agent-state{position:relative;display:inline-flex;align-items:center;justify-content:center;color:var(--fg-muted);flex:none}
+  .agent-state.working,.agent-state.finished{color:var(--green)}
+  .agent-state.needs-you{color:var(--amber)} .agent-state.failed{color:var(--red)}
+  .agent-state.working svg{animation:breathe 2.4s ease-in-out infinite}
+  .agent-state.working::after{content:"···";position:absolute;left:50%;bottom:-5px;transform:translateX(-50%);font:8px/1 var(--mono);letter-spacing:-1px;color:currentColor}
+  @keyframes breathe{0%,100%{color:var(--green);opacity:1}50%{color:var(--green);opacity:.35}}
+  .tglyph{position:relative}
+  .state-legend{display:flex;flex-wrap:wrap;gap:14px 24px;padding:16px;margin-top:18px;border:1px solid var(--border);border-radius:10px;background:var(--panel)}
+  .state-legend > div{display:flex;align-items:center;gap:9px;font-size:10.5px;color:var(--fg-muted)}
+  .state-legend .agent-state{font-size:17px}
+  .access-frames{display:flex;flex-wrap:wrap;gap:18px;margin-top:18px}
+  .access-frame{position:relative;border:1px solid var(--border-strong);border-radius:12px;background:var(--panel);padding:20px;min-width:240px;font-size:11px;line-height:1.7}
+  .access-frame .samples{display:flex;gap:26px;align-items:center;margin:12px 0 0}
+  .access-frame .samples > span{display:flex;gap:9px;align-items:center;color:var(--fg-muted)}
+  .reduced .working svg{animation:none}
+  @media(prefers-reduced-motion:reduce){.agent-state.working svg,.flash{animation:none}html{scroll-behavior:auto}}
+  .apop{position:absolute;z-index:30;width:340px;border-radius:14px;background:rgba(28,28,30,.97);border:1px solid var(--border-strong);padding:6px;font-size:11px;text-align:left}
+  .apop .ah{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:8px 8px 4px}
+  .apop .arow{display:flex;align-items:center;gap:9px;width:100%;min-height:44px;padding:6px 8px;border-radius:9px;background:transparent;border:0;color:var(--fg);font:inherit;text-align:left}
+  .apop button.arow{cursor:pointer}
+  .apop .arow.new{background:rgba(91,159,255,.10)}
+  .apop .arow b{font-weight:500}
+  .apop .arow small{display:block;font-size:9.5px;color:var(--fg-dim);margin-top:2px}
+  .apop .arow .go{margin-left:auto;font-size:10px;color:var(--fg-muted);white-space:nowrap}
+  .apop .arow .op{margin-left:auto;font-size:9.5px;color:var(--fg-muted);border:1px solid var(--border-strong);border-radius:10px;padding:3px 8px;white-space:nowrap}
+  .apop .af{border-top:1px solid var(--border);margin-top:6px;padding:10px 8px 6px;font-size:10.5px;color:var(--fg-muted)}
+  .dec{margin-top:18px;border:1px solid rgba(48,209,88,.3);border-radius:10px;background:rgba(48,209,88,.04);padding:14px 16px}
+  .dec h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--green);font-weight:500}
+  .dec ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px 26px}
+  .dec li{font-size:11px;line-height:1.6;color:#c5c5cc}
+  .dec li b{color:var(--fg);font-weight:400}
+  .frame-fit{position:relative;max-width:100%;min-width:0;overflow:hidden}
+  .frame-fit > .dev{position:absolute;top:0;left:0}
+  .board{min-width:0;max-width:100%}
+  .boards{flex-wrap:wrap;overflow:visible}
+  .sec-h{flex-wrap:wrap;line-height:1.6}
+  .dec li,.oq li,.cap,.lead,.specbar .n{overflow-wrap:anywhere}
+  .oq li > .qn{position:absolute;left:0;top:1px}
+  @media(max-width:600px){
+    .wrap{padding:0 16px}.masthead{padding-top:28px}.masthead h1{font-size:23px}
+    .oq ol,.dec ol{grid-template-columns:1fr}.sec-h .r{margin-left:0;width:100%}
+    .specbar > div{min-width:100%;border-right:0;border-bottom:1px solid var(--border)}
+    .specbar > div:last-child{border-bottom:0}
+  }
+
+  @media(max-width:600px){.st{grid-template-columns:1fr}.st > div{padding:7px 12px}.st.h{display:none}.menus{gap:24px}.menu-fig{max-width:100%}.keys{flex-wrap:wrap}.access-frame{min-width:0;width:100%}}
+
+  /* ---------- compact browser chrome ---------- */
+  .phone{width:402px;height:874px}
+  .droid{width:412px;height:892px;border-radius:26px}
+  .sbar{height:50px;flex:none;display:flex;align-items:flex-end;justify-content:space-between;padding:0 30px 8px 40px;font:600 14px var(--sans);color:var(--fg)}
+  .sbar span:last-child{font:12px var(--sans);color:var(--fg-muted)}
+  .droid .sbar{height:34px;align-items:center;padding:0 20px;font:500 13px var(--sans)}
+  .island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:120px;height:34px;border-radius:17px;background:#000;border:1px solid #111;z-index:30}
+  .tb{height:52px;flex:none;display:flex;align-items:center;gap:2px;padding:0 6px;background:var(--panel);border-bottom:.5px solid var(--border);position:relative;z-index:6}
+  .droid .tb{height:56px}
+  .tb .bi{width:44px;flex-basis:44px;height:44px;font-size:18px;color:var(--fg-muted);position:relative}
+  .droid .tb .bi{width:48px;flex-basis:48px;height:48px;font-size:21px}
+  .pill{flex:1;min-width:0;height:40px;border-radius:12px;background:var(--input-soft);border:.5px solid var(--border);display:flex;flex-direction:column;
+        align-items:center;justify-content:center;gap:2px;padding:0 10px;cursor:text}
+  .droid .pill{height:44px;border-radius:22px;align-items:flex-start;padding:0 16px}
+  .pill .pt{font:500 12px var(--mono);color:var(--fg);display:flex;align-items:center;gap:6px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pill .pt svg{font-size:12px;color:var(--fg-muted)}
+  .pill .ps{font:10px var(--mono);color:var(--fg-dim);display:flex;align-items:center;gap:5px;white-space:nowrap}
+  .pill .ps i{width:6px;height:6px;border-radius:50%;background:var(--green)}
+  .pill .ps .fw{color:var(--fg-muted)}
+  .q.pq{flex:1;min-width:0;display:flex}
+  /* the comment glyph */
+  .cg{cursor:pointer;border-radius:12px;transition:background .15s}
+  .cg .badge{position:absolute;top:5px;right:2px;min-width:16px;height:16px;border-radius:8px;padding:0 4px;background:var(--chrome-solid);
+             border:1px solid var(--border-strong);font:600 9.5px var(--sans);color:var(--fg);display:flex;align-items:center;justify-content:center}
+  .droid .cg .badge{top:6px;right:4px}
+  .cg .fill{display:none}
+  .dev.on .cg{background:var(--input-soft);box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--fg)}
+  .dev.on .cg .line{display:none} .dev.on .cg .fill{display:block}
+  .cg .err{display:none;position:absolute;top:9px;right:8px;width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 0 2px var(--panel)}
+  .dev.fail .cg .err{display:block} .dev.fail .cg .badge{display:none}
+  /* the web page */
+  .wp{flex:1;min-height:0;background:#fbfbfc;color:#1b1c1f;font:14px/1.55 var(--sans);padding:22px 22px 0 44px;position:relative;overflow:hidden}
+  .wp h3{font:600 24px var(--sans);letter-spacing:-.2px;margin-bottom:10px}
+  .wp p{margin-bottom:14px;color:#3a3b40}
+  .wp .chart{height:120px;border:1px solid #d9dae0;border-radius:6px;background:#eef0f5;display:flex;align-items:flex-end;gap:14px;padding:0 18px 12px;margin-bottom:14px;position:relative}
+  .wp .chart b{display:block;width:26px;background:#6a7790;border-radius:2px 2px 0 0}
+  .wp table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:14px}
+  .wp td,.wp th{border:1px solid #c9cad1;padding:7px 9px;text-align:left}
+  .wp code{font:12px var(--mono);background:#eceef2;border-radius:4px;padding:1px 5px}
+  .gn{position:absolute;left:14px;font:600 12px var(--sans);color:#2f6fe0;display:none}
+  .hl{border-radius:2px}
+  .dev.on .gn{display:block}
+  .dev.on .hl{background:rgba(47,111,224,.16);box-shadow:0 1px 0 rgba(47,111,224,.55)}
+  .dev.on .chart.mk{outline:2px solid #2f6fe0;outline-offset:1px;background:#dfe8fb}
+  .dev.fail .gn{display:none} .dev.fail .hl{background:none;box-shadow:none} .dev.fail .chart.mk{outline:0;background:#eef0f5}
+  /* bottom bars */
+  .tbar{height:50px;flex:none;display:flex;align-items:center;justify-content:space-around;padding:0 10px;background:var(--panel);border-top:.5px solid var(--border)}
+  .tbar .bi{font-size:19px;color:var(--fg-muted)} .tbar .bi.off{color:var(--fg-faint)}
+  .droid .tbar{height:52px;justify-content:flex-start;gap:4px;padding:0 8px}
+  .droid .tbar .bi{width:48px;height:48px;font-size:21px}
+  .rb{height:50px;flex:none;display:none;align-items:center;gap:8px;padding:0 10px 0 14px;background:var(--panel);border-top:.5px solid var(--border)}
+  .droid .rb{height:52px}
+  .dev.on .tbar{display:none} .dev.on .rb{display:flex}
+  .rb .cnt{display:flex;align-items:center;gap:8px;font:12px var(--mono);color:var(--fg);height:44px;flex:1;min-width:0;white-space:nowrap}
+  .rb .cnt svg{font-size:16px;color:var(--fg-muted)}
+  .rb .cnt .st{color:var(--fg-dim)}
+  .rb .cnt.bad{color:var(--red)} .rb .cnt.bad svg{color:var(--red)}
+  .rb .cnt.warn{color:var(--amber)} .rb .cnt.warn svg{color:var(--amber)}
+  .rb .act{height:34px;border-radius:17px;padding:0 14px;display:inline-flex;align-items:center;gap:6px;font:500 12px var(--mono);color:var(--fg);
+           background:var(--input-soft);border:1px solid var(--border-strong);white-space:nowrap}
+  .rb .act svg{font-size:13px}
+  .rb .act.dim{color:var(--fg-dim)}
+  .home{height:30px;flex:none;background:var(--panel);display:flex;align-items:center;justify-content:center}
+  .home::after{content:"";width:134px;height:5px;border-radius:3px;background:rgba(255,255,255,.55)}
+  .navt{height:76px;flex:none;display:flex;background:var(--chrome-solid);border-top:.5px solid var(--border)}
+  .navt span{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font:12px var(--sans);color:var(--fg-muted)}
+  .navt span svg{font-size:22px} .navt span.on{color:var(--accent)}
+  .gbar{height:18px;flex:none;background:var(--chrome-solid);display:flex;align-items:center;justify-content:center}
+  .gbar::after{content:"";width:108px;height:4px;border-radius:2px;background:rgba(255,255,255,.55)}
+  /* address editing */
+  .field{flex:1;min-width:0;height:44px;border-radius:22px;background:var(--input);border:1.5px solid var(--accent);display:flex;align-items:center;padding:0 14px;
+         font:13px var(--mono);color:var(--fg);white-space:nowrap;overflow:hidden}
+  .field .sel{background:rgba(91,159,255,.35)}
+  .tb .txt{font:500 13px var(--sans);color:var(--accent);padding:0 8px;height:44px;display:flex;align-items:center}
+  .sugg{position:absolute;left:0;right:0;top:90px;bottom:0;background:var(--panel);z-index:5;display:flex;flex-direction:column}
+  .sugg .sr{display:flex;align-items:center;gap:14px;min-height:56px;padding:0 18px;border-bottom:.5px solid var(--border);font:12.5px var(--mono);color:var(--fg)}
+  .sugg .sr svg{font-size:18px;color:var(--fg-muted);flex:none}
+  .sugg .sr small{display:block;color:var(--fg-dim);font-size:10.5px;margin-top:3px}
+  .kb{height:270px;flex:none;background:#2b2c30;display:grid;grid-template-rows:repeat(4,1fr);gap:9px;padding:10px 4px 26px;z-index:7}
+  .kb div{display:flex;gap:6px;justify-content:center}
+  .kb i{flex:0 0 34px;height:100%;border-radius:6px;background:#4a4b50}
+  .kb i.w{flex-basis:180px} .kb i.m{flex-basis:56px}
+  /* menus */
+  .dmenu{position:absolute;z-index:25;width:288px;background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:8px 0;box-shadow:0 12px 32px rgba(0,0,0,.5)}
+  .dmenu .di{display:flex;align-items:center;gap:14px;min-height:48px;padding:0 16px;font:13px var(--mono);color:var(--fg)}
+  .dmenu .di svg{font-size:20px;color:var(--fg-muted);flex:none}
+  .dmenu .di small{display:block;font-size:10.5px;margin-top:2px;color:var(--fg-dim)}
+  .dmenu .hr{height:1px;background:var(--border);margin:6px 0}
+  .dmenu .foot{padding:8px 16px 6px;font:10.5px/1.6 var(--mono);color:var(--fg-dim)}
+  .dmenu .foot span{display:block}
+  .droid .dmenu.at-top{top:96px;right:10px}
+  .scrim{position:absolute;inset:0;background:rgba(0,0,0,.35);z-index:20}
+  .selmenu{position:absolute;z-index:25;display:flex;background:#2c2c2e;border-radius:9px;overflow:hidden;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .selmenu span{padding:10px 13px;font:14px var(--sans);color:#fff;border-right:.5px solid rgba(255,255,255,.12);white-space:nowrap}
+  .selmenu span:last-child{border-right:0}
+  .selmenu span.hot{background:rgba(255,255,255,.08)}
+  .sel{background:rgba(47,111,224,.28)}
+  .q.qc{display:inline-flex}
+  .q.qrb{display:flex;flex:1;min-width:0;align-items:center;gap:8px}
+  /* iPad */
+  .ipad{width:1194px;height:640px;border-radius:22px 22px 0 0;border-bottom:0}
+  .ipad .tb{height:56px;padding:0 10px;gap:4px}
+  .ipad .pill{max-width:560px;margin:0 auto}
+  .ipad .tabsrow{height:40px;flex:none;display:flex;align-items:center;padding:0 12px;gap:10px;border-bottom:.5px solid var(--border);background:var(--panel);font:12px var(--mono);color:var(--fg)}
+  .ipad .tabsrow .tab{display:flex;align-items:center;gap:8px;padding:0 10px;height:30px;border-right:.5px solid var(--border)}
+  .ipad .tabsrow small{color:var(--fg-dim);font-size:10.5px}
+  .ipad .body{flex:1;min-height:0;display:flex}
+  .ipad .wp{padding-left:60px}
+  .rail{width:320px;flex:none;background:var(--panel);border-left:.5px solid var(--border);display:none;flex-direction:column}
+  .dev.on .rail{display:flex}
+  .rail .rh{display:flex;align-items:center;gap:8px;height:44px;padding:0 14px;font:11px var(--mono);color:var(--fg-dim);border-bottom:.5px solid var(--border)}
+  .rail .rh .ch{margin-left:auto;color:var(--accent)}
+  .rail .rc{margin:10px 12px 0;border:.5px solid var(--border);border-radius:8px;padding:10px 12px;font:11.5px/1.55 var(--mono);color:var(--fg)}
+  .rail .rc .n{color:var(--accent);margin-right:8px}
+  .rail .rc .qt{display:block;color:var(--fg-dim);font-size:10.5px;margin:4px 0 6px}
+  .rail .rf{margin-top:auto;display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:.5px solid var(--border)}
+  .rail .rf .act{margin-left:auto}
+  .rail .act{height:34px;border-radius:17px;padding:0 14px;display:inline-flex;align-items:center;gap:6px;font:500 12px var(--mono);color:var(--fg);background:var(--input-soft);border:1px solid var(--border-strong)}
+  .rail .act svg{font-size:13px}
+  .board.wide{width:1194px}
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="sparkles" viewBox="0 0 18 16"><path d="M7.5 2.2 9 7l4.8 1.5L9 10l-1.5 4.8L6 10 1.2 8.5 6 7z"/><path d="M14.3.8l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></symbol>
+  <symbol id="terminal" viewBox="0 0 18 16"><rect x="1.2" y="2" width="15.6" height="12" rx="2.6"/><path d="M4.6 5.6 7.4 8l-2.8 2.4M9.2 10.6h4"/></symbol>
+  <symbol id="search" viewBox="0 0 18 18"><circle cx="7.6" cy="7.6" r="5"/><path d="m11.4 11.4 4.4 4.4"/></symbol>
+  <symbol id="folder" viewBox="0 0 18 18"><path d="M2 4h5l2 2.4h7V15H2z"/></symbol>
+  <symbol id="home" viewBox="0 0 18 18"><path d="M2.5 8.6 9 3l6.5 5.6M4.4 7.6V15h9.2V7.6"/></symbol>
+  <symbol id="sidebar" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.4"/><path d="M7 3v12"/></symbol>
+  <symbol id="pencil" viewBox="0 0 18 18"><path d="M3 15l1-3.6L12.6 2.8l2.6 2.6L6.6 14z"/></symbol>
+  <symbol id="fork" viewBox="0 0 18 18"><circle cx="5" cy="4" r="1.8"/><circle cx="13" cy="4" r="1.8"/><circle cx="9" cy="14" r="1.8"/><path d="M5 5.8c0 3.4 4 2.6 4 6.4M13 5.8c0 3.4-4 2.6-4 6.4"/></symbol>
+  <symbol id="server" viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="6" rx="1.6"/><rect x="3" y="11" width="14" height="6" rx="1.6"/><path d="M6 6h.1M6 14h.1"/></symbol>
+  <symbol id="stack" viewBox="0 0 20 20"><rect x="3" y="7" width="14" height="10" rx="2"/><path d="M5 4.5h10M7 2h6"/></symbol>
+  <symbol id="cube" viewBox="0 0 20 20"><path d="M10 2.5 16.5 6v8L10 17.5 3.5 14V6zM3.5 6 10 9.5 16.5 6M10 9.5v8"/></symbol>
+  <symbol id="gear" viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.6"/><path d="M10 2.5v2.2M10 15.3v2.2M2.5 10h2.2M15.3 10h2.2M4.7 4.7l1.6 1.6M13.7 13.7l1.6 1.6M4.7 15.3l1.6-1.6M13.7 6.3l1.6-1.6"/></symbol>
+  <symbol id="splitr" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M11 3v12"/></symbol>
+  <symbol id="splitl" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M7 3v12"/></symbol>
+  <symbol id="splitd" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M2 10.5h14"/></symbol>
+  <symbol id="splitu" viewBox="0 0 18 18"><rect x="2" y="3" width="14" height="12" rx="2.2"/><path d="M2 7.5h14"/></symbol>
+  <symbol id="key" viewBox="0 0 20 20"><circle cx="6.5" cy="10" r="3.2"/><path d="M9.7 10H17M14 10v2.6"/></symbol>
+  <symbol id="chevl" viewBox="0 0 18 18"><path d="M11.2 3.5 5.7 9l5.5 5.5"/></symbol>
+  <symbol id="chevd" viewBox="0 0 18 18"><path d="m4.5 7 4.5 4.5L13.5 7"/></symbol>
+  <symbol id="chevu" viewBox="0 0 18 18"><path d="m4.5 11.5 4.5-4.5 4.5 4.5"/></symbol>
+  <symbol id="plus" viewBox="0 0 18 18"><path d="M9 3.2v11.6M3.2 9h11.6"/></symbol>
+  <symbol id="close" viewBox="0 0 18 18"><path d="m4.2 4.2 9.6 9.6M13.8 4.2l-9.6 9.6"/></symbol>
+  <symbol id="more" viewBox="0 0 18 18"><circle cx="3.8" cy="9" r="1.35"/><circle cx="9" cy="9" r="1.35"/><circle cx="14.2" cy="9" r="1.35"/></symbol>
+  <symbol id="tunnels" viewBox="0 0 18 18"><path d="M2.8 6.2h11.4M11.2 3.2l3 3-3 3M15.2 11.8H3.8M6.8 8.8l-3 3 3 3"/></symbol>
+  <symbol id="continue" viewBox="0 0 18 18"><rect x="5.6" y="5.6" width="9.8" height="9.8" rx="2"/><path d="M2.6 12.4V4.6a2 2 0 0 1 2-2h7.8"/></symbol>
+
+  <symbol id="bubble" viewBox="0 0 18 18"><path d="M3.4 3.6h11.2a1.6 1.6 0 0 1 1.6 1.6v6.6a1.6 1.6 0 0 1-1.6 1.6H8.2l-3.4 2.8v-2.8H3.4a1.6 1.6 0 0 1-1.6-1.6V5.2a1.6 1.6 0 0 1 1.6-1.6z"/></symbol>
+  <symbol id="bubblef" viewBox="0 0 18 18"><path d="M3.4 3.6h11.2a1.6 1.6 0 0 1 1.6 1.6v6.6a1.6 1.6 0 0 1-1.6 1.6H8.2l-3.4 2.8v-2.8H3.4a1.6 1.6 0 0 1-1.6-1.6V5.2a1.6 1.6 0 0 1 1.6-1.6z"/><path d="M5.4 7h7.2M5.4 9.9h4.6" stroke="#000" stroke-width="1.3" stroke-linecap="round"/></symbol>
+  <symbol id="chevr" viewBox="0 0 18 18"><path d="M6.8 3.5 12.3 9l-5.5 5.5"/></symbol>
+  <symbol id="reload" viewBox="0 0 18 18"><path d="M14.6 9a5.6 5.6 0 1 1-1.7-4"/><path d="M13.4 2.4v3.1h-3.1"/></symbol>
+  <symbol id="share" viewBox="0 0 18 18"><path d="M9 2.4v9M5.8 5.4 9 2.2l3.2 3.2"/><path d="M5.6 7.6H4.2v7.8h9.6V7.6h-1.4"/></symbol>
+  <symbol id="grid" viewBox="0 0 18 18"><rect x="2.6" y="2.6" width="5.2" height="5.2" rx="1"/><rect x="10.2" y="2.6" width="5.2" height="5.2" rx="1"/><rect x="2.6" y="10.2" width="5.2" height="5.2" rx="1"/><rect x="10.2" y="10.2" width="5.2" height="5.2" rx="1"/></symbol>
+  <symbol id="list" viewBox="0 0 18 18"><path d="M6.4 4.6h9M6.4 9h9M6.4 13.4h9"/><circle cx="3.2" cy="4.6" r=".5"/><circle cx="3.2" cy="9" r=".5"/><circle cx="3.2" cy="13.4" r=".5"/></symbol>
+  <symbol id="send" viewBox="0 0 18 18"><path d="M3 9h11.4M10 4.6 14.4 9 10 13.4"/></symbol>
+  <symbol id="doc" viewBox="0 0 18 18"><path d="M4.4 2.4h6.2l3 3v10.2H4.4z"/><path d="M10.4 2.4v3.2h3.2"/></symbol>
+  <symbol id="morev" viewBox="0 0 18 18"><circle cx="9" cy="3.8" r="1.35"/><circle cx="9" cy="9" r="1.35"/><circle cx="9" cy="14.2" r="1.35"/></symbol>
+  <symbol id="hosts" viewBox="0 0 18 18"><rect x="2.4" y="3" width="13.2" height="5" rx="1.4"/><rect x="2.4" y="10" width="13.2" height="5" rx="1.4"/></symbol>
+  <symbol id="sliders" viewBox="0 0 18 18"><path d="M2.6 5.4h12.8M2.6 12.6h12.8"/><circle cx="6.4" cy="5.4" r="1.6"/><circle cx="11.6" cy="12.6" r="1.6"/></symbol>
+  <symbol id="pin" viewBox="0 0 18 18"><path d="M9 15.6v-4.2M5.4 11.4h7.2l-1.3-3V3.4H6.7v5z"/></symbol>
+  <symbol id="copy" viewBox="0 0 18 18"><rect x="5.6" y="5.6" width="9.8" height="9.8" rx="2"/><path d="M2.6 12.4V4.6a2 2 0 0 1 2-2h7.8"/></symbol>
+  <symbol id="globe" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.6"/><path d="M2.4 9h13.2M9 2.4c2 2.2 2.8 4.4 2.8 6.6S11 13.4 9 15.6C7 13.4 6.2 11.2 6.2 9S7 4.6 9 2.4z"/></symbol>
+  <symbol id="clock" viewBox="0 0 18 18"><circle cx="9" cy="9" r="6.6"/><path d="M9 5.2V9l2.6 1.6"/></symbol>
+  <symbol id="warn" viewBox="0 0 18 18"><path d="M9 2.6 16 15H2z"/><path d="M9 7v3.6M9 12.6v.1"/></symbol>
+  <symbol id="code" viewBox="0 0 18 18"><path d="M6.2 5 2.4 9l3.8 4M11.8 5l3.8 4-3.8 4"/></symbol>
+</svg>
+
+<div class="wrap">
+  <div class="masthead">
+    <div class="kick">0.4.2 · design mock</div>
+    <h1>Compact browser chrome</h1>
+    <p class="lead">A page gets every row the browser doesn't need. The <b>top bar is one row</b>: back, the title pill (title over host and
+      status; <b>tap it to edit the address</b>), the <b>comment glyph</b>, and close (iPhone) or the tab menu (Android). The address row, the
+      “forwarded” row, the review header with its lone ⋯, the error row and the “no comments” bar are gone. <b>Comment mode</b> is a toggle:
+      while it's on, the glyph is filled on a raised chip, numbered markers and highlights show, a tap on a chart or table starts a comment, and the
+      browser's bottom toolbar becomes the review bar. Problems show in that same bar, only while you're commenting.
+      On your phone's screenshot the page gets about <b>60 % more height</b> (about 410 dp → about 650 dp).</p>
+    <div class="specbar">
+      <div><div class="k">Top bar</div><div class="v">‹ · title pill · comment · ×/⋮</div><div class="n">One row on phones and tablets. 44 pt / 48 dp targets.</div></div>
+      <div><div class="k">Comment glyph</div><div class="v">off · on · count · problem</div><div class="n">Outline when off; filled on a raised chip when on. A count badge for unsent comments; a red dot when review can't run.</div></div>
+      <div><div class="k">Comment mode</div><div class="v">markers, tap to mark, review bar</div><div class="n">Replaces today's mark on/off and the review header.</div></div>
+      <div><div class="k">Review bar</div><div class="v">≡ 2 comments · send to lead</div><div class="n">Count opens the list; the agent is picked in the send sheet.</div></div>
+      <div><div class="k">Same on</div><div class="v">iPhone, Android, iPad, tablets</div><div class="n">Wide screens open the comments rail instead of the bar.</div></div>
+    </div>
+    <div class="oq">
+      <h2>Open questions — marked on the frames below</h2>
+      <ol>
+        <li><span class="qn">1</span>Comments on the page while comment mode is off.
+          <span class="o"><b>Drawn:</b> hidden; the page reads clean and the glyph's badge counts unsent comments. <b>Or:</b> markers and highlights always show; the mode only arms tapping.</span></li>
+        <li><span class="qn">2</span>The review bar on phones.
+          <span class="o"><b>Drawn:</b> it takes the place of the browser's bottom toolbar while commenting (back/forward return when you leave). <b>Or:</b> it stacks above the toolbar.</span></li>
+        <li><span class="qn">3</span>“opened from terminal link” and the forward's details.
+          <span class="o"><b>Drawn:</b> a footnote at the bottom of the tab menu; the pill says only “forwarded”. <b>Or:</b> dropped.</span></li>
+        <li><span class="qn">4</span>Selecting text while comment mode is off.
+          <span class="o"><b>Drawn:</b> the selection menu still offers “comment”, which turns comment mode on. <b>Or:</b> “comment” appears only in comment mode.</span></li>
+      </ol>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">1 · Reading, comment mode off<span class="r">tap the speech bubble to switch comment mode</span></div>
+    <div class="boards">
+      <div class="board"><div class="lbl"><b>iPhone.</b> Today's title pill and close stay; the speech bubble joins them. Two unsent comments, so it carries a badge. The browser toolbar is unchanged.</div>
+        <div class="dev phone "><div class="island"></div><div class="sbar"><span>08:23</span><span>5G</span></div>
+      <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Sign-in health</span><span class="ps"><i></i>docs-box · live</span></span><span class="q qc"><span class="qn">1</span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="badge">2</span><span class="err"></span></span></span><span class="bi"><svg class="i"><use href="#close"/></svg></span></div><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div><div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi"><svg class="i"><use href="#grid"/></svg></span><span class="bi"><svg class="i f"><use href="#more"/></svg></span></div><div class="home"></div></div></div>
+      <div class="board"><div class="lbl"><b>Android.</b> One 56 dp bar replaces the title row, the address field and the “forwarded” row. The pill shows the page's host and that it's forwarded; tap it to edit the address.</div>
+        <div class="dev droid "><div class="sbar"><span>08:23</span><span>5G ▪</span></div>
+      <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="q pq"><span class="qn">3</span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Session bar on phones</span><span class="ps"><i></i>mac mini · <span class="fw">forwarded</span></span></span></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="err"></span></span><span class="bi"><svg class="i f"><use href="#morev"/></svg></span></div><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div><div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi" style="margin-left:auto"><svg class="i"><use href="#share"/></svg></span></div><div class="rb"><span class="cnt"><svg class="i"><use href="#list"/></svg>2 comments</span><span class="act">send to lead <svg class="i"><use href="#send"/></svg></span></div><div class="navt"><span><svg class="i"><use href="#hosts"/></svg>hosts</span><span><svg class="i"><use href="#terminal"/></svg>sessions</span><span><svg class="i"><use href="#sparkles"/></svg>agents</span><span class="on"><svg class="i"><use href="#folder"/></svg>artifacts</span><span><svg class="i"><use href="#sliders"/></svg>settings</span></div><div class="gbar"></div></div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">2 · Comment mode on</div>
+    <div class="boards">
+      <div class="board"><div class="lbl"><b>iPhone.</b> The bubble is filled on a raised chip. Markers 1 and 2, the highlighted quote and the outlined chart show; a tap on another chart, table or image starts a comment on it. The review bar takes the toolbar's place.</div>
+        <div class="dev phone on"><div class="island"></div><div class="sbar"><span>08:23</span><span>5G</span></div>
+      <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Sign-in health</span><span class="ps"><i></i>docs-box · live</span></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="badge">2</span><span class="err"></span></span><span class="bi"><svg class="i"><use href="#close"/></svg></span></div><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div><div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi"><svg class="i"><use href="#grid"/></svg></span><span class="bi"><svg class="i f"><use href="#more"/></svg></span></div><div class="rb"><span class="q qrb"><span class="qn">2</span><span class="cnt"><svg class="i"><use href="#list"/></svg>2 comments</span><span class="act">send to lead <svg class="i"><use href="#send"/></svg></span></span></div><div class="home"></div></div></div>
+      <div class="board"><div class="lbl"><b>Android.</b> The same. Tapping “2 comments” opens the list sheet; “send to lead” opens today's send sheet, where the agent is picked. Tap the bubble again to leave.</div>
+        <div class="dev droid on"><div class="sbar"><span>08:23</span><span>5G ▪</span></div>
+      <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Session bar on phones</span><span class="ps"><i></i>mac mini · <span class="fw">forwarded</span></span></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="badge">2</span><span class="err"></span></span><span class="bi"><svg class="i f"><use href="#morev"/></svg></span></div><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div><div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi" style="margin-left:auto"><svg class="i"><use href="#share"/></svg></span></div><div class="rb"><span class="q qrb"><span class="qn">2</span><span class="cnt"><svg class="i"><use href="#list"/></svg>2 comments</span><span class="act">send to lead <svg class="i"><use href="#send"/></svg></span></span></div><div class="navt"><span><svg class="i"><use href="#hosts"/></svg>hosts</span><span><svg class="i"><use href="#terminal"/></svg>sessions</span><span><svg class="i"><use href="#sparkles"/></svg>agents</span><span class="on"><svg class="i"><use href="#folder"/></svg>artifacts</span><span><svg class="i"><use href="#sliders"/></svg>settings</span></div><div class="gbar"></div></div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">3 · When review can't run</div>
+    <div class="boards">
+      <div class="board"><div class="lbl"><b>Android, your page.</b> Instead of a red row under the address, the review bar says what's wrong and offers the fix. The bubble gets a red dot. (This failure itself is a bug that's being fixed separately.)</div>
+        <div class="dev droid on fail"><div class="sbar"><span>08:23</span><span>5G ▪</span></div>
+      <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Session bar on phones</span><span class="ps"><i></i>mac mini · <span class="fw">forwarded</span></span></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="err"></span></span><span class="bi"><svg class="i f"><use href="#morev"/></svg></span></div><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div><div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi" style="margin-left:auto"><svg class="i"><use href="#share"/></svg></span></div><div class="rb"><span class="cnt bad"><svg class="i"><use href="#warn"/></svg>can’t read this page</span><span class="act">retry</span></div><div class="navt"><span><svg class="i"><use href="#hosts"/></svg>hosts</span><span><svg class="i"><use href="#terminal"/></svg>sessions</span><span><svg class="i"><use href="#sparkles"/></svg>agents</span><span class="on"><svg class="i"><use href="#folder"/></svg>artifacts</span><span><svg class="i"><use href="#sliders"/></svg>settings</span></div><div class="gbar"></div></div></div>
+      <div class="board"><div class="lbl"><b>iPhone.</b> Other states use the same slot: the page changed since your comments, a send waiting to be confirmed, comments not loaded yet.</div>
+        <div class="dev phone on"><div class="island"></div><div class="sbar"><span>08:23</span><span>5G</span></div>
+      <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Sign-in health</span><span class="ps"><i></i>docs-box · live</span></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="badge">2</span><span class="err"></span></span><span class="bi"><svg class="i"><use href="#close"/></svg></span></div><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div><div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi"><svg class="i"><use href="#grid"/></svg></span><span class="bi"><svg class="i f"><use href="#more"/></svg></span></div><div class="rb"><span class="cnt warn"><svg class="i"><use href="#clock"/></svg>page changed · 2 comments</span><span class="act">review changes</span></div><div class="home"></div></div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">4 · Editing the address, and the tab menu</div>
+    <div class="boards">
+      <div class="board"><div class="lbl"><b>Android, tap the pill.</b> The pill becomes the address field in the same row, selected, with today's suggestions over the page. “cancel” or Back restores the pill.</div>
+        <div class="dev droid"><div class="sbar"><span>08:23</span><span>5G ▪</span></div>
+          <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="field"><span class="sel">localhost:8765/session-bar-phones/</span></span><span class="txt">cancel</span></div>
+          <div class="sugg"><div class="sr"><svg class="i"><use href="#globe"/></svg><span>localhost:8765/session-bar-phones/<small>mac mini · this tab</small></span></div>
+            <div class="sr"><svg class="i"><use href="#doc"/></svg><span>docs/mockups/pane-to-thread/index.html<small>mac mini · open tab</small></span></div>
+            <div class="sr"><svg class="i"><use href="#globe"/></svg><span>localhost:5173/app<small>mac mini · recent</small></span></div></div>
+          <div class="wp" style="flex:1"></div>
+          <div class="kb"><div><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div><i class="m"></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="m"></i></div><div><i class="m"></i><i class="w"></i><i class="m"></i></div></div>
+        </div></div>
+      <div class="board"><div class="lbl"><b>Android, ⋮ open.</b> Today's tab menu (on Markdown it also holds “show source”). The forward's details and where the tab came from move to a footnote.</div>
+        <div class="dev droid"><div class="sbar"><span>08:23</span><span>5G ▪</span></div>
+          <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Session bar on phones</span><span class="ps"><i></i>mac mini · <span class="fw">forwarded</span></span></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="err"></span></span><span class="bi" style="background:var(--input-soft);border-radius:24px"><svg class="i f"><use href="#morev"/></svg></span></div><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div><div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi" style="margin-left:auto"><svg class="i"><use href="#share"/></svg></span></div><div class="navt"><span><svg class="i"><use href="#hosts"/></svg>hosts</span><span><svg class="i"><use href="#terminal"/></svg>sessions</span><span><svg class="i"><use href="#sparkles"/></svg>agents</span><span class="on"><svg class="i"><use href="#folder"/></svg>artifacts</span><span><svg class="i"><use href="#sliders"/></svg>settings</span></div><div class="gbar"></div>
+          <div class="scrim"></div>
+          <div class="q dmenu at-top"><span class="qn">3</span>
+            <div class="di"><svg class="i"><use href="#plus"/></svg><span>new tab</span></div>
+            <div class="di"><svg class="i"><use href="#pin"/></svg><span>pin tab</span></div>
+            <div class="di"><svg class="i"><use href="#copy"/></svg><span>copy address</span></div>
+            <div class="di"><svg class="i"><use href="#globe"/></svg><span>open in browser</span></div>
+            <div class="di"><svg class="i"><use href="#tunnels"/></svg><span>keep forwarding this port</span></div>
+            <div class="hr"></div>
+            <div class="di"><svg class="i"><use href="#close"/></svg><span>close tab</span></div>
+            <div class="hr"></div>
+            <div class="foot"><span>forwarded for this tab · closes with the tab</span><span>opened from terminal link</span></div>
+          </div>
+        </div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">5 · Selecting text while reading</div>
+    <div class="boards">
+      <div class="board"><div class="lbl"><b>iPhone, comment mode off.</b> Select text and the menu still offers “Comment”; choosing it turns comment mode on and opens the composer for that quote. Android's selection toolbar gets the same item.</div>
+        <div class="dev phone"><div class="island"></div><div class="sbar"><span>08:23</span><span>5G</span></div>
+          <div class="tb"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>Sign-in health</span><span class="ps"><i></i>docs-box · live</span></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="err"></span></span><span class="bi"><svg class="i"><use href="#close"/></svg></span></div>
+          <div class="wp"><h3>Sign-in health</h3>
+            <p>Count attempts per account, falling back to the client <span class="sel">address when no account is known</span>.</p>
+            <div class="chart"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+            <div class="q selmenu" style="left:60px;top:42px"><span class="qn">4</span><span>Copy</span><span class="hot">Comment</span><span>Look Up</span><span>›</span></div>
+          </div>
+          <div class="tbar"><span class="bi"><svg class="i"><use href="#chevl"/></svg></span><span class="bi off"><svg class="i"><use href="#chevr"/></svg></span><span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi"><svg class="i"><use href="#grid"/></svg></span><span class="bi"><svg class="i f"><use href="#more"/></svg></span></div><div class="home"></div></div></div>
+    </div>
+  </div>
+
+  <div class="sec">
+    <div class="sec-h">6 · iPad and tablets<span class="r">tap the speech bubble</span></div>
+    <div class="boards">
+      <div class="board wide"><div class="lbl"><b>iPad, comment mode on.</b> The bubble sits in the toolbar beside reload. The review header row (title repeated, rail toggle) is gone; comment mode opens the rail, whose header holds the latest save and “changes since”, and whose footer sends. Android tablets fold their title row and address row into the same single bar.</div>
+        <div class="dev ipad on">
+          <div class="tb"><span class="bi off" style="color:var(--fg-faint)"><svg class="i"><use href="#chevl"/></svg></span><span class="bi" style="color:var(--fg-faint)"><svg class="i"><use href="#chevr"/></svg></span>
+            <span class="pill"><span class="pt"><svg class="i"><use href="#doc"/></svg>docs-box · /fixture/dashboard.html</span><span class="ps"><i></i>live</span></span>
+            <span class="bi"><svg class="i"><use href="#reload"/></svg></span><span class="bi cg" role="button" tabindex="0" aria-label="comment mode"><svg class="i line"><use href="#bubble"/></svg><svg class="i f fill"><use href="#bubblef"/></svg><span class="badge">2</span><span class="err"></span></span><span class="bi"><svg class="i"><use href="#plus"/></svg></span><span class="bi"><svg class="i"><use href="#grid"/></svg></span><span class="bi"><svg class="i f"><use href="#more"/></svg></span></div>
+          <div class="tabsrow"><span class="tab"><svg class="i"><use href="#doc"/></svg>Sign-in health <small>docs-box</small> <svg class="i" style="color:var(--fg-muted)"><use href="#close"/></svg></span></div>
+          <div class="body"><div class="wp">
+      <span class="gn" style="top:71px">1</span><span class="gn" style="top:136px">2</span>
+      <h3>Sign-in health</h3>
+      <p>Count attempts <span class="hl">per account</span>, falling back to the client address when no account is known.</p>
+      <div class="chart mk"><b style="height:22%"></b><b style="height:30%"></b><b style="height:74%"></b><b style="height:40%"></b><b style="height:26%"></b><b style="height:18%"></b></div>
+      <table><tr><th>route</th><th>limit</th></tr><tr><td><code>/login</code></td><td>5 / min</td></tr><tr><td><code>/reset</code></td><td>3 / min</td></tr></table>
+      <p>Refusals return <code>429</code> with a <code>Retry-After</code> header.</p>
+    </div>
+            <div class="rail"><div class="rh">comments · latest 08:30<span class="ch">changes since</span></div>
+              <div class="rc"><span class="n">1</span>draft<span class="qt">per account</span>The code counts by address today. Which do you mean?</div>
+              <div class="rc"><span class="n">2</span>draft<span class="qt">Sign-in refusals, six hourly bars</span>Check chart width.</div>
+              <div class="rf"><span style="font:11px var(--mono);color:var(--fg-dim)">2 comments</span><span class="act">send to lead <svg class="i"><use href="#send"/></svg></span></div></div>
+          </div>
+        </div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// The speech bubble switches comment mode on any phone frame in sections 1–2 and the iPad.
+document.querySelectorAll('.dev .cg').forEach(g=>{
+  const dev=g.closest('.dev'); if(dev.classList.contains('fail')) return;
+  const toggle=()=>dev.classList.toggle('on');
+  g.addEventListener('click',toggle);
+  g.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();toggle();}});
+});
+// Fit each drawing to its column, including a 390 px review viewport.
+document.querySelectorAll('.board .dev').forEach(frame=>{
+  const width=frame.offsetWidth, height=frame.offsetHeight;
+  const fit=document.createElement('div'); fit.className='frame-fit';
+  frame.before(fit); fit.appendChild(frame); frame.style.position='absolute';
+  const board=fit.closest('.board'); board.style.width=width+'px'; board.style.maxWidth='100%';
+  function size(){
+    const scale=Math.min(1,board.clientWidth/width);
+    fit.style.width=(width*scale)+'px'; fit.style.height=(height*scale)+'px';
+    frame.style.transform='scale('+scale+')'; frame.style.transformOrigin='top left';
+  }
+  new ResizeObserver(size).observe(board); size();
+});
+</script>
+<!-- inline answers (same block in every mock page): pick an option, add a note.
+     Served by docs/mockups/answers-server.py the answers save to answers.json
+     beside this page; opened from disk they stay in this browser. -->
+<style>
+  .oq li span.o .opt{cursor:pointer;border-radius:4px;padding:1px 3px;margin:0 -3px;transition:background .12s,color .12s}
+  .oq li span.o .opt:hover{background:rgba(255,159,10,.10);color:#d5d5dc}
+  .oq li span.o .opt.on{background:rgba(255,159,10,.16);color:var(--fg);box-shadow:inset 0 0 0 1px rgba(255,159,10,.6)}
+  .oq li span.o .opt.on b::before{content:"✓ ";color:var(--amber)}
+  .oq .ans{margin-top:7px}
+  .oq .ans textarea{display:block;width:100%;min-height:38px;resize:vertical;box-sizing:border-box;background:rgba(0,0,0,.35);
+    border:1px solid var(--border-strong);border-radius:6px;color:var(--fg);font:11px/1.55 var(--mono);padding:6px 8px}
+  .oq .ans textarea::placeholder{color:var(--fg-dim)}
+  .oq .ans textarea:focus{outline:none;border-color:rgba(255,159,10,.7)}
+  .oq .oqbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,159,10,.2);
+    font:10.5px/1.5 var(--mono);color:var(--fg-dim)}
+  .oq .oqbar button{font:10.5px var(--mono);color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);
+    border-radius:6px;padding:5px 10px;cursor:pointer}
+  .oq .oqbar button:hover{color:var(--fg);border-color:rgba(255,255,255,.3)}
+  .oq .oqbar button.send{color:var(--amber);border-color:rgba(255,159,10,.6)}
+  .oq .oqbar .st{flex:1;min-width:200px}
+  .oq .oqbar .st.ok{color:var(--green)}
+</style>
+<script>
+(() => {
+  const box = document.querySelector('.oq');
+  if (!box) return;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  const page = (/\.html?$/.test(last) ? parts[parts.length - 2] : last) || 'mock';
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  const storeKey = 'mock-answers:' + page;
+  const items = [...box.querySelectorAll('ol > li')];
+  let state = { page, title: document.title, submitted: false, answers: [] };
+
+  const textOf = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const questionOf = (li) => {
+    const copy = li.cloneNode(true);
+    copy.querySelectorAll('.qn, span.o, .ans').forEach((el) => el.remove());
+    return textOf(copy);
+  };
+
+  // Split each "drawn: … or: …" line into options you can pick.
+  const options = items.map((li, i) => {
+    const o = li.querySelector('span.o');
+    if (!o) return [];
+    const nodes = [...o.childNodes];
+    o.textContent = '';
+    const opts = [];
+    let current = null;
+    let ors = 0;
+    for (const node of nodes) {
+      const label = node.nodeType === 1 && node.tagName === 'B' ? textOf(node).replace(/:$/, '').toLowerCase() : '';
+      if (label === 'drawn' || label === 'or') {
+        current = document.createElement('span');
+        current.className = 'opt';
+        current.dataset.key = label === 'drawn' ? 'drawn' : 'or ' + (++ors);
+        current.title = 'pick this answer (click again to clear)';
+        o.appendChild(current);
+        opts.push(current);
+      }
+      (current || o).appendChild(node);
+    }
+    opts.forEach((opt) => opt.addEventListener('click', () => {
+      const a = answer(i);
+      a.choice = a.choice === opt.dataset.key ? null : opt.dataset.key;
+      render();
+      save();
+    }));
+    return opts;
+  });
+
+  const notes = items.map((li, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ans';
+    const area = document.createElement('textarea');
+    area.rows = 2;
+    area.placeholder = 'your answer, or a note on the option you picked…';
+    area.addEventListener('input', () => { answer(i).note = area.value; save(); });
+    wrap.appendChild(area);
+    li.appendChild(wrap);
+    return area;
+  });
+
+  const bar = document.createElement('div');
+  bar.className = 'oqbar';
+  bar.innerHTML = '<span class="st"></span>' +
+    '<button type="button" class="copy">copy as text</button>' +
+    '<button type="button" class="send">' + (served ? 'done — send to Claude' : 'done — copy for Claude') + '</button>';
+  box.appendChild(bar);
+  const status = bar.querySelector('.st');
+
+  function answer(i) {
+    let a = state.answers.find((x) => x.n === i + 1);
+    if (!a) { a = { n: i + 1, question: questionOf(items[i]), choice: null, choiceText: '', note: '' }; state.answers.push(a); }
+    return a;
+  }
+  function refreshTexts() {
+    state.answers.forEach((a) => {
+      const li = items[a.n - 1];
+      if (!li) return;
+      a.question = questionOf(li);
+      const opt = options[a.n - 1].find((x) => x.dataset.key === a.choice);
+      a.choiceText = opt ? textOf(opt).replace(/^(drawn|or)\s*:?\s*/i, '') : '';
+    });
+    state.answers.sort((x, y) => x.n - y.n);
+  }
+  function render() {
+    options.forEach((opts, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      opts.forEach((opt) => opt.classList.toggle('on', !!a && a.choice === opt.dataset.key));
+    });
+    notes.forEach((area, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      if (document.activeElement !== area) area.value = a ? a.note : '';
+    });
+  }
+  function markdown() {
+    refreshTexts();
+    const lines = ['# ' + document.title + ' — answers', ''];
+    items.forEach((li, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      lines.push((i + 1) + '. ' + questionOf(li));
+      if (a && a.choice) lines.push('   - pick: ' + a.choice + ' — ' + a.choiceText);
+      if (a && a.note.trim()) lines.push('   - note: ' + a.note.trim().replace(/\n/g, '\n     '));
+      if (!a || (!a.choice && !a.note.trim())) lines.push('   - (no answer)');
+    });
+    return lines.join('\n') + '\n';
+  }
+  function setStatus(text, ok) { status.textContent = text; status.classList.toggle('ok', !!ok); }
+  function clock() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  let timer = null;
+  function save(immediate) {
+    refreshTexts();
+    state.updated = new Date().toISOString();
+    try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {}
+    if (!served) { setStatus('saved in this browser · ' + clock() + ' — use "copy" to hand them over'); return Promise.resolve(); }
+    clearTimeout(timer);
+    const post = () => fetch('/answers/' + page, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mock-Answers': '1' }, body: JSON.stringify(state)
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      setStatus((state.submitted ? 'sent to Claude' : 'saved to docs/mockups/' + page + '/answers.json') + ' · ' + clock(), true);
+    }).catch(() => setStatus('could not reach the answers server — kept in this browser'));
+    if (immediate) return post();
+    setStatus('saving…');
+    timer = setTimeout(post, 400);
+    return Promise.resolve();
+  }
+  function copy() {
+    const text = markdown();
+    return navigator.clipboard.writeText(text).then(() => true, () => {
+      const area = document.createElement('textarea');
+      area.value = text; document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove(); return ok;
+    });
+  }
+
+  bar.querySelector('.copy').addEventListener('click', () => copy().then((ok) =>
+    setStatus(ok ? 'copied as text · ' + clock() : 'copy failed', ok)));
+  bar.querySelector('.send').addEventListener('click', () => {
+    state.submitted = true;
+    state.submittedAt = new Date().toISOString();
+    if (served) save(true);
+    else copy().then((ok) => setStatus(ok ? 'copied — paste it to Claude' : 'copy failed', ok));
+  });
+
+  const local = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } };
+  const apply = (saved) => { if (saved && Array.isArray(saved.answers)) state = Object.assign(state, saved, { page }); render(); };
+  if (served) {
+    fetch('/answers/' + page, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : local()))
+      .catch(local)
+      .then((saved) => { apply(saved); setStatus((saved && saved.answers ? 'answers loaded · ' : '') + 'click a “drawn” or “or” to pick it, add a note if you like · saves as you type', true); });
+  } else {
+    apply(local());
+    setStatus('click a “drawn” or “or” to pick it, add a note if you like · opened from disk, so answers stay in this browser');
+  }
+})();
+</script>
+</body>
+</html>

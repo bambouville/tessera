@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_title_status_needs_input">Needs input</string>
+    <string name="agent_title_status_needs_approval">Needs approval</string>
+    <string name="agent_title_status_needs_answer">Needs an answer</string>
+    <string name="agent_title_status_sign_in_needed">Sign-in needed</string>
+    <string name="agent_title_status_failed">Failed</string>
+    <string name="agent_title_status_finished">Finished</string>
+    <string name="agent_title_status_working">Working</string>
+    <string name="agent_title_status_ready">Ready</string>
+</resources>

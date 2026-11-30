@@ -1,0 +1,34 @@
+{
+  "Toggle Sidebar": {
+    "de": "Seitenleiste ein-/ausblenden",
+    "es": "Mostrar u ocultar barra lateral",
+    "fr": "Afficher ou masquer la barre latérale",
+    "ja": "サイドバーを切り替え",
+    "zh-Hans": "切换侧边栏",
+    "zh-Hant": "切換側邊欄"
+  },
+  "Select Window %lld": {
+    "de": "Fenster %lld auswählen",
+    "es": "Seleccionar ventana %lld",
+    "fr": "Sélectionner la fenêtre %lld",
+    "ja": "ウインドウ%lldを選択",
+    "zh-Hans": "选择窗口 %lld",
+    "zh-Hant": "選取視窗 %lld"
+  },
+  "Select Last Window": {
+    "de": "Letztes Fenster auswählen",
+    "es": "Seleccionar última ventana",
+    "fr": "Sélectionner la dernière fenêtre",
+    "ja": "最後のウインドウを選択",
+    "zh-Hans": "选择最后一个窗口",
+    "zh-Hant": "選取最後一個視窗"
+  },
+  "Agents, %@": {
+    "de": "Agenten, %@",
+    "es": "Agentes, %@",
+    "fr": "Agents, %@",
+    "ja": "エージェント、%@",
+    "zh-Hans": "智能体，%@",
+    "zh-Hant": "智慧體，%@"
+  }
+}

@@ -2,6 +2,8 @@ package com.bambouville.tessera
 
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -122,8 +124,8 @@ class HostShellInstrumentedTest {
 
         try {
             compose.onNodeWithTag("root-settings").performClick()
-            waitForText("keys")
-            compose.onNodeWithText("keys").performScrollTo().performClick()
+            waitForText("Keys")
+            compose.onNodeWithText("Keys").performScrollTo().performClick()
             compose.onNodeWithTag("identity-name")
                 .performClick()
                 .performTextReplacement(keyName)
@@ -156,8 +158,15 @@ class HostShellInstrumentedTest {
             compose.onNodeWithTag("root-hosts").performClick()
             waitForContentDescription("Add host")
             compose.onNodeWithContentDescription("Add host").performClick()
-            compose.onNodeWithTag("host-auth-selector").performClick()
-            compose.onNodeWithText(keyName).assertIsDisplayed()
+            // The agent-forwarding switch above it can push the picker below a tablet
+            // dialog's fold; a tap there never opens it.
+            compose.onNodeWithTag("host-auth-selector").performScrollTo().performClick()
+            // The Keys page keeps its own row for this key off screen; only the
+            // picker's option sits in a dialog.
+            val option = androidx.compose.ui.test.hasText(keyName) and
+                androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.isDialog())
+            compose.waitUntil(timeoutMillis = 15_000) { compose.onAllNodes(option).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(option).assertIsDisplayed()
         } finally {
             runBlocking {
                 identities.observeIdentities().first().firstOrNull { it.displayName == keyName }?.let { identity ->
@@ -174,59 +183,74 @@ class HostShellInstrumentedTest {
         assertTrue(compose.onAllNodesWithTag("root-keys").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("root-artifacts").assertIsDisplayed()
         compose.onNodeWithTag("root-settings").performClick()
-        waitForText("sync & continuity")
-        compose.onNodeWithText("known hosts").performScrollTo()
-        val securityTop = compose.onNodeWithText("security").fetchSemanticsNode().boundsInRoot.top
-        val keysTop = compose.onNodeWithText("keys").fetchSemanticsNode().boundsInRoot.top
-        val knownHostsTop = compose.onNodeWithText("known hosts").fetchSemanticsNode().boundsInRoot.top
+        waitForText("Sync & continuity")
+        compose.onNodeWithText("Known hosts").performScrollTo()
+        val securityTop = compose.onNodeWithTag("settings-Security").fetchSemanticsNode().boundsInRoot.top
+        val keysTop = compose.onNodeWithText("Keys").fetchSemanticsNode().boundsInRoot.top
+        val knownHostsTop = compose.onNodeWithText("Known hosts").fetchSemanticsNode().boundsInRoot.top
         assertTrue("Keys and known hosts follow security", securityTop < keysTop && keysTop < knownHostsTop)
-        compose.onNodeWithText("sync & continuity").performScrollTo().assertIsDisplayed().performClick()
-        waitForText("pair another device")
-        compose.onNodeWithText("pair another device").performClick()
-        waitForText("pair another device")
-        compose.onNodeWithText("pair another device").assertIsDisplayed()
+        compose.onNodeWithText("Sync & continuity").performScrollTo().assertIsDisplayed()
+        // Pairing has its own row under Connections, beside Sync & continuity.
+        compose.onNodeWithTag("settings-Pairing").performScrollTo().assertIsDisplayed().performClick()
+        waitForText("Pair another device")
+        compose.onNodeWithText("Pair another device").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
 
-        waitForText("security")
-        compose.onNodeWithText("security").performScrollTo().performClick()
-        compose.onNodeWithText("app lock").assertIsDisplayed()
-        compose.onNodeWithContentDescription("back to settings").performClick()
+        waitForText("Security")
+        compose.onNodeWithTag("settings-Security").performScrollTo().performClick()
+        compose.onNodeWithText("App lock").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back to settings").performClick()
 
-        compose.onNodeWithText("keys").performScrollTo().performClick()
+        compose.onNodeWithText("Keys").performScrollTo().performClick()
         compose.onNodeWithTag("identity-name").assertIsDisplayed()
-        compose.onNodeWithContentDescription("back to settings").performClick()
+        compose.onNodeWithContentDescription("Back to settings").performClick()
 
-        compose.onNodeWithText("known hosts").performScrollTo().performClick()
+        compose.onNodeWithText("Known hosts").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Import known hosts").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
 
-        waitForText("diagnostics")
-        compose.onNodeWithText("diagnostics").performScrollTo().performClick()
+        waitForText("Diagnostics")
+        compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
         // The report is handed off as a file and never drawn: the page shows its
         // size and last write, and the export action is live once app_launch
         // has been recorded.
-        waitForText("refresh")
-        compose.onNodeWithText("debug log").assertIsDisplayed()
+        waitForText("Refresh")
+        compose.onNodeWithText("Debug log").assertIsDisplayed()
         compose.onNodeWithText("updated", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("export log").assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithContentDescription("back to settings").performClick()
+        compose.onNodeWithText("Export log").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithContentDescription("Back to settings").performClick()
 
-        waitForText("terminal")
-        compose.onNodeWithText("terminal").performClick()
-        compose.onNodeWithText("text size").performScrollTo().assertIsDisplayed()
+        // Text size sits with the terminal font on Appearance, as on iOS.
+        waitForText("Appearance")
+        compose.onNodeWithText("Appearance").performScrollTo().performClick()
+        compose.onNodeWithText("Text size").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("13sp").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithContentDescription("back to settings").performClick()
+        compose.onNodeWithContentDescription("Back to settings").performClick()
 
-        compose.onNodeWithText("sync & continuity").performClick()
-        compose.waitUntil(timeoutMillis = 15_000) {
-            compose.onAllNodesWithText("restore on launch").fetchSemanticsNodes().isNotEmpty() ||
-                compose.onAllNodesWithText("previous connections").fetchSemanticsNodes().isNotEmpty()
+        try {
+            // The section list comes back after Back; wait for its row, not a title
+            // the sub-page header also shows.
+            compose.waitUntil(timeoutMillis = 10_000) {
+                compose.onAllNodesWithTag("settings-Files").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("settings-Files").performScrollTo().performClick()
+        } catch (error: Throwable) {
+            // all34 couldn't find this row; say what the screen held instead.
+            throw AssertionError(error.message + "\n" + compose.onRoot(useUnmergedTree = true).printToString(), error)
         }
-        val restoreToggle = compose.onAllNodesWithText("restore on launch").fetchSemanticsNodes()
+        compose.onNodeWithText("7 days").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back to settings").performClick()
+
+        compose.onNodeWithText("Sync & continuity").performScrollTo().performClick()
+        compose.waitUntil(timeoutMillis = 15_000) {
+            compose.onAllNodesWithText("Restore on launch").fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("Previous connections").fetchSemanticsNodes().isNotEmpty()
+        }
+        val restoreToggle = compose.onAllNodesWithText("Restore on launch").fetchSemanticsNodes()
         if (restoreToggle.isNotEmpty()) {
-            compose.onNodeWithText("restore on launch").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Restore on launch").performScrollTo().assertIsDisplayed()
         } else {
-            compose.onNodeWithText("previous connections").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Previous connections").performScrollTo().assertIsDisplayed()
         }
     }
 
@@ -320,7 +344,8 @@ class HostShellInstrumentedTest {
 
             // Both actions remain hit-testable with the picker dismissed and the form
             // still populated.
-            compose.onNodeWithText("Cancel", useUnmergedTree = true).assertIsDisplayed()
+            // Cancel is the full-screen form's Close icon (Material's full-screen dialog).
+            compose.onNodeWithContentDescription("Cancel", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithText("Save", useUnmergedTree = true).performClick()
 
             waitForText("Picker $token")

@@ -97,6 +97,7 @@ enum AgentTranscriptEditMenuHook {
     static func selectedText(of responder: UIResponder) -> String? {
         guard let input = responder as? UITextInput, !(responder is UITextField) else { return nil }
         if let textView = responder as? UITextView, textView.isEditable { return nil }
+        if let prose = responder as? AgentTranscriptLinkTextView { return prose.selectedPlainText }
         guard let range = input.selectedTextRange, !range.isEmpty,
               let text = input.text(in: range), !text.isEmpty else { return nil }
         return text

@@ -37,13 +37,15 @@ cleanup() {
     local result=$?
     fail_closed_status "$result" || result=1
     trap - EXIT
-    if ! control_ssh "$files_fixture_host" bash -s -- "$TESSERA_FIXTURE_USER" "$fixture_session" <<'REMOTE'
+    if ! control_ssh "$files_fixture_host" bash -s -- "$TESSERA_FIXTURE_USER" "$fixture_session" "$run_token" <<'REMOTE'
 set -eu
 for session in "$2" "$2-view"; do
     if runuser -u "$1" -- tmux has-session -t "=$session" 2>/dev/null; then
         runuser -u "$1" -- tmux kill-session -t "=$session"
     fi
 done
+case "$3" in *[!A-Za-z0-9_-]*|'') exit 1 ;; esac
+runuser -u "$1" -- rm -rf -- "/tmp/tessera-changeset-$3"
 REMOTE
     then result=1; fi
     # The case's mosh transports name this session (and its `-view`). A case
@@ -79,7 +81,7 @@ trap 'exit 130' INT TERM
 
 (
     cd "$repo_root/android"
-    JAVA_HOME="$java_root" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew -Ptessera.enableMoshNative=true "-Ptessera.moshOpenSslRoot=$openssl_root" :feature-session:testDebugUnitTest :files:testDebugUnitTest :feature-session:assembleDebugAndroidTest :app:assembleDebug
+    JAVA_HOME="$java_root" SWIFT_ANDROID_SWIFT="$swift_bin" ./gradlew -Ptessera.enableMoshNative=true "-Ptessera.moshOpenSslRoot=$openssl_root" :feature-session:testDebugUnitTest :files:testDebugUnitTest :feature-artifacts:testDebugUnitTest :feature-session:assembleDebugAndroidTest :app:assembleDebug
 ) >"$out_dir/build.log" 2>&1
 
 password_base64="$(fixture_password | tr -d '\n' | base64 | tr -d '\n')"
@@ -124,8 +126,8 @@ fi
 "$adb" -s "$serial" shell chmod 0644 /data/local/tmp/tessera-native-ssh-fixture.properties
 "$adb" -s "$serial" install -r "$repo_root/android/feature-session/build/outputs/apk/androidTest/debug/feature-session-debug-androidTest.apk" >"$out_dir/install.log"
 "$adb" -s "$serial" shell am instrument -w -r \
-    -e class com.bambouville.tessera.feature.session.TmuxRenderLedgerIsolationInstrumentedTest#liveFilesFollowDirectoryAcrossAllTransports \
+    -e class com.bambouville.tessera.feature.session.TmuxRenderLedgerIsolationInstrumentedTest#liveFilesFollowDirectoryAcrossAllTransports,com.bambouville.tessera.feature.session.TmuxRenderLedgerIsolationInstrumentedTest#liveChangesetEntriesAcrossAllTransports \
     com.bambouville.tessera.feature.session.test/androidx.test.runner.AndroidJUnitRunner >"$out_dir/instrumentation.log" 2>&1
-rg -q 'OK \(1 test\)' "$out_dir/instrumentation.log"
+rg -q 'OK \(2 tests\)' "$out_dir/instrumentation.log"
 printf 'Android Files follow gate passed; evidence: %s\n' "$out_dir"
 script_completed=1

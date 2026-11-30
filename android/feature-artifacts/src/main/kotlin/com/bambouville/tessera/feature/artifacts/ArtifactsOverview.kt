@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import com.bambouville.tessera.design.TesseraStatusDot
 import com.bambouville.tessera.design.TesseraTextField
 import com.bambouville.tessera.design.TesseraType
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun ArtifactsOverview(
     store: ArtifactsUiStore,
@@ -88,30 +90,29 @@ internal fun ArtifactsOverview(
                 },
             )
             Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                // The chips reserve 48 dp each, so the row needs no vertical padding of its own.
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
+                // Material filter chips, one per kind, each with its count.
                 for (filter in SharedArtifactsFilter.entries) {
                     val count = when (filter) {
                         SharedArtifactsFilter.All -> overview.totalCount
                         else -> overview.countsByKind[SharedArtifactsKind.entries.first { it.wireValue == filter.wireValue }] ?: 0
                     }
                     val active = state.filter == filter
-                    Row(
-                        Modifier.heightIn(min = 48.dp).widthIn(min = 48.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) tokens.inputBgSoft else tokens.bg)
-                            .border(1.dp, if (active) tokens.borderStrong else tokens.border, RoundedCornerShape(8.dp))
-                            .semantics { selected = active }
-                            .clickable(role = Role.Tab) { store.setFilter(filter) }
-                            .testTag("artifacts-filter-${filter.wireValue}")
-                            .padding(horizontal = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(stringResource(artifactFilterLabel(filter)), style = TesseraType.button, color = if (active) tokens.fg else tokens.fgMuted)
-                        Text(count.toString(), style = TesseraType.rowMicro, color = tokens.fgDim)
-                    }
+                    androidx.compose.material3.FilterChip(
+                        selected = active, onClick = { store.setFilter(filter) },
+                        label = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(artifactFilterLabel(filter)))
+                                Text(count.toString(), color = tokens.fgDim)
+                            }
+                        },
+                        // Drawn 32 dp tall; the touch target reserves the 48 dp minimum.
+                        modifier = Modifier.testTag("artifacts-filter-${filter.wireValue}").minimumInteractiveComponentSize(),
+                    )
                 }
             }
         }
@@ -124,10 +125,10 @@ internal fun ArtifactsOverview(
                 icon = TesseraIcons.Search, modifier = Modifier.fillMaxWidth().weight(1f),
             )
         } else {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("artifacts-host-list")) {
+            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("artifacts-host-list"), state = rememberArtifactListState(store.reading.place("overview"))) {
                 for (group in overview.groups) {
                     item(key = "host-${group.hostId}", contentType = "host") {
-                        val live = store.isLive(group.hostId)
+                        val live = store.hasLiveSession(group.hostId)
                         val liveLabel = stringResource(if (live) R.string.artifacts_live_session else R.string.artifacts_offline)
                         Row(
                             Modifier.fillMaxWidth().background(tokens.panelBg)
@@ -190,6 +191,7 @@ private fun ArtifactOverviewRow(
             }
             Text(artifactTabAddress(tab), style = TesseraType.rowMeta, color = tokens.fgMuted,
                 maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            artifactWebLabel(tab)?.let { Text(it, style = TesseraType.rowMicro, color = tokens.fgMuted, maxLines = 1) }
             ArtifactCacheBadge(store.presentation(tab.id), nowMillis)
             Text(artifactMessageText(artifactOpenedFrom(tab.origin)), style = TesseraType.rowMicro, color = tokens.fgDim,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)

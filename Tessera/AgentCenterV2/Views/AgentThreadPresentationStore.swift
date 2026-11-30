@@ -10,6 +10,9 @@ struct AgentThreadPresentationState: Equatable {
     /// How far into `visibleRowID` the reader sits, as a fraction of its
     /// height: a long reply reflows across containers, its fraction holds.
     var visibleRowFraction: CGFloat?
+    /// Points between the viewport's top and `visibleRowID`'s top, when the
+    /// row starts below it: the rows above it fill that gap.
+    var visibleRowGap: CGFloat?
     var renderedLowerID: String?
     var renderedUpperID: String?
     var expandedToolEntries: Set<String> = []
@@ -142,5 +145,19 @@ final class AgentPromptAnswerDrafts {
     func prune(retaining threads: Set<AgentThreadID>) {
         let kept = drafts.filter { threads.contains($0.key.thread) }
         if kept.count != drafts.count { drafts = kept }
+    }
+}
+
+/// In-memory reading state belongs to the presentation, across every shell.
+@MainActor @Observable
+final class AgentCenterReaderPresentation {
+    var compactPath: [AgentCenterV2NavigationRoute] = []
+    var railThreadStates = AgentRailThreadStateStore()
+    let threadPresentationStates: AgentThreadPresentationStore
+    var answerFolds = AgentRowAnswerFolds()
+    let promptAnswerDrafts = AgentPromptAnswerDrafts()
+
+    init(isRetained: ((AgentThreadID) -> Bool)? = nil) {
+        threadPresentationStates = AgentThreadPresentationStore(isRetained: isRetained)
     }
 }

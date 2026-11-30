@@ -92,7 +92,7 @@ public enum RemoteAgentLifecycleIntegrationInstaller {
     /// `integrationCompatibleFrom` admits it and otherwise asks for an app
     /// update, so an older and a newer device cannot flip the host back and
     /// forth.
-    public static let integrationVersion = 31
+    public static let integrationVersion = 38
     /// Oldest app `integrationVersion` that can operate against an installation
     /// of this version (its shell markers, shims, hook payloads, and native
     /// host). Raise it only for a deliberate break; older apps then show an
@@ -137,6 +137,13 @@ public enum RemoteAgentLifecycleIntegrationInstaller {
         29: .init(fingerprint: "293f715cef8fdbe4f4c1ab6aba17d5272d4ce11d54e2cfcc8801e7c49d2efb2b", eventVersion: 9, nativeRevision: "63fdf6e5d2391513d76c5fd153bd20809fbf69e18dc045378a2469ecd03d61a4"),
         30: .init(fingerprint: "b69a5b6906a65df22943fcd1056e07eba353f9f1c1496b3ad1ba368949e09ca7", eventVersion: 9, nativeRevision: "0691f5cf3e908fb45dc22d905d608cd1e987fd4c3a674c70b1032ae251af4f80"),
         31: .init(fingerprint: "fc604ed294b6ee954818f6d073754f579dfb5406b155c2a6e7e35059a0ccda7f", eventVersion: 9, nativeRevision: "8f3b2935ebcafe3c58b76c63da71578bc4702692da8c0a2b9c9f7703c28842d6"),
+        32: .init(fingerprint: "40413eb33b377bf47a3b05d2b4394de53ac9826315797b9f04d428970f07ee94", eventVersion: 9, nativeRevision: "2c296e2bc074bd0c5426e7b22f1ef197caf7245a71d4afc032dbed2ac77a18f5"),
+        33: .init(fingerprint: "d6f546c687224215d331900878a223969efd04f94c424ddb5a8b44dd1a2a5e9b", eventVersion: 9, nativeRevision: "70db61903b570040089e489524afba32912b40dd9a1346d58988f64fb688b281"),
+        34: .init(fingerprint: "011314dd6cd97c224c7d1ff001b832cca8adeec272b645b439245ee932cfefd1", eventVersion: 9, nativeRevision: "0021e2671bea7820f197385209faae36320e6d7ab3a2b2b5a06f5f7eea46a2a3"),
+        35: .init(fingerprint: "6b0079de599b02357db87501cd38dea3277cc04ff341754090feb1bca9a18450", eventVersion: 9, nativeRevision: "637633ba02dac5caafca993ace285ddcfd0dcc3b17feb8ed63488ec1b20889b8"),
+        36: .init(fingerprint: "f7d07a11adf91f9aabe4985c990c619dd46f620bdd7d4fb69fbf32d5410a08a6", eventVersion: 9, nativeRevision: "86416439cedaa929620dc4d8d7107c5e152b73baae94f74a0b29ec19ff776b1c"),
+        37: .init(fingerprint: "5d4f53f24c5dc1a72ad0347449e3464c29b31ffac87c489ca758b5b4e29f07ea", eventVersion: 9, nativeRevision: "d41cb4b4b0872cb8f9810d39585f1de3c359154868ba4b61e84db026601d33fe"),
+        38: .init(fingerprint: "f3e9707e5ec2506ed97ca0373a91c0a38f95fe1fd2740be429d0e72554e004cb", eventVersion: 9, nativeRevision: "4d6742c07270e28dacfd2306eee565c69bf8a40ef247174b906059e6ba0ddf21"),
     ]
 
     struct IntegrationRelease: Equatable {
@@ -2485,6 +2492,9 @@ def codex_record(source, truncated):
         result = {"type":envelope,"provider":"codex","title":title,"project":os.path.basename(cwd.rstrip("/")) if isinstance(cwd,str) else None,"branch":git.get("branch") or payload.get("branch"),"model":payload.get("model"),"permissionMode":payload.get("approval_policy"),"truncated":truncated}
     else:
         result = {"type":"unknown","provider":"codex","sourceType":str(payload_type)[:128],"truncated":truncated}
+        # The reason of an abort tells a hand-over to a still-running task from an end.
+        if envelope == "event_msg" and payload_type == "turn_aborted" and isinstance(payload.get("reason"), str):
+            result["reason"] = payload["reason"][:64]
     result["timestamp"] = source.get("timestamp")
     return {key:value for key,value in result.items() if value is not None}
 
@@ -5126,7 +5136,20 @@ finally: os.close(fd)
     /// `unnamed` rather than being dropped and orphaning its children.
     /// Dropping one such process, or capping in PID order, once made every
     /// read of a busy agent pane "malformed".
-    public static func makeProcessDiscoveryCommand(scope: AgentIntegrationProcessDiscoveryScope) -> String {
+    /// Foreground shells get one batched `ps -o args=` read, judged on the
+    /// host (`atprompt`, the same rule as
+    /// `isInteractiveShellInvocation`): only a fixed `"prompt":true|false`
+    /// leaves it, never argument text. Both reads run in subshells whose
+    /// error output (and input) go nowhere, and the frame is captured before
+    /// it is printed: a `ps` or `awk` stuck under a forking login shell holds
+    /// no stream of the channel once the deadline kills the shell.
+    /// Android gives up on a discovery after 10 s
+    /// (`SshAgentSessionEndpoint.INTEGRATION_TIMEOUT_MILLIS`); the program
+    /// ends itself a little later, so a hung `ps` cannot keep its session.
+    public static let processDiscoveryHostDeadlineSeconds = 12
+
+    public static func makeProcessDiscoveryCommand(scope: AgentIntegrationProcessDiscoveryScope,
+                                                   deadlineSeconds: Int = processDiscoveryHostDeadlineSeconds) -> String {
         let rootSetup: String
         switch scope {
         case let .rootProcess(processID):
@@ -5148,13 +5171,16 @@ finally: os.close(fd)
             fi
             """
         }
+        // The watchdog stops on every exit; the trap keeps the exit status.
         return """
         set -eu
+        \(AgentHostDeadline.watchdog(seconds: deadlineSeconds))
+        trap 'tessera_status=$?; \(AgentHostDeadline.stop) || :; exit $tessera_status' EXIT
         \(rootSetup)
         case "$roots" in *[0-9]*) ;; *) exit 1 ;; esac
         printf '%s ' 'TESSERA_AGENT_PROCESS_DISCOVERY'
-        tessera_processes="$(ps -eo pid=,ppid=,pgid=,tpgid=,comm= 2>/dev/null || ps -axo pid=,ppid=,pgid=,tpgid=,comm= 2>/dev/null || ps -axo pid=,ppid=,pgid=,stat=,comm= 2>/dev/null | awk '{ tpgid = index($4, "+") ? $3 : -1; name = $0; sub(/^[ \\t]*[^ \\t]+[ \\t]+[^ \\t]+[ \\t]+[^ \\t]+[ \\t]+[^ \\t]+[ \\t]*/, "", name); print $1, $2, $3, tpgid, name }')"
-        printf '%s\\n' "$tessera_processes" | awk -v roots="$roots" '
+        tessera_processes="$(exec </dev/null 2>/dev/null; ps -eo pid=,ppid=,pgid=,tpgid=,comm= 2>/dev/null || ps -axo pid=,ppid=,pgid=,tpgid=,comm= 2>/dev/null || ps -axo pid=,ppid=,pgid=,stat=,comm= 2>/dev/null | awk '{ tpgid = index($4, "+") ? $3 : -1; name = $0; sub(/^[ \\t]*[^ \\t]+[ \\t]+[^ \\t]+[ \\t]+[^ \\t]+[ \\t]+[^ \\t]+[ \\t]*/, "", name); print $1, $2, $3, tpgid, name }')"
+        tessera_frame="$(exec </dev/null 2>/dev/null; printf '%s\\n' "$tessera_processes" | awk -v roots="$roots" -v shells='\(AgentIntegrationForegroundClassifier.shellNames.joined(separator: " "))' '
         function keep(i,   n, j) {
           n=0
           for (j=i; !picked[j] && n <= 128; j=row[ppid[j]]) { path[n++]=j; if (root[pid[j]]) break }
@@ -5163,7 +5189,45 @@ finally: os.close(fd)
           kept+=n
           return 1
         }
-        BEGIN { count=split(roots, seed, " "); for (i=1;i<=count;i++) if (seed[i] ~ /^[0-9]+$/) root[seed[i]]=1 }
+        function isshell(name,   base) { base=tolower(name); sub(/^.*\\//, "", base); sub(/^-+/, "", base); return base in shell }
+        function atprompt(line,   n, t, k, token, name, letters, fromstdin) {
+          n=split(line, t, /[ \\t]+/)
+          fromstdin=0
+          for (k=2; k<=n; k++) {
+            token=t[k]
+            if (token == "--" || token == "-") return fromstdin || k == n
+            if (substr(token, 1, 2) == "--") {
+              name=token; sub(/=.*$/, "", name)
+              if (name == "--command" || name == "--commands") return 0
+              if (index(token, "=") == 0 && (name == "--rcfile" || name == "--init-file" || name == "--emulate")) k++
+              continue
+            }
+            if (token ~ /^[-+]/) {
+              letters=substr(token, 2)
+              if (letters ~ /^[oO]/) { if (length(letters) == 1) k++; continue }
+              if (token !~ /^-/) continue
+              if (index(letters, "c")) return 0
+              if (index(letters, "s")) fromstdin=1
+              continue
+            }
+            return fromstdin
+          }
+          return 1
+        }
+        function readargs(selector,   cmd, line, p, rest) {
+          cmd="ps -ww -o pid= -o args= -p " selector " 2>/dev/null"
+          while ((cmd | getline line) > 0) {
+            sub(/^[ \\t]+/, "", line)
+            p=line; sub(/[ \\t].*$/, "", p)
+            rest=substr(line, length(p) + 1); sub(/^[ \\t]+/, "", rest)
+            if (p ~ /^[0-9]+$/ && rest != "") prompt[p]=atprompt(rest)
+          }
+          close(cmd)
+        }
+        BEGIN {
+          count=split(roots, seed, " "); for (i=1;i<=count;i++) if (seed[i] ~ /^[0-9]+$/) root[seed[i]]=1
+          count=split(shells, names, " "); for (i=1;i<=count;i++) shell[names[i]]=1
+        }
         $1 ~ /^[0-9]+$/ {
           if ($1 in row) duplicate=1
           name=$0; sub(/^[ \\t]*[^ \\t]+[ \\t]+[^ \\t]+[ \\t]+[^ \\t]+[ \\t]+[^ \\t]+[ \\t]*/, "", name)
@@ -5181,6 +5245,11 @@ finally: os.close(fd)
           kept=0
           for (k=0;k<tail;k++) { i=order[k]; if (tpgid[i] > 0 && pgid[i] == tpgid[i] && !keep(i)) exit 1 }
           for (k=0;k<tail && kept<128;k++) keep(order[k])
+          list=""; asking=0
+          for (k=0;k<tail;k++) { i=order[k]; if (picked[i] && tpgid[i] > 0 && pgid[i] == tpgid[i] && isshell(exe[i])) { list=list (list == "" ? "" : ",") pid[i]; asked[++asking]=pid[i] } }
+          if (asking) readargs(list)
+          # OpenBSD reads only the first PID of a list.
+          if (asking > 1) for (j=1;j<=asking;j++) if (!(asked[j] in prompt)) readargs(asked[j])
           printf "{\\"v\\":1,\\"kind\\":\\"processDiscovery\\",\\"processes\\":["
           emitted=0
           for (k=0;k<tail;k++) {
@@ -5190,10 +5259,13 @@ finally: os.close(fd)
             if (name !~ /^[A-Za-z0-9._+@:\\/-]+$/ || length(name) > 256) name="unnamed"
             if (emitted++) printf ","
             foreground=(tpgid[i] > 0 && pgid[i] == tpgid[i]) ? "true" : "false"
-            printf "{\\"pid\\":%d,\\"ppid\\":%d,\\"executable\\":\\"%s\\",\\"foreground\\":%s}", pid[i], ppid[i], name, foreground
+            printf "{\\"pid\\":%d,\\"ppid\\":%d,\\"executable\\":\\"%s\\",\\"foreground\\":%s", pid[i], ppid[i], name, foreground
+            if (foreground == "true" && (pid[i] in prompt)) printf ",\\"prompt\\":%s", (prompt[pid[i]] ? "true" : "false")
+            printf "}"
           }
           printf "],\\"truncated\\":%s}\\n", (kept < tail ? "true" : "false")
-        }'
+        }')"
+        printf '%s\\n' "$tessera_frame"
         """.trimmingCharacters(in: .whitespacesAndNewlines) + "\n"
     }
 
@@ -5237,7 +5309,16 @@ finally: os.close(fd)
         let classification = AgentIntegrationForegroundClassifier.classify(
             executables: foregroundProcesses.map(\.executable)
         )
-        let shellIDs = foregroundProcesses.compactMap { process in
+        // A shell running a script or a `-c` command is that program, not a
+        // prompt: the host reports `"prompt":false` for it
+        // (`isInteractiveShellInvocation`). Shells whose arguments could not
+        // be read carry no flag and still count, as before.
+        let scriptedShellIDs = Set(frame.invocations.compactMap { $0.prompt == false ? $0.processID : nil })
+        let promptProcesses = foregroundProcesses.filter { !scriptedShellIDs.contains($0.processID) }
+        let foreground = classification.foreground == .agent
+            ? .agent
+            : AgentIntegrationForegroundClassifier.classify(executables: promptProcesses.map(\.executable)).foreground
+        let shellIDs = promptProcesses.compactMap { process in
             AgentIntegrationForegroundClassifier.isSupportedShell(process.executable)
                 ? process.processID
                 : nil
@@ -5253,7 +5334,7 @@ finally: os.close(fd)
         }
         return .init(
             processes: processes,
-            foreground: classification.foreground,
+            foreground: foreground,
             foregroundShellProcessIDs: shellIDs.sorted(),
             foregroundProviderProcessIDs: providerProcessIDs.sorted(),
             foregroundLifecycleProviderProcessIDs: lifecycleProviderProcessIDs.sorted(),
@@ -5265,7 +5346,32 @@ finally: os.close(fd)
         let version: Int
         let kind: String
         let processes: [AgentIntegrationDiscoveredProcess]
+        /// The same entries, read for a foreground shell's prompt flag.
+        let invocations: [ShellInvocation]
         enum CodingKeys: String, CodingKey { case version = "v", kind, processes }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            version = try values.decode(Int.self, forKey: .version)
+            kind = try values.decode(String.self, forKey: .kind)
+            processes = try values.decode([AgentIntegrationDiscoveredProcess].self, forKey: .processes)
+            invocations = try values.decode([ShellInvocation].self, forKey: .processes)
+        }
+    }
+
+    /// Whether a foreground shell sits at its prompt, decided on the host
+    /// from its arguments, which never leave it. A malformed flag is
+    /// ignored, leaving the shell counted as a prompt.
+    private struct ShellInvocation: Decodable {
+        let processID: Int
+        let prompt: Bool?
+        enum CodingKeys: String, CodingKey { case processID = "pid", prompt }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            processID = try values.decode(Int.self, forKey: .processID)
+            prompt = try? values.decodeIfPresent(Bool.self, forKey: .prompt)
+        }
     }
 
     private static func shellQuote(_ string: String) -> String {

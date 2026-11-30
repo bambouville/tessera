@@ -5,6 +5,62 @@ import XCTest
 
 @MainActor
 final class ArtifactFileBridgeReaderTests: XCTestCase {
+    func testOfflineReaderServesOnlyTheExactRootAndBoundsItsRead() async throws {
+        let root = artifactTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("index.html")
+        try Data("<h1>cached</h1>".utf8).write(to: file)
+        let reader = ArtifactFileBridgeReader(offlinePagePath: "/srv/index.html", cachedRoot: { file })
+        let bytes = try await reader.read(absolutePath: "/srv/index.html", allowedRoot: nil, maxBytes: 64)
+        XCTAssertEqual(bytes, Data("<h1>cached</h1>".utf8))
+        for path in ["/srv/style.css", "/srv/other.html", "/srv/../index.html", "/private/secret", file.path] {
+            for allowedRoot in [nil, "/srv"] as [String?] {
+                do { _ = try await reader.read(absolutePath: path, allowedRoot: allowedRoot, maxBytes: 64); XCTFail("offline sibling: \(path)") }
+                catch FileBridgeError.notConnected { }
+            }
+        }
+        do { _ = try await reader.read(absolutePath: "/srv/index.html", allowedRoot: nil, maxBytes: 4); XCTFail("oversized cache") }
+        catch ArtifactRemoteReadError.fileTooLarge(let maximum) { XCTAssertEqual(maximum, 4) }
+        try FileManager.default.removeItem(at: file)
+        do { _ = try await reader.read(absolutePath: "/srv/index.html", allowedRoot: nil, maxBytes: 64); XCTFail("missing cache") }
+        catch { }
+    }
+
+    func testOfflineSchemeRefusesSiblingTraversalAndAbsoluteFileRequests() async throws {
+        let root = artifactTestDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("index.html")
+        try Data("<h1>cached</h1>".utf8).write(to: file)
+        let handler = try ArtifactSchemeHandler(tabID: "offline", pagePath: "/srv/index.html",
+            reader: ArtifactFileBridgeReader(offlinePagePath: "/srv/index.html", cachedRoot: { file }), isCachedCopy: true)
+        let response = await handler.response(for: URLRequest(url: handler.pageURL))
+        XCTAssertEqual(response.statusCode, 200)
+        XCTAssertTrue(response.headers["Content-Type"]?.hasPrefix("text/html") == true)
+        // The cached copy keeps the live page's policy: no added restrictions.
+        XCTAssertNil(response.headers["Content-Security-Policy"])
+        for address in ["tessera-artifact://offline/style.css", "tessera-artifact://offline/%2e%2e/secret",
+                        "tessera-artifact://offline/private/secret", "file:///srv/index.html"] {
+            let refused = await handler.response(for: URLRequest(url: try XCTUnwrap(URL(string: address))))
+            XCTAssertGreaterThanOrEqual(refused.statusCode, 400, address)
+        }
+    }
+
+    /// A remembered sibling page cannot be served from a cached copy, so a
+    /// session reopens its root instead of restoring an error page.
+    @MainActor
+    func testCachedCopyRestoresOnlyItsRootPageWhileALivePageRestoresSiblings() throws {
+        let cached = try ArtifactSchemeHandler(tabID: "offline", pagePath: "/srv/index.html",
+            reader: ArtifactFileBridgeReader(offlinePagePath: "/srv/index.html", cachedRoot: { URL(fileURLWithPath: "/nonexistent") }),
+            isCachedCopy: true)
+        let sibling = cached.pageURL.deletingLastPathComponent().appendingPathComponent("chapter2.html")
+        XCTAssertTrue(cached.canServe(cached.pageURL))
+        XCTAssertFalse(cached.canServe(sibling))
+        let live = try ArtifactSchemeHandler(tabID: "offline", pagePath: "/srv/index.html", reader: ArtifactFileBridgeReader(bridge: { nil }))
+        XCTAssertTrue(live.canServe(sibling))
+    }
+
     func testAcceptedRootUsesBoundedBackgroundLocalReadWithoutRemoteCalls() async throws {
         let root = artifactTestDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

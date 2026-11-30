@@ -33,7 +33,10 @@ final class MoshAgentReadCarrier<Value: Sendable> {
         let value: Value
     }
 
-    private(set) var current: Lease?
+    var onChange: (@MainActor (Bool) -> Void)?
+    private(set) var current: Lease? {
+        didSet { if current?.id != oldValue?.id { onChange?(current != nil) } }
+    }
     private let close: @Sendable (Value) async -> Void
     private let deadline: Duration
     private let retryDelay: Duration
@@ -75,13 +78,14 @@ final class MoshAgentReadCarrier<Value: Sendable> {
         Task { await close(current.value) }
     }
 
-    func acquire(isUsable: (Value) -> Bool,
+    func acquire(existingOnly: Bool = false, isUsable: (Value) -> Bool,
                  open: @escaping @Sendable () async throws -> Value) async throws -> Lease {
         try Task.checkCancellation()
         if let current {
             if isUsable(current.value) { return current }
             invalidate(current.id)
         }
+        if existingOnly { throw AgentProjectionError.channelUnavailable }
         if let retryAfter, ContinuousClock.now < retryAfter {
             throw AgentProjectionError.channelUnavailable
         }
@@ -427,6 +431,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
             reconcileServerLivenessWatch()
         }
     }
+    private(set) var reconnectFailure: ConnectivityRetryWake.Snapshot?
     @Published private(set) var transportState: MoshTransportState = .idle {
         didSet { reconcileServerLivenessWatch() }
     }
@@ -455,8 +460,26 @@ public final class MoshSession: ObservableObject, TerminalSession {
     /// Agent reads start on the bootstrap SSH route and renew it independently
     /// when TCP dies while Mosh's UDP session survives a roam or suspension.
     private let agentReadCarrier = MoshAgentReadCarrier<MoshBootstrapConnection>(close: { await $0.close() })
+    var onAgentReadCarrierChange: (@MainActor (Bool) -> Void)? {
+        get { agentReadCarrier.onChange }
+        set { agentReadCarrier.onChange = newValue }
+    }
     private var agentBootstrapResult: MoshBootstrapResult?
     private var agentBootstrapHost: Host?
+    /// The route every bootstrap authenticated over, in every launch mode.
+    /// Change-set and document-review reads renew the auxiliary carrier on it
+    /// (no Files panel needed). Agent state above stays plain-mosh only.
+    private var reviewReadRoute: (result: MoshBootstrapResult, host: Host)?
+    /// Quiet review reads (no user action) dial only without prompts and not
+    /// within ReviewDialDecision.backoff of a failed dial.
+    private var reviewDialFailedAt: Date?
+    private var reviewDialNeedsPrompt = false
+    private var reviewDialLoggedAt: [String: Date] = [:]
+    /// Review commands share this session's SSH connection with Agent Center
+    /// (plain mosh); a few at a time keep it under sshd's MaxSessions (10).
+    static let reviewCommandLimit = 3
+    private var reviewCommandsRunning = 0
+    private var reviewCommandWaiters: [CheckedContinuation<Void, Never>] = []
     private var bootstrapTask: Task<Void, Never>?
     /// Watchdog armed after `driver.connect()` when the host reaches its
     /// server through a jump chain: the mosh UDP flow is device→host
@@ -665,6 +688,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
         let attemptID = preparedAppleSessionAttemptID ?? UUID()
         preparedAppleSessionAttemptID = nil
         activeAppleSessionAttemptID = attemptID
+        reconnectFailure = nil
         didStart = true
         state = .connecting
         transportState = .connecting
@@ -674,6 +698,17 @@ public final class MoshSession: ObservableObject, TerminalSession {
         bootstrapTask = Task { [weak self] in
             await self?.bootstrapAndStart(attemptID: attemptID)
         }
+    }
+
+    func replacementAfterNetworkFailure(host: Host) -> MoshSession {
+        let replacement = MoshSession(
+            host: host, requireBiometric: requireBiometric, isSecureEnclave: isSecureEnclave,
+            preserveTmuxGeometry: preserveTmuxGeometry,
+            serverLossRecoveryRestorePolicy: serverLossRecoveryRestorePolicy,
+            gridAuthorityDeviceID: gridAuthorityDeviceID
+        )
+        replacement.bootstrapRetryChargedSeconds = Self.bootstrapRetryBudgetSeconds
+        return replacement
     }
 
     public func send(_ bytes: [UInt8]) {
@@ -796,6 +831,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
     }
 
     public func disconnect() {
+        reconnectFailure = nil
         MoshDiagnostics.log(
             "session disconnect requested state=\(MoshDiagnostics.stateDescription(state)) didReachConnected=\(didReachConnectedState)"
         )
@@ -829,7 +865,8 @@ public final class MoshSession: ObservableObject, TerminalSession {
             "bootstrap start transport=\(host.transport.rawValue) launchMode=\(host.launchMode.rawValue) port=\(host.port)"
         )
         let attemptStartedNanos = DispatchTime.now().uptimeNanoseconds
-        let retryWakeGeneration = ConnectivityRetryWake.shared.generation
+        let retryWake = ConnectivityRetryWake.shared.snapshot
+        let retryWakeGeneration = retryWake.generation
         do {
             let fallbackHost = host
             let requireBiometric = self.requireBiometric
@@ -920,6 +957,11 @@ public final class MoshSession: ObservableObject, TerminalSession {
                 agentBootstrapHost = connection.resolvedHost
                 agentReadCarrier.replace(with: connection)
             }
+            if let connection = attempt.agentBootstrapConnection {
+                reviewReadRoute = (result: connection.result, host: connection.resolvedHost)
+            } else {
+                reviewReadRoute = (result: result, host: attempt.route)
+            }
 
             if let detected = result.detectedOSHint {
                 detectedOSHint = detected
@@ -1009,6 +1051,12 @@ public final class MoshSession: ObservableObject, TerminalSession {
                 await bootstrapAndStart(attemptID: attemptID)
                 return
             }
+            guard !Task.isCancelled, activeAppleSessionAttemptID == attemptID else { return }
+            if let bootstrapError = error as? MoshBootstrapError,
+               case .connectionFailed(let detail) = bootstrapError,
+               SessionRetryPolicy.isTransientFailureDetail(detail) {
+                reconnectFailure = retryWake
+            }
             bootstrapTask = nil
             MoshDiagnostics.log(
                 "bootstrap failed error=\(SensitiveDataRedactor.redact(error.localizedDescription))"
@@ -1026,6 +1074,9 @@ public final class MoshSession: ObservableObject, TerminalSession {
         agentReadCarrier.reset()
         agentBootstrapResult = nil
         agentBootstrapHost = nil
+        reviewReadRoute = nil
+        reviewDialFailedAt = nil
+        reviewDialNeedsPrompt = false
     }
 
     /// The stored host supplies credentials, endpoints and environment; how a
@@ -1038,6 +1089,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
         host.launchMode = session.launchMode
         host.launchCommand = session.launchCommand
         host.tmuxSessionName = session.tmuxSessionName
+        host.networkRecoveryTmuxSessionName = session.networkRecoveryTmuxSessionName
         return host
     }
 
@@ -1055,22 +1107,31 @@ public final class MoshSession: ObservableObject, TerminalSession {
             }
     }
 
-    private func acquireAgentReadCarrier(expectedAttemptID: UUID?) async throws
+    /// `route` lets review reads renew on the bootstrap route of any launch
+    /// mode; Agent Center reads keep the plain-mosh bootstrap state.
+    private func acquireAgentReadCarrier(expectedAttemptID: UUID?,
+                                         route: (result: MoshBootstrapResult, host: Host)? = nil,
+                                         quiet: Bool = false, existingOnly: Bool = false) async throws
         -> MoshAgentReadCarrier<MoshBootstrapConnection>.Lease {
         guard case .connected = state, activeAppleSessionAttemptID == expectedAttemptID,
-              let result = agentBootstrapResult, let originalHost = agentBootstrapHost else {
+              let result = route?.result ?? agentBootstrapResult, let originalHost = route?.host ?? agentBootstrapHost else {
             throw AppleAgentPlatformError.staleBinding
         }
         let host = host
         let requireBiometric = requireBiometric
         let isSecureEnclave = isSecureEnclave
-        let lease = try await agentReadCarrier.acquire(isUsable: { $0.client.isConnected }) {
+        let lease = try await agentReadCarrier.acquire(existingOnly: existingOnly, isUsable: { $0.client.isConnected }) {
             try await withPendingSSHConnectionAttempt(onRejectedValue: { await $0.close() }) {
                 let policy = try await resolveSSHConnectionPolicy(
                     for: host, requireBiometric: requireBiometric, isSecureEnclave: isSecureEnclave
                 )
                 guard await Self.isSameAgentReadRoute(originalHost, policy.host) else {
                     throw AppleAgentPlatformError.staleBinding
+                }
+                // A quiet review read never raises Face ID or a passcode.
+                if quiet && !ReviewDialDecision.promptFree(requireBiometric: policy.requireBiometric, isSecureEnclave: policy.isSecureEnclave,
+                                                           ownerPresence: policy.ownerPresencePreference, jumpHosts: policy.host.jumpChain.count) {
+                    throw ReviewDialNeedsPrompt()
                 }
                 let chain = try await establishSSHChain(
                     for: policy.host, requireBiometric: policy.requireBiometric,
@@ -1097,7 +1158,8 @@ public final class MoshSession: ObservableObject, TerminalSession {
         return lease
     }
 
-    private func retireFailedAgentReadCarrier(_ leaseID: UUID, error: Error) {
+    private func retireFailedAgentReadCarrier(_ leaseID: UUID, error: Error, existingOnly: Bool = false) {
+        if existingOnly && agentReadCarrier.current?.value.client.isConnected == true { return }
         // Child cancellation, supersession and remote program errors do not
         // establish that the authenticated SSH route itself is broken.
         guard !(error is CancellationError), !(error is AppleAgentPlatformError),
@@ -1107,6 +1169,87 @@ public final class MoshSession: ObservableObject, TerminalSession {
 
     var canInspectAgentIntegration: Bool {
         state == .connected && agentBootstrapResult != nil
+    }
+
+    // MARK: Change-set and document-review commands (route label "session-aux")
+
+    /// A connected session can run review commands on its auxiliary SSH route.
+    var hasReviewReadRoute: Bool { state == .connected && reviewReadRoute != nil }
+    /// The auxiliary route is open now (plain mosh keeps its bootstrap route).
+    var reviewReadRouteReady: Bool {
+        hasReviewReadRoute && agentReadCarrier.current?.value.client.isConnected == true
+    }
+    private var reviewDialPromptFree: Bool {
+        !reviewDialNeedsPrompt && ReviewDialDecision.promptFree(requireBiometric: requireBiometric, isSecureEnclave: isSecureEnclave,
+                                                                jumpHosts: host.jumpChain.count)
+    }
+    private func reviewDialDecision(_ dial: ReviewDial) -> ReviewDialDecision {
+        ReviewDialDecision.decide(dial, routeOpen: reviewReadRouteReady, promptFree: reviewDialPromptFree, lastFailure: reviewDialFailedAt)
+    }
+    /// A review read can run now without a user action: the route is open, or
+    /// it can open with no prompt and outside the failed-dial backoff.
+    var reviewReadRouteQuietlyReachable: Bool { hasReviewReadRoute && reviewDialDecision(.quiet).runs }
+
+    /// Dials always log; a repeated skip logs at most once a minute.
+    private func noteReviewDial(_ decision: ReviewDialDecision) {
+        guard decision != .reuse else { return }
+        let now = Date()
+        if !decision.dials, let last = reviewDialLoggedAt[decision.rawValue], now.timeIntervalSince(last) < 60 { return }
+        reviewDialLoggedAt[decision.rawValue] = now
+        MoshDiagnostics.log("review-route decision=\(decision.rawValue)")
+    }
+    private func acquireReviewCommandSlot() async {
+        if reviewCommandsRunning < Self.reviewCommandLimit { reviewCommandsRunning += 1; return }
+        // The releasing command hands its slot straight to the next waiter.
+        await withCheckedContinuation { reviewCommandWaiters.append($0) }
+    }
+    private func releaseReviewCommandSlot() {
+        if reviewCommandWaiters.isEmpty { reviewCommandsRunning = max(0, reviewCommandsRunning - 1) }
+        else { reviewCommandWaiters.removeFirst().resume() }
+    }
+
+    /// Runs one bounded change-set/document-review command on the renewable
+    /// auxiliary SSH route; never touches mosh-server or terminal input.
+    /// Opening (or renewing) that route is a new SSH connection: `quiet`
+    /// commands do so only when no prompt can appear and no dial failed in the
+    /// last minute; `interactive` ones (a user action) always may.
+    func executeChangesetCommand(_ command: String, maximumBytes: Int, stdin: Data? = nil,
+                                 dial: ReviewDial) async throws -> ChangesetExecOutput {
+        guard case .connected = state, reviewReadRoute != nil else { throw FileBridgeError.notConnected }
+        await acquireReviewCommandSlot()
+        defer { releaseReviewCommandSlot() }
+        try Task.checkCancellation()
+        guard case .connected = state, let route = reviewReadRoute else { throw FileBridgeError.notConnected }
+        let decision = reviewDialDecision(dial)
+        noteReviewDial(decision)
+        guard decision.runs else { throw FileBridgeError.notConnected }
+        if decision == .dialInteractive { reviewDialFailedAt = nil }
+        let expectedAttemptID = activeAppleSessionAttemptID
+        let lease: MoshAgentReadCarrier<MoshBootstrapConnection>.Lease
+        do { lease = try await acquireAgentReadCarrier(expectedAttemptID: expectedAttemptID, route: route, quiet: dial == .quiet) }
+        catch {
+            if error is CancellationError || Task.isCancelled { throw CancellationError() }
+            // Every route failure (dial deadline, retry window, auth, host key,
+            // policy, superseded session) reads as "not connected"; the cause
+            // goes to diagnostics.
+            if error is ReviewDialNeedsPrompt { reviewDialNeedsPrompt = true; noteReviewDial(.needsPrompt) }
+            else if !(error is AppleAgentPlatformError) { reviewDialFailedAt = Date() }
+            MoshDiagnostics.log("review-route unavailable error=\(String(describing: type(of: error))) detail=\(describeSSHError(error))")
+            throw FileBridgeError.notConnected
+        }
+        do {
+            let output = try await ChangesetRawExec.run(client: lease.value.client, command: command,
+                                                        maximumBytes: maximumBytes, stdin: stdin)
+            guard case .connected = state, activeAppleSessionAttemptID == expectedAttemptID,
+                  agentReadCarrier.current?.id == lease.id else { throw FileBridgeError.notConnected }
+            return output
+        } catch {
+            // In plain mosh this route is also Agent Center's carrier. A slow
+            // command (deadline) or one failed channel says nothing about the
+            // connection: retire the route only when the connection itself died.
+            if !lease.value.client.isConnected { agentReadCarrier.invalidate(lease.id) }
+            throw error
+        }
     }
 
     /// Read-only integration/process inspection on this session's owned route.
@@ -1163,21 +1306,24 @@ public final class MoshSession: ObservableObject, TerminalSession {
     /// Recovery never repeats mosh-server startup or touches terminal input.
     func agentProjectorExecAvailability(
         binding: AgentTerminalBinding,
+        existingOnly: Bool = false,
         isBindingCurrent: @escaping @MainActor @Sendable (AgentTerminalBinding) -> Bool
     ) -> AppleAgentExecAvailability {
         guard binding.transport == .mosh,
               case .connected = state,
-              agentBootstrapResult != nil else {
+              agentBootstrapResult != nil, !existingOnly || agentReadCarrier.current?.value.client.isConnected == true else {
             return .unavailable(.sideChannelUnavailable)
         }
         let expectedAttemptID = activeAppleSessionAttemptID
+        let expectedLeaseID = agentReadCarrier.current?.id
         return .available(AppleAgentStreamingExecFactory { [weak self] request in
             guard request.binding == binding else {
                 throw AppleAgentPlatformError.staleBinding
             }
             guard let self else { throw AppleAgentPlatformError.staleBinding }
             guard await isBindingCurrent(request.binding) else { throw AppleAgentPlatformError.staleBinding }
-            let lease = try await self.acquireAgentReadCarrier(expectedAttemptID: expectedAttemptID)
+            let lease = try await self.acquireAgentReadCarrier(expectedAttemptID: expectedAttemptID, existingOnly: existingOnly)
+            guard !existingOnly || lease.id == expectedLeaseID else { throw AppleAgentPlatformError.staleBinding }
             let stillCurrent: @MainActor @Sendable (AgentTerminalBinding) -> Bool = { [weak self] candidate in
                 guard let self else { return false }
                 return self.state == .connected
@@ -1193,10 +1339,10 @@ public final class MoshSession: ObservableObject, TerminalSession {
                     )
                 }
                 return MoshAgentReadExecHandle(base: handle, isCurrent: { stillCurrent(binding) }, failed: { [weak self] error in
-                    self?.retireFailedAgentReadCarrier(lease.id, error: error)
+                    self?.retireFailedAgentReadCarrier(lease.id, error: error, existingOnly: existingOnly)
                 })
             } catch {
-                await self.retireFailedAgentReadCarrier(lease.id, error: error)
+                await self.retireFailedAgentReadCarrier(lease.id, error: error, existingOnly: existingOnly)
                 throw error
             }
         })
@@ -1285,7 +1431,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
                 // Set failed before disconnecting the driver so teardown
                 // callbacks cannot replace this takeover state.
                 self.state = .failed(
-                    String(localized: "mosh is unreachable through the jump chain — UDP cannot traverse SSH bastions. Reconnecting over SSH…")
+                    String(localized: "Mosh is unreachable through the jump chain — UDP cannot traverse SSH bastions. Reconnecting over SSH…")
                 )
                 self.driver?.disconnect()
                 self.driver = nil
@@ -1311,7 +1457,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
         updateTransportState(.disconnected, reason: "jump fallback cleanup failed")
         state = .failed(
             String(
-                localized: "mosh is unreachable through the jump chain, but Tessera could not safely stop its remote mosh-server before switching transports. \(SensitiveDataRedactor.redact(detail)) Connect with SSH manually.",
+                localized: "Mosh is unreachable through the jump chain, but Tessera could not safely stop its remote mosh-server before switching transports. \(SensitiveDataRedactor.redact(detail)) Connect with SSH manually.",
                 comment: "mosh jump-chain fallback could not clean up the remote mosh-server"
             )
         )
@@ -2098,7 +2244,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty else {
             return String(
-                localized: "Could not start mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup.",
+                localized: "Could not start Mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup.",
                 comment: "mosh startup failure with no usable detail from the host"
             )
         }
@@ -2114,7 +2260,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
         // Citadel's exec/TTY channel open carries a hard 15 s timeout;
         // its bare enum case would otherwise surface verbatim.
         if trimmed == "channelCreationFailed" {
-            return String(localized: "Could not start mosh: the host accepted the SSH connection but never opened the command channel (15 s). It may be overloaded or limiting sessions.")
+            return String(localized: "Could not start Mosh: the host accepted the SSH connection but never opened the command channel (15 s). It may be overloaded or limiting sessions.")
         }
 
         if lowered == "connection closed"
@@ -2124,7 +2270,7 @@ public final class MoshSession: ObservableObject, TerminalSession {
             || lowered.contains("eof")
         {
             return String(
-                localized: "Could not start mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup.",
+                localized: "Could not start Mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup.",
                 comment: "mosh startup failure with no usable detail from the host"
             )
         }
@@ -2992,7 +3138,7 @@ final class TmuxControlChannel {
             return snapshot
         } catch {
             SwipePadDiagnostics.log(
-                "mosh tmux-pane-ps failed rootPID=\(rootPID) error='\(error)'"
+                "mosh tmux-pane-ps failed rootPID=\(rootPID) errorKind=\(DiagnosticLogStore.sshErrorKind(of: error)) error='\(error)'"
             )
             return nil
         }

@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import TesseraCore
 import TmuxControl
 @testable import Tessera
 
@@ -666,9 +667,23 @@ final class SwipePadProfileTests: XCTestCase {
     func test_plainSSHProcessProbeCanScopeToKnownPanePID() {
         let command = SwipePadPlainSSHProcessProbe.makeCommand(rootPID: 4242)
 
-        XCTAssertTrue(command.hasPrefix("r=4242;"))
+        XCTAssertTrue(command.contains("& d=$!; r=4242; "), "the root follows the watchdog: \(command.prefix(200))")
         XCTAssertTrue(command.contains("awk -v root=\"$r\""))
         XCTAssertTrue(command.contains("inside(pid)"))
+    }
+
+    /// A `ps` that hangs must not keep the probe's sshd session past the
+    /// app's timeout: the probe kills its own shell at its deadline and, on
+    /// the normal path, stops that watchdog before it exits.
+    func test_plainSSHProcessProbeEndsItselfOnTheHost() {
+        let command = SwipePadPlainSSHProcessProbe.makeCommand(rootPID: 4242)
+
+        XCTAssertTrue(command.hasPrefix("s=$$; ( t=''; trap 't=1' TERM; sleep 8 & w=$!; trap 'kill \"$w\" 2>/dev/null; exit 0' TERM; "))
+        XCTAssertTrue(command.contains("wait \"$w\" && { kill -9 -\"$s\" 2>/dev/null || kill -9 \"$s\" 2>/dev/null; } ) </dev/null >/dev/null 2>&1 & d=$!; "))
+        XCTAssertTrue(command.hasSuffix("kill \"$d\" 2>/dev/null; exit 0"))
+        XCTAssertGreaterThan(AgentProcessSnapshotCommand.hostDeadlineSeconds * 1_000,
+                             Int(AgentReadRecoveryPolicy.processProofTimeoutMilliseconds),
+                             "the app must give up before the host ends the probe")
     }
 
     func test_tmuxProcessQueryAsksForActivePaneCommandAndPID() {

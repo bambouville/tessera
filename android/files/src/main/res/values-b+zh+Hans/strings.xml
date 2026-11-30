@@ -130,4 +130,8 @@
     <string name="files_terminal_not_connected">终端会话未连接</string>
     <string name="files_route_unavailable">已认证的 SSH 路由不可用</string>
     <string name="files_connection_unavailable">“文件”连接不可用</string>
+    <string name="files_changes_here">此文件夹中的更改</string>
+    <plurals name="files_changes_count">
+        <item quantity="other">%1$d 项更改</item>
+    </plurals>
 </resources>

@@ -76,6 +76,8 @@ struct KeysPageView: View {
     @State private var protectionUpdateKeyID: UUID?
     @State private var deviceAccessRevision = 0
     @State private var revokingDeviceAccessID: String?
+    @State private var deviceAccessFailures: [String: String] = [:]
+    @State private var deviceAccessSuccess: String?
 
     private let securityMetadata = KeySecurityMetadataStore()
 
@@ -116,30 +118,46 @@ struct KeysPageView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            pageContent(isCompact: isPhone || geometry.size.width < 720)
+        pageContent
+    }
+
+    private var pageContent: some View {
+        keysList
+            .overlay { if selectedKey == nil { keyModalOverlay } }
+        .onAppear {
+            refreshIntegrityReport()
+        }
+        .onChange(of: keys.map(\.id)) { _, _ in
+            reconcileSelectionAfterDataChange()
+        }
+        .sheet(isPresented: $showCopyToHostSheet) {
+            if let selectedKey {
+                InstallKeyToHostFlow(
+                    key: selectedKey,
+                    onClose: { showCopyToHostSheet = false }
+                )
+            }
+        }
+        .fileImporter(
+            isPresented: $showRecoveryFileImporter,
+            allowedContentTypes: [.data, .plainText],
+            allowsMultipleSelection: false,
+            onCompletion: handleRecoveryFileSelection
+        )
+        .fileExporter(
+            isPresented: $showRecoveryFileExporter,
+            document: pendingExportDocument,
+            contentType: .data,
+            defaultFilename: pendingExportFilename,
+            onCompletion: handleRecoveryExportCompletion
+        )
+        .onDisappear {
+            deletionTask?.cancel()
         }
     }
 
-    private func pageContent(isCompact: Bool) -> some View {
+    private var keyModalOverlay: some View {
         ZStack {
-            T.bg.ignoresSafeArea()
-
-            if isCompact {
-                phoneContent
-            } else {
-                HStack(spacing: 0) {
-                    leftPane
-
-                    Rectangle()
-                        .fill(T.border)
-                        .frame(width: 1)
-
-                    rightPane
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
             if presentation.showGenerateModal {
                 GenerateKeyModal(
                     draft: presentation.generateDraft,
@@ -234,232 +252,56 @@ struct KeysPageView: View {
                 .transaction { $0.animation = nil }
             }
         }
-        .onAppear {
-            if !isCompact {
-                applyInitialSelectionIfNeeded()
-            }
-            refreshIntegrityReport()
-        }
-        .onChange(of: keys.map(\.id)) { _, _ in
-            reconcileSelectionAfterDataChange()
-        }
-        .sheet(isPresented: $showCopyToHostSheet) {
-            if let selectedKey {
-                InstallKeyToHostFlow(
-                    key: selectedKey,
-                    onClose: { showCopyToHostSheet = false }
-                )
-            }
-        }
-        .fileImporter(
-            isPresented: $showRecoveryFileImporter,
-            allowedContentTypes: [.data, .plainText],
-            allowsMultipleSelection: false,
-            onCompletion: handleRecoveryFileSelection
-        )
-        .fileExporter(
-            isPresented: $showRecoveryFileExporter,
-            document: pendingExportDocument,
-            contentType: .data,
-            defaultFilename: pendingExportFilename,
-            onCompletion: handleRecoveryExportCompletion
-        )
-        .onDisappear {
-            deletionTask?.cancel()
-        }
+        .stackBoundary()
     }
 
-    @ViewBuilder
-    private var phoneContent: some View {
-        if let selectedKey {
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    Button {
-                        selectedID = nil
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(T.accent)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("back to keys")
-
-                    Text(displayName(for: selectedKey))
-                        .font(Typography.tesseraMono(size: 15, weight: .medium))
-                        .foregroundStyle(T.fg)
-                        .lineLimit(1)
-
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 10)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(T.border)
-                        .frame(height: 1)
-                }
-
-                ScrollView {
-                    keyDetail(selectedKey)
-                        .padding(.horizontal, 18)
-                        .padding(.top, 20)
-                        .padding(.bottom, 32)
+    private var keysList: some View {
+        List {
+            Section("Keys") {
+                TextField("Search", text: $filterText)
+                    .autocorrectionDisabled()
+                Button("+ Generate", action: presentGenerator)
+                Button("Import") { presentation.showImportModal = true }
+            }
+            deviceAccessSection
+            if !orphanedKeyIDs.isEmpty {
+                Section("Recovery") {
+                    Text("\(orphanedKeyIDs.count) orphaned Keychain items")
+                    Text("Private material exists without matching key metadata.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Button("Review Cleanup…", role: .destructive) { showOrphanCleanupConfirmation = true }
                 }
             }
-        } else {
-            VStack(spacing: 0) {
-                HStack(alignment: .center, spacing: 8) {
-                    Text("keys")
-                        .font(Typography.pageTitle)
-                        .foregroundStyle(T.fg)
-
-                    Spacer(minLength: 8)
-
-                    Btn("+ generate", compact: true) {
-                        presentGenerator()
-                    }
-
-                    Btn("import", compact: true) {
-                        presentation.showImportModal = true
-                    }
-                }
-                .padding(.top, 14)
-                .padding(.horizontal, 18)
-                .padding(.bottom, 12)
-
-                Input(text: $filterText, placeholder: "search")
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 12)
-
-                Rectangle()
-                    .fill(T.border)
-                    .frame(height: 1)
-
-                ScrollView {
-                    deviceAccessSection
-
-                    if !orphanedKeyIDs.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("\(orphanedKeyIDs.count) orphaned Keychain items")
-                                .font(Typography.tesseraMono(size: 11, weight: .medium))
-                                .foregroundStyle(T.red)
-                            Text("Private material exists without matching key metadata.")
-                                .font(Typography.tesseraMono(size: 10))
-                                .foregroundStyle(T.fgDim)
-                            Btn("review cleanup…", compact: true) {
-                                showOrphanCleanupConfirmation = true
-                            }
-                        }
-                        .padding(12)
-                    }
-
-                    if filteredKeys.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "key")
-                                .font(.system(size: 28, weight: .light))
-                                .foregroundStyle(T.fgDim)
-                            Text(keys.isEmpty ? "no keys yet" : "no matching keys")
-                                .font(Typography.tesseraMono(size: 13))
-                                .foregroundStyle(T.fgMuted)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 54)
-                    } else {
-                        LazyVStack(spacing: 2) {
-                            ForEach(filteredKeys) { key in
-                                keyListRow(key)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                    }
+            Section("Keys") {
+                if filteredKeys.isEmpty {
+                    Text(keys.isEmpty ? "No keys yet" : "No matching keys").foregroundStyle(.secondary)
+                } else {
+                    ForEach(filteredKeys) { key in keyListRow(key) }
                 }
             }
         }
-    }
-
-    private var leftPane: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Text("keys")
-                    .font(Typography.pageTitle)
-                    .foregroundStyle(T.fg)
-
-                Spacer()
-
-                Btn("+ generate", compact: true) {
-                    presentGenerator()
-                }
-
-                Btn("import", compact: true) {
-                    presentation.showImportModal = true
-                }
-            }
-            .padding(.top, 20)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
-
-            VStack(spacing: 0) {
-                Input(text: $filterText, placeholder: "search")
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-
-                Rectangle()
-                    .fill(T.border)
-                    .frame(height: 1)
-            }
-
-            ScrollView {
-                deviceAccessSection
-
-                if !orphanedKeyIDs.isEmpty {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("\(orphanedKeyIDs.count) orphaned Keychain items")
-                            .font(Typography.tesseraMono(size: 11, weight: .medium))
-                            .foregroundStyle(T.red)
-                        Text("Private material exists without matching key metadata.")
-                            .font(Typography.tesseraMono(size: 10))
-                            .foregroundStyle(T.fgDim)
-                        Btn("review cleanup…", compact: true) {
-                            showOrphanCleanupConfirmation = true
-                        }
-                    }
-                    .padding(12)
-                }
-
-                LazyVStack(spacing: 2) {
-                    ForEach(filteredKeys) { key in
-                        keyListRow(key)
-                    }
-                }
-                .padding(8)
+        .listStyle(.insetGrouped)
+        .alert("Device Access", isPresented: Binding(
+            get: { deviceAccessSuccess != nil },
+            set: { if !$0 { deviceAccessSuccess = nil } }
+        ), presenting: deviceAccessSuccess) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(verbatim: message)
+        }
+        .navigationDestination(isPresented: Binding(
+            get: { selectedKey != nil },
+            set: { if !$0 { selectedID = nil } }
+        )) {
+            if let key = selectedKey {
+                Form { keyDetail(key) }
+                    .formStyle(.grouped)
+                    .navigationTitle(displayName(for: key))
+                    .overlay { keyModalOverlay }
+                    .stackBoundary()
             }
         }
-        .frame(width: 340)
-        .frame(maxHeight: .infinity)
-        .background(T.panelBg)
-    }
-
-    private var rightPane: some View {
-        ZStack {
-            if let selectedKey {
-                ScrollView {
-                    HStack(alignment: .top, spacing: 0) {
-                        keyDetail(selectedKey)
-                            .frame(maxWidth: 680, alignment: .leading)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.top, 28)
-                    .padding(.horizontal, 40)
-                    .padding(.bottom, 40)
-                }
-            } else {
-                placeholder(text: keys.isEmpty ? "no keys yet · generate or import one" : "select a key")
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .stackBoundary()
     }
 
     private func keyListRow(_ key: StoredKey) -> some View {
@@ -471,48 +313,45 @@ struct KeysPageView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(displayName(for: key))
-                        .font(Typography.tesseraMono(size: 13))
+                        .font(.body)
                         .foregroundStyle(isSelected ? T.accent : T.fg)
-                        .lineLimit(1)
+
 
                     Spacer(minLength: 8)
 
                     if key.isSecureEnclave {
-                        Tag(text: "secure enclave", color: T.accentSoft)
+                        Tag(text: "Secure Enclave", color: T.accentSoft)
                     }
                 }
 
                 HStack(spacing: 6) {
                     Text(verbatim: "\(key.algorithm.displayName) · \(relativeDate(key.createdAt))")
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(.footnote.monospacedDigit())
                         .foregroundStyle(T.fgDim)
-                        .lineLimit(1)
+
 
                     Spacer(minLength: 8)
 
                     if ownerPresenceIsEffectivelyRequired(for: key) {
-                        Tag(text: "user presence")
+                        Tag(text: "User Presence")
                     }
 
                     switch recoveryState(for: key) {
                     case .missingPrivateMaterial:
-                        Tag(text: "missing")
+                        Tag(text: "Missing")
                     case .mismatchedPrivateMaterial, .invalidPrivateMaterial:
-                        Tag(text: "rejected")
+                        Tag(text: "Rejected")
                     case .privateMaterialUnavailable:
-                        Tag(text: "unavailable")
+                        Tag(text: "Unavailable")
                     case .legacyAlgorithmDisabled:
-                        Tag(text: "disabled")
+                        Tag(text: "Disabled")
                     case .notBackedUp, .backupExported, .deviceBoundUnrecoverable:
                         EmptyView()
                     }
                 }
             }
             .padding(.vertical, 10)
-            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(isSelected ? T.inputBg : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
             .contentShape(RoundedRectangle(cornerRadius: 6))
         }
         .buttonStyle(.plain)
@@ -521,66 +360,33 @@ struct KeysPageView: View {
     @ViewBuilder
     private var deviceAccessSection: some View {
         if !trackedDeviceAccess.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("device access")
-                    .font(Typography.kicker)
-                    .tracking(0.6)
-                    .foregroundStyle(T.fgDim)
-                    .textCase(.uppercase)
-
+            Section("Device Access") {
                 ForEach(trackedDeviceAccess) { tracked in
                     let item = tracked.installation
-                    VStack(alignment: .leading, spacing: 7) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "rectangle.on.rectangle.angled")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(T.accent)
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.peerDeviceName ?? String(localized: "other device"))
-                                    .font(Typography.tesseraMono(size: 11.5, weight: .medium))
-                                    .foregroundStyle(T.fg)
-                                Text(verbatim: "\(deviceAccessDirectionLabel(item.direction)) · \(item.hostLabel)")
-                                    .font(Typography.tesseraMono(size: 9.5))
-                                    .foregroundStyle(T.fgMuted)
-                                Text(verbatim: "\(item.endpoint) · \(item.flow.rawValue)")
-                                    .font(Typography.tesseraMono(size: 9))
-                                    .foregroundStyle(T.fgDim)
-                                    .lineLimit(2)
-                                if item.verificationState == .uncertain {
-                                    Text("remote state uncertain · retry revoke or verify manually")
-                                        .font(Typography.tesseraMono(size: 9))
-                                        .foregroundStyle(T.amber)
-                                }
-                            }
-                            Spacer(minLength: 6)
-                            Btn(
-                                revokingDeviceAccessID == tracked.id ? "revoking…" : "revoke",
-                                style: .danger,
-                                compact: true
-                            ) {
-                                revokeTrackedDeviceAccess(tracked)
-                            }
-                            .disabled(revokingDeviceAccessID != nil)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.peerDeviceName ?? String(localized: "Other device"))
+                        Text(verbatim: "\(deviceAccessDirectionLabel(item.direction)) · \(item.hostLabel)")
+                            .font(.footnote).foregroundStyle(.secondary)
+                        Text(verbatim: "\(item.endpoint) · \(item.flow.rawValue)")
+                            .font(.system(.footnote, design: .monospaced))
+                        if item.verificationState == .uncertain {
+                            Text("Remote state uncertain · retry revoke or verify manually").font(.footnote)
                         }
                         if let fingerprint = item.publicKeyFingerprint {
-                            Text(verbatim: fingerprint)
-                                .font(Typography.tesseraMono(size: 8.5))
-                                .foregroundStyle(T.fgDim)
-                                .lineLimit(1)
+                            Text(verbatim: fingerprint).font(.system(.footnote, design: .monospaced))
+                        }
+                        if let failure = deviceAccessFailures[tracked.id] {
+                            Text(verbatim: failure).font(.footnote).foregroundStyle(.secondary)
+                            Button("Dismiss") { deviceAccessFailures[tracked.id] = nil }
+                                .buttonStyle(.borderless)
                         }
                     }
-                    .padding(10)
-                    .background(T.inputBg)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 7)
-                            .stroke(T.border, lineWidth: 1)
+                    Button(revokingDeviceAccessID == tracked.id ? "Revoking…" : "Revoke", role: .destructive) {
+                        revokeTrackedDeviceAccess(tracked)
                     }
+                    .disabled(revokingDeviceAccessID != nil)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
-            .padding(.bottom, 6)
         }
     }
 
@@ -588,9 +394,9 @@ struct KeysPageView: View {
         _ direction: KeySecurityRecord.RemoteAccessDirection
     ) -> String {
         switch direction {
-        case .localInstallation: return String(localized: "installed here")
-        case .grantedToPeer: return String(localized: "granted from this device")
-        case .receivedFromPeer: return String(localized: "received for this device")
+        case .localInstallation: return String(localized: "Installed here")
+        case .grantedToPeer: return String(localized: "Granted from this device")
+        case .receivedFromPeer: return String(localized: "Received for this device")
         }
     }
 
@@ -598,14 +404,15 @@ struct KeysPageView: View {
         _ tracked: KeySecurityMetadataStore.TrackedRemoteInstallation
     ) {
         guard revokingDeviceAccessID == nil else { return }
+        deviceAccessFailures[tracked.id] = nil
         guard let host = hosts.first(where: { $0.id == tracked.installation.hostID }) else {
-            showToast("The tracked host is no longer configured on this device")
+            showDeviceAccessFailure(String(localized: "The tracked host is no longer configured on this device"), id: tracked.id)
             return
         }
         let line = tracked.installation.authorizedKeysLine
             ?? keys.first(where: { $0.id == tracked.keyID })?.authorizedKeysLine
         guard let line, !line.isEmpty else {
-            showToast("This older ledger entry has no public key material; revoke it from the host manually")
+            showDeviceAccessFailure(String(localized: "This older ledger entry has no public key material; revoke it from the host manually"), id: tracked.id)
             return
         }
         let hostSnapshot = Host(from: host)
@@ -615,13 +422,16 @@ struct KeysPageView: View {
                 on: hostSnapshot
             )
         } catch {
-            showToast(verbatim: error.localizedDescription)
+            showDeviceAccessFailure(error.localizedDescription, id: tracked.id)
             return
         }
 
         revokingDeviceAccessID = tracked.id
         Task { @MainActor in
-            defer { revokingDeviceAccessID = nil }
+            defer {
+                deviceAccessRevision += 1
+                revokingDeviceAccessID = nil
+            }
             do {
                 let targetKey = keys.first(where: { $0.id == tracked.keyID })
                 let ledgerContext = RemoteAuthorizedKeysInstaller.LedgerContext(
@@ -665,81 +475,84 @@ struct KeysPageView: View {
                         ledgerContext: ledgerContext
                     )
                 }
-                deviceAccessRevision += 1
-                showToast("device access revoked on \(tracked.installation.hostLabel)")
+                deviceAccessSuccess = String(localized: "Device access revoked on \(tracked.installation.hostLabel)")
             } catch {
-                showToast("Revocation failed: \(error.localizedDescription)")
+                showDeviceAccessFailure(String(localized: "Revocation failed: \(error.localizedDescription)"), id: tracked.id)
             }
         }
     }
 
-    private func keyDetail(_ key: StoredKey) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(displayName(for: key))
-                .font(Typography.tesseraMono(size: 28, weight: .medium))
-                .foregroundStyle(T.fg)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.bottom, 10)
+    private func showDeviceAccessFailure(_ text: String, id: String) {
+        deviceAccessFailures[id] = text
+        UIAccessibility.post(notification: .announcement, argument: text)
+    }
 
+    private func keyDetail(_ key: StoredKey) -> some View {
+        Group {
+            Section("Keys") {
             keyBadges(for: key)
-                .padding(.bottom, 8)
 
             Text(verbatim: keyUsageSummary(for: key))
-                .font(Typography.tesseraMono(size: 13))
+                .font(.body)
                 .foregroundStyle(T.fgDim)
-                .padding(.bottom, 28)
+                .font(.footnote)
+            }
 
-            Field(label: "type") {
+            SettingsFormField(label: "Type") {
                 staticValue(key.algorithm.displayName, size: 13, color: T.fg)
             }
 
-            Field(label: "fingerprint (sha256)") {
-                staticValue(fingerprint(for: key), size: 11, color: T.fgMuted)
+            SettingsFormField(label: "Fingerprint (SHA256)") {
+                staticValue(fingerprint(for: key), size: 11, color: T.fgMuted, mono: true)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Field(label: "public key") {
-                staticValue(key.authorizedKeysLine, size: 11, color: T.fgMuted)
+            SettingsFormField(label: "Public Key") {
+                staticValue(key.authorizedKeysLine, size: 11, color: T.fgMuted, mono: true)
                     .lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
 
                 if key.isSecureEnclave {
                     enclaveNote(
-                        "private key never leaves this device. sync, export, and copy-private-key are disabled."
+                        "Private key never leaves this device. Sync, export, and copy-private-key are disabled."
                     )
-                    .padding(.top, 10)
                 }
 
                 if key.algorithm == .rsa {
                     Text("Legacy RSA is disabled: Tessera cannot authenticate with or install this key. Generate an Ed25519 replacement, install it with a different working credential, then retire this RSA key.")
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(.body)
                         .foregroundStyle(T.red)
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 10)
                 } else {
                     publicKeyActions(for: key)
-                    .padding(.top, 10)
                 }
 
                 if let toastText {
                     Text(verbatim: toastText)
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(.body)
                         .foregroundStyle(T.fgDim)
-                        .padding(.top, 8)
                 }
             }
 
             recoverySection(for: key)
-                .padding(.bottom, 22)
 
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 1)
-                .padding(.top, 6)
-                .padding(.bottom, 20)
-
-            VStack(spacing: 14) {
+            Group {
+                SettingsFormToggle(
+                    title: "Allow Agent Forwarding",
+                    subtitle: "Every signature requires biometrics or passcode on this device.",
+                    isOn: Binding(
+                        get: { key.agentForwarding },
+                        set: { enabled in
+                            let previous = key.agentForwarding
+                            key.agentForwarding = enabled
+                            SSHAgentAdmission.shared.cancel(keyID: key.id)
+                            do { try modelContext.save() }
+                            catch { key.agentForwarding = previous }
+                        }
+                    )
+                )
+                .disabled(key.algorithm == .rsa)
                 if key.isSecureEnclave {
                     let boundaryProtection = KeyOwnerPresencePolicy
                         .currentBoundaryProtection(
@@ -747,8 +560,8 @@ struct KeysPageView: View {
                             metadata: securityMetadata
                         )
                     if boundaryProtection == .deviceUnlocked {
-                        ToggleRow(
-                            title: "require biometrics or passcode",
+                        SettingsFormToggle(
+                            title: "Require Biometrics or Passcode",
                             subtitle: "Tessera authenticates you before using this hardware-bound key",
                             isOn: Binding(
                                 get: { key.requiresBiometric },
@@ -761,21 +574,21 @@ struct KeysPageView: View {
                     } else {
                         HStack {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("biometrics or passcode")
-                                    .font(Typography.tesseraMono(size: 13))
+                                Text("Biometrics or Passcode")
+                                    .font(.body)
                                     .foregroundStyle(T.fg)
                                 Text("Face ID/Touch ID or passcode is permanently enforced for this older Secure Enclave key")
-                                    .font(Typography.tesseraMono(size: 11))
+                                    .font(.body)
                                     .foregroundStyle(T.fgDim)
                             }
                             Spacer()
-                            Tag(text: "enforced")
+                            Tag(text: "Enforced")
                         }
                         .padding(.vertical, 8)
                     }
                 } else {
-                    ToggleRow(
-                        title: "require biometrics or passcode",
+                    SettingsFormToggle(
+                        title: "Require Biometrics or Passcode",
                         subtitle: "Face ID/Touch ID or passcode whenever Tessera accesses this key",
                         isOn: Binding(
                             get: { key.requiresBiometric },
@@ -789,11 +602,11 @@ struct KeysPageView: View {
                     if hasStaleUserPresenceBoundary(for: key) {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("This key is still protected by iOS. Confirm once to finish turning protection off, then Tessera can use it without authentication.")
-                                .font(Typography.tesseraMono(size: 10))
+                                .font(.body)
                                 .foregroundStyle(T.fgDim)
                                 .fixedSize(horizontal: false, vertical: true)
 
-                            Btn("finish turning protection off…", compact: true) {
+                            Button("Finish Turning Protection Off…") {
                                 updateProtection(for: key, enabled: false)
                             }
                             .disabled(protectionUpdateKeyID != nil)
@@ -803,47 +616,38 @@ struct KeysPageView: View {
             }
 
             usedBySection(for: key)
-                .padding(.top, 34)
 
-            HStack(spacing: 10) {
-                Btn("delete local private key…", style: .danger, compact: true) {
+            Section {
+                Button("Delete Local Private Key…", role: .destructive) {
                     deleteCandidateID = key.id
                 }
 
                 if !key.isSecureEnclave && key.algorithm == .ed25519 {
-                    Btn("export private key…", compact: true) {
+                    Button("Export Private Key…") {
                         recoveryPassphraseAction = .export(keyID: key.id)
                     }
                 }
             }
-            .padding(.top, 40)
+
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+
+            .buttonStyle(.borderless)
     }
 
     @ViewBuilder
     private func publicKeyActions(for key: StoredKey) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) {
-                copyPublicKeyButton(for: key)
-                sharePublicKeyButton()
-                copyPublicKeyToHostButton(for: key)
-            }
-
-            VStack(alignment: .leading, spacing: 8) {
-                copyPublicKeyButton(for: key)
-                sharePublicKeyButton()
-                copyPublicKeyToHostButton(for: key)
-            }
-        }
-        // Outside ViewThatFits, which builds both layouts of the row.
-        .systemShareSheet(isPresented: $publicKeyShareVisible) {
-            [PublicKeySharePayload(publicKey: key.authorizedKeysLine).shareValue]
+        Group {
+            copyPublicKeyButton(for: key)
+            sharePublicKeyButton()
+                .systemShareSheet(isPresented: $publicKeyShareVisible) {
+                    [PublicKeySharePayload(publicKey: key.authorizedKeysLine).shareValue]
+                }
+            copyPublicKeyToHostButton(for: key)
         }
     }
 
     private func copyPublicKeyButton(for key: StoredKey) -> some View {
-        Btn("copy public key", compact: true) {
+        Button("Copy Public Key") {
             let payload = PublicKeyCopyPayload(
                 publicKey: key.authorizedKeysLine
             )
@@ -861,50 +665,27 @@ struct KeysPageView: View {
     }
 
     private func sharePublicKeyButton() -> some View {
-        Button {
-            publicKeyShareVisible = true
-        } label: {
-            Text("share")
-                .font(Typography.tesseraMono(size: 13))
-                .foregroundStyle(T.fg)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(T.border, lineWidth: 1)
-                )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("share public key")
-        .accessibilityHint("Shares public material only")
+        Button("Share") { publicKeyShareVisible = true }
+            .accessibilityLabel("Share Public Key")
+            .accessibilityHint("Shares public material only")
     }
 
     private func copyPublicKeyToHostButton(for key: StoredKey) -> some View {
-        Btn("copy to host…", compact: true) {
+        Button("Copy to Host…") {
             requestCopyToHost(for: key)
         }
     }
 
-    private func staticValue(_ text: String, size: CGFloat, color: Color) -> some View {
+    private func staticValue(_ text: String, size: CGFloat, color: Color, mono: Bool = false) -> some View {
         Text(verbatim: text)
-            .font(Typography.tesseraMono(size: size))
+            .font(mono ? .system(.body, design: .monospaced) : .body)
             .foregroundStyle(color)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(T.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(T.border, lineWidth: 1)
-            )
     }
 
     @ViewBuilder
     private func keyBadges(for key: StoredKey) -> some View {
-        HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             keyBadge(
                 verbatimText: badgeAlgorithmName(for: key.algorithm),
                 background: T.inputBg,
@@ -914,7 +695,7 @@ struct KeysPageView: View {
 
             if key.isSecureEnclave {
                 keyBadge(
-                    text: "secure enclave",
+                    text: "Secure Enclave",
                     background: T.accentSoft,
                     border: T.accent,
                     foreground: T.accent
@@ -923,7 +704,7 @@ struct KeysPageView: View {
 
             if ownerPresenceIsEffectivelyRequired(for: key) {
                 keyBadge(
-                    text: "user presence",
+                    text: "User Presence",
                     background: T.panelBg,
                     border: T.border,
                     foreground: T.fgDim
@@ -933,49 +714,49 @@ struct KeysPageView: View {
             switch recoveryState(for: key) {
             case .missingPrivateMaterial:
                 keyBadge(
-                    text: "private material missing",
+                    text: "Private material missing",
                     background: T.panelBg,
                     border: T.red,
                     foreground: T.red
                 )
             case .mismatchedPrivateMaterial:
                 keyBadge(
-                    text: "private material mismatch",
+                    text: "Private material mismatch",
                     background: T.panelBg,
                     border: T.red,
                     foreground: T.red
                 )
             case .invalidPrivateMaterial:
                 keyBadge(
-                    text: "private material invalid",
+                    text: "Private material invalid",
                     background: T.panelBg,
                     border: T.red,
                     foreground: T.red
                 )
             case .privateMaterialUnavailable:
                 keyBadge(
-                    text: "integrity unavailable",
+                    text: "Integrity unavailable",
                     background: T.panelBg,
                     border: T.border,
                     foreground: T.fgDim
                 )
             case .legacyAlgorithmDisabled:
                 keyBadge(
-                    text: "legacy rsa disabled",
+                    text: "Legacy RSA disabled",
                     background: T.panelBg,
                     border: T.red,
                     foreground: T.red
                 )
             case .notBackedUp:
                 keyBadge(
-                    text: "recovery not exported",
+                    text: "Recovery not exported",
                     background: T.panelBg,
                     border: T.border,
                     foreground: T.fgDim
                 )
             case .backupExported:
                 keyBadge(
-                    text: "recovery exported",
+                    text: "Recovery exported",
                     background: T.panelBg,
                     border: T.green,
                     foreground: T.green
@@ -983,7 +764,7 @@ struct KeysPageView: View {
             case .deviceBoundUnrecoverable(let acknowledged):
                 if acknowledged {
                     keyBadge(
-                        text: "device-loss risk acknowledged",
+                        text: "Device-loss risk acknowledged",
                         background: T.panelBg,
                         border: T.border,
                         foreground: T.fgDim
@@ -1018,25 +799,12 @@ struct KeysPageView: View {
         border: Color,
         foreground: Color
     ) -> some View {
-        label
-            // Locale-aware, unlike `String.uppercased()`.
-            .textCase(.uppercase)
-            .font(Typography.tesseraMono(size: 10))
-            .tracking(0.6)
-            .foregroundStyle(foreground)
-            .padding(.vertical, 3)
-            .padding(.horizontal, 8)
-            .background(background)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .overlay(
-                RoundedRectangle(cornerRadius: 4)
-                    .stroke(border, lineWidth: 1)
-            )
+        label.font(.footnote).foregroundStyle(foreground)
     }
 
     private func enclaveNote(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(Typography.tesseraMono(size: 11))
+            .font(.body)
             .foregroundStyle(T.fgDim)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.leading, 10)
@@ -1061,37 +829,29 @@ struct KeysPageView: View {
     private func usedBySection(for key: StoredKey) -> some View {
         let hostNames = usedHostNames(for: key)
 
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("used by")
-                .font(Typography.tesseraMono(size: 13, weight: .medium))
-                .foregroundStyle(T.fg)
-
+        return Section("Used By") {
             if hostNames.isEmpty {
-                Text("no hosts use this key yet")
-                    .font(Typography.tesseraMono(size: 13))
+                Text("No hosts use this key yet")
+                    .font(.body)
                     .foregroundStyle(T.fgDim)
             } else {
-                FlowTags(names: hostNames)
+                ForEach(hostNames, id: \.self) { name in Text(verbatim: name) }
             }
         }
     }
 
     @ViewBuilder
     private func recoverySection(for key: StoredKey) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("recovery")
-                .font(Typography.tesseraMono(size: 13, weight: .medium))
-                .foregroundStyle(T.fg)
-
+        Section("Recovery") {
             switch recoveryState(for: key) {
             case .missingPrivateMaterial:
                 Text("The metadata for this key exists, but its private material is missing from Keychain. Tessera will not restore sessions or authenticate with it.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body)
                     .foregroundStyle(T.red)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !key.isSecureEnclave {
-                    Btn("restore from recovery file…", compact: true) {
+                    Button("Restore from Recovery File…") {
                         recoveryFilePurpose = .restore(keyID: key.id)
                         showRecoveryFileImporter = true
                     }
@@ -1099,12 +859,12 @@ struct KeysPageView: View {
 
             case .mismatchedPrivateMaterial:
                 Text("The private material stored under this key ID derives a different public key. Tessera will not restore sessions, authenticate, copy, or install it.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body)
                     .foregroundStyle(T.red)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !key.isSecureEnclave && key.algorithm == .ed25519 {
-                    Btn("repair from matching recovery file…", compact: true) {
+                    Button("Repair from Matching Recovery File…") {
                         recoveryFilePurpose = .restore(keyID: key.id)
                         showRecoveryFileImporter = true
                     }
@@ -1112,12 +872,12 @@ struct KeysPageView: View {
 
             case .invalidPrivateMaterial:
                 Text("The private material is malformed for this key type. Tessera will not use it. Restore the matching Ed25519 recovery file or rotate the key.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body)
                     .foregroundStyle(T.red)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !key.isSecureEnclave && key.algorithm == .ed25519 {
-                    Btn("repair from matching recovery file…", compact: true) {
+                    Button("Repair from Matching Recovery File…") {
                         recoveryFilePurpose = .restore(keyID: key.id)
                         showRecoveryFileImporter = true
                     }
@@ -1125,13 +885,13 @@ struct KeysPageView: View {
 
             case .privateMaterialUnavailable:
                 Text("iOS could not complete a non-interactive integrity check. Tessera is failing closed for session restore and remote installation until the key becomes available.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body)
                     .foregroundStyle(T.red)
                     .fixedSize(horizontal: false, vertical: true)
 
             case .legacyAlgorithmDisabled:
                 Text("Legacy RSA authentication and installation are disabled because this SSH stack cannot prove RSA-SHA2 use. Generate an Ed25519 replacement and install it with a different credential before deleting this key.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body)
                     .foregroundStyle(T.red)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -1139,44 +899,44 @@ struct KeysPageView: View {
                 Text(key.algorithm == .ed25519
                     ? "No verified recovery export is recorded. Device loss or local deletion may permanently remove this credential."
                     : "This legacy software key type cannot be exported safely by this version. Generate a recoverable Ed25519 key, install it alongside this credential, then retire this key.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body)
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if key.algorithm == .ed25519 {
-                    Btn("protect recovery key…", compact: true) {
+                    Button("Protect Recovery Key…") {
                         recoveryPassphraseAction = .export(keyID: key.id)
                     }
                 } else {
-                    Btn("acknowledge risk before remote use…", compact: true) {
+                    Button("Acknowledge Risk Before Remote Use…") {
                         riskAcknowledgementKeyID = key.id
                     }
                 }
 
             case .backupExported(let date, let exportedFingerprint):
-                Text("Encrypted OpenSSH recovery exported \(detailDate(date)). Fingerprint \(exportedFingerprint).")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Encrypted OpenSSH recovery exported \(detailDate(date)). Fingerprint \(Text(exportedFingerprint).font(Typography.code(size: 11))).")
+                    .font(.body.monospacedDigit())
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 8) {
-                    Btn("verify recovery file…", compact: true) {
+                    Button("Verify Recovery File…") {
                         recoveryFilePurpose = .verify(keyID: key.id)
                         showRecoveryFileImporter = true
                     }
-                    Btn("export a new copy…", compact: true) {
+                    Button("Export a New Copy…") {
                         recoveryPassphraseAction = .export(keyID: key.id)
                     }
                 }
 
             case .deviceBoundUnrecoverable(let acknowledged):
                 Text("Secure Enclave private material cannot leave this device. Keep a second, recoverable credential authorized on every host that uses it.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body)
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if !acknowledged {
-                    Btn("acknowledge device-loss risk…", compact: true) {
+                    Button("Acknowledge Device-Loss Risk…") {
                         riskAcknowledgementKeyID = key.id
                     }
                 }
@@ -1189,7 +949,7 @@ struct KeysPageView: View {
         VStack {
             Spacer()
             Text(text)
-                .font(Typography.tesseraMono(size: 14))
+                .font(.body)
                 .foregroundStyle(T.fgDim)
                 .multilineTextAlignment(.center)
             Spacer()
@@ -1355,7 +1115,7 @@ struct KeysPageView: View {
                     )
                 }
                 recoveryPassphraseAction = nil
-                showToast("recovery file verified")
+                showToast("Recovery file verified")
 
             case .restore(_, let data):
                 let restoredProtection: KeyStore.KeyProtection =
@@ -1386,7 +1146,7 @@ struct KeysPageView: View {
                 )
                 recoveryPassphraseAction = nil
                 keyMaterialRevision += 1
-                showToast("private key restored")
+                showToast("Private key restored")
             }
         } catch {
             showToast(verbatim: error.localizedDescription)
@@ -1437,7 +1197,7 @@ struct KeysPageView: View {
                 fingerprint: fingerprint(for: key)
             )
             keyMaterialRevision += 1
-            showToast("encrypted recovery file exported")
+            showToast("Encrypted recovery file exported")
         case .failure(let error):
             showToast("Recovery export was not completed: \(error.localizedDescription)")
         }
@@ -1485,11 +1245,11 @@ struct KeysPageView: View {
             keyMaterialRevision += 1
             materialIntegrity.removeValue(forKey: key.id)
             if remotelyRevokedCount > 0 {
-                showToast("local private key deleted after revoking \(remotelyRevokedCount) tracked remote authorizations")
+                showToast("Local private key deleted after revoking \(remotelyRevokedCount) tracked remote authorizations")
             } else if priorRemoteRevocation {
-                showToast("local private key deleted; earlier tracked remote revocation was preserved")
+                showToast("Local private key deleted; earlier tracked remote revocation was preserved")
             } else {
-                showToast("local private key deleted; remote authorizations were not revoked")
+                showToast("Local private key deleted; remote authorizations were not revoked")
             }
         } catch {
             deleteCandidateID = nil
@@ -1589,7 +1349,7 @@ struct KeysPageView: View {
             }
             refreshIntegrityReport()
             if failures == 0 {
-                showToast("orphaned private material deleted")
+                showToast("Orphaned private material deleted")
             } else {
                 showToast("Some orphaned Keychain items could not be deleted")
             }
@@ -1723,8 +1483,8 @@ struct KeysPageView: View {
             )
             showToast(
                 enabled
-                    ? "key authentication on"
-                    : "key authentication off - future key use will not require authentication"
+                    ? "Key authentication on"
+                    : "Key authentication off - future key use will not require authentication"
             )
         } catch {
             DiagnosticLogStore.appendKeys(
@@ -1826,8 +1586,8 @@ struct KeysPageView: View {
             )
             showToast(
                 enabled
-                    ? "key protection on"
-                    : "key protection off - future key use will not require authentication"
+                    ? "Key protection on"
+                    : "Key protection off - future key use will not require authentication"
             )
         } catch {
             DiagnosticLogStore.appendKeys(
@@ -1860,12 +1620,12 @@ struct KeysPageView: View {
     }
 
     private func displayName(for key: StoredKey) -> String {
-        key.name.isEmpty ? String(localized: "unnamed key") : key.name
+        key.name.isEmpty ? String(localized: "Unnamed key") : key.name
     }
 
     private func relativeDate(_ date: Date) -> String {
         if Calendar.current.isDateInToday(date) {
-            return String(localized: "today")
+            return String(localized: "Today")
         }
         return date.formatted(.dateTime.month(.abbreviated).day())
     }
@@ -1881,7 +1641,7 @@ struct KeysPageView: View {
         let created = detailDate(key.createdAt)
         guard let lastUsed = connectionActivity.lastUsedAt(for: key.id) else {
             return String(
-                localized: "created \(created)  ·  last used on this device not recorded",
+                localized: "Created \(created)  ·  last used on this device not recorded",
                 comment: "Key detail line. The argument is a formatted date."
             )
         }
@@ -1889,22 +1649,16 @@ struct KeysPageView: View {
             .dateTime.year().month(.abbreviated).day().hour().minute()
         )
         return String(
-            localized: "created \(created)  ·  last used on this device \(used)",
+            localized: "Created \(created)  ·  last used on this device \(used)",
             comment: "Key detail line. Both arguments are formatted dates."
         )
     }
 
-    private func applyInitialSelectionIfNeeded() {
-        guard !didDefaultSelection, selectedID == nil, let first = keys.first else { return }
-        selectedID = first.id
-        didDefaultSelection = true
-    }
 
     private func reconcileSelectionAfterDataChange() {
         if let selectedID, !keys.contains(where: { $0.id == selectedID }) {
             self.selectedID = nil
         }
-        applyInitialSelectionIfNeeded()
     }
 
     private func saveModelContext(_ action: String) {
@@ -1985,9 +1739,9 @@ private enum RecoveryPassphrasePurpose {
 
     var title: String {
         switch self {
-        case .export: return String(localized: "protect recovery key")
-        case .verify: return String(localized: "verify recovery file")
-        case .restore: return String(localized: "restore private key")
+        case .export: return String(localized: "Protect Recovery Key")
+        case .verify: return String(localized: "Verify Recovery File")
+        case .restore: return String(localized: "Restore Private Key")
         }
     }
 
@@ -2057,33 +1811,33 @@ private struct RecoveryPassphraseModal: View {
                     .foregroundStyle(T.fg)
 
                 Text(verbatim: keyName)
-                    .font(Typography.tesseraMono(size: 12))
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgMuted)
 
                 Text(purpose.explanation)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Field(label: "recovery-file passphrase") {
+                Field(label: "Recovery-File Passphrase") {
                     Input(text: $passphrase, placeholder: "", secure: true)
                 }
 
                 if purpose == .export {
-                    Field(label: "confirm passphrase") {
+                    Field(label: "Confirm Passphrase") {
                         Input(text: $confirmation, placeholder: "", secure: true)
                     }
                 }
 
                 if let validationError {
                     Text(verbatim: validationError)
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11))
                         .foregroundStyle(T.red)
                 }
 
                 HStack(spacing: 10) {
                     Spacer()
-                    Btn("cancel", compact: true, action: cancel)
+                    Btn("Cancel", compact: true, action: cancel)
                     Btn(submitTitle, style: .primary, compact: true, action: submit)
                 }
             }
@@ -2102,8 +1856,8 @@ private struct RecoveryPassphraseModal: View {
                 Color.black
                     .ignoresSafeArea()
                     .overlay {
-                        Text("recovery operation hidden")
-                            .font(Typography.tesseraMono(size: 13))
+                        Text("Recovery operation hidden")
+                            .font(Typography.ui(size: 13))
                             .foregroundStyle(.white.opacity(0.8))
                     }
                     .zIndex(100)
@@ -2130,9 +1884,9 @@ private struct RecoveryPassphraseModal: View {
 
     private var submitTitle: LocalizedStringKey {
         switch purpose {
-        case .export: return "export encrypted file…"
-        case .verify: return "verify"
-        case .restore: return "restore"
+        case .export: return "Export Encrypted File…"
+        case .verify: return "Verify"
+        case .restore: return "Restore"
         }
     }
 
@@ -2185,37 +1939,37 @@ private struct KeyRiskAcknowledgementModal: View {
             Color.black.opacity(0.65).ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 14) {
-                Text(key.isSecureEnclave ? "device-bound key" : "recovery not exported")
+                Text(key.isSecureEnclave ? "Device-Bound Key" : "Recovery Not Exported")
                     .font(Typography.sheetTitle)
                     .foregroundStyle(T.fg)
 
                 Text(verbatim: fingerprint)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.code(size: 11))
                     .foregroundStyle(T.fgMuted)
 
                 Text(key.isSecureEnclave
                     ? "This Secure Enclave key can never be recovered after device loss. Before installing it remotely, keep a second recoverable credential on that host."
                     : "This software key has no recorded recovery export. Installing it as the only remote credential can permanently lock you out after device loss or accidental deletion.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if isPhone {
                     VStack(spacing: 8) {
                         if let onExport {
-                            Btn("export recovery first", style: .primary, full: true, action: onExport)
+                            Btn("Export Recovery First", style: .primary, full: true, action: onExport)
                         }
-                        Btn("I understand · continue", style: .danger, full: true, action: onAcknowledge)
-                        Btn("cancel", full: true, action: onCancel)
+                        Btn("I Understand · Continue", style: .danger, full: true, action: onAcknowledge)
+                        Btn("Cancel", full: true, action: onCancel)
                     }
                 } else {
                     HStack(spacing: 10) {
-                        Btn("cancel", compact: true, action: onCancel)
+                        Btn("Cancel", compact: true, action: onCancel)
                         Spacer()
                         if let onExport {
-                            Btn("export recovery first", style: .primary, compact: true, action: onExport)
+                            Btn("Export Recovery First", style: .primary, compact: true, action: onExport)
                         }
-                        Btn("I understand · continue", style: .danger, compact: true, action: onAcknowledge)
+                        Btn("I Understand · Continue", style: .danger, compact: true, action: onAcknowledge)
                     }
                 }
             }
@@ -2256,27 +2010,27 @@ private struct KeyDeletionConfirmationModal: View {
             Color.black.opacity(0.65).ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 14) {
-                Text("delete local private key")
+                Text("Delete Local Private Key")
                     .font(Typography.sheetTitle)
                     .foregroundStyle(T.red)
 
                 Text(verbatim: fingerprint)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.code(size: 11))
                     .foregroundStyle(T.fgMuted)
 
                 Text(verbatim: backupDescription)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
                 // Two independently pluralized counts in one sentence; the
                 // String Catalog carries a substitution for each.
                 Text("Local references: \(identityCount) identities and \(hostNames.count) hosts. They will be detached before deletion.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11).monospacedDigit())
                     .foregroundStyle(T.fgDim)
 
                 Text("Known remote installations: \(securityRecord.remoteInstallations.count). Deleting locally does not revoke any authorized_keys entry; remove this public key from every remote host separately.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11).monospacedDigit())
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -2292,20 +2046,20 @@ private struct KeyDeletionConfirmationModal: View {
                         } else {
                             if eligibleRemoteRevocationCount > 0 {
                                 Btn(
-                                    "revoke on \(eligibleRemoteRevocationCount) tracked hosts & delete",
+                                    "Revoke on \(eligibleRemoteRevocationCount) Tracked Hosts & Delete",
                                     style: .primary,
                                     full: true,
                                     action: onRevokeAndConfirm
                                 )
                             }
-                            Btn("local delete only", style: .danger, full: true, action: onConfirm)
+                            Btn("Local Delete Only", style: .danger, full: true, action: onConfirm)
                         }
-                        Btn("cancel", full: true, action: onCancel)
+                        Btn("Cancel", full: true, action: onCancel)
                             .disabled(isWorking)
                     }
                 } else {
                     HStack(spacing: 10) {
-                        Btn("cancel", compact: true, action: onCancel)
+                        Btn("Cancel", compact: true, action: onCancel)
                             .disabled(isWorking)
                         Spacer()
                         if isWorking {
@@ -2314,13 +2068,13 @@ private struct KeyDeletionConfirmationModal: View {
                         } else {
                             if eligibleRemoteRevocationCount > 0 {
                                 Btn(
-                                    "revoke on \(eligibleRemoteRevocationCount) tracked hosts & delete",
+                                    "Revoke on \(eligibleRemoteRevocationCount) Tracked Hosts & Delete",
                                     style: .primary,
                                     compact: true,
                                     action: onRevokeAndConfirm
                                 )
                             }
-                            Btn("local delete only", style: .danger, compact: true, action: onConfirm)
+                            Btn("Local Delete Only", style: .danger, compact: true, action: onConfirm)
                         }
                     }
                 }
@@ -2365,25 +2119,25 @@ private struct OrphanedKeyCleanupModal: View {
             Color.black.opacity(0.65).ignoresSafeArea()
 
             VStack(alignment: .leading, spacing: 14) {
-                Text("delete orphaned private material")
+                Text("Delete Orphaned Private Material")
                     .font(Typography.sheetTitle)
                     .foregroundStyle(T.red)
 
                 Text("Tessera found \(count) Keychain items with no matching key metadata. They cannot be selected, authenticated with, exported, or associated with a host. This removes only those inaccessible orphaned items.")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11).monospacedDigit())
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
 
                 if isPhone {
                     VStack(spacing: 8) {
-                        Btn("delete \(count) orphaned items", style: .danger, full: true, action: onConfirm)
-                        Btn("cancel", full: true, action: onCancel)
+                        Btn("Delete \(count) Orphaned Items", style: .danger, full: true, action: onConfirm)
+                        Btn("Cancel", full: true, action: onCancel)
                     }
                 } else {
                     HStack(spacing: 10) {
-                        Btn("cancel", compact: true, action: onCancel)
+                        Btn("Cancel", compact: true, action: onCancel)
                         Spacer()
-                        Btn("delete \(count) orphaned items", style: .danger, compact: true, action: onConfirm)
+                        Btn("Delete \(count) Orphaned Items", style: .danger, compact: true, action: onConfirm)
                     }
                 }
             }

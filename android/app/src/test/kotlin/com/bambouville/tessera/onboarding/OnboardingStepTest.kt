@@ -37,13 +37,17 @@ class OnboardingStepTest {
     }
 
     @Test
-    fun showMeRunsOnlyStepsTwoSixSevenAndEightInWalkthroughOrder() {
-        val expected = listOf(OnboardingStepID.Keys, OnboardingStepID.Files, OnboardingStepID.Artifacts, OnboardingStepID.OpenInArtifacts)
-        for (enabled in listOf(false, true)) {
-            val full = onboardingSteps(enabled)
-            assertEquals(expected, whatsNewSteps(enabled).map { it.id })
-            assertEquals(listOf(full[1], full[5], full[6], full[7]), whatsNewSteps(enabled))
-        }
+    fun releaseCardListsAllEightFeatures() {
+        assertEquals(listOf("look", "changes", "comments", "links", "forwarding", "threads", "prompts", "fonts"),
+            whatsNewFeatures.map { it.id })
+        assertEquals(listOf(
+            R.string.app_whats_new_look_title,
+            R.string.app_whats_new_changes_title, R.string.app_whats_new_comments_title,
+            R.string.app_whats_new_links_title, R.string.app_whats_new_forwarding_title,
+            R.string.app_whats_new_threads_title, R.string.app_whats_new_prompts_title,
+            R.string.app_whats_new_fonts_title,
+        ), whatsNewFeatures.map { it.title })
+        assertTrue(whatsNewFeatures.all { it.body != 0 })
     }
 
     @Test

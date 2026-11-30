@@ -38,7 +38,7 @@ let package = Package(
     ],
     targets: [
         .target(name: "TesseraDomainCore"),
-        .target(name: "TesseraArtifactsCore", dependencies: ["TesseraDomainCore"]),
+        .target(name: "TesseraArtifactsCore", dependencies: ["TesseraDomainCore", .product(name: "Crypto", package: "swift-crypto")]),
         .target(
             name: "TesseraProtocolCore",
             dependencies: [
@@ -156,7 +156,7 @@ let package = Package(
             ]
         ),
         .testTarget(name: "TesseraDomainCoreTests", dependencies: ["TesseraDomainCore"]),
-        .testTarget(name: "TesseraArtifactsCoreTests", dependencies: ["TesseraArtifactsCore"]),
+        .testTarget(name: "TesseraArtifactsCoreTests", dependencies: ["TesseraArtifactsCore"], resources: [.process("Fixtures")]),
         .testTarget(name: "TesseraProtocolCoreTests", dependencies: ["TesseraProtocolCore"]),
         .testTarget(name: "TesseraTrustCoreTests", dependencies: ["TesseraTrustCore"]),
         .testTarget(name: "TesseraInputCoreTests", dependencies: ["TesseraInputCore"]),

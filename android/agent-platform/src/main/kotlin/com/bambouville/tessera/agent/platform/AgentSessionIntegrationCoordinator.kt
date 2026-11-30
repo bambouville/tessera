@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -142,11 +143,13 @@ class AgentSessionIntegrationCoordinator(
         override fun supportsLifecycle(binding: AgentEndpointBinding, provider: AgentProofProvider): Boolean =
             provider == AgentProofProvider.CLAUDE || provider == AgentProofProvider.CODEX
     },
+    private val monotonicNanos: () -> Long = System::nanoTime,
     /** Records each change of a session's status: its kind and reason code, never a host's words. */
     private val diagnostics: ((String, Map<String, String>) -> Unit)? = null,
 ) : AutoCloseable {
     private data class IntegrationCheckState(
         val binding: AgentEndpointBinding,
+        val endpoint: AgentSessionEndpoint,
         val mutex: Mutex = Mutex(),
         var installation: AgentIntegrationStatus? = null,
         var installationCheckedAtNanos: Long = 0,
@@ -155,6 +158,19 @@ class AgentSessionIntegrationCoordinator(
 
     private val checkStates = ConcurrentHashMap<AgentSessionKey, IntegrationCheckState>()
     private val bindings = ConcurrentHashMap<AgentSessionKey, AgentEndpointBinding>()
+    private class PeriodicDiscovery(val endpoint: AgentSessionEndpoint, val binding: AgentEndpointBinding) {
+        val mutex = Mutex()
+        @Volatile var sampledAt: Long? = null
+        var snapshot: AgentProcessDiscoverySnapshot? = null
+    }
+    private val periodicDiscovery = ConcurrentHashMap<AgentSessionKey, PeriodicDiscovery>()
+    @Volatile private var surfaceVisible = false
+
+    fun setSurfaceVisible(visible: Boolean) {
+        surfaceVisible = visible
+        if (visible) periodicDiscovery.values.forEach { it.sampledAt = null }
+    }
+
     private val monitorJobs = ConcurrentHashMap<AgentSessionKey, Job>()
     private val lifecycleJobs = ConcurrentHashMap<AgentSessionKey, Job>()
     private val actionJobs = ConcurrentHashMap<AgentSessionKey, Job>()
@@ -169,6 +185,8 @@ class AgentSessionIntegrationCoordinator(
     private val statusValues = ConcurrentHashMap<AgentSessionKey, AgentSessionIntegrationStatus>()
     private val mutableStatuses = MutableStateFlow<Map<AgentSessionKey, AgentSessionIntegrationStatus>>(emptyMap())
     val statuses: StateFlow<Map<AgentSessionKey, AgentSessionIntegrationStatus>> = mutableStatuses.asStateFlow()
+    private val mutableCurrentInstallations = MutableStateFlow<Map<AgentSessionKey, AgentSessionEndpoint>>(emptyMap())
+    val currentInstallations = mutableCurrentInstallations.asStateFlow()
     private val mutableEvents = MutableSharedFlow<AgentSessionIntegrationEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<AgentSessionIntegrationEvent> = mutableEvents.asSharedFlow()
     @Volatile private var enabled = false
@@ -176,8 +194,9 @@ class AgentSessionIntegrationCoordinator(
     @Volatile private var latestBindings: List<AgentEndpointBinding> = emptyList()
 
     private val directoryObserver = scope.launch {
-        directory.sessions.collect { current ->
+        directory.registrationChanges.collect { current ->
             latestBindings = current
+            periodicDiscovery.entries.removeIf { (key, sample) -> directory.resolve(key) !== sample.endpoint }
             reconcile(current)
         }
     }
@@ -192,6 +211,8 @@ class AgentSessionIntegrationCoordinator(
         if (applicationForeground == value) return
         applicationForeground = value
         if (!value) {
+            periodicDiscovery.clear()
+            mutableCurrentInstallations.value = emptyMap()
             monitorJobs.values.forEach(Job::cancel)
             lifecycleJobs.values.forEach(Job::cancel)
             actionJobs.values.forEach(Job::cancel)
@@ -285,23 +306,26 @@ class AgentSessionIntegrationCoordinator(
             actionJobs.remove(key)?.cancel()
             bindings.remove(key)
             checkStates.remove(key)
+            mutableCurrentInstallations.update { it - key }
             trustedLifecycleProcesses.remove(key)
             statusValues.remove(key)
         }
         current.forEach { binding ->
+            val endpoint = directory.resolve(binding.key) ?: return@forEach
             val previous = bindings.put(binding.key, binding)
-            if (previous != binding) {
+            if (previous != binding || checkStates[binding.key]?.endpoint !== endpoint) {
                 monitorJobs.remove(binding.key)?.cancel()
                 lifecycleJobs.remove(binding.key)?.cancel()
                 actionJobs.remove(binding.key)?.cancel()
                 // Foreground PID and process-start identity are re-proved on
                 // every check. Changing only the visible tmux pane does not
                 // invalidate that route's lifecycle evidence.
-                if (previous == null || previous.hostID != binding.hostID ||
+                if (checkStates[binding.key]?.endpoint !== endpoint || previous == null || previous.hostID != binding.hostID ||
                     previous.transport != binding.transport ||
                     previous.tmuxSession != binding.tmuxSession
                 ) trustedLifecycleProcesses.remove(binding.key)
-                checkStates[binding.key] = IntegrationCheckState(binding)
+                mutableCurrentInstallations.update { it - binding.key }
+                checkStates[binding.key] = IntegrationCheckState(binding, endpoint)
                 // A tmux window or pane change keeps the session's last result
                 // until the recheck lands, as on iOS: otherwise every switch
                 // blinks the warning off and restarts its presentation hold.
@@ -309,9 +333,7 @@ class AgentSessionIntegrationCoordinator(
                 if (previous == null || statusValues[binding.key] == null) {
                     setStatus(binding, AgentSessionIntegrationKind.Checking)
                 }
-                directory.resolve(binding.key)?.let { endpoint ->
-                    startMonitoring(endpoint, binding)
-                }
+                startMonitoring(endpoint, binding)
             }
         }
         publishStatuses()
@@ -319,6 +341,10 @@ class AgentSessionIntegrationCoordinator(
 
     private fun startMonitoring(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding) {
         if (!applicationForeground) return
+        if (checkStates[binding.key]?.endpoint !== endpoint) {
+            trustedLifecycleProcesses.remove(binding.key)
+            checkStates[binding.key] = IntegrationCheckState(binding, endpoint)
+        }
         monitorJobs[binding.key] = scope.launch { monitorIntegration(endpoint, binding) }
         lifecycleJobs[binding.key] = scope.launch {
             endpoint.retainedLifecycleFrame(binding)?.let { frame ->
@@ -378,7 +404,7 @@ class AgentSessionIntegrationCoordinator(
         // the directory publishes, and the directory keeps only its latest
         // value: ending here on that visit froze the session's last status,
         // a stale warning included, until the next pane switch.
-        while (ownsBinding(binding)) {
+        while (ownsBinding(binding) && directory.resolve(binding.key) === endpoint) {
             if (endpoint.binding.value != binding) {
                 endpoint.binding.first { it == binding }
                 continue
@@ -386,7 +412,7 @@ class AgentSessionIntegrationCoordinator(
             val checked = checkState.mutex.withLock {
                 if (!checkIsCurrent(endpoint, binding)) return@withLock false
                 try {
-                    refreshIntegration(endpoint, binding)
+                    refreshIntegration(endpoint, binding, periodic = true)
                 } catch (failure: Throwable) {
                     if (failure is CancellationException) throw failure
                     setStatus(binding, AgentSessionIntegrationKind.Unavailable, "The shared Agent integration is unavailable.", reason = AgentSessionIntegrationReason.SharedIntegrationUnavailable)
@@ -408,8 +434,8 @@ class AgentSessionIntegrationCoordinator(
         }
     }
 
-    private suspend fun refreshIntegration(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding) {
-        val inspection = inspectIntegration(endpoint, binding) ?: return
+    private suspend fun refreshIntegration(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding, periodic: Boolean = false) {
+        val inspection = inspectIntegration(endpoint, binding, periodic = periodic) ?: return
         currentCoroutineContext().ensureActive()
         setDecision(
             binding,
@@ -432,6 +458,7 @@ class AgentSessionIntegrationCoordinator(
         endpoint: AgentSessionEndpoint,
         binding: AgentEndpointBinding,
         requestedAction: SharedAgentIntegrationDecisionAction? = null,
+        periodic: Boolean = false,
     ): IntegrationInspection? {
         if (!checkIsCurrent(endpoint, binding)) return null
         val probeCommand = runCatching { AgentIntegrationCommand.probeFromSharedCore() }.getOrElse {
@@ -451,6 +478,10 @@ class AgentSessionIntegrationCoordinator(
             }
         }
         if (!checkIsCurrent(endpoint, binding)) return null
+        mutableCurrentInstallations.update {
+            if ((installation as? AgentEndpointResult.Success)?.value == AgentIntegrationStatus.Current)
+                it + (binding.key to endpoint) else it - binding.key
+        }
         val installationValue = when (installation) {
             is AgentEndpointResult.Success -> installation.value
             AgentEndpointResult.StaleBinding -> return null
@@ -463,7 +494,7 @@ class AgentSessionIntegrationCoordinator(
                 return null
             }
         }
-        val discovery = discoverProcesses(endpoint, binding) ?: run {
+        val discovery = sampleProcesses(endpoint, binding, force = !periodic) ?: run {
             setStatus(
                 binding,
                 AgentSessionIntegrationKind.Unavailable,
@@ -622,9 +653,12 @@ class AgentSessionIntegrationCoordinator(
                     )
                     return
                 }
-                SharedAgentIntegrationInstallOutcome.Completed -> Unit
+                SharedAgentIntegrationInstallOutcome.Completed -> {
+                    checkStates[binding.key]?.installation = null
+                    mutableCurrentInstallations.update { it + (binding.key to endpoint) }
+                }
             }
-            val discovery = discoverProcesses(endpoint, binding) ?: run {
+            val discovery = sampleProcesses(endpoint, binding, force = true) ?: run {
                 setStatus(
                     binding,
                     AgentSessionIntegrationKind.Unavailable,
@@ -682,7 +716,6 @@ class AgentSessionIntegrationCoordinator(
                 }
             }
             mutableEvents.tryEmit(AgentSessionIntegrationEvent.Installed(binding.key, binding))
-            checkStates[binding.key]?.installation = null
             delay(150)
             refreshIntegration(endpoint, binding)
             return
@@ -701,7 +734,7 @@ class AgentSessionIntegrationCoordinator(
         binding: AgentEndpointBinding,
         persist: Boolean,
     ) {
-        val discovery = discoverProcesses(endpoint, binding) ?: run {
+        val discovery = sampleProcesses(endpoint, binding, force = true) ?: run {
             setStatus(binding, AgentSessionIntegrationKind.Unavailable, "The terminal process state could not be verified.", reason = AgentSessionIntegrationReason.ProcessStateUnverified)
             return
         }
@@ -740,17 +773,37 @@ class AgentSessionIntegrationCoordinator(
         }
     }
 
-    private suspend fun discoverProcesses(
-        endpoint: AgentSessionEndpoint,
-        binding: AgentEndpointBinding,
-    ): AgentProcessDiscoverySnapshot? {
+    /** Explicit checks refresh the same sample the two periodic callers share. */
+    suspend fun sampleProcesses(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding, force: Boolean = false): AgentProcessDiscoverySnapshot? {
+        fun current() = applicationForeground && directory.resolve(binding.key) === endpoint && endpoint.binding.value == binding &&
+            (!force || ownsBinding(binding))
+        if (!current()) return null
+        val sample = periodicDiscovery.compute(binding.key) { _, old ->
+            old?.takeIf { it.endpoint === endpoint && it.binding == binding } ?: PeriodicDiscovery(endpoint, binding)
+        } ?: return null
+        return sample.mutex.withLock {
+            if (!current() || periodicDiscovery[binding.key] !== sample) return@withLock null
+            val now = monotonicNanos()
+            val interval = if (surfaceVisible) 2_000_000_000L else 60_000_000_000L
+            if (force || sample.sampledAt?.let { now - it in 0L until interval } != true) {
+                val observed = discoverProcesses(endpoint, binding, ::current)
+                sample.snapshot = observed
+                sample.sampledAt = now
+            }
+            sample.snapshot.takeIf { current() && periodicDiscovery[binding.key] === sample }
+        }
+    }
+
+    private suspend fun discoverProcesses(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding,
+                                          current: () -> Boolean): AgentProcessDiscoverySnapshot? {
+        if (!current()) return null
         val scopeResult = endpoint.processDiscoveryScope(binding)
-        if (!checkIsCurrent(endpoint, binding)) return null
+        currentCoroutineContext().ensureActive()
+        if (!current()) return null
         val discoveryScope = (scopeResult as? AgentEndpointResult.Success)?.value ?: return null
         val result = endpoint.discoverProcesses(binding, AgentProcessDiscoveryCommands.command(discoveryScope))
         currentCoroutineContext().ensureActive()
-        if (!checkIsCurrent(endpoint, binding)) return null
-        return (result as? AgentEndpointResult.Success)?.value
+        return (result as? AgentEndpointResult.Success)?.value?.takeIf { current() }
     }
 
     /**
@@ -802,7 +855,7 @@ class AgentSessionIntegrationCoordinator(
     }
 
     private fun bindingIsCurrent(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding): Boolean =
-        ownsBinding(binding) && endpoint.binding.value == binding
+        ownsBinding(binding) && directory.resolve(binding.key) === endpoint && endpoint.binding.value == binding
 
     private fun ownsBinding(binding: AgentEndpointBinding): Boolean =
         enabled && applicationForeground && bindings[binding.key] == binding
@@ -897,6 +950,8 @@ class AgentSessionIntegrationCoordinator(
         actionJobs.clear()
         bindings.clear()
         checkStates.clear()
+        periodicDiscovery.clear()
+        mutableCurrentInstallations.value = emptyMap()
         trustedLifecycleProcesses.clear()
         statusValues.clear()
         publishStatuses()

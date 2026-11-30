@@ -288,6 +288,84 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertTrue(reloaded.isCustomized(.refreshTerminal))
     }
 
+    @MainActor
+    func testRegularMoreMenuKeepsItsPublishedActionAndRefreshesCallbacks() throws {
+        let inputs = SessionMoreMenu.Inputs(
+            tmuxIsDegraded: false, tunnels: nil, showsContinuity: true
+        )
+        var opened = ""
+        func actions(for title: String) -> SessionMoreMenu.Actions {
+            .init(showStatus: {}, openSwitcher: { opened = title }, showTunnels: {},
+                  showContinuity: {}, goHome: {})
+        }
+        let update = SessionMoreMenuUpdate(inputs: inputs, actions: actions(for: "before"))
+        let menu = SessionMoreMenu.makeMenu(inputs, update)
+        let presentedAction = try XCTUnwrap(menu.children.compactMap { $0 as? UIAction }.first {
+            $0.accessibilityIdentifier == "session-more-switch"
+        })
+
+        // The title can change what the switcher opens while More's rows stay the same.
+        XCTAssertFalse(update.update(inputs: inputs, actions: actions(for: "after")))
+        UIControl().sendAction(presentedAction)
+        XCTAssertEqual(opened, "after")
+    }
+
+    @MainActor
+    func testRegularMoreMenuRefreshesWhenItsRowsOrTunnelStateChange() {
+        func inputs(degraded: Bool = false, tunnels: SessionMoreMenu.Tunnels? = nil,
+                    continuity: Bool = true) -> SessionMoreMenu.Inputs {
+            .init(tmuxIsDegraded: degraded, tunnels: tunnels, showsContinuity: continuity)
+        }
+        let update = SessionMoreMenuUpdate(inputs: inputs(), actions: ())
+
+        XCTAssertTrue(update.update(inputs: inputs(degraded: true), actions: ()))
+        XCTAssertTrue(update.update(inputs: inputs(degraded: true, tunnels: .init(hasError: false, serving: false)), actions: ()))
+        XCTAssertTrue(update.update(inputs: inputs(degraded: true, tunnels: .init(hasError: false, serving: true)), actions: ()))
+        let error = SessionMoreMenu.Tunnels(hasError: true, serving: true)
+        XCTAssertTrue(update.update(inputs: inputs(degraded: true, tunnels: error), actions: ()))
+        XCTAssertFalse(update.update(
+            inputs: inputs(degraded: true, tunnels: .init(hasError: true, serving: false)), actions: ()
+        ), "Serving changes behind an existing error leave the same pip and spoken value")
+        XCTAssertTrue(update.update(inputs: inputs(degraded: true, tunnels: error, continuity: false), actions: ()))
+    }
+
+    @MainActor
+    func testCompactMoreMenuRefreshesOnlyForControlsInOverflow() {
+        func inputs(_ overflow: [String], degraded: Bool = false, isPeer: Bool = false,
+                    serving: Int = 0) -> SessionCompactMoreMenu.Inputs {
+            .init(overflow: overflow, tmuxIsDegraded: degraded, isPeer: isPeer, servingCount: serving,
+                  sessionIsActive: true, newWindowShortcut: .cmd("t"))
+        }
+        let update = SessionMoreMenuUpdate(inputs: inputs(["disconnect"]), actions: ())
+        XCTAssertFalse(update.update(
+            inputs: inputs(["disconnect"], degraded: true, isPeer: true, serving: 1), actions: ()
+        ))
+
+        let overflow = ["new", "find", "tunnels", "disconnect"]
+        XCTAssertTrue(update.update(inputs: inputs(overflow), actions: ()))
+        XCTAssertTrue(update.update(inputs: inputs(overflow, degraded: true), actions: ()))
+        XCTAssertTrue(update.update(inputs: inputs(overflow, degraded: true, isPeer: true), actions: ()))
+        XCTAssertTrue(update.update(inputs: inputs(overflow, degraded: true, isPeer: true, serving: 1), actions: ()))
+    }
+
+    @MainActor
+    func testCompactNewWindowShortcutBelongsToSelectedSession() throws {
+        let binding = KeyBinding.cmdShift("y")
+        let actions = SessionCompactMoreMenu.Actions(
+            newWindow: {}, toggleFind: {}, showTunnels: {}, showContinuity: {}, disconnect: {}
+        )
+        for selected in [false, true] {
+            let inputs = SessionCompactMoreMenu.Inputs(
+                overflow: ["new"], tmuxIsDegraded: false, isPeer: false, servingCount: 0,
+                sessionIsActive: selected, newWindowShortcut: binding
+            )
+            XCTAssertEqual(inputs.newWindowShortcut, selected ? binding : nil)
+            let update = SessionMoreMenuUpdate(inputs: inputs, actions: actions)
+            let row = try XCTUnwrap(SessionCompactMoreMenu.makeMenu(inputs, update).children.first as? UIAction)
+            XCTAssertEqual(row.subtitle, selected ? binding.rendered(.glyph) : nil)
+        }
+    }
+
     /// A tab's hint must name the digit that reaches it. The last of three
     /// windows once read ⌘9 — true, but ⌘3 is its own digit and the one
     /// the rest of the strip's numbering promises.
@@ -301,6 +379,48 @@ final class ShortcutRegistryTests: XCTestCase {
         XCTAssertEqual(hints(11), [1, 2, 3, 4, 5, 6, 7, 8, nil, nil, 9])
         XCTAssertNil(TmuxWindowShortcutHint.digit(forPosition: 0, windowCount: 3))
         XCTAssertNil(TmuxWindowShortcutHint.digit(forPosition: 4, windowCount: 3))
+    }
+
+    func testWindowShortcutHintRequiresKeyboardAndBinding() {
+        let bindings: [KeyBinding?] = [
+            .cmd("1"), nil, KeyBinding([.control, .shift], .character("1")),
+        ]
+        let cases: [(position: Int, windowCount: Int, digit: String?)] = [
+            (1, 0, nil), (0, 3, nil), (1, 1, "1"), (3, 3, "3"), (4, 3, nil),
+            (8, 11, "8"), (9, 9, "9"), (9, 11, nil), (10, 11, nil), (11, 11, "9"),
+        ]
+
+        for keyboardAttached in [false, true] {
+            for binding in bindings {
+                for (position, windowCount, digit) in cases {
+                    let hint = TmuxWindowShortcutHint.chord(
+                        forPosition: position,
+                        windowCount: windowCount,
+                        keyboardAttached: keyboardAttached,
+                        binding: binding
+                    )
+                    let expected: KeyBinding?
+                    if keyboardAttached, let binding, let digit {
+                        expected = KeyBinding(binding.modifiers, .character(digit))
+                    } else {
+                        expected = nil
+                    }
+                    XCTAssertEqual(hint, expected, "Position \(position) of \(windowCount), keyboard attached: \(keyboardAttached)")
+                }
+            }
+        }
+    }
+
+    func testWindowShortcutHintRendersRemappedModifiersInBothNotations() throws {
+        let hint = try XCTUnwrap(TmuxWindowShortcutHint.chord(
+            forPosition: 3,
+            windowCount: 3,
+            keyboardAttached: true,
+            binding: KeyBinding([.control, .shift], .character("1"))
+        ))
+
+        XCTAssertEqual(hint.rendered(.glyph), "⌃⇧3")
+        XCTAssertEqual(hint.rendered(.words), "ctrl-shift-3")
     }
 }
 

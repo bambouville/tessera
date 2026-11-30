@@ -8,6 +8,8 @@ enum AgentClaudeQuestion {
         struct Option: Equatable {
             let label: String
             let description: String
+            /// What the dialog shows beside the option, which the answer repeats.
+            var preview: String? = nil
         }
         let header: String?
         let question: String
@@ -109,8 +111,8 @@ enum AgentClaudeQuestion {
     /// A message the person sent: tool results reach Claude as user messages
     /// too, but the projector gives those the tool role.
     private static func isPrompt(_ message: AgentMessage) -> Bool {
-        message.role == .user && !message.blocks.isEmpty && !isInterruptMarker(message)
-            && !message.blocks.contains { if case .toolResult = $0 { return true }; return false }
+        message.role == .user && !message.blocks.isEmpty && !isInterruptMarker(message) && !message.isSlashCommand
+            && !message.blocks.contains { if case .toolResult = $0 { return true }; return $0.isShellCommand }
     }
 
     /// Whether the call's own result follows it. A result that names no call
@@ -139,7 +141,9 @@ enum AgentClaudeQuestion {
                   let options = object["options"]?.arrayValue, !options.isEmpty else { return nil }
             let parsed = options.compactMap { option in
                 option.objectValue.flatMap { option in
-                    option["label"]?.stringValue.map { Asked.Option(label: $0, description: option["description"]?.stringValue ?? "") }
+                    option["label"]?.stringValue.map {
+                        Asked.Option(label: $0, description: option["description"]?.stringValue ?? "", preview: option["preview"]?.stringValue)
+                    }
                 }
             }
             guard parsed.count == options.count else { return nil }

@@ -68,6 +68,11 @@ class ArtifactProfileRestartTest {
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                        interceptor.close()
+                        discardArtifactWebRenderer(view, detail)
+                        return true
+                    }
                     override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
                         interceptor.shouldInterceptRequest(view, request)
                 }

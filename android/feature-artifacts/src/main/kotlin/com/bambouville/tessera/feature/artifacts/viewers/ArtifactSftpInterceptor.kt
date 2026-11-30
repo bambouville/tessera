@@ -36,6 +36,19 @@ fun interface ArtifactRemoteReader {
     suspend fun read(allowedRoot: String, absolutePath: String, maxBytes: Int): ByteArray
 }
 
+/** Holds one accepted cache file, never a directory or a live-channel provider. */
+internal class ArtifactCachedPageReader(private val pagePath: String, private val file: java.io.File) : ArtifactRemoteReader {
+    override suspend fun read(allowedRoot: String, absolutePath: String, maxBytes: Int): ByteArray {
+        if (absolutePath != pagePath) throw FileNotFoundException(absolutePath)
+        require(maxBytes > 0 && maxBytes < Int.MAX_VALUE)
+        return file.inputStream().use { input ->
+            input.readNBytes(maxBytes + 1).also {
+                if (it.size > maxBytes) throw com.bambouville.tessera.files.ArtifactSizeLimitExceeded(it.size.toLong())
+            }
+        }
+    }
+}
+
 /** A page's parent directory is the root of this tab's synthetic HTTPS site. */
 class ArtifactSftpInterceptor(
     private val tabId: String,
@@ -46,7 +59,13 @@ class ArtifactSftpInterceptor(
     private val paths = ArtifactSftpPaths(tabId, pagePath)
     private val reads = ArtifactSftpReads()
 
+    @Volatile private var reviewSnapshotValue:Triple<String,ByteArray,ArtifactSftpReads.Generation?>?=null
+    internal val reviewSnapshot:Pair<String,ByteArray>?
+        get()=reviewSnapshotValue?.takeIf{it.third===reads.currentGeneration()}?.let{it.first to it.second}
+    internal fun reviewResourcePath(address:String):String?=(paths.resolve(address) as? ArtifactSftpResolution.File)?.absolutePath
     val pageUrl: String get() = paths.pageUrl
+    /** Serves only the tab's cached root; public URLs still load as they do live. */
+    internal val isCachedCopy: Boolean get() = reader is ArtifactCachedPageReader
 
     // The store retains the tab's descriptor when its WebView is disposed.
     // Each new WebView gets its own lifetime without reviving cancelled reads.
@@ -71,8 +90,9 @@ class ArtifactSftpInterceptor(
     internal fun intercept(url: String, method: String, mainFrame: Boolean): WebResourceResponse? {
         // Rotate before starting the new document's read, rather than in the
         // later UI callback which could cancel that same read.
-        val generation = if (mainFrame) reads.resetGeneration() else reads.currentGeneration()
+        val generation = if (mainFrame) { reviewSnapshotValue = null; reads.resetGeneration() } else reads.currentGeneration()
         val path = when (val resolved = paths.resolve(url)) {
+            // Public URLs load as they do on the live page, cached copy or not.
             ArtifactSftpResolution.Network -> return null
             ArtifactSftpResolution.Forbidden -> return response(403, "Forbidden")
             ArtifactSftpResolution.Missing -> return response(404, "Not Found")
@@ -87,6 +107,7 @@ class ArtifactSftpInterceptor(
             is ArtifactSftpReadResult.Failure -> return response(result.status, result.reason)
         }
         if (bytes.size > MAX_BYTES) return response(413, "Content Too Large")
+        if (mainFrame && method == "GET" && bytes.size <= 262144) reviewSnapshotValue = Triple(url,bytes.copyOf(),generation)
         val mime = artifactMimeType(path)
         val extension = path.substringAfterLast('.').lowercase(Locale.ROOT)
         return WebResourceResponse(
@@ -137,6 +158,8 @@ internal fun artifactSftpRead(
     ArtifactSftpReadResult.Failure(404, "Not Found")
 } catch (_: NoSuchFileException) {
     ArtifactSftpReadResult.Failure(404, "Not Found")
+} catch (_: com.bambouville.tessera.files.ArtifactSizeLimitExceeded) {
+    ArtifactSftpReadResult.Failure(413, "Content Too Large")
 } catch (_: CancellationException) {
     ArtifactSftpReadResult.Failure(503, "Service Unavailable")
 } catch (_: InterruptedException) {
@@ -219,6 +242,7 @@ internal sealed interface ArtifactSftpResolution {
 
 /** Uses java.net rather than android.net so the traversal policy is JVM-testable. */
 internal class ArtifactSftpPaths(tabId: String, pagePath: String) {
+
     private val host: String
     val root: String
     val pageUrl: String
@@ -261,8 +285,12 @@ internal class ArtifactSftpPaths(tabId: String, pagePath: String) {
         return ArtifactSftpResolution.File(root.trimEnd('/') + "/" + relative.joinToString("/"))
     }
 
-    private companion object {
-        const val HOST = "artifact.tessera.invalid"
+    companion object {
+        private const val HOST = "artifact.tessera.invalid"
+
+        /** Whether a page at [pagePath] can be served, before constructing one. */
+        fun serves(pagePath: String): Boolean = pagePath.startsWith('/') && !pagePath.endsWith('/') &&
+            pagePath.none { it == '\\' || it.isISOControl() } && pagePath.substringAfterLast('/') !in setOf(".", "..")
     }
 }
 

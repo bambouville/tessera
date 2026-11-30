@@ -12,11 +12,11 @@ enum SessionRestorePolicy: String, CaseIterable, Codable {
     var displayName: LocalizedStringResource {
         switch self {
         case .ask:    return LocalizedStringResource(
-            "ask", comment: "Session-restore policy: ask on every launch")
+            "Ask", comment: "Session-restore policy: ask on every launch")
         case .always: return LocalizedStringResource(
-            "always", comment: "Session-restore policy")
+            "Always", comment: "Session-restore policy")
         case .never:  return LocalizedStringResource(
-            "never", comment: "Session-restore policy")
+            "Never", comment: "Session-restore policy")
         }
     }
 }

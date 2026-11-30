@@ -273,6 +273,14 @@ int32_t tessera_agent_host_search(
     uint8_t * _Nullable output_bytes, size_t output_capacity
 );
 
+/* One framed Agent Host prompt scan (`search` with `prompts`), the thread's
+ * host handle and Core thread ID -> the user prompts it holds, newest first,
+ * the continuation cursor and skip codes. */
+int32_t tessera_agent_host_prompts(
+    const uint8_t * _Nullable input_bytes, size_t input_count,
+    uint8_t * _Nullable output_bytes, size_t output_capacity
+);
+
 /* Bounded JSON array of process descriptors -> JSON array of provider IDs. */
 int32_t tessera_agent_provider_classify(
     const uint8_t * _Nullable descriptor_bytes, size_t descriptor_count,
@@ -1814,6 +1822,17 @@ int32_t tessera_agent_ingestion_read_status(
     const uint8_t * _Nullable request_bytes, size_t request_count,
     uint8_t * _Nullable output_bytes, size_t output_capacity
 );
+/* SessionBarFit.Input JSON -> {bar,overflow}; two-pass copy-out, -1 invalid. */
+int32_t tessera_session_bar_fit(const uint8_t * _Nullable input, size_t input_count,
+    uint8_t * _Nullable output, size_t output_capacity);
+
+/* PaneThreadChip.Input JSON -> Presentation JSON; two-pass copy-out, -1 invalid.
+ * agentWaiting optionally supplies the agent-only waiting total, distinct from
+ * all-program waiting (retained for input compatibility). Output glyphTone follows
+ * the most urgent own state or displayed count, independently of motion;
+ * countGlyphs is the ordered array of static {kind,count,tone} status marks. */
+int32_t tessera_pane_thread_chip_project(const uint8_t * _Nullable input, size_t input_count,
+    uint8_t * _Nullable output, size_t output_capacity);
 int32_t tessera_agent_initial_load_page_count(void);
 uint64_t tessera_agent_process_proof_timeout_milliseconds(void);
 uint64_t tessera_agent_read_retry_delay_milliseconds(int32_t consecutive_failures);
@@ -2014,6 +2033,54 @@ int32_t tessera_artifacts_join_state(
  * Page targets are pages/web; change targets are changes/diff.
  */
 int32_t tessera_artifacts_kind(
+    const uint8_t * _Nullable request_bytes, size_t request_count,
+    uint8_t * _Nullable output_bytes, size_t output_capacity
+);
+
+/* SOCKS5 negotiation: operation canonical|endpoint|step|reply. JSON integer byte
+ * arrays and negotiation state are bounded to 1 MiB JSON / 64 KiB per feed.
+ * canonical/endpoint are strict approval keys (IDN/punycode refused). step
+ * accepts valid ASCII DNS/punycode and IP destinations; unapproved pairs use
+ * nonAllowed policy, never SSH. Malformed destinations are refused.
+ * Exact-size/copy-out contract; success replies require a platform TCP open.
+ */
+int32_t tessera_artifacts_socks(
+    const uint8_t * _Nullable request_bytes, size_t request_count,
+    uint8_t * _Nullable output_bytes, size_t output_capacity
+);
+
+/* Changeset review v1. Pure bounded JSON/base64 operations; request version=1.
+ * Same size-query/copy-out contract and MAX_PAYLOAD_BYTES ceiling as SSH agent.
+ * Oversized fields/collections or estimated encoded responses return -1 even
+ * on size queries. File IDs <=128 bytes; other IDs <=256; paths <=4096 raw bytes;
+ * quotes/comments <=16384 bytes; general strings <=4096; collections <=1536.
+ * See ChangesetReviewABI.swift and Fixtures/changeset-review-v1.json.
+ */
+#define TESSERA_CHANGESET_REVIEW_ABI_VERSION 1
+int32_t tessera_changeset_review_v1(
+    const uint8_t * _Nullable request_bytes, size_t request_count,
+    uint8_t * _Nullable output_bytes, size_t output_capacity
+);
+
+/* Document review v1. Stateless bounded JSON/base64, same exact size-query /
+ * copy-out contract as change-set review. Invalid input, future versions,
+ * oversized fields or responses return -1 even on probes. No I/O is performed.
+ * Includes host write/load/snapshot plans, strict framed read decoders,
+ * drafts-only persistence and cumulative merge/prepareSave. Plans perform no I/O.
+ * portableCommand accepts {script: UTF-8 POSIX script} and returns {command:
+ * one physical login-shell line}; NUL and commands over 65536 bytes are refused.
+ * See DOCUMENT_REVIEW.md and Fixtures/document-review-v1.json.
+ */
+#define TESSERA_DOCUMENT_REVIEW_ABI_VERSION 1
+int32_t tessera_document_review_v1(
+    const uint8_t * _Nullable request_bytes, size_t request_count,
+    uint8_t * _Nullable output_bytes, size_t output_capacity
+);
+
+/* SSH agent v1: bounded pure JSON/base64 operations documented in SSHAgentABI.swift.
+ * Same size-query/copy-out contract as other stateless helpers; -1 is invalid input.
+ */
+int32_t tessera_ssh_agent(
     const uint8_t * _Nullable request_bytes, size_t request_count,
     uint8_t * _Nullable output_bytes, size_t output_capacity
 );

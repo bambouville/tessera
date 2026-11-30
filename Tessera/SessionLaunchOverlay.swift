@@ -33,7 +33,7 @@ struct SessionLaunchFailurePresentation: Equatable {
     static func resolve(reason: String) -> Self {
         let cancellation = HostKeyRejectionMessage.matches(reason)
         return Self(
-            title: cancellation ? "not connected" : "connection failed",
+            title: cancellation ? "Not connected" : "Connection failed",
             isCancellation: cancellation
         )
     }
@@ -49,10 +49,10 @@ enum SessionLaunchPhase: Equatable {
     /// crossfade reads as a single line at the overlay's 14pt size.
     var caption: String {
         switch self {
-        case .connecting:           return String(localized: "connecting")
-        case .startingTmux:         return String(localized: "starting tmux")
-        case .attachingTmuxChannel: return String(localized: "attaching tmux")
-        case .attachingPane:        return String(localized: "attaching pane")
+        case .connecting:           return String(localized: "Connecting")
+        case .startingTmux:         return String(localized: "Starting tmux")
+        case .attachingTmuxChannel: return String(localized: "Attaching tmux")
+        case .attachingPane:        return String(localized: "Attaching pane")
         }
     }
 }
@@ -142,7 +142,7 @@ struct SessionLaunchOverlay: View {
                         // English one-vs-many ternary: which counts take which
                         // form is the translator's rule, not the call site's.
                         Text("+\(reconnectingElsewhere) more sessions reconnecting")
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(Typography.ui(size: 12).monospacedDigit())
                             .foregroundStyle(T.fgMuted)
                             .accessibilityLabel("\(reconnectingElsewhere) more sessions reconnecting")
                     }
@@ -159,7 +159,7 @@ struct SessionLaunchOverlay: View {
                 .accessibilityElement(
                     children: wslTailscaleMTUWarning == nil ? .combine : .contain
                 )
-                .accessibilityLabel("connecting — \(phase.caption)")
+                .accessibilityLabel("Connecting — \(phase.caption)")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -193,12 +193,12 @@ private struct LaunchOverlayStallNotice: View {
         switch phase {
         case .connecting:
             return String(
-                localized: "still \(phase.caption) — the handshake has not completed.",
+                localized: "Still \(phase.caption) — the handshake has not completed.",
                 comment: "Stalled launch; the argument is the phase caption, e.g. 'connecting'"
             )
         case .startingTmux, .attachingTmuxChannel, .attachingPane:
             return String(
-                localized: "still \(phase.caption) — the connection is up but this stage has not completed.",
+                localized: "Still \(phase.caption) — the connection is up but this stage has not completed.",
                 comment: "Stalled launch after connecting; the argument is the phase caption, e.g. 'starting tmux'"
             )
         }
@@ -213,21 +213,21 @@ private struct LaunchOverlayStallNotice: View {
                     .padding(.top, 2)
 
                 Text(detail)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             HStack(spacing: 12) {
-                Btn("edit host", action: onEditHost)
-                Btn("retry", action: onRetry)
-                Btn("back", action: onBack)
+                Btn("Edit Host", action: onEditHost)
+                Btn("Retry", action: onRetry)
+                Btn("Back", action: onBack)
             }
             .environment(\.designTokens, T)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("taking longer than expected. \(detail)")
+        .accessibilityLabel("Taking longer than expected. \(detail)")
     }
 }
 
@@ -236,6 +236,7 @@ private struct LaunchOverlayStallNotice: View {
 /// same cause. The public help destination stays centralized on the warning
 /// model so future documentation moves remain mechanical.
 struct WSLTailscaleMTUWarningView: View {
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     let warning: WSLTailscaleMTUWarning
     let T: DesignTokens
     var onDismiss: (() -> Void)? = nil
@@ -250,19 +251,19 @@ struct WSLTailscaleMTUWarningView: View {
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 5) {
-                Text("possible WSL2 / Tailscale MTU issue")
-                    .font(Typography.tesseraMono(size: 12, weight: .medium))
+                Text("Possible WSL2 / Tailscale MTU Issue")
+                    .font(Typography.ui(size: 12, weight: .medium))
                     .foregroundStyle(T.fg)
 
                 Text(warning.detail)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Button("learn more") {
+                Button("Learn More") {
                     openURL(WSLTailscaleMTUWarning.helpURL)
                 }
-                .font(Typography.tesseraMono(size: 11, weight: .medium))
+                .font(Typography.ui(size: 11, weight: .medium))
                 .foregroundStyle(T.accent)
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("wsl-tailscale-mtu-help")
@@ -279,20 +280,16 @@ struct WSLTailscaleMTUWarningView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Dismiss network warning")
+                .accessibilityLabel("Dismiss Network Warning")
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .frame(maxWidth: 540)
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(T.panelBg.opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(T.amber.opacity(0.28), lineWidth: 0.5)
-                )
-        )
+        .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                       in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(T.amber.opacity(0.28), lineWidth: 0.5))
         .accessibilityElement(children: .contain)
     }
 }
@@ -323,11 +320,11 @@ private struct LaunchOverlayFailure: View {
 
             VStack(spacing: 10) {
                 Text(presentation.title)
-                    .font(Typography.tesseraMono(size: 14))
+                    .font(Typography.ui(size: 14))
                     .foregroundStyle(T.fg)
 
                 Text(verbatim: reason)
-                    .font(Typography.tesseraMono(size: 12))
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgMuted)
                     .multilineTextAlignment(.center)
                     .lineSpacing(2)
@@ -344,9 +341,9 @@ private struct LaunchOverlayFailure: View {
             }
 
             HStack(spacing: 12) {
-                Btn("edit host", style: .primary, action: onEditHost)
-                Btn("retry", action: onRetry)
-                Btn("back", action: onBack)
+                Btn("Edit Host", style: .primary, action: onEditHost)
+                Btn("Retry", action: onRetry)
+                Btn("Back", action: onBack)
             }
             // Btn reads its palette from the environment; the overlay is
             // handed theme-derived chrome tokens explicitly (not via the
@@ -505,7 +502,7 @@ private struct LaunchOverlayCaption: View {
     var body: some View {
         VStack(spacing: 10) {
             Text(phase.caption)
-                .font(Typography.tesseraMono(size: 14))
+                .font(Typography.ui(size: 14))
                 .foregroundStyle(T.fg)
                 .id(phase)
                 .transition(.opacity)
@@ -513,7 +510,7 @@ private struct LaunchOverlayCaption: View {
             // Reserve space even when subtitle is nil so the layout
             // doesn't reflow on phases that don't need a second line.
             Text(subtitle ?? " ")
-                .font(Typography.tesseraMono(size: 12))
+                .font(Typography.ui(size: 12))
                 .foregroundStyle(T.fgMuted)
                 .opacity(subtitle == nil ? 0 : 1)
         }

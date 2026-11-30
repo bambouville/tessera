@@ -18,9 +18,32 @@ struct ShortcutCheatSheetRow: Identifiable, Equatable {
 }
 
 enum ShortcutCheatSheet {
+    static func keyboardInset(frame: CGRect, bounds: CGRect, safeAreaBottom: CGFloat) -> CGFloat {
+        // A floating keyboard must not remove the whole lower half.
+        guard frame.maxY >= bounds.maxY, frame.width >= bounds.width * 0.8 else { return 0 }
+        return min(bounds.height, max(0, bounds.maxY - frame.minY - safeAreaBottom))
+    }
+
     @MainActor
-    static func sections(store: ShortcutStore?, notation: ModifierNotation) -> [ShortcutCheatSheetSection] {
+    static func sections(store: ShortcutStore?, notation: ModifierNotation,
+                         context: ScreenShortcutContext? = nil) -> [ShortcutCheatSheetSection] {
         var sections: [ShortcutCheatSheetSection] = []
+        if let context {
+            var rows = context.shortcuts.map {
+                ShortcutCheatSheetRow(id: "screen:" + $0.rawValue, title: $0.title, chord: $0.chord(notation))
+            }
+            rows += context.registryActions.compactMap { action in
+                guard let binding = StoredShortcut.binding(action, in: store) else { return nil }
+                return ShortcutCheatSheetRow(id: "screen:" + action.id, title: action.title,
+                    chord: action.isDigitBlock
+                        ? KeyChordRange(modifiers: binding.modifiers, from: "1", to: "9").rendered(notation, compact: true)
+                        : binding.rendered(notation))
+            }
+            if !rows.isEmpty {
+                sections.append(ShortcutCheatSheetSection(id: "screen:" + context.screen.rawValue,
+                    title: context.screen.title, note: nil, rows: rows))
+            }
+        }
         for group in ShortcutGroup.allCases where group != .custom {
             let rows = ShortcutAction.allCases.compactMap { action -> ShortcutCheatSheetRow? in
                 guard action.group == group,
@@ -34,9 +57,9 @@ enum ShortcutCheatSheet {
             guard !rows.isEmpty else { continue }
             let note: String?
             switch group {
-            case .tmux: note = String(localized: "— live only while a tmux session is attached")
-            case .panes: note = String(localized: "— live once a window holds more than one pane")
-            case .artifacts: note = String(localized: "— live while the artifacts browser has focus")
+            case .tmux: note = String(localized: "— Live only while a tmux session is attached")
+            case .panes: note = String(localized: "— Live once a window holds more than one pane")
+            case .artifacts: note = String(localized: "— Live while the Artifacts browser has focus")
             default: note = nil
             }
             sections.append(ShortcutCheatSheetSection(
@@ -47,7 +70,7 @@ enum ShortcutCheatSheet {
             guard let binding = shortcut.binding else { return nil }
             return ShortcutCheatSheetRow(
                 id: "custom:\(shortcut.id.uuidString)",
-                title: shortcut.name.isEmpty ? String(localized: "untitled") : shortcut.name,
+                title: shortcut.name.isEmpty ? String(localized: "Untitled") : shortcut.name,
                 chord: binding.rendered(notation)
             )
         }

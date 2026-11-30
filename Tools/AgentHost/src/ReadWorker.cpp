@@ -27,6 +27,39 @@ std::string codexMetadataReason(const std::string& reason) {
     return code ? reason : "unclassified";
 }
 std::string codexMetadataReason(const std::exception& error) { return codexMetadataReason(std::string(error.what())); }
+// A record the app may list as a prompt: a user message, or a Claude slash
+// command, which normalization gives the system role. It over-matches; the
+// app's own normalizer decides (tool results, interrupt markers, shell
+// commands), so a prompt list never depends on which side read it.
+bool promptCandidate(simdjson::dom::element record) {
+    const auto role = json::text(record, "role");
+    if (role == "user" || (role.empty() && json::text(record, "type") == "user")) return true;
+    if (role != "system") return false;
+    const auto blocks = json::get(record, "blocks");
+    if (!blocks.is_array()) return false;
+    const auto array = blocks.get_array().value();
+    for (const auto block : array) {
+        const auto text = json::text(block, "text");
+        const auto at = text.find_first_not_of(" \t\r\n");
+        if (at != std::string::npos && text.compare(at, 9, "<command-") == 0) return true;
+    }
+    return false;
+}
+}
+void ReadTiming::append(std::vector<std::string>& frames) const {
+    auto millis = [](Clock::duration value) { return std::chrono::duration_cast<std::chrono::milliseconds>(value).count(); };
+    json::Object timing;
+    timing.number("queueMs", millis(queue)); timing.number("runMs", millis(run));
+    timing.number("slices", slices); timing.number("indexMs", millis(index));
+    const auto suffix = ",\"timing\":" + timing.finish() + "}";
+    size_t bytes = 0;
+    for (const auto& frame : frames) {
+        if (frame.size() > 65536) return;
+        bytes += frame.size();
+    }
+    auto& end = frames.back();
+    if (end.size() - 1 + suffix.size() <= 65536 && bytes - 1 + suffix.size() <= 262144)
+        end.replace(end.size() - 1, 1, suffix);
 }
 ReadWorker::ReadWorker(std::string epoch) : epoch_(std::move(epoch)), codex_([this] { return cancelled_.load(); }) {
     catalog_.cancelled = [this] { return cancelled_.load(); };
@@ -56,11 +89,169 @@ void ReadWorker::drainNotifications() {
     }
 }
 void ReadWorker::shutdown() {
-    { std::lock_guard<std::mutex> lock(mutex_); stopped_ = true; cancelled_ = true; jobs_.clear(); }
+    { std::lock_guard<std::mutex> lock(mutex_); stopped_ = true; if (warmDispatched_) interruptWarm_ = true; cancelled_ = true; jobs_.clear(); }
     changed_.notify_one(); if (thread_.joinable()) thread_.join();
     // The owned native child is part of this singleton's lifetime, including
     // its bounded TERM/KILL grace. Never release the host lock before reaping.
     codex_.shutdown();
+}
+uint64_t ReadWorker::nextObservation() {
+    if (++nextObservationToken_ == 0) ++nextObservationToken_;
+    return nextObservationToken_;
+}
+ReadWorker::Clock::time_point ReadWorker::warmNow() {
+#ifdef TESSERA_CONTINUATION_TESTING
+    if (testWarmNow) return testWarmNow();
+#endif
+    return Clock::now();
+}
+void ReadWorker::warm(uint64_t client, std::vector<WarmTarget> targets, bool recent) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (targets.empty() && !recent && !peerHints_.count(client)) return;
+    const auto now = warmNow();
+    auto [at, added] = peerHints_.try_emplace(client);
+    auto& hints = at->second;
+    if (added) {
+        if (now >= warmUntil_) warmUntil_ = now + std::chrono::seconds(20);
+        hints.expires = warmUntil_;
+    }
+    if (now >= hints.expires) return;
+    targets.erase(std::remove_if(targets.begin(), targets.end(), [&](const auto& hint) {
+        return !catalog_.allowsWarmPath(hint.provider, hint.path);
+    }), targets.end());
+    for (auto& target : targets) {
+        const auto previous = std::find_if(hints.targets.begin(), hints.targets.end(), [&](const auto& old) {
+            return old.sameFile(target) && old.sessionID == target.sessionID;
+        });
+        target.refined = previous == hints.targets.end() || previous->refined;
+    }
+    hints.targets = std::move(targets);
+    hints.recent.reset();
+    hints.recentAt = recent ? Clock::now() : Clock::time_point{};
+    warmChanged_ = true;
+    if (warmDispatched_) interruptWarm_ = true;
+    changed_.notify_one();
+}
+void ReadWorker::reconcileWarm() {
+    const auto now = warmNow();
+    needRecent_ = false;
+    warm_.erase(std::remove_if(warm_.begin(), warm_.end(), [](const auto& file) {
+        return !file.token;
+    }), warm_.end());
+    std::array<WarmInterest, 2> interests;
+    auto nominate = [&](WarmTarget& hint, Clock::time_point expires, size_t rank) {
+        auto at = std::find_if(warm_.begin(), warm_.end(), [&](const auto& file) {
+            return file.expires == expires && file.file.sameFile(hint);
+        });
+        if (at == warm_.end()) {
+            if (now >= expires || warm_.size() == interests.size()) return;
+            warm_.push_back({hint, expires}); at = std::prev(warm_.end());
+        }
+        auto& interest = interests[static_cast<size_t>(at - warm_.begin())];
+        interest.priority = std::min(interest.priority, rank);
+        interest.sessions.insert(hint.sessionID);
+        if (hint.refined && hint.provider == "pi" && !hint.sessionID.empty() &&
+            hint.sessionID != at->confirmedSession) at->done = false;
+        hint.refined = false;
+    };
+    for (size_t rank = 0; rank < interests.size(); ++rank) {
+        for (auto& [client, hints] : peerHints_)
+            if (rank < hints.targets.size()) nominate(hints.targets[rank], hints.expires, rank);
+    }
+    for (auto& [client, hints] : peerHints_) {
+        if (now < hints.expires && hints.targets.size() < 2 && inventoryCompleted_ != Clock::time_point{} &&
+            inventoryCompleted_ <= hints.recentAt) {
+            if (recentInventory_ != inventoryCompleted_) {
+                if (warm_.size() < interests.size()) needRecent_ = true;
+                continue;
+            }
+            for (const auto& file : recentFiles_) {
+                if (std::none_of(warm_.begin(), warm_.end(), [&](const auto& chosen) { return chosen.file.sameFile(file); })) {
+                    hints.recent = file; break;
+                }
+            }
+            hints.recentAt = {};
+        }
+        if (hints.recent) nominate(*hints.recent, hints.expires, interests.size());
+    }
+    for (size_t i = 0; i < warm_.size(); ++i) {
+        auto& file = warm_[i];
+        const bool accepted = !file.confirmedSession.empty() && interests[i].accepts(file.confirmedSession);
+        if (file.token && (file.done || now >= file.expires || !accepted)) {
+            // Withdrawal cancels an unfinished pass. A completed cache entry survives its owners.
+            const bool completed = file.done && interests[i].sessions.empty() && !file.confirmedSession.empty();
+            claudeChains_.finishWarm(file.file.cacheKey(), file.token, accepted || completed);
+        }
+        if (file.interest.sessions != interests[i].sessions && !interests[i].sessions.empty() &&
+            (!accepted || !file.interest.accepts(file.confirmedSession))) file.done = false;
+        file.interest = std::move(interests[i]);
+    }
+    const auto expired = std::remove_if(warm_.begin(), warm_.end(), [&](const auto& file) { return now >= file.expires; });
+    warmChanged_ = expired != warm_.end() && now < warmUntil_;
+    warm_.erase(expired, warm_.end());
+    for (auto& [client, hints] : peerHints_) {
+        if (now >= hints.expires) { hints.targets.clear(); hints.recent.reset(); hints.recentAt = {}; }
+    }
+}
+void ReadWorker::collectRecent() {
+    recentFiles_.clear();
+    for (const auto& source : sharedInventory_.sources) {
+        if (interruptWarm_.load(std::memory_order_relaxed)) return;
+        if (!Catalog::supportsWarm(source.provider) || source.path.empty()) continue;
+        recentFiles_.push_back({source.provider, source.path, source.sessionID});
+        if (recentFiles_.size() == 2) break;
+    }
+    recentInventory_ = inventoryCompleted_;
+}
+ReadWorker::WarmCandidate* ReadWorker::nextWarm() {
+    WarmCandidate* best = nullptr;
+    for (auto& file : warm_)
+        if (!file.done && !file.interest.sessions.empty() && (!best || file.interest.priority < best->interest.priority))
+            best = &file;
+    return best;
+}
+ReadWorker::WarmResult ReadWorker::warmSlice(WarmCandidate& candidate, JsonlContinuation& io) {
+    JsonlContinuation::Scope scope(io);
+#ifdef TESSERA_CONTINUATION_TESTING
+    if (testSlice) testSlice(io, "warm");
+#endif
+    const auto key = candidate.file.cacheKey();
+    try {
+        io.check(0, false);
+        if (!historyBudget_.warmRoom()) return WarmResult::finished;
+        const auto source = catalog_.warmSource(candidate.file.provider, candidate.file.path);
+        JsonlReader reader(source.path, source.provider, catalog_.open(source));
+        // A replaced file starts over. Appends between slices extend the same
+        // prefix: the index's own refresh validates its boundary and resets on
+        // truncation, as it does for every cached index. Restarting on growth
+        // would rescan an active transcript from byte zero on every slice.
+        if (candidate.identity != reader.identity()) {
+            claudeChains_.finishWarm(key, candidate.token, false);
+            candidate.confirmedSession.clear();
+            candidate.identity = reader.identity();
+        }
+        const auto confirm = [&](const std::string& session) {
+            candidate.confirmedSession = session;
+            if (session.empty() || session.size() > 256 || !candidate.interest.accepts(session))
+                throw std::runtime_error("warmSessionMismatch");
+        };
+        const bool pi = source.provider == "pi";
+        if (!pi) confirm(source.sessionID);
+        const auto checkPage = [&io] {
+#ifdef TESSERA_CONTINUATION_TESTING
+            if (testSlice && io.recordsDecoded() >= 8) testSlice(io, "prefix");
+#endif
+            io.check(0, false); return false;
+        };
+        if (auto* index = claudeChains_.warm(key, candidate.token)) {
+            index->refresh(reader, checkPage, HistoryMetadataBudget::warmIndexBudget, pi, source.sessionID, confirm);
+        }
+    } catch (const std::exception& error) {
+        if (std::string_view(error.what()) == "readPending") return WarmResult::yielded;
+        if (std::string_view(error.what()) == "warmHardLink") return WarmResult::ineligible;
+        if (std::string_view(error.what()) != "warmLimit") claudeChains_.finishWarm(key, candidate.token, false);
+    }
+    return WarmResult::finished;
 }
 bool ReadWorker::submit(ReadJob job) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -69,8 +260,9 @@ bool ReadWorker::submit(ReadJob job) {
     if (outstanding_ >= (job.control ? 16 : 12) || job.request.size() > 65536 || stopped_) return false;
     // One finite observation survives every yielded slice of this job. New
     // jobs receive a fresh token and can observe appends made in the meantime.
-    job.observationToken = ++nextObservationToken_;
-    if (job.observationToken == 0) job.observationToken = ++nextObservationToken_;
+    job.observationToken = nextObservation();
+    if (job.timing) job.timing->queued = Clock::now();
+    if (warmDispatched_) interruptWarm_ = true;
     ++outstanding_;
     // ACKs free retained staging immediately. Cancellation retains FIFO with
     // reads: it must not run before the queued transaction it abandons.
@@ -91,6 +283,10 @@ std::vector<std::string> ReadWorker::takeChanges() {
 void ReadWorker::cancel(uint64_t client) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (activeClient_ == client) cancelled_ = true;
+    if (peerHints_.erase(client)) {
+        warmChanged_ = true;
+        if (warmDispatched_) interruptWarm_ = true;
+    }
     for (auto it = jobs_.begin(); it != jobs_.end();) {
         if (it->client == client) { it = jobs_.erase(it); --outstanding_; } else ++it;
     }
@@ -101,12 +297,17 @@ void ReadWorker::cancel(uint64_t client) {
 void ReadWorker::run() {
     JsonlContinuation continuation;
     JsonlContinuation::Scope continuationScope(continuation);
+    std::optional<JsonlContinuation> warmIO;
+    uint64_t warmToken = 0;
     while (true) {
         ReadJob job;
         {
             std::unique_lock<std::mutex> lock(mutex_);
-            changed_.wait_for(lock, std::chrono::milliseconds(100), [&] { return stopped_ || !jobs_.empty() || !cancellations_.empty(); });
+            changed_.wait_for(lock, std::chrono::milliseconds(100), [&] {
+                return stopped_ || !jobs_.empty() || !cancellations_.empty() || warmChanged_ || needRecent_ || nextWarm();
+            });
             if (stopped_) return;
+            codex_.advanceTermination();
             for (const auto& handle : wakeups_.take()) {
                 if (changes_.size() < 128 && std::find(changes_.begin(), changes_.end(), handle) == changes_.end()) changes_.push_back(handle);
             }
@@ -126,12 +327,61 @@ void ReadWorker::run() {
                     if (it->second.client == client) it = cursors_.erase(it); else ++it;
             }
             cancellations_.clear();
+            if (warmChanged_ || (!warm_.empty() && warm_.front().expires <= warmNow())) {
+                reconcileWarm(); warmIO.reset();
+            }
             if (jobs_.empty()) {
                 cancelled_ = false;
-                lock.unlock(); codex_.supervise();
+                if (codex_.supervisionDue()) {
+                    lock.unlock(); codex_.supervise(); continue;
+                }
+                if (needRecent_) {
+                    interruptWarm_ = false; warmDispatched_ = true;
+                    lock.unlock(); collectRecent(); lock.lock();
+                    warmDispatched_ = false; warmChanged_ = true; continue;
+                }
+                if (auto* candidate = nextWarm()) {
+                    if (!candidate->token) candidate->token = nextObservation();
+                    if (!warmIO || warmToken != candidate->token) {
+                        warmIO.emplace(); warmToken = candidate->token;
+                    }
+                    auto& io = *warmIO;
+                    interruptWarm_ = false; warmDispatched_ = true;
+                    io.beginWarm(candidate->token, interruptWarm_, candidate->expires, candidate->bytesRead);
+                    lock.unlock();
+                    const auto result = warmSlice(*candidate, io);
+                    candidate->done = result != WarmResult::yielded;
+                    candidate->bytesRead = io.bytesRead();
+#ifdef TESSERA_CONTINUATION_TESTING
+                    if (testSlice) testSlice(io, candidate->done ? "finished" : "yielded");
+#endif
+                    if (candidate->done) warmIO.reset();
+                    lock.lock(); warmDispatched_ = false;
+                    if (result == WarmResult::ineligible) {
+                        // A multiply linked inode takes no new pass slot or content debit.
+                        for (auto& [client, hints] : peerHints_) {
+                            if (hints.expires != candidate->expires) continue;
+                            auto duplicate = [&](const WarmTarget& hint) { return hint.sameFile(candidate->file); };
+                            hints.targets.erase(std::remove_if(hints.targets.begin(), hints.targets.end(), duplicate), hints.targets.end());
+                            if (hints.recent && duplicate(*hints.recent)) hints.recent.reset();
+                        }
+                        claudeChains_.finishWarm(candidate->file.cacheKey(), candidate->token, false);
+                        if (!candidate->bytesRead) candidate->token = 0;
+                    }
+                    if (candidate->done) warmChanged_ = true;
+                    continue;
+                }
+                lock.unlock(); warmIO.reset();
+#ifdef TESSERA_CONTINUATION_TESTING
+                if (testSlice) testSlice(continuation, "idle");
+#endif
                 continue;
             }
             job = std::move(jobs_.front()); jobs_.pop_front();
+            if (job.timing) {
+                auto& timing = *job.timing;
+                timing.dispatched = Clock::now(); timing.queue += timing.dispatched - timing.queued; ++timing.slices;
+            }
             activeClient_ = job.client; cancelled_ = false;
             auto pending = job.historyPins;
             for (const auto& queued : jobs_) pending.insert(queued.historyPins.begin(), queued.historyPins.end());
@@ -139,13 +389,22 @@ void ReadWorker::run() {
             kimiHistories_.pending(pending);
             codexHistories_.pending(std::move(pending));
         }
-        continuation.beginSlice(job.observationToken);
+        // Retain only the committed index while real work owns the lane.
+        warmIO.reset();
+        continuation.beginSlice(job.observationToken, job.timing ? &job.timing->index : nullptr);
+#ifdef TESSERA_CONTINUATION_TESTING
+        if (testSlice) testSlice(continuation, "read");
+#endif
         claudeChains_.beginRead();
         kimiHistories_.beginRead();
         codexHistories_.beginRead();
         if (job.continuationDeadline == std::chrono::steady_clock::time_point{})
             job.continuationDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         auto result = execute(job);
+        if (job.timing) {
+            job.timing->run += Clock::now() - job.timing->dispatched;
+            if (!result.failed && !result.frames.empty()) job.timing->append(result.frames);
+        }
         std::lock_guard<std::mutex> lock(mutex_);
         activeClient_ = 0;
         if (result.failed && result.code == "readPending" && !cancelled_ && !stopped_ &&
@@ -185,6 +444,7 @@ void ReadWorker::run() {
                     afterBarrier.push_back(std::move(*it)); it = jobs_.erase(it);
                 } else ++it;
             }
+            if (job.timing) job.timing->queued = Clock::now();
             jobs_.push_back(std::move(job));
             for (auto& queued : afterBarrier) jobs_.push_back(std::move(queued));
             continue;
@@ -203,7 +463,7 @@ std::string ReadWorker::cursor(uint64_t client, const std::string& thread, const
 }
 ReadWorker::InventoryWalk ReadWorker::inventory() {
     const auto now = std::chrono::steady_clock::now();
-    if (inventoryRefresh_ > now) return sharedInventory_;
+    if (now < inventoryCompleted_ + std::chrono::seconds(5) && inventoryCompleted_ != Clock::time_point{}) return sharedInventory_;
     // The walk keeps no partial state, so it runs outside the read slice.
     // Inside it, a walk longer than a slice reran from the start for every
     // Pi/Kimi header it had not cached yet (88 s on a real host). Headers
@@ -309,7 +569,7 @@ ReadWorker::InventoryWalk ReadWorker::inventory() {
     std::set<std::pair<std::string, std::string>> listed;
     for (auto& source : sources)
         if (source.sessionID.empty() || listed.emplace(source.provider, source.sessionID).second) walk.sources.push_back(std::move(source));
-    sharedInventory_ = walk; inventoryRefresh_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    sharedInventory_ = walk; inventoryCompleted_ = Clock::now();
     return walk;
 }
 ReadResult ReadWorker::execute(const ReadJob& job) {
@@ -457,11 +717,21 @@ ReadResult ReadWorker::execute(const ReadJob& job) {
             }
             if (key.empty()) {
                 Search state; state.client = job.client; state.request = result.id;
-                const auto query = json::text(request, "query");
                 const auto threads = json::get(request, "threads");
-                if (query.empty() || query.size() > 512 || !threads.is_array()) throw std::runtime_error("invalidRequest");
-                state.query = search::query(search::foldQuery(query));
-                if (state.query.words.empty() && !state.query.phrase && !state.query.pageAll) throw std::runtime_error("invalidRequest");
+                const auto promptsField = json::get(request, "prompts");
+                if (!promptsField.is_null() && !promptsField.is_bool()) throw std::runtime_error("invalidRequest");
+                state.prompts = json::boolean(request, "prompts");
+                if (!threads.is_array()) throw std::runtime_error("invalidRequest");
+                if (state.prompts) {
+                    // One thread, no query: the app asks for its prompts only.
+                    if (!json::get(request, "query").is_null() || !json::get(request, "limit").is_null() ||
+                        threads.get_array().value().size() != 1) throw std::runtime_error("invalidRequest");
+                } else {
+                    const auto query = json::text(request, "query");
+                    if (query.empty() || query.size() > 512) throw std::runtime_error("invalidRequest");
+                    state.query = search::query(search::foldQuery(query));
+                    if (state.query.words.empty() && !state.query.phrase && !state.query.pageAll) throw std::runtime_error("invalidRequest");
+                }
                 std::set<std::string> unique;
                 for (const auto thread : threads.get_array().value()) {
                     std::string_view handle;
@@ -476,10 +746,12 @@ ReadResult ReadWorker::execute(const ReadJob& job) {
                     if (limit < 1 || limit > 100) throw std::runtime_error("invalidRequest");
                     state.limit = static_cast<size_t>(limit);
                 }
-                // Two searches per client, the newest kept; sixteen in all. A
-                // busy host keeps the client's searches as they were.
+                // Two searches per client, the newest kept, and two prompt
+                // scans besides; sixteen in all. A busy host keeps the
+                // client's searches as they were.
                 std::vector<std::string> owned;
-                for (const auto& entry : searches_) if (entry.second.client == job.client) owned.push_back(entry.first);
+                for (const auto& entry : searches_)
+                    if (entry.second.client == job.client && entry.second.prompts == state.prompts) owned.push_back(entry.first);
                 if (searches_.size() - (owned.size() >= 2 ? 1 : 0) >= 16) throw std::runtime_error("busy");
                 if (owned.size() >= 2) {
                     auto oldest = std::min_element(owned.begin(), owned.end(), [&](const std::string& a, const std::string& b) {
@@ -543,14 +815,24 @@ ReadResult ReadWorker::execute(const ReadJob& job) {
                 const auto& records = selected.segment.records;
                 const bool resumable = source.provider != "opencode" && selected.segment.anchors.size() == records.size();
                 bool paused = false;
+                simdjson::dom::parser searchRecordParser;
                 // Newest first, as the pages go.
                 for (size_t index = records.size(); index-- > 0;) {
                     if (state.found >= state.limit) break;
                     const auto& record = records[index];
                     ++scanned;
-                    folded.clear();
-                    const auto kind = search::appendJsonValues(folded, record.value.json);
-                    if (!kind.composed && !search::matches(state.query, folded)) continue;
+                    // Injected context is ancestry-only in every app normalizer.
+                    // Other non-visible kinds can still be displayed/searched
+                    // (completion summaries and optional system events).
+                    const auto parsed = searchRecordParser.parse(record.value.json).value();
+                    if (json::boolean(parsed, "isMeta")) continue;
+                    if (state.prompts) {
+                        if (!promptCandidate(parsed)) continue;
+                    } else {
+                        folded.clear();
+                        const auto kind = search::appendJsonValues(folded, record.value.json);
+                        if (!kind.composed && !search::matches(state.query, folded)) continue;
+                    }
                     auto value = envelope("search.record");
                     value.string("thread", handle, 128); value.string("sourceIdentity", identity, 256);
                     value.string("recordID", source.provider == "opencode" ? record.value.providerID : identity + ":" + std::to_string(record.start), 256);
@@ -564,7 +846,9 @@ ReadResult ReadWorker::execute(const ReadJob& job) {
                     }
                     value.raw("record", record.value.json);
                     auto encoded = value.finish();
-                    if (encoded.size() > 65536) { ++oversized; continue; }
+                    // A prompt keeps up to 16 KB in each text block; a scan
+                    // allows a record several of them.
+                    if (encoded.size() > (state.prompts ? 160 * 1024 : 65536)) { ++oversized; continue; }
                     // A reply stays within its budget even inside one page: the
                     // next request reads on from this record, which a backward
                     // read from its end includes.

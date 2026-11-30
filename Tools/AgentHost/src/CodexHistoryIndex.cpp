@@ -3,6 +3,7 @@
 #include "Catalog.h"
 #include "Json.h"
 #include <algorithm>
+#include <charconv>
 #include <set>
 
 namespace tessera {
@@ -29,15 +30,71 @@ bool rejectedEnvelope(const std::runtime_error& error) {
     return code == "codexInvalidEnvelope" || code == "codexAmbiguousEnvelope" ||
         code == "codexInvalidIdentity" || code == "codexInvalidOrdinal";
 }
+bool userShellRow(simdjson::dom::element projection) {
+    const auto role = json::text(projection, "role");
+    if (role != "user" && role != "system") return false;
+    simdjson::dom::array blocks;
+    if (projection["blocks"].get_array().get(blocks) || blocks.size() != 1) return false;
+    const auto block = blocks.at(0).value();
+    std::string_view text;
+    if (block["text"].get_string().get(text) || json::text(block, "type") != "text") return false;
+    constexpr std::string_view head = "<user_shell_command>\n<command>\n", result = "\n</command>\n<result>\nExit code: ";
+    if (text.substr(0, head.size()) != head) return false;
+    const auto at = text.find(result, head.size());
+    if (at == text.npos) return false;
+    text.remove_prefix(at + result.size());
+    int64_t code;
+    const auto exit = std::from_chars(text.data(), text.data() + text.size(), code);
+    text.remove_prefix(exit.ptr - text.data());
+    constexpr std::string_view duration = "\nDuration: ", output = " seconds\nOutput:\n", tail = "\n</result>\n</user_shell_command>";
+    if (exit.ec != std::errc{} || text.substr(0, duration.size()) != duration) return false;
+    text.remove_prefix(duration.size());
+    const auto end = text.find(output);
+    if (end == text.npos) return false;
+    const auto seconds = text.substr(0, end);
+    const auto dot = seconds.find('.');
+    auto digits = [](std::string_view s) { return !s.empty() && s.find_first_not_of("0123456789") == s.npos; };
+    if (!digits(seconds.substr(0, dot)) || (dot != seconds.npos && !digits(seconds.substr(dot + 1)))) return false;
+    text.remove_prefix(end + output.size());
+    if (!text.empty() && text.back() == '\n') text.remove_suffix(1);
+    return (text.size() >= tail.size() && text.substr(text.size() - tail.size()) == tail) ||
+        json::boolean(projection, "truncated");
+}
+// These rows carry evidence absent from completed items, even on a different page.
+bool standaloneRow(const std::string& sourceType, simdjson::dom::element payload, simdjson::dom::element projection) {
+    if (json::boolean(projection, "isSidechain")) return false;
+    if (sourceType == "event_msg/turn_aborted") return true;
+    if (sourceType == "response_item/message") return userShellRow(projection);
+    if (sourceType == "response_item/function_call") return json::text(payload, "name") == "request_user_input";
+    if (sourceType != "response_item/function_call_output") return false;
+    const auto output = json::get(payload, "output");
+    if (!output.is_string()) return false;
+    // Every tool's output passes here on each scan: parse only what starts like the answers.
+    const auto text = output.get_string().value();
+    const auto start = text.find_first_not_of(" \t\r\n");
+    if (start == std::string_view::npos || text.substr(start, 10) != R"({"answers")") return false;
+    simdjson::dom::parser parser; simdjson::dom::element value;
+    if (parser.parse(std::string(text)).get(value) || !value.is_object()) return false;
+    const auto top = simdjson::dom::object(value.get_object().value());
+    const auto answers = json::get(value, "answers");
+    if (top.size() != 1 || !answers.is_object()) return false;
+    for (const auto field : simdjson::dom::object(answers.get_object().value())) {
+        if (!field.value.is_object()) return false;
+        const auto entry = simdjson::dom::object(field.value.get_object().value());
+        const auto list = json::get(field.value, "answers");
+        if (entry.size() != 1 || !list.is_array()) return false;
+        for (const auto item : simdjson::dom::array(list.get_array().value())) if (!item.is_string()) return false;
+    }
+    return true;
+}
 NormalizedRecord rejectedRecord() {
     NormalizedRecord result;
     result.json = R"({"type":"unknown","provider":"codex","malformed":true,"sourceType":"invalid-codex-envelope"})";
     result.disposition = "malformed"; result.sourceType = "invalid-codex-envelope"; result.visible = true;
     return result;
 }
-}
 
-NormalizedRecord CodexHistoryIndex::metadata(simdjson::dom::element source, bool truncated) try {
+NormalizedRecord historyRecord(simdjson::dom::element source, bool truncated, bool project) try {
     unique(source);
     if (!json::get(source, "type").is_string()) throw std::runtime_error("codexInvalidEnvelope");
     const auto payload = json::get(source, "payload");
@@ -47,6 +104,7 @@ NormalizedRecord CodexHistoryIndex::metadata(simdjson::dom::element source, bool
         if (!json::get(payload, "type").is_string()) throw std::runtime_error("codexInvalidEnvelope");
     }
     json::Object out;
+    if (!json::get(source, "ordinal").is_null()) out.number("ordinal", ordinal(source, "ordinal"));
     if (type == "session_meta") {
         unique(payload);
         out.string("kind", "meta"); out.string("id", identifier(payload, "id"), 256);
@@ -67,59 +125,61 @@ NormalizedRecord CodexHistoryIndex::metadata(simdjson::dom::element source, bool
         if (!json::get(payload, "subagent_history_start_ordinal").is_null())
             out.number("historyStart", ordinal(payload, "subagent_history_start_ordinal"));
     } else if (type == "event_msg" && json::text(payload, "type") == "item_completed") {
-        unique(payload); const auto item = json::get(payload, "item"); unique(item);
+        const auto item = json::get(payload, "item"); unique(item);
         out.string("kind", "completed"); out.string("id", identifier(item, "id"), 256);
-        out.string("turn", identifier(payload, "turn_id"), 256);
+        const auto turn = identifier(payload, "turn_id"); out.string("turn", turn, 256);
         out.string("owner", identifier(payload, "thread_id"), 256);
+        if (project) return withCodexEventTime(normalizeCodexCoreItem(item, turn, truncated), source);
     } else {
         // Canonical selection may omit understood model-context/status rows,
         // but it must not turn an unknown tag or content block into success.
-        const auto normalized = normalize("codex", source, truncated);
+        auto normalized = normalize("codex", source, truncated);
         simdjson::dom::parser parser;
         const auto value = parser.parse(normalized.json).value();
         const bool diagnostic = normalized.disposition == "unclassified" ||
             json::integer(value, "unparsedContentCount") != 0;
-        out.string("kind", diagnostic ? "diagnostic" : "other");
-        if (diagnostic) out.string("id", "");
+        const bool standalone = !diagnostic && standaloneRow(normalized.sourceType, payload, value);
+        if (project) {
+            if (standalone) return normalized;
+            if (!diagnostic) throw std::runtime_error("codexCompletedSourceChanged");
+            // A noncanonical row may be inherited model context, even if some
+            // of its blocks look like prose. Surface the decoding failure without
+            // promoting any of that context into a child thread's authored chat.
+            json::Object warning;
+            warning.string("type", "unknown"); warning.string("provider", "codex");
+            warning.string("sourceType", normalized.sourceType, 256);
+            // The reducer ends a root turn only on root evidence.
+            if (json::boolean(value, "isSidechain")) warning.boolean("isSidechain", true);
+            const auto unparsed = json::integer(value, "unparsedContentCount");
+            if (unparsed > 0) warning.number("unparsedContentCount", static_cast<uint64_t>(unparsed));
+            // An unknown status row still dates itself: apps end an interrupted turn
+            // only on evidence newer than its last lifecycle event. An abort's reason
+            // tells a hand-over to a still-running task ("replaced") from an end.
+            warning.optional("timestamp", json::text(source, "timestamp"), 128);
+            if (json::text(source, "type") == "event_msg" && json::text(payload, "type") == "turn_aborted")
+                warning.optional("reason", json::text(payload, "reason"), 64);
+            NormalizedRecord result; result.json = warning.finish(); result.sourceType = normalized.sourceType;
+            result.disposition = "unclassified"; result.visible = true;
+            return result;
+        }
+        out.string("kind", diagnostic ? "diagnostic" : standalone ? "standalone" : "other");
+        if (standalone) out.string("id", normalized.providerID, 256);
+        else if (diagnostic) out.string("id", "");
     }
-    if (!json::get(source, "ordinal").is_null()) out.number("ordinal", ordinal(source, "ordinal"));
+    if (project) throw std::runtime_error("codexCompletedSourceChanged");
     NormalizedRecord result; result.json = out.finish(); result.disposition = "metadata";
     return result;
 } catch (const std::runtime_error& error) {
     if (!rejectedEnvelope(error)) throw;
     return rejectedRecord();
 }
+}
 
-NormalizedRecord CodexHistoryIndex::completed(simdjson::dom::element source, bool truncated) try {
-    // This callback also reads selected rejected/unknown physical rows. Repeat
-    // the index's envelope check so a rejected row cannot become authored text.
-    const auto envelope = metadata(source, truncated);
-    if (envelope.disposition == "malformed") return envelope;
-    unique(source); const auto payload = json::get(source, "payload");
-    if (json::text(source, "type") != "event_msg" || json::text(payload, "type") != "item_completed") {
-        auto diagnostic = normalize("codex", source, truncated);
-        simdjson::dom::parser parser;
-        const auto value = parser.parse(diagnostic.json).value();
-        if (diagnostic.disposition != "unclassified" && !json::integer(value, "unparsedContentCount"))
-            throw std::runtime_error("codexCompletedSourceChanged");
-        // A noncanonical row may be inherited model context, even if some
-        // of its blocks look like prose. Surface the decoding failure without
-        // promoting any of that context into a child thread's authored chat.
-        json::Object warning;
-        warning.string("type", "unknown"); warning.string("provider", "codex");
-        warning.string("sourceType", diagnostic.sourceType, 256);
-        const auto unparsed = json::integer(value, "unparsedContentCount");
-        if (unparsed > 0) warning.number("unparsedContentCount", static_cast<uint64_t>(unparsed));
-        NormalizedRecord result; result.json = warning.finish(); result.sourceType = diagnostic.sourceType;
-        result.disposition = "unclassified"; result.visible = true;
-        return result;
-    }
-    unique(payload);
-    identifier(payload, "thread_id");
-    return normalizeCodexCoreItem(json::get(payload, "item"), identifier(payload, "turn_id"), truncated);
-} catch (const std::runtime_error& error) {
-    if (!rejectedEnvelope(error)) throw;
-    return rejectedRecord();
+NormalizedRecord CodexHistoryIndex::metadata(simdjson::dom::element source, bool truncated) {
+    return historyRecord(source, truncated, false);
+}
+NormalizedRecord CodexHistoryIndex::completed(simdjson::dom::element source, bool truncated) {
+    return historyRecord(source, truncated, true);
 }
 
 NormalizedRecord CodexHistoryIndex::legacyMatch(simdjson::dom::element source, bool truncated) {
@@ -386,6 +446,7 @@ void CodexHistoryIndex::checkpoint(const Compact& value, size_t budget) {
     checkpoints_.push_back({count_, value.start, legacyBoundary_, value.ordinal});
 }
 void CodexHistoryIndex::fillWindow(JsonlReader& reader, size_t position) {
+    JsonlContinuation::IndexTimer timer;
     if (!windowScan_ || position < windowScan_->requested || position - windowScan_->requested >= windowLimit_) {
         WindowScan scan; scan.requested = position > windowLimit_ / 2 ? position - windowLimit_ / 2 : 0;
         scan.sourceEnd = position_;
@@ -421,7 +482,9 @@ void CodexHistoryIndex::fillWindow(JsonlReader& reader, size_t position) {
             else if (record.value.disposition == "metadata") {
                 const auto object = parser.parse(record.value.json).value(); const auto kind = json::text(object, "kind");
                 value.ordinal = value.updatedOrdinal = ordinal(object, "ordinal"); scan.physicalOrdinal = value.ordinal;
-                if (kind == "diagnostic") selected = true;
+                // A subagent rollout copies its parent's rows below historyStart: the
+                // parent's standalone rows there are not this thread's history.
+                if (kind == "diagnostic" || (kind == "standalone" && value.ordinal >= historyStart_)) selected = true;
                 else if (kind == "completed" && value.ordinal >= historyStart_) {
                     const auto turn = identifier(object, "turn"), id = identifier(object, "id");
                     value.hash = identityHash(turn, id) | uint64_t(1);
@@ -506,6 +569,7 @@ void CodexHistoryIndex::refreshLegacy(JsonlReader& reader, const std::function<b
 }
 
 void CodexHistoryIndex::refresh(JsonlReader& reader, const std::function<bool()>& cancelled, size_t budget, bool physicalLineageSegment) {
+    JsonlContinuation::IndexTimer timer;
     SourceValidation::Result proof{validation_.revision(), 0};
     if (!skipValidation_) proof = reader.validatePrefix(validation_, position_);
     // The boundary witness catches a rewrite that also grew the file, which
@@ -590,14 +654,14 @@ void CodexHistoryIndex::refresh(JsonlReader& reader, const std::function<bool()>
                 // carry no transcript content may repeat: a repeated item row would
                 // defeat enterLazy's ordinal-based revision bookkeeping, and
                 // session_meta stays unique. Gaps and decreases remain
-                // discontinuities, so a repeat can only add metadata or diagnostic
-                // rows, never history.
+                // discontinuities, so a repeat can only add metadata, diagnostic,
+                // or standalone rows (never revised), never an item.
                 const bool repeat = hasOrdinal_ && current == lastOrdinal_ && kind != "completed" && kind != "meta";
                 if ((!hasOrdinal_ && current != (base_ ? base_->ordinal : 0)) ||
                     (hasOrdinal_ && (lastOrdinal_ == UINT64_MAX || (!repeat && current != lastOrdinal_ + 1))))
                     throw std::runtime_error("codexOrdinalDiscontinuity");
                 lastOrdinal_ = current; hasOrdinal_ = true;
-                if (kind == "diagnostic") { append(proved({record.start, record.end, current, current, 0, {}}, record.value.json), metadataBudget_); continue; }
+                if (kind == "diagnostic" || (kind == "standalone" && current >= historyStart_)) { append(proved({record.start, record.end, current, current, 0, {}}, record.value.json), metadataBudget_); continue; }
                 if (kind != "completed" || current < historyStart_) continue;
                 const auto turn = identifier(value, "turn"), id = identifier(value, "id");
                 const auto hash = identityHash(turn, id) | uint64_t(1);
@@ -643,24 +707,6 @@ bool CodexHistoryCache::evict(const std::string& except) {
     if (victim == indexes_.end()) return false;
     indexes_.erase(victim); return true;
 }
-size_t CodexHistoryCache::overhead(const std::string& key, const Cached& cached) {
-    size_t bytes = 512 + key.capacity() + cached.dependencies.capacity() * sizeof(std::string);
-    for (const auto& dependency : cached.dependencies) bytes += dependency.capacity();
-    return bytes;
-}
-void CodexHistoryCache::pin(std::set<std::string> paths) {
-    pinned_ = std::move(paths);
-    for (const auto& entry : indexes_) if (pinned_.count(entry.first))
-        for (const auto& dependency : entry.second.dependencies) pinned_.insert(dependency);
-}
-void CodexHistoryCache::lineage(const std::string& path, std::vector<std::string> dependencies) {
-    auto found = indexes_.find(path);
-    if (found == indexes_.end()) throw std::runtime_error("codexIndexCapacity");
-    for (const auto& dependency : dependencies) if (dependency.size() > 2080) throw std::runtime_error("codexLineageCapacity");
-    found->second.dependencies = std::move(dependencies);
-    // Dependency metadata is included in the same shared allowance.
-    (void)budgetFor(path);
-}
 CodexHistoryIndex& CodexHistoryCache::get(const std::string& path) {
     auto found = indexes_.find(path);
     if (found == indexes_.end()) {
@@ -672,15 +718,16 @@ CodexHistoryIndex& CodexHistoryCache::get(const std::string& path) {
 }
 size_t CodexHistoryCache::usedBytes() const {
     size_t result = 0;
-    for (const auto& entry : indexes_) result += overhead(entry.first, entry.second) + entry.second.index.bytes();
+    for (const auto& entry : indexes_) result += 512 + entry.first.capacity() + entry.second.index.bytes();
     return result;
 }
 size_t CodexHistoryCache::budgetFor(const std::string& path) {
+    if (budget_) budget_->reclaimFor(indexes_, path);
     for (;;) {
         const auto family = budget_ ? budget_->allowance(this, HistoryMetadataBudget::totalLimit) : HistoryMetadataBudget::totalLimit;
         size_t other = 0;
         for (const auto& entry : indexes_) {
-            other += overhead(entry.first, entry.second);
+            other += 512 + entry.first.capacity();
             if (entry.first != path) other += entry.second.index.bytes();
         }
         const auto available = other >= family ? 0 : family - other;

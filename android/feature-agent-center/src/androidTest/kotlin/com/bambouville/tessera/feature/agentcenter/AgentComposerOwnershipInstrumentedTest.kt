@@ -37,7 +37,7 @@ class AgentComposerOwnershipInstrumentedTest {
             val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
                 AndroidAgentCenterViewPreferences(context), scope, integration)
             try {
-                withContext(Dispatchers.Main) { presenter.setEnabled(true) }
+                withContext(Dispatchers.Main) { presenter.openSurface(); presenter.setEnabled(true) }
                 endpoint.lifecycleFrames.emit(AgentLifecycleFrame(endpoint.binding.value,
                     """{"version":9,"provider":"codex","event":"SessionStart","state":"idle","timestampNs":"1","sessionId":"fixture-conversation","agentPid":102,"transcriptRef":"b3BhcXVl"}""".encodeToByteArray()))
                 val row = withTimeout(10_000) { presenter.state.first { it.threads.isNotEmpty() } }.threads.single()

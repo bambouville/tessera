@@ -84,9 +84,17 @@ enum TesseraSchemaV2: VersionedSchema {
     }
 }
 
+/// Only a device-local entity is added; V1/V2 model shapes stay unchanged.
+enum TesseraSchemaV3: VersionedSchema {
+    static var versionIdentifier = Schema.Version(3, 0, 0)
+    static var models: [any PersistentModel.Type] {
+        TesseraSchemaV2.models + [HostAgentForwardingSettings.self]
+    }
+}
+
 enum TesseraMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] {
-        [TesseraSchemaV1.self, TesseraSchemaV2.self]
+        [TesseraSchemaV1.self, TesseraSchemaV2.self, TesseraSchemaV3.self]
     }
 
     static var stages: [MigrationStage] {
@@ -94,6 +102,18 @@ enum TesseraMigrationPlan: SchemaMigrationPlan {
             .lightweight(
                 fromVersion: TesseraSchemaV1.self,
                 toVersion: TesseraSchemaV2.self
+            ),
+            .custom(
+                fromVersion: TesseraSchemaV2.self,
+                toVersion: TesseraSchemaV3.self,
+                willMigrate: nil,
+                didMigrate: { context in
+                    // The shipped field was inert, never an owner opt-in.
+                    for key in try context.fetch(FetchDescriptor<StoredKey>()) {
+                        key.agentForwarding = false
+                    }
+                    try context.save()
+                }
             )
         ]
     }
@@ -106,7 +126,7 @@ enum TesseraMigrationPlan: SchemaMigrationPlan {
 /// there is exactly one model list + migration plan governing the on-disk store.
 enum TesseraModelContainer {
     /// The destination schema — always the newest `VersionedSchema` in the plan.
-    static let currentSchema = Schema(versionedSchema: TesseraSchemaV2.self)
+    static let currentSchema = Schema(versionedSchema: TesseraSchemaV3.self)
 
     /// Create the container. `inMemory` is for tests / previews; the production
     /// path uses the default on-disk store (`default.store`) — the same URL the

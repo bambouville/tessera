@@ -1,0 +1,26 @@
+{
+  "Host: %@ (%@)": {
+    "de": "Host: %@ (%@)",
+    "es": "Host: %@ (%@)",
+    "fr": "Host : %@ (%@)",
+    "ja": "Host：%@（%@）",
+    "zh-Hans": "主机：%@（%@）",
+    "zh-Hant": "主機：%@（%@）"
+  },
+  "Key: %@": {
+    "de": "Schlüssel: %@",
+    "es": "Clave: %@",
+    "fr": "Clé : %@",
+    "ja": "鍵：%@",
+    "zh-Hans": "密钥：%@",
+    "zh-Hant": "金鑰：%@"
+  },
+  "Host says: %@": {
+    "de": "Host sagt: %@",
+    "es": "El host indica: %@",
+    "fr": "Le host demande : %@",
+    "ja": "Host の要求：%@",
+    "zh-Hans": "主机请求：%@",
+    "zh-Hant": "主機要求：%@"
+  }
+}

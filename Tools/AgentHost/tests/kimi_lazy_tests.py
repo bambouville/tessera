@@ -1,5 +1,6 @@
 """Public synthetic long-history and forced-lazy replay equivalence regressions."""
 import json
+import os
 import pathlib
 import random
 import subprocess
@@ -50,11 +51,13 @@ def random_history(seed, count):
 
 
 class KimiLazyTests(unittest.TestCase):
-    def replay(self, records, budget=128 * 1024 * 1024, *window):
+    def replay(self, records, budget=128 * 1024 * 1024, *window, work_slice=None):
         with tempfile.TemporaryDirectory(prefix='tessera-kimi-lazy-') as directory:
             path = pathlib.Path(directory) / 'wire.jsonl'
             path.write_text(''.join(json.dumps(row) + '\n' for row in [dict(type='metadata', protocol_version='1.5'), *records]))
-            result = subprocess.run([DRIVER, str(path), str(budget), *map(str, window)], text=True, capture_output=True, timeout=120)
+            environment = dict(os.environ)
+            if work_slice is not None: environment['TESSERA_KIMI_WORK_SLICE'] = str(work_slice)
+            result = subprocess.run([DRIVER, str(path), str(budget), *map(str, window)], env=environment, text=True, capture_output=True, timeout=120)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             return json.loads(result.stdout)
 
@@ -81,22 +84,43 @@ class KimiLazyTests(unittest.TestCase):
         self.assertLessEqual(lazy['indexBytes'], 16384)
 
     def test_newer_pages_resume_the_replay_near_them(self):
-        # Paging oldest first under a lazy index resumes the newest-first
-        # replay at a slice boundary it passed, not at the newest record:
-        # each page costs about what the newest does, one slice's replay.
+        # Account each page where it is read, including all resumed reads.
+        # Subtracting another process's cold build mixed different time slices
+        # into the page cost. Fixed work expirations exercise slow-host yields
+        # without letting scheduler timing change this counter-based bound.
         records = [message(str(i)) for i in range(6000)]
         records += [dict(type='context.undo', count=2), message('after undo')]
         budget = 131072
-        every = self.replay(records, budget)
-        count = every['count']
-        built, newest = self.replay(records, budget, count, 0), self.replay(records, budget, 'tail', 100)
-        first = self.replay(records, budget, 0, 100)
-        self.assertEqual(every['selected'], self.replay(records)['selected'])
-        self.assertEqual(first['selected'], every['selected'][:100])
-        self.assertLessEqual(every['indexBytes'], budget)
-        pages, page = (count + 99) // 100, newest['bytesRead'] - built['bytesRead']
-        paging = every['bytesRead'] - built['bytesRead']
-        self.assertLess(paging, 2 * pages * page, (paging, pages, page))
+        oracle = self.replay(records)['selected']
+        for quantum in (2**63, 1000):
+            with self.subTest(work_slice=quantum):
+                every = self.replay(records, budget, work_slice=quantum)
+                count = every['count']
+                built = self.replay(records, budget, count, 0, work_slice=4000)
+                newest = self.replay(records, budget, 'tail', 100, work_slice=quantum)
+                first = self.replay(records, budget, 0, 100, work_slice=quantum)
+                self.assertEqual(every['selected'], oracle)
+                self.assertEqual(first['selected'], every['selected'][:100])
+                self.assertLessEqual(every['indexBytes'], budget)
+                self.assertEqual(built['pageBytes'], [])
+                self.assertEqual(built['bytesRead'], built['buildBytes'])
+                for result in (every, newest, first):
+                    self.assertEqual(result['bytesRead'], result['buildBytes'] + sum(result['pageBytes']))
+                pages, page = (count + 99) // 100, newest['pageBytes'][0]
+                paging = sum(every['pageBytes'])
+                self.assertEqual(len(every['pageBytes']), pages)
+                print('kimi paging', dict(work_slice=quantum, paging=paging, pages=pages, page=page,
+                    max_page=max(every['pageBytes']), yields=every['yields'], build_bytes=every['buildBytes'],
+                    other_build_bytes=built['buildBytes']), file=sys.stderr)
+                self.assertLess(paging, 2 * pages * page, (paging, pages, page))
+                # The first/oldest page can traverse the history once; later
+                # pages must reuse those checkpoints (the aggregate bound).
+                for work in every['pageBytes']:
+                    self.assertLessEqual(work, 4 * every['sourceBytes'] + 4 * 65536)
+                if quantum == 1000:
+                    self.assertGreater(every['yields'], 0)
+                    self.assertGreater(every['yieldedReplayNs'], 0)
+                    self.assertGreater(every['replayNs'], every['yieldedReplayNs'])
 
     def test_a_page_inside_an_interrupted_read_replays_instead_of_reading_its_half(self):
         # A newest-page read cancelled partway leaves its window half built;

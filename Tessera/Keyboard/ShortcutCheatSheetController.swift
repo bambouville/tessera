@@ -13,6 +13,8 @@ private final class ShortcutCheatSheetPresentation {
     var store: ShortcutStore
     var tokens: DesignTokens
     var isVisible = false
+    weak var sourceWindow: UIWindow?
+    var keyboardInset: CGFloat = 0
 
     init(inputs: ShortcutCheatSheetAnchor.Inputs) {
         appearance = inputs.appearance
@@ -29,23 +31,32 @@ private final class ShortcutCheatSheetPresentation {
 
 private struct ShortcutCheatSheetPresentationView: View {
     let presentation: ShortcutCheatSheetPresentation
+    var onCardFrame: (CGRect) -> Void = { _ in }
 
     var body: some View {
         ShortcutCheatSheetView(
             sections: ShortcutCheatSheet.sections(
-                store: presentation.store, notation: presentation.appearance.modifierNotation
+                store: presentation.store, notation: presentation.appearance.modifierNotation,
+                context: ScreenShortcutContexts.shared.current(in: presentation.sourceWindow)
             ),
             material: presentation.appearance.chromeMaterial,
             notation: presentation.appearance.modifierNotation,
-            isPresented: presentation.isVisible
+            isPresented: presentation.isVisible,
+            onCardFrame: onCardFrame
         )
+        .padding(.bottom, presentation.keyboardInset)
         .environment(\.designTokens, presentation.tokens)
         .environment(presentation.appearance)
     }
 }
 
 private final class ShortcutCheatSheetWindow: UIWindow {
+    var cardFrame = CGRect.zero
     override var canBecomeKey: Bool { false }
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard cardFrame.contains(point) else { return nil }
+        return super.hitTest(point, with: event)
+    }
 }
 
 /// A visible window's root takes part in status-bar and home-indicator
@@ -116,6 +127,7 @@ final class ShortcutCheatSheetController {
     private var applicationIsActive = UIApplication.shared.applicationState == .active
     private var watchdog: Timer?
     private var hideReason = "command released"
+    private var keyboardFrame: CGRect?
 
     private lazy var detector = CommandHoldDetector(
         schedule: { delay, work in
@@ -139,6 +151,14 @@ final class ShortcutCheatSheetController {
     private init() {
         keyboardSubscription = HardwareKeyboardEvents.shared.subscribe { [weak self] keyCode, pressed in
             self?.keyChanged(keyCode, pressed: pressed)
+        }
+        observe(UIResponder.keyboardWillChangeFrameNotification) { controller, note in
+            controller.keyboardFrame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue
+            for overlay in controller.overlays.values { controller.updateKeyboardInset(overlay) }
+        }
+        observe(UIResponder.keyboardWillHideNotification) { controller, _ in
+            controller.keyboardFrame = nil
+            for overlay in controller.overlays.values { overlay.presentation.keyboardInset = 0 }
         }
         observe(UIApplication.willResignActiveNotification) { controller, _ in
             controller.applicationIsActive = false
@@ -281,10 +301,11 @@ final class ShortcutCheatSheetController {
             let presentation = ShortcutCheatSheetPresentation(inputs: inputs)
             let window = ShortcutCheatSheetWindow(windowScene: scene)
             window.backgroundColor = .clear
-            window.isUserInteractionEnabled = false
+            window.isUserInteractionEnabled = true
             window.windowLevel = .alert - 1
             let hosting = ShortcutCheatSheetHostingController(
-                rootView: ShortcutCheatSheetPresentationView(presentation: presentation)
+                rootView: ShortcutCheatSheetPresentationView(presentation: presentation,
+                    onCardFrame: { [weak window] frame in window?.cardFrame = frame })
             )
             hosting.sourceWindow = anchor.window
             hosting.view.backgroundColor = .clear
@@ -294,6 +315,8 @@ final class ShortcutCheatSheetController {
         }
         // A hold belongs to one scene, even if several RootViews are mounted.
         for (id, other) in overlays where id != sceneID { tearDown(other, sceneID: id) }
+        overlay.presentation.sourceWindow = anchor.window
+        updateKeyboardInset(overlay)
         applyStyle(inputs.appearance.mode, to: overlay.window)
         overlay.window.isHidden = false
         overlay.window.layoutIfNeeded()
@@ -306,6 +329,16 @@ final class ShortcutCheatSheetController {
         #if DEBUG
         NSLog("[cheat-sheet] show: \(reason)")
         #endif
+    }
+
+    private func updateKeyboardInset(_ overlay: Overlay) {
+        guard let frame = keyboardFrame, let source = overlay.sourceWindow else {
+            overlay.presentation.keyboardInset = 0
+            return
+        }
+        let local = source.convert(frame, from: source.screen.coordinateSpace)
+        overlay.presentation.keyboardInset = ShortcutCheatSheet.keyboardInset(
+            frame: local, bounds: source.bounds, safeAreaBottom: source.safeAreaInsets.bottom)
     }
 
     private func hide(reason: String, immediately: Bool = false) {

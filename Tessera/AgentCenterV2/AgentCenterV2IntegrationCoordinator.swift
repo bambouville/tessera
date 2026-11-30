@@ -108,6 +108,9 @@ extension AgentCenterV2Coordinator {
                     throw AgentCenterV2IntegrationError.unavailable
                 }
 
+                guard self.integrationRequestIsCurrent(sessionID: sessionID, registrationID: source.registrationID,
+                                                       generation: generation) else { return }
+                self.noteWarmInstallation(installation, source: source)
                 stage = "currentTarget"
                 guard let inspect = source.inspectCurrentIntegration,
                       let target = await inspect().map({ self.provenByDiscovery($0, registrationID: source.registrationID) }),
@@ -133,7 +136,7 @@ extension AgentCenterV2Coordinator {
                     registrationID: route.source.registrationID,
                     generation: generation
                 ) else { return }
-                DiagnosticLogStore.appendAgentCenter("v2-integration-check result=failed stage=\(stage) elapsedMs=\(Int(Date().timeIntervalSince(started) * 1_000)) failureType=\(String(describing: type(of: error)))")
+                DiagnosticLogStore.appendAgentCenter("v2-integration-check result=failed stage=\(stage) elapsedMs=\(Int(Date().timeIntervalSince(started) * 1_000)) failureType=\(String(describing: type(of: error))) errorKind=\(DiagnosticLogStore.sshErrorKind(of: error))")
                 let failures = min(Int.max - 1, self.integrationFailureCounts[sessionID] ?? 0) + 1
                 self.integrationFailureCounts[sessionID] = failures
                 self.integrationRefreshNotBefore[sessionID] = Date().addingTimeInterval(Double(AgentIntegrationCheckPolicy.nextCheckDelayMilliseconds(consecutiveFailures: failures)) / 1_000)
@@ -192,6 +195,7 @@ extension AgentCenterV2Coordinator {
                     installation: initialInstallation,
                     target: initialTarget
                 )
+                self.noteWarmInstallation(initialInstallation, source: source)
                 guard let action = freshState.effectiveAction(for: requestedAction) else {
                     self.setIntegrationState(freshState, sessionID: sessionID)
                     return
@@ -257,6 +261,7 @@ extension AgentCenterV2Coordinator {
                 ) else { return }
                 self.integrationInstallations[source.lifecycleIntegrationCacheKey] = installation
                 self.integrationInstallationDates[source.lifecycleIntegrationCacheKey] = Date()
+                self.noteWarmInstallation(installation, source: source)
                 self.integrationFailureCounts.removeValue(forKey: sessionID)
                 guard let finalTarget = await inspect(),
                       self.integrationRequestIsCurrent(
@@ -287,6 +292,7 @@ extension AgentCenterV2Coordinator {
 
     func retireIntegration(sessionID: UUID, registrationID: UUID) {
         guard sessionRoutes[sessionID]?.source.registrationID == registrationID else { return }
+        warmInstallations.removeValue(forKey: sessionID)
         integrationGenerations[sessionID] = (integrationGenerations[sessionID] ?? 0) &+ 1
         integrationTasks.removeValue(forKey: sessionID)?.cancel()
         integrationActivityTasks.removeValue(forKey: sessionID)?.cancel()

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_sign_in">iniciar sesión como %1$s</string>
+    <string name="agent_sign_data">firmar datos (%1$s)</string>
+    <string name="agent_sign_unknown">firmar datos no reconocidos</string>
+    <string name="agent_approval_description">%1$s\nHost: %2$s (%3$s)\nClave: %4$s</string>
+    <string name="agent_approval_title">aprobar firma SSH</string>
+    <string name="agent_prompt_host">Host: %1$s (%2$s)</string>
+    <string name="agent_prompt_key">Clave: %1$s</string>
+    <string name="agent_prompt_claim">El host indica: %1$s</string>
+</resources>

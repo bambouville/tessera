@@ -1,0 +1,18 @@
+{
+  "%@; %@": {
+    "de": "%@; %@",
+    "es": "%@; %@",
+    "fr": "%@; %@",
+    "ja": "%@; %@",
+    "zh-Hans": "%@; %@",
+    "zh-Hant": "%@; %@"
+  },
+  "%lld waiting": {
+    "de": "%lld wartend",
+    "es": "%lld en espera",
+    "fr": "%lld en attente",
+    "ja": "%lld 件待機中",
+    "zh-Hans": "%lld 个等待中",
+    "zh-Hant": "%lld 個等待中"
+  }
+}

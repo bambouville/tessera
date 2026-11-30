@@ -43,13 +43,16 @@ struct ArtifactsBrowserView: View {
     @Environment(AppLockController.self) private var appLockController
     @Environment(\.designTokens) private var T
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @Environment(\.duoRailMode) private var railMode
     @Environment(\.duoOpenSwitcher) private var openSwitcher
     @Environment(\.artifactSurfaceVisible) private var surfaceVisible
     @Environment(\.artifactPresentationObscured) private var presentationObscured
     @State private var phonePath: [String] = []
     @State private var sheetState = ArtifactBrowserSheetState()
-    @State private var pageSession = ArtifactPageSession()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var appearedOnScreen = false
+    private var pageSession: ArtifactPageSession? { displayedTab.flatMap { store.browserReading.page(for: $0.id) } }
     @State private var visibilitySession = ArtifactVisibilitySession()
     @State private var didPresentInitialSheet = false
     /// Duo's settled fold, in this browser's coordinates.
@@ -63,12 +66,21 @@ struct ArtifactsBrowserView: View {
     @State private var sheetRequest = ArtifactAddressEditRequest.newTab(currentHostID: nil)
     @State private var shareRequest: ArtifactFileShareRequest?
     @State private var shortcutRelay = ArtifactsShortcutRelay()
-    @State private var keyboardFocusID = UUID()
+    @State private var focusedReviewTabID: String?
     let store: any ArtifactsBrowserStore
     var startsInQuickOpen = false
     var startsInSwitcher = false
     /// A host-free harness lays the laptop pose out without a hinge.
     var foldOverride: DuoFold?
+
+    init(store: any ArtifactsBrowserStore, startsInQuickOpen: Bool = false,
+         startsInSwitcher: Bool = false, foldOverride: DuoFold? = nil) {
+        self.store = store
+        self.startsInQuickOpen = startsInQuickOpen
+        self.startsInSwitcher = startsInSwitcher
+        self.foldOverride = foldOverride
+        _phonePath = State(initialValue: Self.phonePath(store))
+    }
 
     private var compact: Bool { CompactLayout.isPhone(sizeClass) }
     private var currentFold: DuoFold? { foldOverride ?? fold }
@@ -100,7 +112,7 @@ struct ArtifactsBrowserView: View {
                 set: { sheetState.present($0, isLocked: appLockController.isLocked) })
     }
     private var webModel: ArtifactWebViewModel? {
-        pageSession.webModel(for: displayedTab, store: store)
+        pageSession?.webModel(for: displayedTab, store: store)
     }
     private var currentHostID: String? { displayedTab?.hostID ?? store.selectedTab?.hostID }
     private var regularControls: Set<ArtifactsChromeControl> {
@@ -123,7 +135,9 @@ struct ArtifactsBrowserView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
-        .background { shortcuts }
+        // NavigationStack owns separate hosting controllers on iPhone; its
+        // commands must be mounted inside the active navigation screen.
+        .background { if !compact || splitsAtTheFold { shortcuts } }
         .background(T.presentationBg)
         // Safe areas remain active in both orientations. Page forms, the
         // overview search and Quick Open all resize above the keyboard.
@@ -134,7 +148,8 @@ struct ArtifactsBrowserView: View {
                     .presentationDragIndicator(.visible)
             }
         }
-        .onAppear(perform: appeared)
+        .onAppear { appearedOnScreen = true; appeared() }
+        .onChange(of: scenePhase, initial: true) { _, phase in store.browserReading.sceneChanged(phase) }
         .onChange(of: appLockController.isLocked, initial: true) { _, isLocked in
             sheetState.lockChanged(isLocked: isLocked)
             if isLocked {
@@ -170,7 +185,8 @@ struct ArtifactsBrowserView: View {
         .onDisappear {
             endEditing()
             visibilitySession.release()
-            pageSession.end()
+            appearedOnScreen = false
+            store.browserReading.hide()
         }
     }
 
@@ -178,7 +194,7 @@ struct ArtifactsBrowserView: View {
     /// and a claim a terminal beside it relays them to.
     private var shortcuts: some View {
         ArtifactsBrowserKeyboardScope(
-            focusID: keyboardFocusID, relay: shortcutRelay, watches: holdsKeyboard, holdsKeyboard: holdsKeyboard,
+            relay: shortcutRelay, watches: holdsKeyboard, holdsKeyboard: holdsKeyboard,
             available: ArtifactsShortcutPolicy.available(shortcutContext), perform: perform
         )
     }
@@ -219,7 +235,7 @@ struct ArtifactsBrowserView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 12) {
                 DuoTitleSwitcher(identifier: "artifacts-title-switcher") {
-                    Text("artifacts")
+                    Text("Artifacts")
                         .font(Typography.pageTitle)
                         .foregroundStyle(T.fg)
                 }
@@ -248,64 +264,106 @@ struct ArtifactsBrowserView: View {
                                   offersNewTab: ArtifactsChromePolicy.overviewHeaderOffersNewTab(
                                       regular: false, railMode: railMode, onDesk: false),
                                   onSelect: reveal, onQuickOpen: newTab)
+                .background { shortcuts }
                 .modifier(ArtifactsRailChrome(isEnabled: railMode))
                 .toolbar { if railMode { railItems } }
                 .navigationDestination(for: String.self) { id in
-                    if let tab = store.tab(id) {
-                        compactTab(tab)
-                            .modifier(ArtifactsRailChrome(isEnabled: railMode))
-                            .toolbar { if railMode { railItems } }
-                    } else {
-                        ArtifactsEmptyState(onQuickOpen: emptyNewTab)
-                            .modifier(ArtifactsRailChrome(isEnabled: railMode))
-                            .toolbar { if railMode { railItems } }
+                    Group {
+                        if let tab = store.tab(id) {
+                            compactTab(tab)
+                                .background { shortcuts }
+                                .modifier(ArtifactsRailChrome(isEnabled: railMode))
+                                .toolbar { if railMode { railItems } }
+                                // On a phone on its side the page's own bottom toolbar
+                                // replaces the tab bar, which would stack under it (a
+                                // quarter of the height); ‹ returns to the overview and
+                                // the tabs. Upright, the tab bar stays for one-tap
+                                // returns and minimizes as the page scrolls (iOS 26).
+                                // On Duo the tab bar is the rail: it stays.
+                                .toolbar(!railMode && verticalSizeClass == .compact ? .hidden : .automatic, for: .tabBar)
+                        } else {
+                            ArtifactsEmptyState(onQuickOpen: emptyNewTab)
+                                .background { shortcuts }
+                                .modifier(ArtifactsRailChrome(isEnabled: railMode))
+                                .toolbar { if railMode { railItems } }
+                        }
                     }
+                    // A pushed page takes its size class from the scene, not this
+                    // stack. In a narrow window on a regular-width iPad it read
+                    // regular, so a document tab attached the review inspector inside
+                    // the phone stack, and popping the stack crashed SwiftUI
+                    // (`comparisonTypeMismatch`). The page lays out as this browser does.
+                    .environment(\.horizontalSizeClass, sizeClass)
                 }
         }
+        // The page's own .toolbar(.hidden, for: .tabBar) loses to the tab
+        // root's visibility (laptop pose), so the tab root applies this request.
+        .compactTabBarHidden(!railMode && verticalSizeClass == .compact && !phonePath.isEmpty)
     }
 
     @ToolbarContentBuilder
     private var railItems: some ToolbarContent {
         if let openSwitcher {
             ToolbarItem(placement: .cancellationAction) {
-                Button("switcher", systemImage: "chevron.down") { openSwitcher() }
+                Button("Switcher", systemImage: "chevron.down") { openSwitcher() }
                     .accessibilityIdentifier("duo-artifacts-switcher")
             }
         }
         ToolbarItem(placement: .primaryAction) {
-            Button("new tab", systemImage: "plus", action: newTab)
+            Button("New Tab", systemImage: "plus", action: newTab)
                 .accessibilityIdentifier("duo-artifacts-open")
         }
         if let tab = displayedTab {
             ToolbarItem(placement: .primaryAction) {
-                Button("reload", systemImage: "arrow.clockwise", action: refresh)
+                Button("Reload", systemImage: "arrow.clockwise", action: refresh)
                     .disabled(!store.canRefreshOrReconnect(tab.id))
                     .accessibilityIdentifier("duo-artifacts-reload")
             }
         }
     }
 
+    /// Safari's layout: the page starts at the chrome band's bottom edge.
+    /// Laid under translucent chrome, a page's own text ran through the
+    /// address and every tab; nothing scrolls under the band now, so the
+    /// page takes no chrome inset (`artifactBrowserChromeTopInset` stays 0).
     private var regularBrowser: some View {
+        VStack(spacing: 0) {
+            regularChrome
+            regularContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        // Suggestions open under the address row, over the tabs and page.
+        .overlay(alignment: .top) {
+            if let entry = addressEdit { dropdown(entry).padding(.top, 56) }
+        }
+        .stackBoundary()
+    }
+
+    /// The toolbar row and the tab bar on one opaque band, as Safari's are,
+    /// with a hairline at its foot.
+    private var regularChrome: some View {
         VStack(spacing: 0) {
             ArtifactAddressBar(store: store, tab: displayedTab, webModel: webModel, showsOverview: isOverview,
                                editing: addressEdit.map(editing), onEditAddress: editAddress, onNewTab: newTab,
                                onOverview: toggleOverview, onRefresh: refresh, shareRequest: $shareRequest)
-            ZStack(alignment: .top) {
-                VStack(spacing: 0) {
-                    if regularControls.contains(.tabStrip) {
-                        ArtifactTabStrip(store: store, onSelect: reveal)
-                    }
-                    regularContent
-                }
-                if let entry = addressEdit { dropdown(entry) }
+            if regularControls.contains(.tabStrip) {
+                ArtifactTabStrip(store: store, onSelect: reveal)
+                    .padding(.bottom, 6)
             }
         }
+        .frame(maxWidth: .infinity)
+        .background { T.chromeSolidBg.ignoresSafeArea(.container, edges: .top) }
+        .overlay(alignment: .bottom) { Rectangle().fill(T.border).frame(height: 0.5) }
     }
 
     @ViewBuilder
     private var regularContent: some View {
         if let tab = displayedTab {
             ArtifactTabContentView(store: store, tab: tab, webModel: webModel, onRefresh: refresh)
+                .environment(\.artifactReviewTakesKeys, holdsKeyboard)
+                .environment(\.artifactReadingPlace, store.browserReading.place(for: tab))
+                .environment(\.artifactHeavySurfaceMounted, appearedOnScreen && visibleTabID == tab.id)
+                .environment(\.artifactBrowserBackgrounded, store.browserReading.backgrounded)
                 .id(ArtifactsBrowserPresentation.contentIdentity(tab))
         } else if store.state.tabs.isEmpty {
             ArtifactsEmptyState(onQuickOpen: nil)
@@ -320,39 +378,61 @@ struct ArtifactsBrowserView: View {
         let entry = addressEdit.flatMap {
             ArtifactsBrowserPresentation.tabBarShowsEdit($0.request.placement, tabID: tab.id, splitsAtTheFold: splits) ? $0 : nil
         }
+        let collapseChrome = ReviewComposerLayout.collapsesBrowserChrome(isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            compactHeight: verticalSizeClass == .compact, composerFocused: focusedReviewTabID == tab.id,
+            usesRail: railMode || splits) && entry == nil
         return VStack(spacing: 0) {
-            ArtifactAddressBar(store: store, tab: tab, webModel: model, compact: true,
-                               editing: entry.map(editing), onEditAddress: { edit(tab, webURL: model?.url) },
-                               onBackToOverview: { endEditing(); phonePath = [] }, onRefresh: refresh)
+            if !collapseChrome {
+                ArtifactAddressBar(store: store, tab: tab, webModel: model, compact: true,
+                                   editing: entry.map(editing), onEditAddress: { edit(tab, webURL: model?.url) },
+                                   onBackToOverview: { endEditing(); phonePath = [] }, onRefresh: refresh)
+            }
             ZStack(alignment: .top) {
                 ArtifactTabContentView(store: store, tab: tab, webModel: model, onRefresh: refresh)
+                    .environment(\.artifactReviewTakesKeys, holdsKeyboard)
+                .environment(\.reviewBrowserChromeCollapsed, collapseChrome)
+                .environment(\.reviewComposerPreservesRailLayout, railMode || splits)
+                .environment(\.artifactReadingPlace, store.browserReading.place(for: tab))
+                .environment(\.artifactHeavySurfaceMounted, appearedOnScreen && visibleTabID == tab.id)
+                .environment(\.artifactBrowserBackgrounded, store.browserReading.backgrounded)
                     .id(ArtifactsBrowserPresentation.contentIdentity(tab))
                 if let entry {
                     if splits { foldDropdown(entry) } else { dropdown(entry) }
                 }
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) { compactToolbar(tab) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !collapseChrome && (!store.browserReading.commentMode(tab.id) || store.documentReview(tab.id)?.reviewAvailable != true) {
+                compactToolbar(tab)
+            }
+        }
         .background(T.presentationBg)
+        .onPreferenceChange(ReviewComposerFocusPreference.self) { focused in
+            if focused, displayedTab?.id == tab.id { focusedReviewTabID = tab.id }
+            else if !focused, focusedReviewTabID == tab.id { focusedReviewTabID = nil }
+        }
     }
 
     private func compactToolbar(_ tab: ArtifactTab) -> some View {
         HStack(spacing: 0) {
             ArtifactPageHistoryButtons(model: webModel)
             Spacer(minLength: 0)
-            ArtifactRefreshButton(enabled: store.canRefreshOrReconnect(tab.id), action: refresh)
+            ArtifactChromeButton(symbol: "plus", label: "New Tab", action: newTab)
+                .accessibilityIdentifier("artifacts-new-tab")
             Spacer(minLength: 0)
             ArtifactTabNavigationButtons(store: store, onSelect: reveal)
             Spacer(minLength: 0)
             // Laptop pose has the overview on the desk below, not in a sheet.
             if presentsSheets {
-                ArtifactChromeButton(symbol: "square.grid.2x2", label: "tab switcher") { present(.switcher) }
+                ArtifactChromeButton(symbol: "square.grid.2x2", label: "Tab Switcher") { present(.switcher) }
                     .accessibilityIdentifier("artifacts-show-overview")
             }
             ArtifactTabMenu(store: store, tab: tab, currentPageURL: webModel?.url, shareRequest: $shareRequest)
         }
         .frame(maxWidth: .infinity)
-        .artifactsChromeSurface()
+        .artifactFloatingCapsule()
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("artifacts-bottom-toolbar")
     }
 
     private func dropdown(_ entry: ArtifactAddressEntry, fillsSpace: Bool = false) -> some View {
@@ -398,6 +478,10 @@ struct ArtifactsBrowserView: View {
     // MARK: - Commands
 
     private func perform(_ command: ArtifactsBrowserCommand) {
+        #if DEBUG
+        NSLog("[BrowserKeys] perform %@ sheet=%@ visible=%d obscured=%d", String(describing: command),
+              String(describing: sheetState.presentedSheet), surfaceVisible ? 1 : 0, presentationObscured ? 1 : 0)
+        #endif
         guard !appLockController.isLocked else { return }
         switch command {
         case .newTab: newTab()
@@ -554,20 +638,28 @@ struct ArtifactsBrowserView: View {
         store.showsBrowserOverview || store.selectedTab == nil
     }
 
-    private func refresh() {
-        pageSession.refresh(displayedTab, store: store)
+    func refresh() {
+        ArtifactPageSession.refresh(displayedTab, store: store, webModel: webModel)
     }
 
     private var pageIdentity: BrowserPageIdentity? {
-        pageSession.pageIdentity(for: displayedTab, store: store)
+        ArtifactPageSession.pageIdentity(for: displayedTab, store: store)
     }
 
     private func updatePageSession() {
-        pageSession.updatePageSession(for: displayedTab, store: store)
+        store.browserReading.show(displayedTab, store: store, visible: appearedOnScreen && visibleTabID != nil)
+        webModel?.setSurfaceActive(appearedOnScreen && visibleTabID != nil)
     }
 
     private func updateVisibility(force: Bool = false) {
-        visibilitySession.update(visibleTabID, store: store, priority: 1, force: force)
+        let active = appearedOnScreen
+        let id = active ? visibleTabID : nil
+        visibilitySession.update(id, store: store, priority: 1, force: force)
+        if id == nil { store.browserReading.hide() }
+        else {
+            store.browserReading.show(displayedTab, store: store, visible: appearedOnScreen && visibleTabID != nil)
+            webModel?.setSurfaceActive(true)
+        }
     }
 }
 

@@ -92,7 +92,7 @@ class AgentComposerShortcutComposeTest {
 
     @Test fun attachmentMenuRoutesFileAndPhotoSeparately() {
         val fixture = show()
-        compose.onNodeWithTag("agent-attach").assertContentDescriptionEquals("add attachment").performClick()
+        compose.onNodeWithTag("agent-attach").assertContentDescriptionEquals("Add attachment").performClick()
         compose.onNodeWithTag("agent-attach-file").performClick()
         compose.runOnIdle { assertEquals(1, fixture.files); assertEquals(0, fixture.photos) }
         compose.onNodeWithTag("agent-attach").performClick()
@@ -180,7 +180,7 @@ class AgentComposerShortcutComposeTest {
         val fixture = show("ship it")
         fun hintCount() = compose.onAllNodesWithTag("agent-send-shortcut-hint", useUnmergedTree = true)
         hintCount().assertCountEquals(1)
-        compose.onNodeWithTag("agent-send").assertContentDescriptionEquals("send")
+        compose.onNodeWithTag("agent-send").assertContentDescriptionEquals("Send")
         compose.onAllNodesWithText("ctrl ↵", useUnmergedTree = true).assertCountEquals(0)
         compose.runOnIdle { fixture.qwertyKeyboard = false }
         hintCount().assertCountEquals(0)

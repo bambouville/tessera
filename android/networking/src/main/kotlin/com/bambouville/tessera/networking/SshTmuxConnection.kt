@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import com.bambouville.tessera.core.bridge.SharedTargetValidation
 import com.bambouville.tessera.core.bridge.SharedTmuxCommands
+import com.bambouville.tessera.core.bridge.SharedSSHAgent
 import com.bambouville.tessera.forwarding.ForwardingTransport
 import com.bambouville.tessera.forwarding.PortForwardingRuntime
 import net.schmizz.sshj.SSHClient
@@ -25,6 +26,7 @@ class SshTmuxConnection internal constructor(
     private val owner: SshRouteOwner? = null,
     private val session: Session? = null,
     private val closeRouteOnClose: Boolean = false,
+    private val agentForwarding: SSHAgentForwarding? = null,
 ) : Closeable {
     val standardOutput: InputStream = command.inputStream
     val standardError: InputStream = command.errorStream
@@ -54,6 +56,7 @@ class SshTmuxConnection internal constructor(
     }
 
     override fun close() {
+        agentForwarding?.close()
         val routeOwner = owner
         if (routeOwner == null) {
             resources.orEmpty().asReversed().forEach { runCatching { it.close() } }
@@ -102,6 +105,9 @@ suspend fun AndroidSshBackend.connectTmux(
                         val password = passwordProvider.passwordFor(hop)
                         try { client.authPassword(hop.username, password) }
                         finally { password.fill('\u0000') }
+                    }
+                    is SshAuthentication.DebugFixtureCredential -> {
+                        check(DebugFixtureAuthentication.authenticate(client, hop)) { "Fixture credential unavailable" }
                     }
                     is SshAuthentication.AndroidKeystoreP256 -> {
                         keyAuthorizationProvider.authorize(hop)
@@ -153,6 +159,8 @@ internal fun tmuxControlCommand(
     sessionTarget: String,
     preserveInitialGeometry: Boolean,
     moshViewSession: Boolean = false,
+    agentForwarding: Boolean? = null,
+    commandTransform: (String) -> String = { it },
 ): String {
     // The shared builder quotes the target, but tmux still reads it as target
     // syntax however the shell quotes it, so keep the charset narrow before
@@ -165,15 +173,12 @@ internal fun tmuxControlCommand(
     // its visible client attaches to; the inline SSH client attaches straight
     // to the user's session, where control mode never draws a status line and
     // so has nothing to hide.
-    return if (moshViewSession) {
-        SharedTmuxCommands.moshControlChannelCommand(
-            sessionTarget = sessionTarget,
-            preserveInitialGeometry = preserveInitialGeometry,
-        )
-    } else {
-        SharedTmuxCommands.controlModeSessionCommand(
-            sessionTarget = sessionTarget,
-            preserveInitialGeometry = preserveInitialGeometry,
-        )
-    }
+    if (moshViewSession) return commandTransform(SharedTmuxCommands.moshControlChannelCommand(
+        sessionTarget = sessionTarget, preserveInitialGeometry = preserveInitialGeometry))
+    val capture = if (agentForwarding == true) "export tessera_agent_source=\"\${SSH_AUTH_SOCK-}\"\n" else ""
+    val command = SharedSSHAgent.socketCommand(
+        sessionTarget = sessionTarget, forwarding = agentForwarding == true, tmux = true, mosh = false,
+        preserveInitialGeometry = preserveInitialGeometry, restoreCapturedAgentSocket = agentForwarding != null,
+    )
+    return capture + commandTransform(command)
 }

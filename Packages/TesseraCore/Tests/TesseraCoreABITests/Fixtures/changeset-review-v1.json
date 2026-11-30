@@ -1,0 +1,2779 @@
+[
+  {
+    "name": "empty clean status",
+    "request": {
+      "version": 1,
+      "operation": "status",
+      "bytes": ""
+    },
+    "response": {
+      "version": 1,
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      }
+    }
+  },
+  {
+    "name": "untracked unusual path",
+    "request": {
+      "version": 1,
+      "operation": "status",
+      "bytes": "PyBhCQr/AA=="
+    },
+    "response": {
+      "version": 1,
+      "status": {
+        "headers": {},
+        "complete": true,
+        "entries": [
+          {
+            "kind": "?",
+            "xy": "?",
+            "submodule": "N...",
+            "path": {
+              "bytes": "YQkK/w==",
+              "preview": "a\t\n�"
+            },
+            "fields": []
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "capped status is incomplete",
+    "request": {
+      "version": 1,
+      "operation": "status",
+      "bytes": "",
+      "capped": true
+    },
+    "response": {
+      "version": 1,
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": false
+      }
+    }
+  },
+  {
+    "name": "numstat rename and binary",
+    "request": {
+      "version": 1,
+      "operation": "numstat",
+      "bytes": "MAkwCQBvbGQAbmV3AC0JLQlpbWFnZQA="
+    },
+    "response": {
+      "version": 1,
+      "stats": [
+        {
+          "path": {
+            "bytes": "bmV3",
+            "preview": "new"
+          },
+          "originalPath": {
+            "bytes": "b2xk",
+            "preview": "old"
+          },
+          "additions": 0,
+          "deletions": 0,
+          "binary": false
+        },
+        {
+          "path": {
+            "bytes": "aW1hZ2U=",
+            "preview": "image"
+          },
+          "binary": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "branch symbolic HEAD",
+    "request": {
+      "version": 1,
+      "operation": "branches",
+      "bytes": "cmVmcy9yZW1vdGVzL29yaWdpbi9IRUFEAGFiYwByZWZzL3JlbW90ZXMvb3JpZ2luL21haW4ACg=="
+    },
+    "response": {
+      "version": 1,
+      "branches": [
+        {
+          "ref": "refs/remotes/origin/HEAD",
+          "object": "abc",
+          "symbolicTarget": "refs/remotes/origin/main"
+        }
+      ]
+    }
+  },
+  {
+    "name": "worktree detached locked bare",
+    "request": {
+      "version": 1,
+      "operation": "worktrees",
+      "bytes": "d29ya3RyZWUgL3RyZWUASEVBRCBhYmMAZGV0YWNoZWQAbG9ja2VkIHJlYXNvbgAAd29ya3RyZWUgL2JhcmUAYmFyZQAA"
+    },
+    "response": {
+      "version": 1,
+      "worktrees": [
+        {
+          "path": {
+            "bytes": "L3RyZWU=",
+            "preview": "/tree"
+          },
+          "head": "abc",
+          "detached": true,
+          "bare": false,
+          "locked": "reason"
+        },
+        {
+          "path": {
+            "bytes": "L2JhcmU=",
+            "preview": "/bare"
+          },
+          "detached": false,
+          "bare": true
+        }
+      ]
+    }
+  },
+  {
+    "name": "repository unborn",
+    "request": {
+      "version": 1,
+      "operation": "repository",
+      "bytes": "L3IAL3IvLmdpdAAvci8uZ2l0AG1haW4AAA=="
+    },
+    "response": {
+      "version": 1,
+      "repository": {
+        "worktree": {
+          "bytes": "L3I=",
+          "preview": "/r"
+        },
+        "gitDirectory": {
+          "bytes": "L3IvLmdpdA==",
+          "preview": "/r/.git"
+        },
+        "commonDirectory": {
+          "bytes": "L3IvLmdpdA==",
+          "preview": "/r/.git"
+        },
+        "branch": "main"
+      }
+    }
+  },
+  {
+    "name": "empty diff",
+    "request": {
+      "version": 1,
+      "operation": "diff",
+      "bytes": ""
+    },
+    "response": {
+      "version": 1,
+      "diff": {
+        "files": [],
+        "complete": true,
+        "capped": false
+      }
+    }
+  },
+  {
+    "name": "capped diff",
+    "request": {
+      "version": 1,
+      "operation": "diff",
+      "bytes": "",
+      "capped": true
+    },
+    "response": {
+      "version": 1,
+      "diff": {
+        "files": [],
+        "complete": false,
+        "capped": true
+      }
+    }
+  },
+  {
+    "name": "empty navigation",
+    "request": {
+      "version": 1,
+      "operation": "changeIndex",
+      "files": []
+    },
+    "response": {
+      "version": 1,
+      "targets": []
+    }
+  },
+  {
+    "name": "file forward wrap",
+    "request": {
+      "version": 1,
+      "operation": "stepFile",
+      "fileCount": 3,
+      "fileIndex": 2,
+      "forward": true
+    },
+    "response": {
+      "version": 1,
+      "fileIndex": 0
+    }
+  },
+  {
+    "name": "file backward wrap",
+    "request": {
+      "version": 1,
+      "operation": "stepFile",
+      "fileCount": 3,
+      "fileIndex": 0,
+      "forward": false
+    },
+    "response": {
+      "version": 1,
+      "fileIndex": 2
+    }
+  },
+  {
+    "name": "no files",
+    "request": {
+      "version": 1,
+      "operation": "stepFile",
+      "fileCount": 0,
+      "fileIndex": 0,
+      "forward": true
+    },
+    "response": {
+      "version": 1
+    }
+  },
+  {
+    "name": "anchor moved by content",
+    "request": {
+      "version": 1,
+      "operation": "reanchor",
+      "anchor": {
+        "resourceKind": "git",
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "side": "new",
+        "startLine": 1,
+        "endLine": 1,
+        "quotedLines": [
+          {
+            "bytes": "bGluZQ==",
+            "preview": "line"
+          }
+        ],
+        "contextBefore": [],
+        "contextAfter": []
+      },
+      "path": {
+        "bytes": "Zg==",
+        "preview": "f"
+      },
+      "bytes": "aW5zZXJ0CmxpbmUK"
+    },
+    "response": {
+      "version": 1,
+      "anchor": {
+        "state": "moved",
+        "anchor": {
+          "resourceKind": "git",
+          "path": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "side": "new",
+          "startLine": 2,
+          "endLine": 2,
+          "quotedLines": [
+            {
+              "bytes": "bGluZQ==",
+              "preview": "line"
+            }
+          ],
+          "contextBefore": [],
+          "contextAfter": []
+        }
+      }
+    }
+  },
+  {
+    "name": "anchor removed",
+    "request": {
+      "version": 1,
+      "operation": "reanchor",
+      "anchor": {
+        "resourceKind": "git",
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "side": "new",
+        "startLine": 1,
+        "endLine": 1,
+        "quotedLines": [
+          {
+            "bytes": "bGluZQ==",
+            "preview": "line"
+          }
+        ],
+        "contextBefore": [],
+        "contextAfter": []
+      },
+      "path": {
+        "bytes": "Zg==",
+        "preview": "f"
+      },
+      "bytes": "Z29uZQo="
+    },
+    "response": {
+      "version": 1,
+      "anchor": {
+        "state": "missing",
+        "anchor": {
+          "resourceKind": "git",
+          "path": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "side": "new",
+          "startLine": 1,
+          "endLine": 1,
+          "quotedLines": [
+            {
+              "bytes": "bGluZQ==",
+              "preview": "line"
+            }
+          ],
+          "contextBefore": [],
+          "contextAfter": []
+        }
+      }
+    }
+  },
+  {
+    "name": "anchor duplicate is ambiguous",
+    "request": {
+      "version": 1,
+      "operation": "reanchor",
+      "anchor": {
+        "resourceKind": "git",
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "side": "new",
+        "startLine": 1,
+        "endLine": 1,
+        "quotedLines": [
+          {
+            "bytes": "bGluZQ==",
+            "preview": "line"
+          }
+        ],
+        "contextBefore": [],
+        "contextAfter": []
+      },
+      "path": {
+        "bytes": "Zg==",
+        "preview": "f"
+      },
+      "bytes": "bGluZQpsaW5lCg=="
+    },
+    "response": {
+      "version": 1,
+      "anchor": {
+        "state": "ambiguous",
+        "anchor": {
+          "resourceKind": "git",
+          "path": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "side": "new",
+          "startLine": 1,
+          "endLine": 1,
+          "quotedLines": [
+            {
+              "bytes": "bGluZQ==",
+              "preview": "line"
+            }
+          ],
+          "contextBefore": [],
+          "contextAfter": []
+        }
+      }
+    }
+  },
+  {
+    "name": "first foreground probe",
+    "request": {
+      "version": 1,
+      "operation": "refresh",
+      "refreshState": {
+        "nextPollMillis": 0,
+        "failures": 0,
+        "wasVisible": false
+      },
+      "nowMillis": 0,
+      "visible": true
+    },
+    "response": {
+      "version": 1,
+      "refresh": {
+        "state": {
+          "nextPollMillis": 1500,
+          "failures": 0,
+          "wasVisible": true
+        },
+        "probeMetadata": true,
+        "probeContents": true,
+        "fetchPaths": [],
+        "removedPaths": [],
+        "retry": false,
+        "delayMillis": 1500
+      }
+    }
+  },
+  {
+    "name": "initial failure backs off",
+    "request": {
+      "version": 1,
+      "operation": "refresh",
+      "refreshState": {
+        "nextPollMillis": 0,
+        "failures": 0,
+        "wasVisible": false
+      },
+      "nowMillis": 0,
+      "visible": true,
+      "failed": true
+    },
+    "response": {
+      "version": 1,
+      "refresh": {
+        "state": {
+          "nextPollMillis": 3000,
+          "failures": 1,
+          "wasVisible": true
+        },
+        "probeMetadata": false,
+        "probeContents": false,
+        "fetchPaths": [],
+        "removedPaths": [],
+        "retry": true,
+        "delayMillis": 3000
+      }
+    }
+  },
+  {
+    "name": "agent three groups with host isolation",
+    "request": {
+      "version": 1,
+      "operation": "agents",
+      "agents": [
+        {
+          "id": "else",
+          "host": "h",
+          "cwd": {
+            "bytes": "L290aGVy",
+            "preview": "/other"
+          }
+        },
+        {
+          "id": "here",
+          "host": "h",
+          "cwd": {
+            "bytes": "L3RyZWUvc3Jj",
+            "preview": "/tree/src"
+          }
+        },
+        {
+          "id": "repo",
+          "host": "h",
+          "cwd": {
+            "bytes": "L2xpbmtlZA==",
+            "preview": "/linked"
+          }
+        },
+        {
+          "id": "remote",
+          "host": "h2",
+          "cwd": {
+            "bytes": "L3RyZWU=",
+            "preview": "/tree"
+          }
+        }
+      ],
+      "host": "h",
+      "workingTree": {
+        "bytes": "L3RyZWU=",
+        "preview": "/tree"
+      },
+      "worktrees": [
+        {
+          "path": {
+            "bytes": "L2xpbmtlZA==",
+            "preview": "/linked"
+          },
+          "detached": false,
+          "bare": false
+        }
+      ]
+    },
+    "response": {
+      "version": 1,
+      "groups": {
+        "workingTree": [
+          {
+            "id": "here",
+            "host": "h",
+            "cwd": {
+              "bytes": "L3RyZWUvc3Jj",
+              "preview": "/tree/src"
+            }
+          }
+        ],
+        "repository": [
+          {
+            "id": "repo",
+            "host": "h",
+            "cwd": {
+              "bytes": "L2xpbmtlZA==",
+              "preview": "/linked"
+            }
+          }
+        ],
+        "host": [
+          {
+            "id": "else",
+            "host": "h",
+            "cwd": {
+              "bytes": "L290aGVy",
+              "preview": "/other"
+            }
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "frame clean success",
+    "request": {
+      "version": 1,
+      "operation": "decodeOutput",
+      "bytes": "b2sKVEVTU0VSQV9DSEFOR0VTRVRfRVhJVDowCg==",
+      "maximumBytes": 100
+    },
+    "response": {
+      "version": 1,
+      "output": {
+        "bytes": "b2s=",
+        "capped": false,
+        "exitCode": 0
+      }
+    }
+  },
+  {
+    "name": "frame failure",
+    "request": {
+      "version": 1,
+      "operation": "decodeOutput",
+      "bytes": "ClRFU1NFUkFfQ0hBTkdFU0VUX0VYSVQ6MTI4Cg==",
+      "maximumBytes": 100
+    },
+    "response": {
+      "version": 1,
+      "output": {
+        "bytes": "",
+        "capped": false,
+        "exitCode": 128
+      }
+    }
+  },
+  {
+    "name": "frame incomplete",
+    "request": {
+      "version": 1,
+      "operation": "decodeOutput",
+      "bytes": "cGFydGlhbA==",
+      "maximumBytes": 100
+    },
+    "response": {
+      "version": 1,
+      "output": {
+        "bytes": "cGFydGlhbA==",
+        "capped": true
+      }
+    }
+  },
+  {
+    "name": "quoted pointer",
+    "request": {
+      "version": 1,
+      "operation": "pointer",
+      "pointerPath": "/tmp/a b.json"
+    },
+    "response": {
+      "version": 1,
+      "message": "Review comments: \"/tmp/a b.json\" (tessera.changeset-review v1)."
+    }
+  },
+  {
+    "name": "same snapshot accepted",
+    "request": {
+      "version": 1,
+      "operation": "acceptRefresh",
+      "fingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [],
+        "complete": true
+      },
+      "afterFingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [],
+        "complete": true
+      }
+    },
+    "response": {
+      "version": 1,
+      "accepted": true
+    }
+  },
+  {
+    "name": "changed snapshot rejected",
+    "request": {
+      "version": 1,
+      "operation": "acceptRefresh",
+      "fingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [],
+        "complete": true
+      },
+      "afterFingerprint": {
+        "scope": "s",
+        "metadata": "new",
+        "files": [],
+        "complete": true
+      }
+    },
+    "response": {
+      "version": 1,
+      "accepted": false
+    }
+  },
+  {
+    "name": "incomplete snapshot rejected",
+    "request": {
+      "version": 1,
+      "operation": "acceptRefresh",
+      "fingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [],
+        "complete": true
+      },
+      "afterFingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [],
+        "complete": false
+      }
+    },
+    "response": {
+      "version": 1,
+      "accepted": false
+    }
+  },
+  {
+    "name": "clean working tree offers compare",
+    "request": {
+      "version": 1,
+      "operation": "fileList",
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      },
+      "stats": [],
+      "hasHead": true
+    },
+    "response": {
+      "version": 1,
+      "fileList": {
+        "files": [],
+        "complete": true,
+        "clean": true,
+        "canCompare": true
+      }
+    }
+  },
+  {
+    "name": "unborn tree does not offer compare",
+    "request": {
+      "version": 1,
+      "operation": "fileList",
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      },
+      "stats": [],
+      "hasHead": false
+    },
+    "response": {
+      "version": 1,
+      "fileList": {
+        "files": [],
+        "complete": true,
+        "clean": true,
+        "canCompare": false
+      }
+    }
+  },
+  {
+    "name": "partial status is not clean",
+    "request": {
+      "version": 1,
+      "operation": "fileList",
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": false
+      },
+      "stats": [],
+      "hasHead": true
+    },
+    "response": {
+      "version": 1,
+      "fileList": {
+        "files": [],
+        "complete": false,
+        "clean": false,
+        "canCompare": true
+      }
+    }
+  },
+  {
+    "name": "normalized context outranks unrelated exact quote",
+    "request": {
+      "version": 1,
+      "operation": "reanchor",
+      "anchor": {
+        "resourceKind": "git",
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "side": "new",
+        "startLine": 2,
+        "endLine": 2,
+        "quotedLines": [
+          {
+            "bytes": "c2FtZQ==",
+            "preview": "same"
+          }
+        ],
+        "contextBefore": [
+          {
+            "bytes": "dGFyZ2V0",
+            "preview": "target"
+          }
+        ],
+        "contextAfter": []
+      },
+      "path": {
+        "bytes": "Zg==",
+        "preview": "f"
+      },
+      "bytes": "dGFyZ2V0CnNhbWUNCm90aGVyCnNhbWUK"
+    },
+    "response": {
+      "version": 1,
+      "anchor": {
+        "state": "anchored",
+        "anchor": {
+          "resourceKind": "git",
+          "path": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "side": "new",
+          "startLine": 2,
+          "endLine": 2,
+          "quotedLines": [
+            {
+              "bytes": "c2FtZQ==",
+              "preview": "same"
+            }
+          ],
+          "contextBefore": [
+            {
+              "bytes": "dGFyZ2V0",
+              "preview": "target"
+            }
+          ],
+          "contextAfter": []
+        }
+      }
+    }
+  },
+  {
+    "name": "equally contextual CRLF and LF quotes are ambiguous",
+    "request": {
+      "version": 1,
+      "operation": "reanchor",
+      "anchor": {
+        "resourceKind": "git",
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "side": "new",
+        "startLine": 2,
+        "endLine": 2,
+        "quotedLines": [
+          {
+            "bytes": "c2FtZQ==",
+            "preview": "same"
+          }
+        ],
+        "contextBefore": [
+          {
+            "bytes": "dGFyZ2V0",
+            "preview": "target"
+          }
+        ],
+        "contextAfter": []
+      },
+      "path": {
+        "bytes": "Zg==",
+        "preview": "f"
+      },
+      "bytes": "dGFyZ2V0CnNhbWUNCnRhcmdldApzYW1lCg=="
+    },
+    "response": {
+      "version": 1,
+      "anchor": {
+        "state": "ambiguous",
+        "anchor": {
+          "resourceKind": "git",
+          "path": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "side": "new",
+          "startLine": 2,
+          "endLine": 2,
+          "quotedLines": [
+            {
+              "bytes": "c2FtZQ==",
+              "preview": "same"
+            }
+          ],
+          "contextBefore": [
+            {
+              "bytes": "dGFyZ2V0",
+              "preview": "target"
+            }
+          ],
+          "contextAfter": []
+        }
+      }
+    }
+  },
+  {
+    "name": "symlink ancestor framed read failure",
+    "request": {
+      "version": 1,
+      "operation": "decodeOutput",
+      "maximumBytes": 100,
+      "bytes": "c3ltbGluay1hbmNlc3RvcgoKVEVTU0VSQV9DSEFOR0VTRVRfRVhJVDozCg=="
+    },
+    "response": {
+      "version": 1,
+      "output": {
+        "bytes": "c3ltbGluay1hbmNlc3Rvcgo=",
+        "capped": false,
+        "exitCode": 3
+      }
+    }
+  },
+  {
+    "name": "oversized decoded identifier refused",
+    "request": {
+      "version": 1,
+      "operation": "changes",
+      "file": {
+        "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        "newPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "headers": [],
+        "hunks": [],
+        "binary": false,
+        "complete": true
+      }
+    },
+    "refused": true
+  },
+  {
+    "name": "oversized comment refused before document encoding",
+    "request": {
+      "version": 1,
+      "operation": "document",
+      "document": {
+        "kind": "tessera.changeset-review",
+        "version": 1,
+        "workingTree": {
+          "bytes": "L3I=",
+          "preview": "/r"
+        },
+        "branch": "main",
+        "createdAt": "now",
+        "comments": [],
+        "overallComment": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    },
+    "refused": true
+  },
+  {
+    "name": "preview-empty",
+    "request": {
+      "version": 1,
+      "operation": "preview",
+      "document": {
+        "kind": "tessera.changeset-review",
+        "version": 1,
+        "workingTree": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "branch": "main",
+        "createdAt": "2026-11-16",
+        "comments": [],
+        "overallComment": ""
+      },
+      "overallNote": ""
+    },
+    "response": {
+      "version": 1,
+      "preview": {
+        "failure": "empty"
+      }
+    }
+  },
+  {
+    "name": "preview-note-only",
+    "request": {
+      "version": 1,
+      "operation": "preview",
+      "document": {
+        "kind": "tessera.changeset-review",
+        "version": 1,
+        "workingTree": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "branch": "main",
+        "createdAt": "2026-11-16",
+        "comments": [],
+        "overallComment": "please check this"
+      },
+      "overallNote": "please check this"
+    },
+    "response": {
+      "version": 1,
+      "preview": {
+        "text": "{\"branch\":\"main\",\"comments\":[],\"createdAt\":\"2026-11-16\",\"kind\":\"tessera.changeset-review\",\"overallComment\":\"please check this\",\"version\":1,\"workingTree\":{\"bytes\":\"L3JlcG8=\",\"preview\":\"/repo\"}}"
+      }
+    }
+  },
+  {
+    "name": "preview-generated-note-is-empty",
+    "request": {
+      "version": 1,
+      "operation": "preview",
+      "document": {
+        "kind": "tessera.changeset-review",
+        "version": 1,
+        "workingTree": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "branch": "main",
+        "createdAt": "2026-11-16",
+        "comments": [],
+        "overallComment": "[partial review disclaimer]"
+      },
+      "overallNote": ""
+    },
+    "response": {
+      "version": 1,
+      "preview": {
+        "failure": "empty"
+      }
+    }
+  },
+  {
+    "name": "preview-unsupported",
+    "request": {
+      "version": 1,
+      "operation": "preview",
+      "document": {
+        "kind": "tessera.changeset-review",
+        "version": 2,
+        "workingTree": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "branch": "main",
+        "createdAt": "2026-11-16",
+        "comments": [],
+        "overallComment": ""
+      },
+      "overallNote": "note"
+    },
+    "response": {
+      "version": 1,
+      "preview": {
+        "failure": "unsupportedVersion"
+      }
+    }
+  },
+  {
+    "name": "preview-comment-only",
+    "request": {
+      "version": 1,
+      "operation": "preview",
+      "document": {
+        "kind": "tessera.changeset-review",
+        "version": 1,
+        "workingTree": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "branch": "main",
+        "createdAt": "2026-11-16",
+        "comments": [
+          {
+            "id": "one",
+            "anchor": {
+              "resourceKind": "git-file",
+              "path": {
+                "bytes": "Zg==",
+                "preview": "f"
+              },
+              "startLine": 1,
+              "endLine": 1,
+              "quotedLines": [
+                {
+                  "bytes": "eA==",
+                  "preview": "x"
+                }
+              ],
+              "contextBefore": [],
+              "contextAfter": [],
+              "side": "new"
+            },
+            "text": "check line"
+          }
+        ],
+        "overallComment": ""
+      },
+      "overallNote": ""
+    },
+    "response": {
+      "version": 1,
+      "preview": {
+        "text": "{\"branch\":\"main\",\"comments\":[{\"anchor\":{\"contextAfter\":[],\"contextBefore\":[],\"endLine\":1,\"path\":{\"bytes\":\"Zg==\",\"preview\":\"f\"},\"quotedLines\":[{\"bytes\":\"eA==\",\"preview\":\"x\"}],\"resourceKind\":\"git-file\",\"side\":\"new\",\"startLine\":1},\"id\":\"one\",\"text\":\"check line\"}],\"createdAt\":\"2026-11-16\",\"kind\":\"tessera.changeset-review\",\"overallComment\":\"\",\"version\":1,\"workingTree\":{\"bytes\":\"L3JlcG8=\",\"preview\":\"/repo\"}}"
+      }
+    }
+  },
+  {
+    "name": "preview-invalid-comment",
+    "request": {
+      "version": 1,
+      "operation": "preview",
+      "document": {
+        "kind": "tessera.changeset-review",
+        "version": 1,
+        "workingTree": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "branch": "main",
+        "createdAt": "2026-11-16",
+        "comments": [
+          {
+            "id": "one",
+            "anchor": {
+              "resourceKind": "git-file",
+              "path": {
+                "bytes": "Zg==",
+                "preview": "f"
+              },
+              "startLine": 0,
+              "endLine": 1,
+              "quotedLines": [
+                {
+                  "bytes": "eA==",
+                  "preview": "x"
+                }
+              ],
+              "contextBefore": [],
+              "contextAfter": [],
+              "side": "new"
+            },
+            "text": "check line"
+          }
+        ],
+        "overallComment": ""
+      },
+      "overallNote": ""
+    },
+    "response": {
+      "version": 1,
+      "preview": {
+        "failure": "invalid"
+      }
+    }
+  },
+  {
+    "name": "batch-fingerprint-raw-frames",
+    "request": {
+      "version": 1,
+      "operation": "decodeFingerprints",
+      "bytes": "MDAwYWZmCjMxMzIwYQo=",
+      "paths": [
+        {
+          "bytes": "bmV3Cm5hbWU="
+        },
+        {
+          "bytes": "/w=="
+        }
+      ]
+    },
+    "response": {
+      "version": 1,
+      "pathFingerprints": [
+        {
+          "path": {
+            "bytes": "bmV3Cm5hbWU=",
+            "preview": "new\nname"
+          },
+          "bytes": "AAr/"
+        },
+        {
+          "path": {
+            "bytes": "/w==",
+            "preview": "�"
+          },
+          "bytes": "MTIK"
+        }
+      ]
+    }
+  },
+  {
+    "name": "batch-fingerprint-incomplete-frame",
+    "request": {
+      "version": 1,
+      "operation": "decodeFingerprints",
+      "bytes": "MAo=",
+      "paths": [
+        {
+          "bytes": "Zg=="
+        }
+      ]
+    },
+    "refused": true
+  },
+  {
+    "name": "batch-fingerprint-regular-hash-frame",
+    "request": {
+      "version": 1,
+      "operation": "decodeFingerprints",
+      "bytes": "bS1ydy1yLS1yLS06YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYQo=",
+      "paths": [
+        {
+          "bytes": "Zg=="
+        }
+      ]
+    },
+    "response": {
+      "version": 1,
+      "pathFingerprints": [
+        {
+          "path": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "bytes": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCmFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEK"
+        }
+      ]
+    }
+  },
+  {
+    "name": "page first hunk with positional IDs",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK"
+    },
+    "response": {
+      "version": 1,
+      "page": {
+        "file": {
+          "id": "45540518180abbfc",
+          "oldPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "LS0tIGEvZg==",
+              "preview": "--- a/f"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [
+            {
+              "id": "45540518180abbfc:ph:0",
+              "header": {
+                "bytes": "QEAgLTEgKzEgQEA=",
+                "preview": "@@ -1 +1 @@"
+              },
+              "oldStart": 1,
+              "oldCount": 1,
+              "newStart": 1,
+              "newCount": 1,
+              "lines": [
+                {
+                  "id": "45540518180abbfc:pl:0:0",
+                  "kind": "deletion",
+                  "oldLine": 1,
+                  "content": {
+                    "bytes": "b2xk",
+                    "preview": "old"
+                  },
+                  "hasNewline": true
+                },
+                {
+                  "id": "45540518180abbfc:pl:0:1",
+                  "kind": "addition",
+                  "newLine": 1,
+                  "content": {
+                    "bytes": "bmV3",
+                    "preview": "new"
+                  },
+                  "hasNewline": true
+                }
+              ]
+            }
+          ],
+          "binary": false,
+          "complete": true
+        },
+        "nextHunkIndex": 1,
+        "incompleteHunk": false,
+        "requiresLargerWindow": false,
+        "continuesHunk": false
+      }
+    }
+  },
+  {
+    "name": "capped page returns unconsumed hunk offset",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcKQEAgLTIwICsyMCBAQAotb2xkCis=",
+      "capped": true
+    },
+    "response": {
+      "version": 1,
+      "page": {
+        "file": {
+          "id": "45540518180abbfc",
+          "oldPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "LS0tIGEvZg==",
+              "preview": "--- a/f"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [
+            {
+              "id": "45540518180abbfc:ph:0",
+              "header": {
+                "bytes": "QEAgLTEgKzEgQEA=",
+                "preview": "@@ -1 +1 @@"
+              },
+              "oldStart": 1,
+              "oldCount": 1,
+              "newStart": 1,
+              "newCount": 1,
+              "lines": [
+                {
+                  "id": "45540518180abbfc:pl:0:0",
+                  "kind": "deletion",
+                  "oldLine": 1,
+                  "content": {
+                    "bytes": "b2xk",
+                    "preview": "old"
+                  },
+                  "hasNewline": true
+                },
+                {
+                  "id": "45540518180abbfc:pl:0:1",
+                  "kind": "addition",
+                  "newLine": 1,
+                  "content": {
+                    "bytes": "bmV3",
+                    "preview": "new"
+                  },
+                  "hasNewline": true
+                }
+              ]
+            }
+          ],
+          "binary": false,
+          "complete": false
+        },
+        "nextHunkIndex": 1,
+        "incompleteHunk": false,
+        "requiresLargerWindow": false,
+        "nextOffset": 57,
+        "continuesHunk": false
+      }
+    }
+  },
+  {
+    "name": "continuation reuses metadata and hunk numbering",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "QEAgLTIwICsyMCBAQAotb2xkCituZXcK",
+      "file": {
+        "id": "45540518180abbfc",
+        "oldPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "newPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "headers": [
+          {
+            "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+            "preview": "diff --git a/f b/f"
+          },
+          {
+            "bytes": "LS0tIGEvZg==",
+            "preview": "--- a/f"
+          },
+          {
+            "bytes": "KysrIGIvZg==",
+            "preview": "+++ b/f"
+          }
+        ],
+        "hunks": [],
+        "binary": false,
+        "complete": true
+      },
+      "offset": 57,
+      "firstHunkIndex": 1
+    },
+    "response": {
+      "version": 1,
+      "page": {
+        "file": {
+          "id": "45540518180abbfc",
+          "oldPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "LS0tIGEvZg==",
+              "preview": "--- a/f"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [
+            {
+              "id": "45540518180abbfc:ph:1",
+              "header": {
+                "bytes": "QEAgLTIwICsyMCBAQA==",
+                "preview": "@@ -20 +20 @@"
+              },
+              "oldStart": 20,
+              "oldCount": 1,
+              "newStart": 20,
+              "newCount": 1,
+              "lines": [
+                {
+                  "id": "45540518180abbfc:pl:1:0",
+                  "kind": "deletion",
+                  "oldLine": 20,
+                  "content": {
+                    "bytes": "b2xk",
+                    "preview": "old"
+                  },
+                  "hasNewline": true
+                },
+                {
+                  "id": "45540518180abbfc:pl:1:1",
+                  "kind": "addition",
+                  "newLine": 20,
+                  "content": {
+                    "bytes": "bmV3",
+                    "preview": "new"
+                  },
+                  "hasNewline": true
+                }
+              ]
+            }
+          ],
+          "binary": false,
+          "complete": true
+        },
+        "nextHunkIndex": 2,
+        "incompleteHunk": false,
+        "requiresLargerWindow": false,
+        "continuesHunk": false
+      }
+    }
+  },
+  {
+    "name": "continuation may not resend old hunks",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "QEAgLTIwICsyMCBAQAotb2xkCituZXcK",
+      "file": {
+        "id": "45540518180abbfc",
+        "oldPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "newPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "headers": [
+          {
+            "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+            "preview": "diff --git a/f b/f"
+          },
+          {
+            "bytes": "LS0tIGEvZg==",
+            "preview": "--- a/f"
+          },
+          {
+            "bytes": "KysrIGIvZg==",
+            "preview": "+++ b/f"
+          }
+        ],
+        "hunks": [
+          {
+            "id": "45540518180abbfc:ph:0",
+            "header": {
+              "bytes": "QEAgLTEgKzEgQEA=",
+              "preview": "@@ -1 +1 @@"
+            },
+            "oldStart": 1,
+            "oldCount": 1,
+            "newStart": 1,
+            "newCount": 1,
+            "lines": [
+              {
+                "id": "45540518180abbfc:pl:0:0",
+                "kind": "deletion",
+                "oldLine": 1,
+                "content": {
+                  "bytes": "b2xk",
+                  "preview": "old"
+                },
+                "hasNewline": true
+              },
+              {
+                "id": "45540518180abbfc:pl:0:1",
+                "kind": "addition",
+                "newLine": 1,
+                "content": {
+                  "bytes": "bmV3",
+                  "preview": "new"
+                },
+                "hasNewline": true
+              }
+            ]
+          }
+        ],
+        "binary": false,
+        "complete": true
+      },
+      "offset": 57,
+      "firstHunkIndex": 1
+    },
+    "refused": true
+  },
+  {
+    "name": "continuation rejects mid-hunk offset",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "K25ldwo=",
+      "file": {
+        "id": "45540518180abbfc",
+        "oldPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "newPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "headers": [
+          {
+            "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+            "preview": "diff --git a/f b/f"
+          },
+          {
+            "bytes": "LS0tIGEvZg==",
+            "preview": "--- a/f"
+          },
+          {
+            "bytes": "KysrIGIvZg==",
+            "preview": "+++ b/f"
+          }
+        ],
+        "hunks": [],
+        "binary": false,
+        "complete": true
+      },
+      "offset": 1
+    },
+    "response": {
+      "page": {
+        "continuesHunk": false,
+        "failure": "malformedOutput",
+        "file": {
+          "binary": false,
+          "complete": false,
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "LS0tIGEvZg==",
+              "preview": "--- a/f"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [],
+          "id": "45540518180abbfc",
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "oldPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          }
+        },
+        "incompleteHunk": false,
+        "nextHunkIndex": 0,
+        "requiresLargerWindow": false
+      },
+      "version": 1
+    }
+  },
+  {
+    "name": "checked wire separates uncapped evidence and patch",
+    "request": {
+      "version": 1,
+      "operation": "decodeCheckedDiff",
+      "bytes": "VEVTU0VSQV9ESUZGX1BBR0VfVjIKdW50cmFja2VkCjAKNTcKLTEKNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjEwYQo2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTBhCjU0NDU1MzUzNDU1MjQxNWY0NjUwNWY1NjMyMGEyZDcyNzcyZDcyMmQyZDcyMmQyZDBhMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEwYQo1NDQ1NTM1MzQ1NTI0MTVmNDY1MDVmNTYzMjBhMmQ3Mjc3MmQ3MjJkMmQ3MjJkMmQwYTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMGEKCgozZjIwNjYwMAozZjIwNjYwMAo2NDY5NjY2NjIwMmQyZDY3Njk3NDIwNjEyZjY2MjA2MjJmNjYwYTJkMmQyZDIwNjEyZjY2MGEyYjJiMmIyMDYyMmY2NjBhNDA0MDIwMmQzMTIwMmIzMTIwNDA0MDBhMmQ2ZjZjNjQwYTJiNmU2NTc3MGEK",
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      }
+    },
+    "response": {
+      "version": 1,
+      "checkedDiff": {
+        "mode": "untracked",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "PyBmAA==",
+        "statusAfter": "PyBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      }
+    }
+  },
+  {
+    "name": "unchecked interpretation requires full probe",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "untracked",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "PyBmAA==",
+        "statusAfter": "PyBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "?",
+            "xy": "?",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": []
+          }
+        ],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK"
+    },
+    "response": {
+      "version": 1,
+      "validation": "unverifiable"
+    }
+  },
+  {
+    "name": "untracked V2 evidence is accepted",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "untracked",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "PyBmAA==",
+        "statusAfter": "PyBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "?",
+            "xy": "?",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": []
+          }
+        ],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+      "stableInterpretation": true
+    },
+    "response": {
+      "version": 1,
+      "validation": "accepted"
+    }
+  },
+  {
+    "name": "untracked HEAD movement is changed",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "untracked",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "PyBmAA==",
+        "statusAfter": "PyBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "?",
+            "xy": "?",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": []
+          }
+        ],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+      "stableInterpretation": true
+    },
+    "response": {
+      "version": 1,
+      "validation": "changed"
+    }
+  },
+  {
+    "name": "checked wire truncation refused",
+    "request": {
+      "version": 1,
+      "operation": "decodeCheckedDiff",
+      "bytes": "VEVTU0VSQV9ESUZGX1BBR0VfVjIKdW50cmFja2VkCjAKNTcKLTEKNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjEwYQo2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTBhCjU0NDU1MzUzNDU1MjQxNWY0NjUwNWY1NjMyMGEyZDcyNzcyZDcyMmQyZDcyMmQyZDBhMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEwYQo1NDQ1NTM1MzQ1NTI0MTVmNDY1MDVmNTYzMjBhMmQ3Mjc3MmQ3MjJkMmQ3MjJkMmQwYTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMGEKCgozZjIwNjYwMAozZjIwNjYwMAo2NDY5NjY2NjIwMmQyZDY3Njk3NDIwNjEyZjY2MjA2MjJmNjYwYTJkMmQyZDIwNjEyZjY2MGEyYjJiMmIyMDYyMmY2NjBhNDA0MDIwMmQzMTIwMmIzMTIwNDA0MDBhMmQ2ZjZjNjQwYTJiNmU2NTc3MGE=",
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      }
+    },
+    "refused": true
+  },
+  {
+    "name": "checked comparison requires full base oid",
+    "request": {
+      "version": 1,
+      "operation": "command",
+      "command": {
+        "operation": "diff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024,
+        "base": "main",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    "refused": true
+  },
+  {
+    "name": "tracked scoped status fixes mode and index evidence",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "working",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "statusAfter": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "diff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "1",
+            "xy": ".M",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": [
+              ".M",
+              "N...",
+              "100644",
+              "100644",
+              "100644",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        ],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+      "stableInterpretation": true
+    },
+    "response": {
+      "version": 1,
+      "validation": "accepted"
+    }
+  },
+  {
+    "name": "tracked HEAD move is changed",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "working",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "statusAfter": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "diff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "1",
+            "xy": ".M",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": [
+              ".M",
+              "N...",
+              "100644",
+              "100644",
+              "100644",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        ],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+      "stableInterpretation": true
+    },
+    "response": {
+      "version": 1,
+      "validation": "changed"
+    }
+  },
+  {
+    "name": "pinned comparison has no HEAD evidence",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "comparison",
+        "offset": 0,
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "statusAfter": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "diff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024,
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "revision": "cccccccccccccccccccccccccccccccccccccccc"
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "1",
+            "xy": ".M",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": [
+              ".M",
+              "N...",
+              "100644",
+              "100644",
+              "100644",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        ],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+      "stableInterpretation": true
+    },
+    "response": {
+      "version": 1,
+      "validation": "accepted"
+    }
+  },
+  {
+    "name": "pinned comparison still needs stable formatting interpretation",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "comparison",
+        "offset": 0,
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "statusAfter": "MSAuTSBOLi4uIDEwMDY0NCAxMDA2NDQgMTAwNjQ0IGFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWEgYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "diff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024,
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "revision": "cccccccccccccccccccccccccccccccccccccccc"
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "1",
+            "xy": ".M",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": [
+              ".M",
+              "N...",
+              "100644",
+              "100644",
+              "100644",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            ]
+          }
+        ],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+      "stableInterpretation": false
+    },
+    "response": {
+      "version": 1,
+      "validation": "unverifiable"
+    }
+  },
+  {
+    "name": "legacy untracked fingerprint fails closed",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "untracked",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "before": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMQo=",
+        "after": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMQo=",
+        "statusBefore": "PyBmAA==",
+        "statusAfter": "PyBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [
+          {
+            "kind": "?",
+            "xy": "?",
+            "submodule": "N...",
+            "path": {
+              "bytes": "Zg==",
+              "preview": "f"
+            },
+            "fields": []
+          }
+        ],
+        "complete": true
+      },
+      "expected": "MTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMQo=",
+      "stableInterpretation": true
+    },
+    "response": {
+      "version": 1,
+      "validation": "unverifiable"
+    }
+  },
+  {
+    "name": "identical accepted attributes preserve caches",
+    "request": {
+      "version": 1,
+      "operation": "interpretationChanged",
+      "fingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [
+          {
+            "path": {
+              "bytes": "bmVzdGVkLy5naXRhdHRyaWJ1dGVz"
+            },
+            "signature": "a"
+          }
+        ],
+        "complete": true
+      },
+      "afterFingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [
+          {
+            "path": {
+              "bytes": "bmVzdGVkLy5naXRhdHRyaWJ1dGVz"
+            },
+            "signature": "a"
+          }
+        ],
+        "complete": true
+      },
+      "previousStatus": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      },
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      }
+    },
+    "response": {
+      "version": 1,
+      "interpretationChanged": false
+    }
+  },
+  {
+    "name": "removed attributes discard all caches",
+    "request": {
+      "version": 1,
+      "operation": "interpretationChanged",
+      "fingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [
+          {
+            "path": {
+              "bytes": "bmVzdGVkLy5naXRhdHRyaWJ1dGVz"
+            },
+            "signature": "a"
+          }
+        ],
+        "complete": true
+      },
+      "afterFingerprint": {
+        "scope": "s",
+        "metadata": "m",
+        "files": [],
+        "complete": true
+      },
+      "previousStatus": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      },
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      }
+    },
+    "response": {
+      "version": 1,
+      "interpretationChanged": true
+    }
+  },
+  {
+    "name": "untracked path absent from snapshot is unverifiable",
+    "request": {
+      "version": 1,
+      "operation": "validateCheckedDiff",
+      "checkedDiff": {
+        "mode": "untracked",
+        "offset": 0,
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "headAfter": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "before": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "after": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+        "statusBefore": "PyBmAA==",
+        "statusAfter": "PyBmAA==",
+        "patch": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotb2xkCituZXcK",
+        "patchCapped": false
+      },
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      },
+      "acceptedHead": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "status": {
+        "headers": {},
+        "entries": [],
+        "complete": true
+      },
+      "expected": "VEVTU0VSQV9GUF9WMgotcnctci0tci0tCjExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTEK",
+      "stableInterpretation": true
+    },
+    "response": {
+      "version": 1,
+      "validation": "unverifiable"
+    }
+  },
+  {
+    "name": "legacy checked frame is refused",
+    "request": {
+      "version": 1,
+      "operation": "decodeCheckedDiff",
+      "bytes": "VEVTU0VSQV9ESUZGX1BBR0VfVjEKdW50cmFja2VkCjAKNTcKLTEKNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjEwYQo2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTYxNjE2MTBhCjU0NDU1MzUzNDU1MjQxNWY0NjUwNWY1NjMyMGEyZDcyNzcyZDcyMmQyZDcyMmQyZDBhMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEwYQo1NDQ1NTM1MzQ1NTI0MTVmNDY1MDVmNTYzMjBhMmQ3Mjc3MmQ3MjJkMmQ3MjJkMmQwYTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMzEzMTMxMGEKCgozZjIwNjYwMAozZjIwNjYwMAo2NDY5NjY2NjIwMmQyZDY3Njk3NDIwNjEyZjY2MjA2MjJmNjYwYTJkMmQyZDIwNjEyZjY2MGEyYjJiMmIyMDYyMmY2NjBhNDA0MDIwMmQzMTIwMmIzMTIwNDA0MDBhMmQ2ZjZjNjQwYTJiNmU2NTc3MGEK",
+      "command": {
+        "operation": "untrackedDiff",
+        "directory": {
+          "bytes": "L3JlcG8=",
+          "preview": "/repo"
+        },
+        "path": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "checked": true,
+        "maximumBytes": 1024
+      }
+    },
+    "refused": true
+  },
+  {
+    "name": "mid-hunk first segment retains next line",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9mCm5ldyBmaWxlIG1vZGUgMTAwNjQ0Ci0tLSAvZGV2L251bGwKKysrIGIvZgpAQCAtMCwwICsxLDYgQEAKK2ENCitiDQorYw0KK2QNCg==",
+      "capped": true
+    },
+    "response": {
+      "page": {
+        "continuation": {
+          "header": {
+            "bytes": "QEAgLTAsMCArMSw2IEBA",
+            "preview": "@@ -0,0 +1,6 @@"
+          },
+          "hunkIndex": 0,
+          "lineIndex": 3,
+          "newLine": 4,
+          "offset": 90,
+          "oldLine": 0
+        },
+        "continuesHunk": false,
+        "file": {
+          "binary": false,
+          "complete": false,
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "bmV3IGZpbGUgbW9kZSAxMDA2NDQ=",
+              "preview": "new file mode 100644"
+            },
+            {
+              "bytes": "LS0tIC9kZXYvbnVsbA==",
+              "preview": "--- /dev/null"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [
+            {
+              "header": {
+                "bytes": "QEAgLTAsMCArMSw2IEBA",
+                "preview": "@@ -0,0 +1,6 @@"
+              },
+              "id": "45540518180abbfc:ph:0",
+              "lines": [
+                {
+                  "content": {
+                    "bytes": "YQ0=",
+                    "preview": "a\r"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:0",
+                  "kind": "addition",
+                  "newLine": 1
+                },
+                {
+                  "content": {
+                    "bytes": "Yg0=",
+                    "preview": "b\r"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:1",
+                  "kind": "addition",
+                  "newLine": 2
+                },
+                {
+                  "content": {
+                    "bytes": "Yw0=",
+                    "preview": "c\r"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:2",
+                  "kind": "addition",
+                  "newLine": 3
+                }
+              ],
+              "newCount": 6,
+              "newStart": 1,
+              "oldCount": 0,
+              "oldStart": 0
+            }
+          ],
+          "id": "45540518180abbfc",
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          }
+        },
+        "incompleteHunk": false,
+        "nextHunkIndex": 0,
+        "nextOffset": 90,
+        "requiresLargerWindow": false
+      },
+      "version": 1
+    }
+  },
+  {
+    "name": "mid-hunk resumed segment appends same hunk",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "K2QNCitlDQorZg0K",
+      "offset": 90,
+      "firstHunkIndex": 0,
+      "file": {
+        "binary": false,
+        "complete": false,
+        "headers": [
+          {
+            "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+            "preview": "diff --git a/f b/f"
+          },
+          {
+            "bytes": "bmV3IGZpbGUgbW9kZSAxMDA2NDQ=",
+            "preview": "new file mode 100644"
+          },
+          {
+            "bytes": "LS0tIC9kZXYvbnVsbA==",
+            "preview": "--- /dev/null"
+          },
+          {
+            "bytes": "KysrIGIvZg==",
+            "preview": "+++ b/f"
+          }
+        ],
+        "hunks": [],
+        "id": "45540518180abbfc",
+        "newPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        }
+      },
+      "continuation": {
+        "header": {
+          "bytes": "QEAgLTAsMCArMSw2IEBA",
+          "preview": "@@ -0,0 +1,6 @@"
+        },
+        "hunkIndex": 0,
+        "lineIndex": 3,
+        "newLine": 4,
+        "offset": 90,
+        "oldLine": 0
+      }
+    },
+    "response": {
+      "page": {
+        "continuesHunk": true,
+        "file": {
+          "binary": false,
+          "complete": true,
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "bmV3IGZpbGUgbW9kZSAxMDA2NDQ=",
+              "preview": "new file mode 100644"
+            },
+            {
+              "bytes": "LS0tIC9kZXYvbnVsbA==",
+              "preview": "--- /dev/null"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [
+            {
+              "header": {
+                "bytes": "QEAgLTAsMCArMSw2IEBA",
+                "preview": "@@ -0,0 +1,6 @@"
+              },
+              "id": "45540518180abbfc:ph:0",
+              "lines": [
+                {
+                  "content": {
+                    "bytes": "ZA0=",
+                    "preview": "d\r"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:3",
+                  "kind": "addition",
+                  "newLine": 4
+                },
+                {
+                  "content": {
+                    "bytes": "ZQ0=",
+                    "preview": "e\r"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:4",
+                  "kind": "addition",
+                  "newLine": 5
+                },
+                {
+                  "content": {
+                    "bytes": "Zg0=",
+                    "preview": "f\r"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:5",
+                  "kind": "addition",
+                  "newLine": 6
+                }
+              ],
+              "newCount": 6,
+              "newStart": 1,
+              "oldCount": 0,
+              "oldStart": 0
+            }
+          ],
+          "id": "45540518180abbfc",
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          }
+        },
+        "incompleteHunk": false,
+        "nextHunkIndex": 1,
+        "requiresLargerWindow": false
+      },
+      "version": 1
+    }
+  },
+  {
+    "name": "checksummed hunk-boundary first page",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9mCi0tLSBhL2YKKysrIGIvZgpAQCAtMSArMSBAQAotYQorYgpAQCAtMjAgKzIwIEBACi1j",
+      "capped": true,
+      "prefixChecksum": 1
+    },
+    "response": {
+      "page": {
+        "continuesHunk": false,
+        "file": {
+          "binary": false,
+          "complete": false,
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "LS0tIGEvZg==",
+              "preview": "--- a/f"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [
+            {
+              "header": {
+                "bytes": "QEAgLTEgKzEgQEA=",
+                "preview": "@@ -1 +1 @@"
+              },
+              "id": "45540518180abbfc:ph:0",
+              "lines": [
+                {
+                  "content": {
+                    "bytes": "YQ==",
+                    "preview": "a"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:0",
+                  "kind": "deletion",
+                  "oldLine": 1
+                },
+                {
+                  "content": {
+                    "bytes": "Yg==",
+                    "preview": "b"
+                  },
+                  "hasNewline": true,
+                  "id": "45540518180abbfc:pl:0:1",
+                  "kind": "addition",
+                  "newLine": 1
+                }
+              ],
+              "newCount": 1,
+              "newStart": 1,
+              "oldCount": 1,
+              "oldStart": 1
+            }
+          ],
+          "id": "45540518180abbfc",
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "nextPrefixChecksum": 1872104491,
+          "oldPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          }
+        },
+        "incompleteHunk": false,
+        "nextHunkIndex": 1,
+        "nextOffset": 53,
+        "requiresLargerWindow": false
+      },
+      "version": 1
+    }
+  },
+  {
+    "name": "changed prefix rejects hunk-boundary continuation",
+    "request": {
+      "version": 1,
+      "operation": "diffPage",
+      "bytes": "QEAgLTIwICsyMCBAQAotYworZAo=",
+      "offset": 53,
+      "firstHunkIndex": 1,
+      "file": {
+        "binary": false,
+        "complete": false,
+        "headers": [
+          {
+            "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+            "preview": "diff --git a/f b/f"
+          },
+          {
+            "bytes": "LS0tIGEvZg==",
+            "preview": "--- a/f"
+          },
+          {
+            "bytes": "KysrIGIvZg==",
+            "preview": "+++ b/f"
+          }
+        ],
+        "hunks": [],
+        "id": "45540518180abbfc",
+        "newPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        },
+        "nextPrefixChecksum": 1872104491,
+        "oldPath": {
+          "bytes": "Zg==",
+          "preview": "f"
+        }
+      },
+      "prefixChecksum": 99
+    },
+    "response": {
+      "page": {
+        "continuesHunk": false,
+        "failure": "changed",
+        "file": {
+          "binary": false,
+          "complete": false,
+          "headers": [
+            {
+              "bytes": "ZGlmZiAtLWdpdCBhL2YgYi9m",
+              "preview": "diff --git a/f b/f"
+            },
+            {
+              "bytes": "LS0tIGEvZg==",
+              "preview": "--- a/f"
+            },
+            {
+              "bytes": "KysrIGIvZg==",
+              "preview": "+++ b/f"
+            }
+          ],
+          "hunks": [],
+          "id": "45540518180abbfc",
+          "newPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          },
+          "oldPath": {
+            "bytes": "Zg==",
+            "preview": "f"
+          }
+        },
+        "incompleteHunk": false,
+        "nextHunkIndex": 1,
+        "requiresLargerWindow": false
+      },
+      "version": 1
+    }
+  },
+  {
+    "name": "comparison range forward",
+    "request": {
+      "version": 1,
+      "operation": "comparisonRange",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "chosen": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "swapped": false
+    },
+    "response": {
+      "version": 1,
+      "comparisonRange": {
+        "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "tip": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  },
+  {
+    "name": "comparison range swapped",
+    "request": {
+      "version": 1,
+      "operation": "comparisonRange",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "chosen": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "swapped": true
+    },
+    "response": {
+      "version": 1,
+      "comparisonRange": {
+        "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "tip": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    }
+  }
+]

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_forward_host">transférer l’agent SSH</string>
+    <string name="agent_forward_key">autoriser le transfert de l’agent</string>
+    <string name="agent_forward_approval_body">Chaque signature nécessite la biométrie ou le code de cet appareil.</string>
+    <string name="agent_forward_mosh_unavailable">Le transfert de l’agent est indisponible après le démarrage SSH de Mosh.</string>
+    <string name="agent_setting_failed">La préférence de transfert n’a pas pu être enregistrée.</string>
+</resources>

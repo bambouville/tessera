@@ -130,6 +130,11 @@ struct AgentThreadSuccession: Equatable {
 @MainActor
 @Observable
 final class AgentCenterV2PresentationModel {
+    @ObservationIgnored lazy var readerPresentation = AgentCenterReaderPresentation(isRetained: { [weak self] id in
+        guard let self else { return false }
+        return self.threadSnapshots[id] != nil || self.listSnapshot.threads.contains { $0.id == id }
+    })
+
     enum KeyboardFocus: Equatable { case none, list, search, composer, promptAnswer, action }
 
     enum LaunchMode: Identifiable {
@@ -265,6 +270,7 @@ final class AgentCenterV2PresentationModel {
         case search(String)
         /// Reads the page around a search match unless it is already loaded.
         case openSearchResult(AgentSearchResult)
+        case openPromptResult(AgentSearchResult, onLand: () -> Void)
         case setGrouping(AgentListGrouping)
         case setShowSystemEvents(Bool)
         /// How many characters of a title one list row can show, measured by
@@ -280,10 +286,14 @@ final class AgentCenterV2PresentationModel {
         /// (`bridgesToHead`). Optional: never clears a failed read.
         case retainBridgedRows(AgentThreadID)
         case returnToLatest(AgentThreadID)
+        case viewportCoverage(threadID: AgentThreadID, first: String, last: String)
+        /// The prompt bar needs the thread's prompts: the Agent Host lists
+        /// them (`prompts.v1`) unless a scan since its last activity has.
+        case scanPrompts(AgentThreadID)
         case viewportAnchor(threadID: AgentThreadID, recordID: String?)
         case refreshTranscript(AgentThreadID)
         case cardVisibility(AgentThreadID, Bool)
-        case detailVisibility(AgentThreadID, Bool)
+        case detailVisibility(AgentThreadID, Bool, mount: UUID? = nil)
         case newestRecordVisible(threadID: AgentThreadID, recordID: String)
         /// The reader sees the live end of a finished thread. The epoch fences
         /// the read to the finish that was on screen, and it also covers a
@@ -298,9 +308,58 @@ final class AgentCenterV2PresentationModel {
         let state: AgentIntegrationWarningState
     }
 
-    var listSnapshot = AgentCenterListSnapshot(threads: [])
+    var listSnapshot = AgentCenterListSnapshot(threads: []) {
+        didSet { refreshReconnectSessionIDs() }
+    }
+    /// Each thread's user prompts as its Agent Host listed them, for the
+    /// prompt bar; loaded history adds what a scan lacks. The few most
+    /// recently scanned threads are kept.
+    private(set) var promptIndexes: [AgentThreadID: AgentUserPromptIndex] = [:]
+    /// A finished scan, kept for one thread activity on one connection. The
+    /// host's service epoch alone outlives a reconnect: the service is shared
+    /// with the person's other devices, so a reader back from the background
+    /// could keep a list from before prompts sent elsewhere (`connection`).
+    struct PromptScanMark: Equatable {
+        let activity: UInt64
+        let epoch: String
+        let connection: UUID
+        let registrationID: UUID
+        let binding: AgentTerminalBinding
+        let transcriptRef: String
+    }
+    @ObservationIgnored private var promptIndexOrder: [AgentThreadID] = []
+    @ObservationIgnored private(set) var promptListCache = AgentPromptListCache()
+    @ObservationIgnored private(set) var promptScanMarks: [AgentThreadID: PromptScanMark] = [:]
+    var scanningPromptThreads: Set<AgentThreadID> = []
+
+    func setPromptIndex(_ index: AgentUserPromptIndex?, for threadID: AgentThreadID, mark: PromptScanMark? = nil) {
+        promptIndexOrder.removeAll { $0 == threadID }
+        promptScanMarks[threadID] = mark
+        guard let index else { promptIndexes.removeValue(forKey: threadID); return }
+        promptIndexOrder.append(threadID)
+        while promptIndexOrder.count > 6 {
+            let evicted = promptIndexOrder.removeFirst()
+            promptIndexes.removeValue(forKey: evicted)
+            promptScanMarks.removeValue(forKey: evicted)
+        }
+        if promptIndexes[threadID] != index { promptIndexes[threadID] = index }
+    }
+    func clearPromptIndexes() {
+        promptIndexes.removeAll()
+        promptIndexOrder.removeAll()
+        promptScanMarks.removeAll()
+        scanningPromptThreads.removeAll()
+        promptListCache = AgentPromptListCache()
+    }
+
+    #if DEBUG
+    @ObservationIgnored private(set) var threadSnapshotsWriteCount = 0
+    #endif
     var threadSnapshots: [AgentThreadID: AgentThreadSnapshot] = [:] {
         didSet {
+            #if DEBUG
+            threadSnapshotsWriteCount += 1
+            #endif
             // A refusal still in flight cannot offer an override after its
             // original target changed, even if that target later returns.
             let relevant = Set(pendingSends.keys).union(selectedThreadID.map { [$0] } ?? [])
@@ -309,6 +368,11 @@ final class AgentCenterV2PresentationModel {
             }
             refreshSelectedThread()
             invalidateChangedSendAnyway()
+            if listSnapshot.threads.contains(where: { row in
+                oldValue[row.id]?.binding?.liveSessionID != threadSnapshots[row.id]?.binding?.liveSessionID
+            }) {
+                refreshReconnectSessionIDs()
+            }
         }
     }
     var selectedThreadID: AgentThreadID? {
@@ -316,7 +380,7 @@ final class AgentCenterV2PresentationModel {
             if selectedThreadID != oldValue {
                 invalidateSendAnyway()
                 composerFocusRequest = nil
-                if searchLanding?.threadID != selectedThreadID { searchLanding = nil }
+                if searchLanding?.threadID != selectedThreadID { dropSearchLanding() }
                 if latestOpening != selectedThreadID { latestOpening = nil }
             }
             refreshSelectedThread()
@@ -331,7 +395,76 @@ final class AgentCenterV2PresentationModel {
     /// republishes lifecycle activity with every hook, and each republish
     /// re-diffed and re-laid out every rendered transcript row mid-scroll.
     /// Anything that needs the hidden fields reads `selectedThread`.
-    private(set) var selectedThreadForDetail: AgentThreadSnapshot?
+    private(set) var selectedThreadForDetail: AgentThreadSnapshot? {
+        didSet {
+            if threadDetailVisible, selectedThreadForDetail?.binding?.liveSessionID != oldValue?.binding?.liveSessionID {
+                refreshReconnectSessionIDs()
+            }
+        }
+    }
+    @ObservationIgnored var detailScrollReleaseDelay: Duration = .milliseconds(600)
+    @ObservationIgnored private var detailScrollOwners: Set<UUID> = []
+    @ObservationIgnored private var detailScrollReleaseTask: Task<Void, Never>?
+    @ObservationIgnored private var detailScrollReleaseGeneration: UInt64 = 0
+    @ObservationIgnored private var detailScrollHoldBegan: Date?
+    @ObservationIgnored private var detailScrollHeldUpdates = 0
+
+    private var detailScrollHolding: Bool {
+        !detailScrollOwners.isEmpty || detailScrollReleaseTask != nil
+    }
+
+    func setDetailScrollActive(_ active: Bool, owner: UUID) {
+        if active {
+            cancelDetailScrollRelease()
+            detailScrollOwners.insert(owner)
+        } else if detailScrollOwners.remove(owner) != nil, !detailScrollHolding {
+            cancelDetailScrollRelease()
+            if detailScrollReleaseDelay == .zero {
+                refreshSelectedThread()
+                return
+            }
+            let generation = detailScrollReleaseGeneration
+            let delay = detailScrollReleaseDelay
+            detailScrollReleaseTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: delay)
+                guard let self, self.detailScrollReleaseGeneration == generation,
+                      self.detailScrollOwners.isEmpty else { return }
+                self.detailScrollReleaseTask = nil
+                self.refreshSelectedThread()
+            }
+        }
+    }
+
+    /// A disappearing or replaced transcript has no idle gap to bridge.
+    func releaseDetailScroll(owner: UUID) {
+        let wasHolding = detailScrollHolding
+        detailScrollOwners.remove(owner)
+        cancelDetailScrollRelease()
+        if wasHolding, !detailScrollHolding { refreshSelectedThread() }
+    }
+
+    private func cancelDetailScrollRelease() {
+        detailScrollReleaseGeneration &+= 1
+        detailScrollReleaseTask?.cancel()
+        detailScrollReleaseTask = nil
+    }
+
+    /// Hold only newest-side changes. History paging, source replacement and
+    /// local sends must reach the reader even while another detail is moving.
+    nonisolated static func detailHoldsDuringScroll(shown: AgentThreadSnapshot?, next: AgentThreadSnapshot?) -> Bool {
+        guard let shown, let next, shown.summary.id == next.summary.id,
+              shown.binding == next.binding, shown.outgoingMessages == next.outgoingMessages,
+              shown.conversationEnded == next.conversationEnded,
+              shown.messages.first?.recordID == next.messages.first?.recordID else { return false }
+        switch (shown.ingestionWindow, next.ingestionWindow) {
+        case let (shown?, next?):
+            return shown.epoch == next.epoch && shown.before == next.before && shown.hasOlder == next.hasOlder
+        case (nil, nil):
+            return shown.cursor == next.cursor && shown.hasMore == next.hasMore
+        default:
+            return false
+        }
+    }
 
     /// Only Core succession transfers a conversation's presentation state.
     /// Published before selection, including successors without snapshots.
@@ -341,6 +474,8 @@ final class AgentCenterV2PresentationModel {
     /// every other field; a test keeps the two lists covering the snapshot.
     nonisolated static let detailHiddenFields: Set<String> = [
         "turns", "activity", "changes", "lineage", "deliveryGeneration", "unreadCompletionKey", "acknowledgedCompletionKey",
+        // Selects which notification switch applies; the detail shows none of it.
+        "attentionReason",
     ]
 
     nonisolated static func detailRendersSame(_ lhs: AgentThreadSnapshot?, _ rhs: AgentThreadSnapshot?) -> Bool {
@@ -357,7 +492,7 @@ final class AgentCenterV2PresentationModel {
             && lhs.cursor == rhs.cursor && lhs.hasMore == rhs.hasMore && lhs.binding == rhs.binding
             && lhs.outgoingMessages == rhs.outgoingMessages && lhs.livePreview == rhs.livePreview
             && lhs.ingestionWindow == rhs.ingestionWindow && lhs.attentionEpoch == rhs.attentionEpoch
-            && lhs.conversationEnded == rhs.conversationEnded
+            && lhs.conversationEnded == rhs.conversationEnded && lhs.changes.editedPaths == rhs.changes.editedPaths
     }
     var selectedCandidateID: AgentSourceCandidateID? { didSet { if selectedCandidateID == nil { candidateChosenByUser = false } } }
     /// Distinguishes a candidate the user picked from the list's fallback
@@ -377,7 +512,18 @@ final class AgentCenterV2PresentationModel {
     private(set) var latestOpening: AgentThreadID?
     var searchFocusRequest = 0
     var keyboardFocus: KeyboardFocus = .none
-    private(set) var threadDetailVisible = false
+    private(set) var threadDetailVisible = false {
+        didSet {
+            if threadDetailVisible != oldValue { refreshReconnectSessionIDs() }
+        }
+    }
+    private(set) var readerLayoutOwner: UUID?
+
+    func updateReaderLayout(_ owner: UUID, detailVisible: Bool?) {
+        guard detailVisible != nil || readerLayoutOwner == owner else { return }
+        readerLayoutOwner = detailVisible == nil ? nil : owner
+        setThreadDetailVisible(detailVisible == true)
+    }
 
     /// Selection survives a compact navigation pop; only the root knows
     /// whether the selected detail is actually on screen.
@@ -474,18 +620,53 @@ final class AgentCenterV2PresentationModel {
 
     /// Supplied by the Apple runtime adapter. Views emit semantic requests and
     /// never handle a terminal route, transcript locator, or provider command.
+    @ObservationIgnored var surfaceGeneration: UInt64 = 0
     @ObservationIgnored var onAction: ((Action) -> Void)?
 
     private func refreshSelectedThread() {
         let current = selectedThreadID.flatMap { threadSnapshots[$0] }
         // Observation notifies on every write, equal or not.
-        if current != selectedThread { selectedThread = current }
-        if !Self.detailRendersSame(current, selectedThreadForDetail) { selectedThreadForDetail = current }
+        let changed = current != selectedThread
+        if changed { selectedThread = current }
+        if !Self.detailRendersSame(current, selectedThreadForDetail) {
+            if detailScrollHolding,
+               Self.detailHoldsDuringScroll(shown: selectedThreadForDetail, next: current) {
+                if changed {
+                    if detailScrollHoldBegan == nil { detailScrollHoldBegan = Date() }
+                    detailScrollHeldUpdates += 1
+                }
+            } else {
+                let releasesHeldUpdates = current?.summary.id == selectedThreadForDetail?.summary.id
+                selectedThreadForDetail = current
+                if releasesHeldUpdates, detailScrollHeldUpdates > 0, let began = detailScrollHoldBegan,
+                   DiagnosticLogStore.isVerboseEnabled {
+                    let heldMs = max(0, Int(Date().timeIntervalSince(began) * 1_000))
+                    DiagnosticLogStore.appendAgentCenter("v2-detail-hold released heldMs=\(heldMs) updates=\(detailScrollHeldUpdates)")
+                }
+                detailScrollHoldBegan = nil
+                detailScrollHeldUpdates = 0
+            }
+        } else if !detailScrollHolding {
+            detailScrollHoldBegan = nil
+            detailScrollHeldUpdates = 0
+        }
         updatePromptKeyboardFocus()
     }
 
     var selectedCandidate: AgentTerminalCandidate? {
         selectedCandidateID.flatMap { id in listSnapshot.candidates.first { $0.id == id } }
+    }
+
+    /// Exact reader carriers. This projection is demand, not a route or lease.
+    private(set) var reconnectSessionIDs: Set<UUID> = []
+
+    private func refreshReconnectSessionIDs() {
+        var ids = Set(listSnapshot.threads.compactMap { threadSnapshots[$0.id]?.binding?.liveSessionID })
+        ids.formUnion(listSnapshot.candidates.map { $0.fallback.binding.liveSessionID })
+        if threadDetailVisible, let id = selectedThreadForDetail?.binding?.liveSessionID {
+            ids.insert(id)
+        }
+        if reconnectSessionIDs != ids { reconnectSessionIDs = ids }
     }
 
     func apply(list: AgentCenterListSnapshot) {
@@ -534,11 +715,29 @@ final class AgentCenterV2PresentationModel {
         }
         let previous = selectedThreadID
         apply(list: list)
-        for snapshot in changed { apply(thread: snapshot) }
-        for threadID in removed {
-            threadSnapshots.removeValue(forKey: threadID)
-            threadFilesDirectories.removeValue(forKey: threadID)
+        // The observer needs oldValue for binding invalidation. Subscript
+        // writes here would copy the entire inventory and refresh selection
+        // once per changed thread. Publish the completed batch only once.
+        var snapshots = threadSnapshots
+        var snapshotsChanged = false
+        for snapshot in changed where snapshots[snapshot.summary.id] != snapshot {
+            snapshots[snapshot.summary.id] = snapshot
+            snapshotsChanged = true
         }
+        var directories = threadFilesDirectories
+        var directoriesChanged = false
+        for threadID in removed {
+            if snapshots.removeValue(forKey: threadID) != nil { snapshotsChanged = true }
+            if directories.removeValue(forKey: threadID) != nil { directoriesChanged = true }
+        }
+        if snapshotsChanged { threadSnapshots = snapshots }
+        // Preserve apply(thread:)'s ordered fallback, even when the first
+        // snapshot is equal. Selection refreshes against the completed batch.
+        if selectedThreadID == nil, selectedCandidateID == nil || !candidateChosenByUser,
+           let first = changed.first {
+            selectedThreadID = first.summary.id
+        }
+        if directoriesChanged { threadFilesDirectories = directories }
         guard let previous, removed.contains(previous) || successors[previous] != nil else { return }
         // `/clear` twice between publishes chains the replacements.
         var successor = successors[previous]
@@ -574,12 +773,25 @@ final class AgentCenterV2PresentationModel {
         onAction?(.openSearchResult(result))
     }
 
-    /// The coordinator marks the match in the same turn it decides how the
-    /// match opens, so the detail never lands on a cached row a read is
-    /// about to replace. A reader who moved on keeps their selection.
-    func beginSearchLanding(_ result: AgentSearchResult, marked: Bool = true) -> Bool {
+    @ObservationIgnored private var promptLanding: (id: UUID, onLand: () -> Void)?
+
+    func openPromptResult(_ result: AgentSearchResult, onLand: @escaping () -> Void) {
+        guard selectedThreadID == result.threadID else { return }
+        onAction?(.openPromptResult(result, onLand: onLand))
+    }
+
+    func isPromptLanding(_ result: AgentSearchResult) -> Bool {
+        searchLanding?.id == promptLanding?.id && searchLanding?.threadID == result.threadID &&
+            searchLanding?.recordID == result.recordID
+    }
+
+    /// The coordinator marks the match in the same turn it decides how it
+    /// opens, so the detail cannot land on a row about to be replaced.
+    func beginSearchLanding(_ result: AgentSearchResult, marked: Bool = true, onPromptLand: (() -> Void)? = nil) -> Bool {
         guard selectedThreadID == result.threadID else { return false }
-        searchLanding = SearchLanding(threadID: result.threadID, recordID: result.recordID, marked: marked)
+        let landing = SearchLanding(threadID: result.threadID, recordID: result.recordID, marked: marked)
+        promptLanding = onPromptLand.map { (landing.id, $0) }
+        searchLanding = landing
         return true
     }
 
@@ -587,12 +799,17 @@ final class AgentCenterV2PresentationModel {
     /// anew; the landing follows it.
     func retargetSearchLanding(_ threadID: AgentThreadID, from recordID: String, to landed: String) -> Bool {
         guard let landing = searchLanding, landing.threadID == threadID, landing.recordID == recordID else { return false }
-        searchLanding = SearchLanding(threadID: threadID, recordID: landed, marked: landing.marked)
+        let replacement = SearchLanding(threadID: threadID, recordID: landed, marked: landing.marked)
+        searchLanding = replacement
+        if promptLanding?.id == landing.id { promptLanding?.id = replacement.id }
         return true
     }
 
     func finishSearchLanding(_ landing: SearchLanding) {
-        if searchLanding == landing { searchLanding = nil }
+        guard searchLanding == landing else { return }
+        let onLand = promptLanding?.id == landing.id ? promptLanding?.onLand : nil
+        dropSearchLanding(landing.threadID)
+        onLand?()
     }
 
     /// The match could not be read: the thread stays at its newest page,
@@ -602,7 +819,7 @@ final class AgentCenterV2PresentationModel {
         guard let landing = searchLanding, threadID.map({ $0 == landing.threadID }) ?? true,
               recordID.map({ $0 == landing.recordID }) ?? true,
               threadSnapshots[landing.threadID]?.messages.contains(where: { $0.recordID == landing.recordID }) != true else { return }
-        searchLanding = nil
+        dropSearchLanding(landing.threadID)
     }
 
     /// The reader chose the newest page over a match still opening, or
@@ -610,6 +827,7 @@ final class AgentCenterV2PresentationModel {
     func dropSearchLanding(_ threadID: AgentThreadID? = nil) {
         guard let landing = searchLanding, threadID.map({ $0 == landing.threadID }) ?? true else { return }
         searchLanding = nil
+        promptLanding = nil
     }
 
     func requestLatestOpening(_ threadID: AgentThreadID) { latestOpening = threadID }
@@ -829,9 +1047,11 @@ final class AgentCenterV2PresentationModel {
         cancelAttachmentPhotoLoad?()
         cancelAttachmentPhotoLoad = nil
         threadDetailVisible = false
+        readerLayoutOwner = nil
         discardTranscriptLayoutCache()
         listSnapshot = AgentCenterListSnapshot(threads: [])
         threadSnapshots.removeAll()
+        clearPromptIndexes()
         succession = AgentThreadSuccession()
         summaryMetadataIssues.removeAll()
         selectedThreadID = nil
@@ -849,6 +1069,8 @@ final class AgentCenterV2PresentationModel {
         launchTargets.removeAll()
         threadFilesDirectories.removeAll()
         drafts.removeAll()
+        for continuation in changesetSends.values { continuation.resume(throwing: CancellationError()) }
+        changesetSends.removeAll()
         pendingSends.removeAll()
         uploadingThreads.removeAll()
         loadingTranscriptThreads.removeAll()
@@ -859,6 +1081,101 @@ final class AgentCenterV2PresentationModel {
         loadingAttachmentPhotoRequestID = nil
         capabilityNotice = nil
         integrationNotice = nil
+    }
+
+    /// Review delivery shares the normal admission, proof and queue action,
+    /// without replacing text already in the thread's composer.
+    @ObservationIgnored private var changesetSends: [UUID: CheckedContinuation<Void, Error>] = [:]
+
+    func submitChangesetReview(_ pointer: String, to id: AgentThreadID) async throws {
+        guard let thread = threadSnapshots[id], thread.conversationEnded != true,
+              let binding = thread.binding, binding.capabilities.contains(.send),
+              pendingSends[id] == nil, !uploadingThreads.contains(id), let onAction else {
+            throw FileBridgeError.remoteOperationFailed(String(localized: "This agent is no longer available"))
+        }
+        invalidateSendAnyway()
+        let request = ComposerSend(id: UUID(), threadID: id, binding: binding, text: pointer,
+            queueWhenWorking: true, composerVerification: .required, draftToReplace: "", replacementDraft: "",
+            sendAnywayGeneration: sendAnywayGeneration)
+        try await withCheckedThrowingContinuation { continuation in
+            changesetSends[request.id] = continuation
+            pendingSends[id] = request.id
+            onAction(.send(request))
+        }
+    }
+
+    @ObservationIgnored private var documentReviewRequests: Set<UUID> = []
+    @ObservationIgnored private var documentReviewAttempts: Set<UUID> = []
+    @ObservationIgnored private var acceptedDocumentReviews: Set<UUID> = []
+    @ObservationIgnored private var documentReviewOutgoing: [UUID: UUID] = [:]
+    @ObservationIgnored private var documentReviewLeaseWriters: [UUID: @MainActor (UUID) async throws -> Void] = [:]
+    /// Before the lease types: the review journals its outgoing ID first, so
+    /// a restart mid-send reconciles that lease instead of sending again.
+    func associateDocumentReview(_ deliveryID: UUID, outgoingID: UUID) async throws {
+        guard documentReviewAttempts.contains(deliveryID) else { return }
+        try await documentReviewLeaseWriters[deliveryID]?(outgoingID)
+        documentReviewOutgoing[deliveryID] = outgoingID
+    }
+
+    func documentReviewNotWritten(_ deliveryID: UUID) {
+        // Only the transport's explicit no-byte proof calls this hook.
+        documentReviewAttempts.remove(deliveryID); documentReviewOutgoing[deliveryID] = nil
+    }
+
+    func refuseReviewBeforeWrite(_ request: ComposerSend, error: AgentActionError) {
+        documentReviewNotWritten(request.id)
+        completeChangesetSend(request, result: .failure(error))
+    }
+
+    /// Reconcile the normal outgoing lease associated with this stable review
+    /// identity before retrying. Uncertain attempts are never submitted twice.
+    func submitDocumentReview(_ pointer: String, to id: AgentThreadID, deliveryID: UUID, retry: Bool = false,
+                              recordOutgoing: (@MainActor (UUID) async throws -> Void)? = nil) async throws {
+        if acceptedDocumentReviews.contains(deliveryID) { return }
+        guard pendingSends[id] != deliveryID else { throw DocumentReviewError.uncertainDelivery }
+        if let outgoing = threadSnapshots[id]?.outgoingMessages?.first(where: { $0.id == documentReviewOutgoing[deliveryID] }) {
+            if [.awaitingReceipt, .observed].contains(outgoing.status) {
+                acceptedDocumentReviews.insert(deliveryID); return
+            }
+            if !retry { throw DocumentReviewError.uncertainDelivery }
+        }
+        if retry { documentReviewNotWritten(deliveryID) } // explicit user retry after reconciliation
+        guard !documentReviewAttempts.contains(deliveryID) else { throw DocumentReviewError.uncertainDelivery }
+        guard let thread = threadSnapshots[id], thread.conversationEnded != true,
+              let binding = thread.binding, binding.capabilities.contains(.send),
+              pendingSends[id] == nil, !uploadingThreads.contains(id), let onAction else {
+            throw DocumentReviewError.notWritten
+        }
+        invalidateSendAnyway()
+        let request = ComposerSend(id: deliveryID, threadID: id, binding: binding, text: pointer,
+            queueWhenWorking: true, composerVerification: .required, draftToReplace: "", replacementDraft: "",
+            sendAnywayGeneration: sendAnywayGeneration)
+        documentReviewAttempts.insert(deliveryID); documentReviewRequests.insert(deliveryID)
+        documentReviewLeaseWriters[deliveryID] = recordOutgoing
+        defer { documentReviewLeaseWriters[deliveryID] = nil }
+        try await withCheckedThrowingContinuation { continuation in
+            changesetSends[deliveryID] = continuation
+            pendingSends[id] = deliveryID
+            onAction(.send(request))
+        }
+        acceptedDocumentReviews.insert(deliveryID)
+    }
+
+    func isChangesetSend(_ request: ComposerSend) -> Bool { changesetSends[request.id] != nil }
+
+    func completeChangesetSend(_ request: ComposerSend, result: Result<Void, AgentActionError>) {
+        guard let continuation = changesetSends.removeValue(forKey: request.id) else { return }
+        let isDocument = documentReviewRequests.remove(request.id) != nil
+        switch result {
+        case .success: continuation.resume()
+        case .failure(let error):
+            if !isDocument {
+                continuation.resume(throwing: FileBridgeError.remoteOperationFailed(
+                    String(localized: "The agent did not confirm this review; check its queue before retrying")))
+            } else if documentReviewAttempts.contains(request.id) {
+                continuation.resume(throwing: DocumentReviewError.uncertainDelivery)
+            } else { continuation.resume(throwing: DocumentReviewError.notSent(error)) }
+        }
     }
 
     func sendDraft(for thread: AgentThreadSnapshot, queueWhenWorking: Bool = false) {
@@ -884,6 +1201,7 @@ final class AgentCenterV2PresentationModel {
     }
 
     func finishSend(_ request: ComposerSend) {
+        completeChangesetSend(request, result: .failure(.unavailable))
         if pendingSends[request.threadID] == request.id { pendingSends.removeValue(forKey: request.threadID) }
     }
 
@@ -981,9 +1299,18 @@ final class AgentCenterV2PresentationModel {
               Self.rendersInlinePromptOptions(for: thread.summary),
               thread.summary.availability.actions,
               thread.binding?.capabilities.contains(.promptAnswer) == true,
-              !answeringPromptThreads.contains(thread.summary.id) else { return nil }
+              !answeringPromptThreads.contains(thread.summary.id),
+              let prompt = Self.latestActionPrompt(in: thread), !prompt.options.isEmpty else { return nil }
+        // A scroll holds the detail on an older snapshot for a moment. A digit
+        // answers the card on screen, so a newer request it hides waits.
+        guard let shown = selectedThreadForDetail, shown.summary.id == thread.summary.id,
+              Self.latestActionPrompt(in: shown) == prompt else { return nil }
+        return prompt
+    }
+
+    private static func latestActionPrompt(in thread: AgentThreadSnapshot) -> AgentActionPrompt? {
         for message in thread.messages.reversed() {
-            for case .actionPrompt(let prompt) in message.blocks { return prompt.options.isEmpty ? nil : prompt }
+            for case .actionPrompt(let prompt) in message.blocks { return prompt }
         }
         return nil
     }
@@ -1030,18 +1357,24 @@ final class AgentCenterV2PresentationModel {
         select(listSnapshot.threads[next].id)
     }
 
+    /// The provider's first option, which its terminal highlights (Return).
     func answerDefaultPrompt() {
-        answerPromptOption(0)
+        guard let prompt = answerablePrompt, let first = prompt.options.first else { return }
+        answer(first, in: prompt)
     }
 
+    /// ⌘1–9 follow the buttons as shown: permission cards reorder options
+    /// (Deny … Allow), so a provider index would answer a different button.
     func answerPromptOption(_ index: Int) {
-        guard let thread = selectedThread,
-              let prompt = answerablePrompt,
-              prompt.options.indices.contains(index),
-              prompt.options[index].role != .freeform,
-              prompt.options[index].acceptsText != true
-        else { return }
-        onAction?(.answer(threadID: thread.summary.id, token: prompt.token, goal: .option(prompt.options[index].id)))
+        guard let prompt = answerablePrompt else { return }
+        let shown = AgentActivitySummary.orderedOptions(prompt)
+        guard shown.indices.contains(index) else { return }
+        answer(shown[index], in: prompt)
+    }
+
+    private func answer(_ option: TesseraCore.AgentPromptOption, in prompt: AgentActionPrompt) {
+        guard let thread = selectedThread, option.role != .freeform, option.acceptsText != true else { return }
+        onAction?(.answer(threadID: thread.summary.id, token: prompt.token, goal: .option(option.id)))
     }
 
     func interruptSelectedThread() {

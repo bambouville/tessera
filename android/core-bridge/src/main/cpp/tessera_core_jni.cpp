@@ -2260,6 +2260,24 @@ Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_agentHostSearch(
     });
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_agentHostPrompts(
+    JNIEnv* env, jobject, jobject input, jint input_count
+) {
+    const std::uint8_t* bytes = nullptr;
+    std::size_t size = 0;
+    if (input_count <= 0 || !borrow_optional_buffer(env, input, input_count, &bytes, &size) || size > 6000000 || bytes == nullptr) {
+        throw_java(env, "java/lang/IllegalArgumentException", "invalid Agent host prompts input");
+        return nullptr;
+    }
+    using Function = std::int32_t (*)(const std::uint8_t*, std::size_t, std::uint8_t*, std::size_t);
+    const Function function = require_symbol<Function>(env, "tessera_agent_host_prompts");
+    if (function == nullptr) return nullptr;
+    return build_shared_command(env, "shared Agent host prompts failed", [&](std::uint8_t* output, std::size_t capacity) {
+        return function(bytes, size, output, capacity);
+    });
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_agentComposerMatches(
     JNIEnv* env, jobject, jobject input, jint input_count
@@ -4307,6 +4325,17 @@ Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_artifactsKind(
     );
 }
 
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_artifactsSocks(
+    JNIEnv* env, jobject /* receiver */, jobject request, jint request_count
+) {
+    if (request_count <= 0 || request_count > 1024 * 1024) {
+        throw_java(env, "java/lang/IllegalArgumentException", "invalid SOCKS payload size");
+        return nullptr;
+    }
+    return shared_text_from_buffer(env, "tessera_artifacts_socks", "shared SOCKS negotiation failed", request, request_count);
+}
+
 // MARK: - tmux and agent validation
 
 extern "C" JNIEXPORT jint JNICALL
@@ -4465,4 +4494,51 @@ Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_agentInitialLoadShou
     using Function = std::int32_t (*)(std::int32_t, std::uint32_t);
     const Function function = require_symbol<Function>(env, "tessera_agent_initial_load_should_prefetch");
     return function != nullptr && function(completed_pages, static_cast<std::uint32_t>(flags)) == 1 ? JNI_TRUE : JNI_FALSE;
+}
+
+// SSH agent forwarding uses the stateless Core codec/policy, not Agent Center.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_bambouville_tessera_core_bridge_NativeSSHAgentBindings_exchange(
+    JNIEnv* env, jobject /* receiver */, jobject request, jint request_count
+) {
+    return shared_text_from_buffer(
+        env, "tessera_ssh_agent", "shared SSH agent operation failed", request, request_count
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_paneThreadChipProject(
+    JNIEnv* env, jobject, jobject input, jint input_count
+) {
+    return shared_text_from_buffer(env, "tessera_pane_thread_chip_project",
+        "shared pane thread chip failed", input, input_count);
+}
+
+// Read-only git review; independent of Agent Center availability.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_bambouville_tessera_core_bridge_NativeChangesetReviewBindings_exchange(
+    JNIEnv* env, jobject /* receiver */, jobject request, jint request_count
+) {
+    return shared_text_from_buffer(
+        env, "tessera_changeset_review_v1", "shared changeset review operation failed", request, request_count
+    );
+}
+
+// Document review: portableCommand, plans, read decoders and draft/merge operations use
+// the same stateless size-query/copy-out path as changesets. No JNI-side policy.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_bambouville_tessera_core_bridge_NativeDocumentReviewBindings_exchange(
+    JNIEnv* env, jobject /* receiver */, jobject request, jint request_count
+) {
+    return shared_text_from_buffer(
+        env, "tessera_document_review_v1", "shared document review operation failed", request, request_count
+    );
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_bambouville_tessera_core_bridge_NativeCoreBindings_sessionBarFit(
+    JNIEnv* env, jobject, jobject input, jint input_count
+) {
+    return shared_text_from_buffer(env, "tessera_session_bar_fit",
+        "shared session bar fit failed", input, input_count);
 }

@@ -83,6 +83,36 @@ class ProgramStatusCenterTest {
         attention = SharedProgramStatusAttention.FAILED, token = 8,
     ))
 
+    @Test fun agentOnlyCountsExcludeProgramsAndMergeBoundAgentReports() {
+        val own = entry(SharedProgramStatusState.BLOCKED, SharedProgramStatusTerminal.Pane(2),
+            app = "claude", attention = SharedProgramStatusAttention.NEEDS_INPUT)
+        val sessions = mapOf(host to state(blocked(1), terminal(own)))
+        val agents = ProgramStatusAgentInput(waiting = 1, panes = mapOf(
+            ProgramStatusPaneRef(host, 2) to ProgramStatusAgentPane(1, false, false, provider = "claude"),
+            ProgramStatusPaneRef(host, 3) to ProgramStatusAgentPane(1, true, false)))
+        assertEquals(3, ProgramStatusQueries.counts(sessions, agents).needsInput)
+        assertEquals(2, ProgramStatusQueries.counts(sessions, agents, agentsOnly = true).needsInput)
+        assertEquals(0, ProgramStatusQueries.counts(sessions, agentsOnly = true).needsInput)
+        assertEquals(1, ProgramStatusQueries.counts(emptyMap(), agents, agentsOnly = true).needsInput)
+    }
+
+    @Test fun agentOnlyCountsRequireTheBoundProvidersCurrentRoot() {
+        val agent = ProgramStatusAgentInput(panes = mapOf(
+            ProgramStatusPaneRef(host, null) to ProgramStatusAgentPane(null, false, false, "claude")))
+        val own = entry(SharedProgramStatusState.BLOCKED, app = "claude", attention = SharedProgramStatusAttention.NEEDS_INPUT)
+        val reports = listOf(own.copy(app = "deploy"), own.copy(app = "codex"), own.copy(app = null),
+            own.copy(idPath = listOf("tool")), own.copy(isHistorical = true, attention = null))
+        reports.forEach { report ->
+            val sessions = mapOf(host to state(terminal(report)))
+            assertEquals(0, ProgramStatusQueries.counts(sessions, agent, agentsOnly = true).needsInput)
+        }
+        assertEquals(1, ProgramStatusQueries.counts(mapOf(host to state(terminal(own))), agent, agentsOnly = true).needsInput)
+        val working = own.copy(state = SharedProgramStatusState.WORKING, attention = null)
+        val mixed = terminal(own.copy(app = "deploy", idPath = listOf("tool"))).copy(entries = listOf(working, reports[0]))
+        assertEquals(0, ProgramStatusQueries.counts(mapOf(host to state(mixed)), agent, agentsOnly = true).needsInput)
+        assertEquals(1, ProgramStatusQueries.counts(mapOf(host to state(mixed)), agent).needsInput)
+    }
+
     @Test
     fun nativeLiveStateOwnsTheAgentCue() {
         val working = terminal(entry(SharedProgramStatusState.WORKING))

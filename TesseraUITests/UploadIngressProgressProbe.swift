@@ -11,6 +11,10 @@ final class UploadIngressProgressProbe: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         app = XCUIApplication()
         app.launchEnvironment["TESSERA_UPLOAD_HARNESS"] = "1"
+        // The harness host is new on every launch, so the app-wide default
+        // picks its destination. Temp turns Paste on, which is what asks
+        // before backgrounding; a default left by an earlier case must not.
+        app.launchArguments += ["-tessera.files.defaultDestination", "temp"]
         app.launch()
     }
 
@@ -26,7 +30,7 @@ final class UploadIngressProgressProbe: XCTestCase {
         attachScreenshot(named: "upload-progress")
 
         background.tap()
-        XCTAssertTrue(app.staticTexts["Continue upload in background?"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Continue Upload in Background?"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "copied to the clipboard")
         ).firstMatch.exists)
@@ -35,13 +39,15 @@ final class UploadIngressProgressProbe: XCTestCase {
         app.otherElements["PopoverDismissRegion"].tap()
 
         app.buttons["Cancel"].tap()
-        XCTAssertTrue(app.staticTexts["Cancel this upload?"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Cancel This Upload?"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "will not be pasted")
         ).firstMatch.exists)
         dialogButton(labeled: "Cancel Upload").tap()
 
-        XCTAssertTrue(upload.waitForExistence(timeout: 5))
+        // The sheet's dismissal, then a fresh AX snapshot: under lane load
+        // each snapshot took 1–2 s and 5 s ran out once (e26).
+        XCTAssertTrue(upload.waitForExistence(timeout: 10))
         XCTAssertFalse(background.exists)
     }
 
@@ -53,7 +59,7 @@ final class UploadIngressProgressProbe: XCTestCase {
         let background = app.buttons["upload.background"]
         XCTAssertTrue(background.waitForExistence(timeout: 5))
         background.tap()
-        XCTAssertTrue(app.staticTexts["Continue upload in background?"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Continue Upload in Background?"].waitForExistence(timeout: 3))
         let continueButton = dialogButton(labeled: "Continue in Background")
         XCTAssertTrue(continueButton.waitForExistence(timeout: 3))
         continueButton.tap()
@@ -93,7 +99,7 @@ final class UploadIngressProgressProbe: XCTestCase {
         let background = app.buttons["upload.background"]
         XCTAssertTrue(background.waitForExistence(timeout: 5))
         background.tap()
-        XCTAssertTrue(app.staticTexts["Continue upload in background?"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["Continue Upload in Background?"].waitForExistence(timeout: 3))
         dialogButton(labeled: "Continue in Background").tap()
 
         XCTAssertTrue(app.staticTexts.matching(
@@ -106,9 +112,9 @@ final class UploadIngressProgressProbe: XCTestCase {
         verifyLocalizedUploadSurface(
             language: "fr",
             locale: "fr_FR",
-            sheetTitle: "téléverser vers l'hôte",
+            sheetTitle: "Téléverser vers l'hôte",
             uploadLabel: "Téléverser",
-            sourceFragment: "depuis Photos",
+            sourceFragment: "Depuis Photos",
             backgroundLabels: ["Continuer en arrière-plan", "Arrière-plan"],
             progressFragments: ["Téléversement en cours", "pour cent téléversé"],
             dialogTitle: "Continuer le téléversement en arrière-plan ?"
@@ -139,7 +145,7 @@ final class UploadIngressProgressProbe: XCTestCase {
         dialogTitle: String
     ) {
         app.terminate()
-        app.launchArguments = [
+        app.launchArguments += [
             "-AppleLanguages", "(\(language))",
             "-AppleLocale", locale,
         ]

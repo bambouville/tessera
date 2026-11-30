@@ -83,7 +83,7 @@ final class KnownHostsStoreTests: XCTestCase {
         """
         let plan = KnownHostsOpenSSHCodec.importPlan(
             text: text,
-            currentRows: await store.list()
+            existingFingerprints: await store.fingerprintsByEndpoint
         )
 
         XCTAssertEqual(plan.addCount, 1)
@@ -96,6 +96,42 @@ final class KnownHostsStoreTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testFleetImportFromFileReviewsAllRowsAgainstTheSnapshot() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = makeTempStore(clock: TestClock(Date()))
+        let key = try makeKey()
+        await store.trust(key, for: "host-0:22")
+        let keyString = String(openSSHPublicKey: key)
+        var lines = (0..<5_000).map { "host-\($0) \(keyString)" }
+        lines.append("incomplete")
+        try Data(lines.joined(separator: "\n").utf8).write(to: file)
+        let pins = await store.fingerprintsByEndpoint
+        var handledMainQueueEvent = false
+        DispatchQueue.main.async { handledMainQueueEvent = true }
+        let plan = try await KnownHostsOpenSSHCodec.importPlan(from: file, existingFingerprints: pins)
+        XCTAssertTrue(handledMainQueueEvent, "Preparing a fleet review must yield the main queue")
+        XCTAssertEqual(plan.addCount, 4_999)
+        XCTAssertEqual(plan.unchangedCount, 1)
+        XCTAssertEqual(plan.rejections.map(\.lineNumber), [5_001])
+    }
+
+    func testImportFromFileRejectsOversizeAndInvalidUTF8() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        for (bytes, code) in [(Data(repeating: 32, count: 1_048_577), CocoaError.Code.fileReadTooLarge),
+                              (Data([0xff]), .fileReadInapplicableStringEncoding)] {
+            try bytes.write(to: file)
+            do {
+                _ = try await KnownHostsOpenSSHCodec.importPlan(from: file, existingFingerprints: [:])
+                XCTFail("Expected import to fail")
+            } catch let error as CocoaError {
+                XCTAssertEqual(error.code, code)
+            }
+        }
+    }
+
     func test_openSSHImportPlanReportsUnsupportedAndMalformedLines() throws {
         let validKey = String(openSSHPublicKey: try makeKey())
         let text = """
@@ -106,18 +142,18 @@ final class KnownHostsStoreTests: XCTestCase {
         host.example ssh-ed25519 invalid-base64
         """
 
-        let plan = KnownHostsOpenSSHCodec.importPlan(text: text, currentRows: [])
+        let plan = KnownHostsOpenSSHCodec.importPlan(text: text, existingFingerprints: [:])
 
         XCTAssertTrue(plan.entries.isEmpty)
         XCTAssertEqual(plan.rejections.count, 5)
         XCTAssertTrue(plan.rejections.contains {
-            $0.reason.contains("hashed hosts")
+            $0.reason.localizedCaseInsensitiveContains("hashed hosts")
         })
         XCTAssertTrue(plan.rejections.contains {
-            $0.reason.contains("marker")
+            $0.reason.localizedCaseInsensitiveContains("marker")
         })
         XCTAssertTrue(plan.rejections.contains {
-            $0.reason.contains("wildcard")
+            $0.reason.localizedCaseInsensitiveContains("wildcard")
         })
     }
 
@@ -135,7 +171,7 @@ final class KnownHostsStoreTests: XCTestCase {
             rotate.example \(String(openSSHPublicKey: replacementKey))
             added.example \(String(openSSHPublicKey: addedKey))
             """,
-            currentRows: await store.list()
+            existingFingerprints: await store.fingerprintsByEndpoint
         )
         let summary = try await store.applyConfirmedOpenSSHImport(plan.entries)
         let rows = await store.list()
@@ -171,7 +207,7 @@ final class KnownHostsStoreTests: XCTestCase {
         let exported = await store.openSSHExportText()
         let plan = KnownHostsOpenSSHCodec.importPlan(
             text: exported,
-            currentRows: await store.list()
+            existingFingerprints: await store.fingerprintsByEndpoint
         )
 
         XCTAssertTrue(exported.contains("default.example ssh-"))
@@ -186,13 +222,13 @@ final class KnownHostsStoreTests: XCTestCase {
 
         let plan = KnownHostsOpenSSHCodec.importPlan(
             text: "same.example \(first)\nsame.example \(second)\n",
-            currentRows: []
+            existingFingerprints: [:]
         )
 
         XCTAssertTrue(plan.entries.isEmpty)
         XCTAssertEqual(plan.rejections.count, 2)
         XCTAssertTrue(plan.rejections.allSatisfy {
-            $0.reason.contains("ambiguous")
+            $0.reason.localizedCaseInsensitiveContains("ambiguous")
         })
     }
 
@@ -205,7 +241,7 @@ final class KnownHostsStoreTests: XCTestCase {
         await store.trust(reviewedPrior, for: "race.example:22")
         let plan = KnownHostsOpenSSHCodec.importPlan(
             text: "race.example \(String(openSSHPublicKey: reviewedReplacement))",
-            currentRows: await store.list()
+            existingFingerprints: await store.fingerprintsByEndpoint
         )
 
         await store.trust(concurrentReplacement, for: "race.example:22")
@@ -231,7 +267,7 @@ final class KnownHostsStoreTests: XCTestCase {
         let key = try makeKey()
         let plan = KnownHostsOpenSSHCodec.importPlan(
             text: "durable.example \(String(openSSHPublicKey: key))",
-            currentRows: []
+            existingFingerprints: [:]
         )
 
         do {

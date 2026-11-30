@@ -376,6 +376,87 @@ class CanonicalSearchTests(unittest.TestCase):
         self.assertEqual(foreign[0]['code'], 'cursorExpired')
         self.assertIn('search.v1', hello['capabilities'])
 
+    def prompt_scan(self, client, thread, label):
+        # Every reply of one prompt scan: provider record IDs, newest first.
+        found, cursor, replies = [], None, 0
+        self.scan_cursors = []
+        while True:
+            fields = dict(cursor=cursor) if cursor else dict(prompts=True, threads=[thread])
+            frames = self.host_search(client, '%s-%d' % (label, replies), **fields)
+            self.assertNotEqual(frames[0]['kind'], 'error', frames[0])
+            replies += 1
+            found += [value for value in frames if value['kind'] == 'search.record']
+            cursor = frames[-1].get('cursor')
+            if not cursor: return found, replies
+            self.scan_cursors.append(cursor)
+            self.assertLess(replies, 40)
+
+    def test_host_prompt_scan_sends_user_records_and_slash_commands_newest_first(self):
+        # Tool results, injected context and local command output are not
+        # prompts; a slash command is, though Claude records it as system.
+        rows = [
+            dict(type='user', uuid='p1', parentUuid=None, message=dict(role='user', content='first prompt')),
+            dict(type='assistant', uuid='a1', parentUuid='p1', message=dict(role='assistant', content=[
+                dict(type='text', text='reply'), dict(type='tool_use', id='t1', name='Bash', input=dict(command='ls'))])),
+            dict(type='user', uuid='r1', parentUuid='a1', message=dict(role='user', content=[
+                dict(type='tool_result', tool_use_id='t1', content='out')])),
+            dict(type='user', uuid='meta', parentUuid='r1', isMeta=True, message=dict(role='user', content='Caveat: local commands')),
+            dict(type='user', uuid='cmd', parentUuid='meta', message=dict(role='user',
+                 content='<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>api</command-args>')),
+            dict(type='user', uuid='out', parentUuid='cmd', message=dict(role='user', content='<local-command-stdout>done</local-command-stdout>')),
+            dict(type='user', uuid='p2', parentUuid='out', message=dict(role='user', content=[dict(type='text', text='second\nprompt')])),
+            dict(type='assistant', uuid='a2', parentUuid='p2', message=dict(role='assistant', content=[dict(type='text', text='done')])),
+        ]
+        _, client, thread = self.start('claude', rows)
+        display = {row['recordID']: row for row in self.display_records(client, thread)}
+        found, replies = self.prompt_scan(client, thread, 'kinds')
+        self.assertEqual(replies, 1)
+        self.assertEqual([value['providerRecordID'] for value in found], ['p2', 'cmd', 'p1'])
+        for value in found:
+            self.assertEqual(value['record'], display[value['recordID']]['record'], 'the display record, unchanged')
+            self.assertTrue(value['seekToken'])
+
+    def test_host_prompt_scan_pages_a_long_thread_and_keeps_the_clients_searches(self):
+        rows = []
+        for index in range(120):
+            rows.append(dict(type='user', uuid='u%d' % index, parentUuid='a%d' % (index - 1) if index else None,
+                             message=dict(role='user', content='prompt %d ' % index + 'w' * 6000)))
+            rows.append(dict(type='assistant', uuid='a%d' % index, parentUuid='u%d' % index,
+                             message=dict(role='assistant', content=[dict(type='text', text='needle answer')])))
+        _, client, thread = self.start('claude', rows)
+        # Two text searches still running: a prompt scan takes neither slot.
+        many = [self.claude_thread(client, '00000000-0000-0000-0000-0000000002%02d' % index,
+                                   [dict(type='user', uuid='big' + str(index), parentUuid=None,
+                                         message=dict(role='user', content='needle ' + 'y' * 60000))])[1] for index in range(40)]
+        cursors = []
+        for label in ('one', 'two'):
+            frames = self.host_search(client, 'text-' + label, query='needle', threads=many)
+            cursors.append(frames[-1].get('cursor'))
+        self.assertTrue(all(cursors), 'each text search must still have a cursor')
+        found, replies = self.prompt_scan(client, thread, 'long')
+        self.assertGreater(replies, 2, 'the prompts must take three replies or more')
+        # One scan keeps one cursor: apps follow it until it is gone, not
+        # until it changes.
+        self.assertEqual(len(set(self.scan_cursors)), 1, self.scan_cursors)
+        self.assertEqual([value['providerRecordID'] for value in found], ['u%d' % index for index in reversed(range(120))])
+        for index, cursor in enumerate(cursors):
+            frames = self.host_search(client, 'text-more-%d' % index, cursor=cursor)
+            self.assertEqual(frames[0]['kind'], 'search.begin', frames[0])
+
+    def test_host_prompt_scan_refuses_what_it_does_not_take(self):
+        rows = [self.message('r' + str(i), 'r' + str(i - 1) if i else None) for i in range(3)]
+        _, client, thread = self.start('claude', rows)
+        _, other = self.claude_thread(client, '00000000-0000-0000-0000-000000000002', [self.message('o')])
+        _, hello = self.client()
+        for index, fields in enumerate((dict(prompts=True, threads=[thread], query='synthetic'),
+                                        dict(prompts=True, threads=[thread, other]), dict(prompts=True, threads=[]),
+                                        dict(prompts=True, threads=[thread], limit=5), dict(prompts='yes', threads=[thread]),
+                                        dict(prompts=True, threads=thread))):
+            reply = self.host_search(client, 'bad-prompts-' + str(index), **fields)
+            self.assertEqual(reply[0]['kind'], 'error', fields)
+            self.assertEqual(reply[0]['code'], 'invalidRequest', fields)
+        self.assertIn('prompts.v1', hello['capabilities'])
+
     def codex_summary_fixture(self):
         session = '00000000-0000-0000-0000-000000000001'
         rows = [dict(ordinal=0, type='session_meta', payload=dict(id=session, history_mode='paginated'))]

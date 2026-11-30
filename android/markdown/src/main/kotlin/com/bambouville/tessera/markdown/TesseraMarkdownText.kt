@@ -1,5 +1,8 @@
 package com.bambouville.tessera.markdown
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,11 +24,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -270,7 +280,7 @@ private fun AgentMarkdownInline(
     )
     if (imageContent == null || parts.none { it.image != null }) {
         val text = remember(nodes, linkColor, imageLabels, documentLink) { agentMarkdownAnnotatedString(nodes, linkColor, imageLabels, documentLink) }
-        Text(text, modifier, color = color, style = style, textAlign = textAlign)
+        MarkdownLinkedText(text, modifier, color, style, textAlign)
     } else {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             parts.forEach { part ->
@@ -289,11 +299,74 @@ private fun AgentMarkdownInline(
                     val text = remember(part.nodes, linkColor, imageLabels, documentLink) {
                         agentMarkdownAnnotatedString(part.nodes, linkColor, imageLabels, documentLink)
                     }
-                    Text(text, color = color, style = style, textAlign = textAlign)
+                    MarkdownLinkedText(text, Modifier, color, style, textAlign)
                 }
             }
         }
     }
+}
+
+/** Optional link actions supplied by a selectable transcript; documents keep native gestures. */
+val LocalMarkdownLinkContextMenu = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/** Resolve only a real annotation range; offsets at its exclusive end are not links. */
+internal fun markdownLinkAtOffset(text: AnnotatedString, offset: Int): String? {
+    if (offset !in 0 until text.length) return null
+    return text.getLinkAnnotations(offset, offset + 1).firstOrNull()?.item
+        ?.let { (it as? LinkAnnotation.Url)?.url }
+}
+
+@Composable
+private fun MarkdownLinkedText(text: AnnotatedString, modifier: Modifier, color: Color, style: TextStyle, textAlign: TextAlign) {
+    val onContext by rememberUpdatedState(LocalMarkdownLinkContextMenu.current)
+    var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
+    val gestures = if (onContext == null) Modifier else Modifier.pointerInput(text) {
+        // TextLinkScope overlays every LinkAnnotation with combinedClickable and
+        // no onLongClick. There is no public hook to forward that gesture to the
+        // SelectionContainer. Observe Initial before the link consumes it; leave
+        // ordinary taps alone, and consume only a handled context-menu gesture.
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val result = layout ?: return@awaitEachGesture
+            val line = result.getLineForVerticalPosition(down.position.y)
+            if (down.position.y < result.getLineTop(line) || down.position.y > result.getLineBottom(line) ||
+                down.position.x < result.getLineLeft(line) || down.position.x > result.getLineRight(line)) return@awaitEachGesture
+            // The nearest caret is the next character's offset over a glyph's trailing
+            // half, so a link's last glyph needs caret - 1. Past a short link's edge
+            // Foundation's overlay already claims the touch (minimum touch target).
+            val caret = result.getOffsetForPosition(down.position)
+            val link = markdownLinkAtOffset(text, caret) ?: markdownLinkAtOffset(text, caret - 1) ?: return@awaitEachGesture
+            if (down.type == PointerType.Mouse) {
+                if (!currentEvent.buttons.isSecondaryPressed) return@awaitEachGesture
+                down.consume()
+                onContext?.invoke(link)
+                waitForUpOrCancellation(pass = PointerEventPass.Initial)?.consume()
+                return@awaitEachGesture
+            }
+            val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == down.id }
+                    if (change == null || !change.pressed || event.changes.any { it.id != down.id && it.pressed } ||
+                        (change.position - down.position).getDistance() > viewConfiguration.touchSlop) return@withTimeoutOrNull false
+                    val final = awaitPointerEvent(PointerEventPass.Final).changes.firstOrNull { it.id == down.id }
+                    if (final == null || (final.position != final.previousPosition && final.isConsumed)) return@withTimeoutOrNull false
+                }
+                @Suppress("UNREACHABLE_CODE")
+                false
+            } == null
+            if (held) {
+                onContext?.invoke(link)
+                // Cancel the built-in link click, including the release after timeout.
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    event.changes.forEach { it.consume() }
+                } while (event.changes.any { it.pressed })
+            }
+        }
+    }
+    Text(text, modifier.then(gestures), color = color, style = style, textAlign = textAlign,
+        onTextLayout = { layout = it })
 }
 
 /**

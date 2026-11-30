@@ -303,6 +303,9 @@ enum HostRuntimeStateStore {
     /// app computes the same name and resumes the existing
     /// server-side session instead of stranding it.
     static func sessionName(for host: Host) -> String {
+        if host.launchMode == .autoTmux, let name = host.networkRecoveryTmuxSessionName {
+            return name
+        }
         if let saved = load(for: host).tmuxSessionName, !saved.isEmpty {
             return saved
         }

@@ -11,7 +11,7 @@ enum AgentClaudeEdit {
 
     /// Nil unless the input is complete and names a file: the projector cuts
     /// long previews short, and such a call stays a plain tool call.
-    static func edit(name: String, preview: String, recordID: String) -> AgentEditRecord? {
+    static func edit(name: String, preview: String, recordID: String, editedAt: Date? = nil) -> AgentEditRecord? {
         guard toolNames.contains(name),
               let input = try? JSONDecoder().decode(AgentJSONValue.self, from: Data(preview.utf8)).objectValue,
               let path = input["file_path"]?.stringValue, !path.isEmpty else { return nil }
@@ -35,7 +35,7 @@ enum AgentClaudeEdit {
             id: recordID, path: path,
             additions: hunks.reduce(0) { $0 + $1.added.count },
             deletions: hunks.reduce(0) { $0 + $1.removed.count },
-            diff: hunks.map(\.text).joined()
+            diff: hunks.map(\.text).joined(), editedAt: editedAt
         )
     }
 

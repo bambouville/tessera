@@ -53,6 +53,37 @@ final class AgentOutgoingReceiptEdgeTests: XCTestCase {
         XCTAssertTrue(result.accepted, "page rejected: \(result)", file: file, line: line)
     }
 
+    func testShellCommandsSettleOnlyAfterPhysicalFrontier() async throws {
+        for provider in [AgentProviderID.claude, .codex] {
+            let id = thread(provider)
+            let core = await runtime(id)
+            let raw = provider == .claude ? "<bash-input>ls</bash-input>"
+                : "<user_shell_command>\n<command>\nls\n</command>\n<result>\nExit code: 0\nDuration: 0.0123 seconds\nOutput:\nOUT\n</result>\n</user_shell_command>"
+            func page(_ request: String, _ from: String?, offset: UInt64) -> AgentProjectionPage {
+                let record = AgentProjectionRecord(sequence: offset, recordID: "shell-\(offset)", record: .object([
+                    "type": .string("message"), "role": .string(provider == .codex ? "system" : "user"),
+                    "blocks": .array([.object(["type": .string("text"), "text": .string(raw)])])
+                ]), sourceOffset: offset, receiptSourceIdentity: "jsonl:1:2", receiptSourceOffset: offset)!
+                return .init(sourceIdentity: "shell-fixture", from: from, records: [record], cursor: nil, hasMore: false,
+                    ingestion: .init(epoch: "epoch", requestID: request, operation: from == nil ? .bootstrap : .updates,
+                        liveCursor: request, sourceEnd: 1_000))!
+            }
+            _ = await core.apply(page: page("old", nil, offset: 50), to: id)
+            let lease = try await core.acquireLease(threadID: id, action: .send, binding: binding(),
+                textRequest: AgentTextSendRequest(threadID: id, binding: binding(), text: "!ls", queueWhenWorking: false)!)
+            try await core.armOutgoing(lease, frontier: AgentOutgoingFrontier(actionID: lease.token, serviceEpoch: "epoch",
+                provider: provider, providerSessionID: id.providerSessionID, sourceIdentity: "jsonl:1:2", sourceEnd: 100,
+                consistency: .observedPrefix)!)
+            try await core.markOutgoingDispatched(lease)
+            await core.releaseLease(lease, result: .verified)
+            let pending = await statuses(core, id)
+            XCTAssertEqual(pending, [.awaitingReceipt])
+            _ = await core.apply(page: page("own", "old", offset: 150), to: id)
+            let settled = await statuses(core, id)
+            XCTAssertEqual(settled, [.observed], provider.rawValue)
+        }
+    }
+
     /// A send before the thread loaded, then its first legacy page: the
     /// newest page of an existing transcript, which does not reach the start.
     /// Its only prompt predates the send. Reconciling before the page's
@@ -138,5 +169,45 @@ final class AgentOutgoingReceiptEdgeTests: XCTestCase {
             [record(0, "user", "same"), record(1, "assistant", "on it"), record(2, "assistant", "done")], source: "claude-chain:new"))
         let result = await statuses(core, id)
         XCTAssertEqual(result, [.observed], "the opening prompt that arrived before the ACK can never settle the send")
+    }
+
+    /// A `!` command as the first input of a new conversation: no source at
+    /// dispatch, so only the opening human input can settle it, and that
+    /// input is the provider's shell record.
+    func testFirstShellCommandIntoANewTranscriptSettles() async throws {
+        for provider in [AgentProviderID.claude, .codex] {
+            let id = thread(provider)
+            let core = await runtime(id)
+            func message(_ sequence: UInt64, _ role: String, _ text: String) -> AgentProjectionRecord {
+                .init(sequence: sequence, recordID: "r-\(sequence)", record: .object([
+                    "type": .string("message"), "role": .string(role),
+                    "blocks": .array([.object(["type": .string("text"), "text": .string(text)])])
+                ]))!
+            }
+            let shell = provider == .claude
+                ? [message(0, "user", "<bash-input>ls</bash-input>"),
+                   message(1, "user", "<bash-stdout>OUT</bash-stdout><bash-stderr></bash-stderr>")]
+                : [message(0, "system", "<user_shell_command>\n<command>\nls\n</command>\n<result>\nExit code: 0\nDuration: 0.0123 seconds\nOutput:\nOUT\n</result>\n</user_shell_command>")]
+            try await unavailableSend(core, id, text: "!ls")
+            try await accept(core, id, window(.bootstrap, 1, "boot", from: nil, live: "c1", shell, source: "\(provider.rawValue)-chain:new"))
+            let result = await statuses(core, id)
+            XCTAssertEqual(result, [.observed], "provider=\(provider.rawValue): the opening shell record never settled the first `!` send")
+        }
+    }
+
+    /// The same opening shell record never settles a text send.
+    func testOpeningShellRecordDoesNotSettleATextSend() async throws {
+        let id = thread()
+        let core = await runtime(id)
+        let record = AgentProjectionRecord(sequence: 0, recordID: "r-0", record: .object([
+            "type": .string("message"), "role": .string("user"),
+            "blocks": .array([.object(["type": .string("text"), "text": .string("<bash-input>ls</bash-input>")])])
+        ]))!
+        try await unavailableSend(core, id, text: "ls")
+        let before = await statuses(core, id)
+        try await accept(core, id, window(.bootstrap, 1, "boot", from: nil, live: "c1", [record], source: "claude-chain:new"))
+        let result = await statuses(core, id)
+        XCTAssertEqual(result, before)
+        XCTAssertNotEqual(result, [.observed])
     }
 }

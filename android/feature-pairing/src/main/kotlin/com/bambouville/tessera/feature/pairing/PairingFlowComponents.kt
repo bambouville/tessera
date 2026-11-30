@@ -49,7 +49,7 @@ import com.bambouville.tessera.core.bridge.SharedSetupFlow
 internal fun PairingHeading(title: String, detail: String) {
     val tokens = LocalTesseraTokens.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.SansSerif), color = tokens.fg)
+        Text(title, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Default), color = tokens.fg)
         Text(detail, style = MaterialTheme.typography.bodyLarge, color = tokens.fgMuted)
     }
 }
@@ -90,13 +90,13 @@ internal fun PairingSteps(presentation: SharedSetupFlow.Output) {
                         selected = index == step
                     }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(color))
-                        if (!compact) Text(title, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.SansSerif), color = if (index == step) tokens.fg else tokens.fgMuted)
+                        if (!compact) Text(title, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Default), color = if (index == step) tokens.fg else tokens.fgMuted)
                     }
                 }
             }
             if (compact && step in titles.indices) Text(
                 stringResource(R.string.setup_current_stage, titles[step], step + 1, titles.size),
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.SansSerif), color = tokens.fg,
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Default), color = tokens.fg,
             )
         }
     }

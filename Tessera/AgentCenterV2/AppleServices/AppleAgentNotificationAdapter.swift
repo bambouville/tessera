@@ -2,32 +2,60 @@ import Foundation
 @preconcurrency import UserNotifications
 import TesseraCore
 
-enum AppleAgentNotificationPreviewMode: Equatable, Sendable {
-    /// Default: no host, provider, project, path, task, tool, or transcript
-    /// content reaches the lock screen.
-    case contentFree
-    /// Explicit opt-in. The caller provides already-safe display text; this
-    /// policy still strips controls/bidi and bounds it before scheduling.
-    case boundedPreview(maximumCharacters: Int)
+/// Only list display metadata belongs here. Never pass preview, prompt or terminal text.
+struct AppleAgentNotificationPresentation: Equatable, Sendable {
+    var providerName: String? = nil
+    var sessionName: String? = nil
+    var hostDisplayLabel: String? = nil
+    var detailsEnabled = true
 }
 
-struct AppleAgentNotificationPresentation: Equatable, Sendable {
-    var preview: String?
-    var mode: AppleAgentNotificationPreviewMode
-
-    init(preview: String? = nil, mode: AppleAgentNotificationPreviewMode = .contentFree) {
-        self.preview = preview
-        self.mode = mode
+extension AppleAgentNotificationPresentation {
+    init(summary: AgentThreadSummary?, detailsEnabled: Bool) {
+        self.init(providerName: summary?.providerName,
+                  sessionName: summary.flatMap { $0.titleProvenance >= .generated ? $0.title : nil },
+                  hostDisplayLabel: summary?.hostDisplayLabel,
+                  detailsEnabled: detailsEnabled)
     }
 }
 
 struct AppleAgentNotificationContent: Equatable, Sendable {
     let title: String
     let body: String
+    let categoryIdentifier: String
+    let hiddenPreviewsBodyPlaceholder: String
     let userInfo: [String: String]
 }
 
+struct AppleAgentNotificationPreferences: Equatable, Sendable {
+    var enabled = true
+    var input = true
+    var finished = true
+    var failed = true
+    var details = true
+
+    static func load(defaults: UserDefaults = .standard) -> Self {
+        func value(_ key: String) -> Bool {
+            defaults.object(forKey: "tessera.pref." + key) == nil || defaults.bool(forKey: "tessera.pref." + key)
+        }
+        return .init(enabled: value("agentCenterNotificationsEnabled"),
+                     input: value("agentCenterNotifyInputEnabled"),
+                     finished: value("agentCenterNotifyFinishedEnabled"),
+                     failed: value("agentCenterNotifyFailedEnabled"),
+                     details: value("agentCenterNotifyDetailsEnabled"))
+    }
+}
+
 enum AppleAgentNotificationPolicy {
+    static func shouldDeliver(_ event: AgentAttentionEvent, preferences: AppleAgentNotificationPreferences) -> Bool {
+        guard preferences.enabled, event.attention != .none else { return false }
+        switch event.reason {
+        case .input: return preferences.input
+        case .finished: return preferences.finished
+        case .failed: return preferences.failed
+        }
+    }
+
     static let kindKey = "tessera.agent-v2.kind"
     static let routeTokenKey = "tessera.agent-v2.route-token"
     static let generationKey = "tessera.agent-v2.generation"
@@ -39,25 +67,22 @@ enum AppleAgentNotificationPolicy {
         presentation: AppleAgentNotificationPresentation
     ) -> AppleAgentNotificationContent {
         let title: String
-        switch event.attention {
-        case .needsYou: title = String(localized: "agent needs input")
-        case .unreadCompletion: title = String(localized: "agent finished")
-        case .none: title = String(localized: "agent activity")
+        switch event.reason {
+        case .input: title = String(localized: "Agent Needs Input")
+        case .finished: title = String(localized: "Agent Finished")
+        case .failed: title = String(localized: "Agent Failed")
         }
-        let contentFreeBody = String(localized: "Open Tessera to continue.")
-        let body: String
-        switch presentation.mode {
-        case .contentFree:
-            body = contentFreeBody
-        case .boundedPreview(let maximumCharacters):
-            body = boundedPreview(
-                presentation.preview ?? contentFreeBody,
-                maximumCharacters: maximumCharacters
-            )
-        }
+        let provider = boundedPreview(presentation.providerName ?? "", maximumCharacters: 60)
+        let detailed = presentation.detailsEnabled && !provider.isEmpty
+        let body = detailed ? sentence(reason: event.reason, provider: provider,
+            session: boundedPreview(presentation.sessionName ?? "", maximumCharacters: 60),
+            host: boundedPreview(presentation.hostDisplayLabel ?? "", maximumCharacters: 60))
+            : String(localized: "Open Tessera to continue.")
         return AppleAgentNotificationContent(
-            title: title,
+            title: detailed ? "" : title,
             body: body,
+            categoryIdentifier: categoryIdentifier(for: event.reason),
+            hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(for: event.reason),
             userInfo: [
                 kindKey: kind,
                 routeTokenKey: event.routeToken.rawValue.uuidString,
@@ -65,6 +90,57 @@ enum AppleAgentNotificationPolicy {
                 attentionKey: event.attention.rawValue,
             ]
         )
+    }
+
+    /// What a locked screen shows in place of the body when previews are hidden.
+    /// It stands in for body text, so it is sentence case, unlike the title.
+    static func hiddenPreviewsPlaceholder(for reason: AgentAttentionReason) -> String {
+        switch reason {
+        case .input: String(localized: "Agent needs input")
+        case .finished: String(localized: "Agent finished")
+        case .failed: String(localized: "Agent failed")
+        }
+    }
+
+    static func categoryIdentifier(for reason: AgentAttentionReason) -> String {
+        "tessera.agent-v2." + reason.rawValue
+    }
+
+    static func categories() -> Set<UNNotificationCategory> {
+        Set([AgentAttentionReason.input, .finished, .failed].map { reason in
+            UNNotificationCategory(identifier: categoryIdentifier(for: reason), actions: [],
+                intentIdentifiers: [], hiddenPreviewsBodyPlaceholder: hiddenPreviewsPlaceholder(for: reason),
+                categorySummaryFormat: nil, options: [])
+        })
+    }
+
+    private static func sentence(reason: AgentAttentionReason, provider: String, session: String, host: String) -> String {
+        switch (reason, session.isEmpty, host.isEmpty) {
+        case (.input, false, false):
+            return String(format: String(localized: "%1$@ session “%2$@” on %3$@ needs attention"), provider, session, host)
+        case (.input, false, true):
+            return String(format: String(localized: "%1$@ session “%2$@” needs attention"), provider, session)
+        case (.input, true, false):
+            return String(format: String(localized: "%1$@ session on %2$@ needs attention"), provider, host)
+        case (.input, true, true):
+            return String(format: String(localized: "%1$@ session needs attention"), provider)
+        case (.finished, false, false):
+            return String(format: String(localized: "%1$@ session “%2$@” on %3$@ just finished"), provider, session, host)
+        case (.finished, false, true):
+            return String(format: String(localized: "%1$@ session “%2$@” just finished"), provider, session)
+        case (.finished, true, false):
+            return String(format: String(localized: "%1$@ session on %2$@ just finished"), provider, host)
+        case (.finished, true, true):
+            return String(format: String(localized: "%1$@ session just finished"), provider)
+        case (.failed, false, false):
+            return String(format: String(localized: "%1$@ session “%2$@” on %3$@ failed"), provider, session, host)
+        case (.failed, false, true):
+            return String(format: String(localized: "%1$@ session “%2$@” failed"), provider, session)
+        case (.failed, true, false):
+            return String(format: String(localized: "%1$@ session on %2$@ failed"), provider, host)
+        case (.failed, true, true):
+            return String(format: String(localized: "%1$@ session failed"), provider)
+        }
     }
 
     static func route(from userInfo: [AnyHashable: Any]) -> AppleAgentNotificationRoute? {
@@ -86,7 +162,8 @@ enum AppleAgentNotificationPolicy {
         let scalars = value.unicodeScalars.compactMap { scalar -> UnicodeScalar? in
             if scalar == "\n" || scalar == "\r" || scalar == "\t" { return " " }
             guard scalar.value >= 0x20,
-                  scalar.value != 0x7F,
+                  !(0x7F...0x9F).contains(scalar.value),
+                  ![0x061C, 0x200E, 0x200F].contains(scalar.value),
                   !(0x202A...0x202E).contains(scalar.value),
                   !(0x2066...0x2069).contains(scalar.value)
             else { return nil }
@@ -136,8 +213,19 @@ final class AppleAgentNotificationAdapter {
         case failed
     }
 
-    private let center: UNUserNotificationCenter
+    /// Keeps authorization and delivery awaits controllable in unit tests.
+    struct Operations {
+        var authorizationStatus: @MainActor () async -> UNAuthorizationStatus
+        var add: @MainActor (UNNotificationRequest) async throws -> Void
+        var remove: @MainActor ([String]) -> Void
+        var getCategories: @MainActor () async -> Set<UNNotificationCategory> = { [] }
+        var setCategories: @MainActor (Set<UNNotificationCategory>) -> Void = { _ in }
+    }
+
+    private let operations: Operations
     private var disableGeneration: UInt64 = 0
+    private var withdrawalRevisions: [AgentRouteToken: UInt64] = [:]
+    private var observedGenerations: [AgentRouteToken: UInt64] = [:]
     private var routeGenerations: [AgentRouteToken: UInt64] = [:]
     /// The attention epoch each route last alerted for. The generation moves
     /// on every frame; the epoch moves only on entering attention, so one
@@ -145,57 +233,78 @@ final class AppleAgentNotificationAdapter {
     private var alertedEpochs: [AgentRouteToken: UInt64] = [:]
 
     init(center: UNUserNotificationCenter = .current()) {
-        self.center = center
+        operations = .init(
+            authorizationStatus: { (await center.notificationSettings()).authorizationStatus },
+            add: { try await center.add($0) },
+            remove: {
+                // Each call is a synchronous XPC round trip on the main
+                // thread. Launch withdraws every saved route, often none;
+                // on a just-booted simulator that empty call hung for minutes.
+                guard !$0.isEmpty else { return }
+                center.removePendingNotificationRequests(withIdentifiers: $0)
+                center.removeDeliveredNotifications(withIdentifiers: $0)
+            },
+            getCategories: { await center.notificationCategories() },
+            setCategories: { center.setNotificationCategories($0) }
+        )
     }
 
-    func requestPermissionIfNeeded() async -> UNAuthorizationStatus {
-        let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .notDetermined else {
-            return settings.authorizationStatus
-        }
-        _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
-        return (await center.notificationSettings()).authorizationStatus
+    init(operations: Operations) {
+        self.operations = operations
     }
 
     func schedule(
         _ event: AgentAttentionEvent,
         presentation: AppleAgentNotificationPresentation = .init(),
-        sceneAllowsDelivery: Bool
+        sceneAllowsDelivery: Bool,
+        presentationProvider: (@MainActor () -> AppleAgentNotificationPresentation)? = nil
     ) async -> ScheduleResult {
         guard sceneAllowsDelivery, event.attention != .none else { return .suppressed }
         let routeToken = event.routeToken
+        guard observe(event) else { return .stale }
         if let previous = routeGenerations[routeToken], previous >= event.deliveryGeneration {
             return .stale
         }
         routeGenerations[routeToken] = event.deliveryGeneration
         let capturedDisableGeneration = disableGeneration
-        let status = await requestPermissionIfNeeded()
+        let capturedWithdrawalRevision = withdrawalRevisions[routeToken, default: 0]
+        // Delivery can run in the background. The foreground shell owns the
+        // automatic permission request and its durable once-only receipt.
+        let status = await operations.authorizationStatus()
         guard isAuthorized(status) else { return .unauthorized }
-        guard disableGeneration == capturedDisableGeneration,
+        // Preserve terminal-bell and other app categories. Install all three together.
+        let existing = await operations.getCategories()
+        let agentCategories = AppleAgentNotificationPolicy.categories()
+        let identifiers = Set(agentCategories.map(\.identifier))
+        operations.setCategories(Set(existing.filter { !identifiers.contains($0.identifier) }).union(agentCategories))
+        guard observedGenerations[routeToken] == event.deliveryGeneration,
+              withdrawalRevisions[routeToken, default: 0] == capturedWithdrawalRevision,
+              disableGeneration == capturedDisableGeneration,
               routeGenerations[routeToken] == event.deliveryGeneration
         else { return .stale }
 
-        let resolved = AppleAgentNotificationPolicy.content(for: event, presentation: presentation)
+        let resolved = AppleAgentNotificationPolicy.content(for: event, presentation: presentationProvider?() ?? presentation)
         let content = UNMutableNotificationContent()
         content.title = resolved.title
         content.body = resolved.body
+        content.categoryIdentifier = resolved.categoryIdentifier
         content.sound = nil
         content.userInfo = resolved.userInfo.reduce(into: [AnyHashable: Any]()) {
             $0[AnyHashable($1.key)] = $1.value
         }
         let identifier = AppleAgentNotificationPolicy.identifier(for: routeToken)
-        center.removePendingNotificationRequests(withIdentifiers: [identifier])
-        center.removeDeliveredNotifications(withIdentifiers: [identifier])
+        operations.remove([identifier])
         do {
-            try await center.add(.init(identifier: identifier, content: content, trigger: nil))
+            try await operations.add(.init(identifier: identifier, content: content, trigger: nil))
         } catch {
             return .failed
         }
-        guard disableGeneration == capturedDisableGeneration,
+        guard observedGenerations[routeToken] == event.deliveryGeneration,
+              withdrawalRevisions[routeToken, default: 0] == capturedWithdrawalRevision,
+              disableGeneration == capturedDisableGeneration,
               routeGenerations[routeToken] == event.deliveryGeneration
         else {
-            center.removePendingNotificationRequests(withIdentifiers: [identifier])
-            center.removeDeliveredNotifications(withIdentifiers: [identifier])
+            operations.remove([identifier])
             return .stale
         }
         alertedEpochs[routeToken] = event.attentionEpoch
@@ -225,14 +334,32 @@ final class AppleAgentNotificationAdapter {
         withdrawRequests(routeTokens: routeTokens)
     }
 
+    /// Observation ordering is separate from delivery fencing: suppression
+    /// records no delivered generation or alerted epoch.
+    @discardableResult
+    func observe(_ event: AgentAttentionEvent) -> Bool {
+        let newest = max(observedGenerations[event.routeToken] ?? 0, event.deliveryGeneration)
+        observedGenerations[event.routeToken] = newest
+        return newest == event.deliveryGeneration
+    }
+
+    func suppress(_ event: AgentAttentionEvent) {
+        // A delayed observation cannot remove a newer alert for this route.
+        guard observe(event) else { return }
+        // An attempt suspended in authorization/add must not consume the
+        // generation: re-enabling this kind can deliver the same epoch.
+        routeGenerations[event.routeToken] = nil
+        withdraw(routeTokens: [event.routeToken])
+    }
+
     func withdraw(routeTokens: [AgentRouteToken]) {
+        for token in routeTokens { withdrawalRevisions[token, default: 0] &+= 1 }
         withdrawRequests(routeTokens: routeTokens)
     }
 
     private func withdrawRequests(routeTokens: [AgentRouteToken]) {
         let identifiers = routeTokens.map(AppleAgentNotificationPolicy.identifier(for:))
-        center.removePendingNotificationRequests(withIdentifiers: identifiers)
-        center.removeDeliveredNotifications(withIdentifiers: identifiers)
+        operations.remove(identifiers)
     }
 
     private func isAuthorized(_ status: UNAuthorizationStatus) -> Bool {
@@ -259,7 +386,7 @@ final class AppleAgentNotificationRouter {
     }
 }
 
-/// One explicit cutover operation for the Experimental toggle. The caller is
+/// One explicit cutover operation for the Agent Center toggle. The caller is
 /// still responsible for cancelling runtime data tasks and clearing runtime
 /// memory; this service clears only durable metadata and OS notifications.
 @MainActor

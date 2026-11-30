@@ -129,7 +129,8 @@ class ArtifactPageForwarderNativeTest {
         val session = UUID.randomUUID().toString()
         val lease = Lease()
         val provider = ArtifactLiveForwardingRegistry.publishAcquirer(session, { true }, { lease })
-        val registration = ArtifactLiveForwardingRegistry.register(id, session, MutableStateFlow(emptyMap())) { true }
+        val states = MutableStateFlow(emptyMap<UUID, PortForwardingState>())
+        val registration = ArtifactLiveForwardingRegistry.register(id, session, states) { true }
         val rules = Rules()
         val forwarder = ArtifactPageForwarder(hosts(), rules)
         try {
@@ -142,6 +143,16 @@ class ArtifactPageForwarderNativeTest {
             assertFalse(forwarder.canKeep("b"))
             assertTrue(forwarder.sharingTabs("b").isEmpty())
             assertTrue("nothing left to keep", forwarder.keep(shared(id, "b")).isEmpty())
+            val kept = rules.value.value.single()
+            states.value = mapOf(kept.id to PortForwardingState(kept, PortForwardingStatus.Listening(lease.bound)))
+            val a = forwarder.load(shared(id, "a")) as ArtifactContent.ForwardedPage
+            val b = forwarder.load(shared(id, "b", path = "/laptop.html")) as ArtifactContent.ForwardedPage
+            assertFalse(a.isEphemeral)
+            assertFalse(b.isEphemeral)
+            assertEquals("http://127.0.0.1:45555/laptop.html", b.url)
+            forwarder.close("a")
+            assertTrue(forwarder.reviewForwardAvailable("b", b.url))
+            assertTrue(states.value[kept.id]?.status is PortForwardingStatus.Listening)
         } finally { forwarder.close("a"); forwarder.close("b"); registration.close(); provider.close() }
     }
 
@@ -181,5 +192,36 @@ class ArtifactPageForwarderNativeTest {
             assertFalse(leases[0].isOpen.value)
             assertTrue(leases[1].isOpen.value)
         } finally { forwarder.close("a"); forwarder.close("b"); registration.close(); provider.close() }
+    }
+
+    @Test fun privateFallbackAcquiresOnlyTheCanonicalDestination() = runBlocking {
+        val host = UUID.randomUUID().toString()
+        val session = UUID.randomUUID().toString()
+        val acquired = mutableListOf<PortForwardRule>()
+        val provider = ArtifactLiveForwardingRegistry.publishAcquirer(session, { true }, { rule -> acquired += rule; Lease() })
+        val registration = ArtifactLiveForwardingRegistry.register(host, session, MutableStateFlow(emptyMap())) { true }
+        val forwarder = ArtifactPageForwarder(hosts(), Rules())
+        try {
+            for ((index, entry) in listOf(
+                Triple("http://10.1:8080/a", "10.0.0.1", 8080),
+                Triple("https://0x0a000001/", "10.0.0.1", 443),
+                Triple("http://167772161/", "10.0.0.1", 80),
+                Triple("https://[fd12::abc]:8443/", "fd12::abc", 8443),
+                Triple("http://[fc00::1]/", "fc00::1", 80),
+            ).withIndex()) {
+                val (url, destination, port) = entry
+                val tab = tab(host).copy(id = "private-$index", target = SharedArtifactsTarget.Web(url, true))
+                assertTrue(url, forwarder.load(tab) is ArtifactContent.ForwardedPage)
+                assertEquals(url, destination, acquired.last().target?.host)
+                assertEquals(url, port, acquired.last().target?.port)
+                forwarder.close(tab.id)
+            }
+            val count = acquired.size
+            for (url in listOf("http://10.1:bad/", "http://10.1:0/", "https://example.com/")) {
+                assertEquals(ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding),
+                    forwarder.load(tab(host).copy(target = SharedArtifactsTarget.Web(url, true))))
+            }
+            assertEquals(count, acquired.size)
+        } finally { registration.close(); provider.close() }
     }
 }

@@ -7,4 +7,7 @@
   <string name="reveal_selected_path">在「檔案」中顯示</string>
   <string name="terminal_page_up">上一頁</string>
   <string name="terminal_page_down">下一頁</string>
+  <string name="open_terminal_link">開啟 %1$s</string>
+  <string name="copy_terminal_link">複製連結</string>
+    <string name="open_terminal_link_browser">在瀏覽器中打開</string>
 </resources>

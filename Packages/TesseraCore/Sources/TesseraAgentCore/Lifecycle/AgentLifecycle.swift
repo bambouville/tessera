@@ -237,6 +237,8 @@ public struct AgentLifecycleEnvelope: Equatable, Codable, Sendable {
     public private(set) var inputHint: AgentLifecycleInputHint?
     /// The question tool call the hint's boundary opens or closes; see `withInputHint`.
     public private(set) var toolUseID: String?
+    /// The provider turn this frame belongs to (Codex's `turn_id`); see `withTurnID`.
+    public private(set) var turnID: String?
 
     /// The same frame carrying a question hint, and the ID of the call it
     /// names. A hint on any other event is dropped: only tool boundaries
@@ -246,6 +248,14 @@ public struct AgentLifecycleEnvelope: Equatable, Codable, Sendable {
         var copy = self
         copy.inputHint = event == .preToolUse || event == .postToolUse ? hint : nil
         copy.toolUseID = copy.inputHint != nil ? AgentToolCallIdentity.whole(toolUseID) : nil
+        return copy
+    }
+
+    /// The same frame naming its provider turn. An ID is kept whole or not
+    /// at all: a cut one could name another turn.
+    public func withTurnID(_ turnID: String?) -> Self {
+        var copy = self
+        copy.turnID = turnID.flatMap { !$0.isEmpty && $0.utf8.count <= 256 ? $0 : nil }
         return copy
     }
 
@@ -325,7 +335,7 @@ public struct AgentLifecycleEnvelope: Equatable, Codable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case version, providerID, event, status, providerSessionID, agentPID
-        case transcriptRef, agentID, agentType, rootAgentID, eventSequence, sourceTimestampNanoseconds, inputHint, toolUseID
+        case transcriptRef, agentID, agentType, rootAgentID, eventSequence, sourceTimestampNanoseconds, inputHint, toolUseID, turnID
     }
 
     public init(from decoder: Decoder) throws {
@@ -366,6 +376,7 @@ public struct AgentLifecycleEnvelope: Equatable, Codable, Sendable {
         }
         self = validated.withInputHint(try container.decodeIfPresent(AgentLifecycleInputHint.self, forKey: .inputHint),
                                        toolUseID: try container.decodeIfPresent(String.self, forKey: .toolUseID))
+            .withTurnID(try container.decodeIfPresent(String.self, forKey: .turnID))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -386,6 +397,7 @@ public struct AgentLifecycleEnvelope: Equatable, Codable, Sendable {
         try container.encodeIfPresent(sourceTimestampNanoseconds, forKey: .sourceTimestampNanoseconds)
         try container.encodeIfPresent(inputHint, forKey: .inputHint)
         try container.encodeIfPresent(toolUseID, forKey: .toolUseID)
+        try container.encodeIfPresent(turnID, forKey: .turnID)
     }
 }
 

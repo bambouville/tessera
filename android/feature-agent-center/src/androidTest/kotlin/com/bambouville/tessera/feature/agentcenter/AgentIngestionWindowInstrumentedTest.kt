@@ -86,7 +86,10 @@ class AgentIngestionWindowInstrumentedTest {
                 AgentDetailPane(fixture.detail, "", {}, {}, {}, { _, _ -> }, {},
                     { fixture.request("before") }, {}, {}, {}, Modifier.fillMaxSize().safeDrawingPadding(),
                     loadingTranscript = fixture.loading, onLoadNewer = { fixture.request("after") },
-                    onReturnToLatest = { fixture.request("bootstrap") }, onViewportAnchor = fixture::anchor)
+                    // As AgentCenterPresenter.returnToLatest: a window already
+                    // at the live head scrolls there without another read.
+                    onReturnToLatest = { if (fixture.detail?.window?.atLiveHead == false) fixture.request("bootstrap") },
+                    onViewportAnchor = fixture::anchor)
             } } }
             fixture.start()
             compose.waitUntil(15_000) { fixture.detail?.live?.isNotEmpty() == true }
@@ -607,10 +610,13 @@ class AgentIngestionWindowInstrumentedTest {
                     // Whitespace-only prose projects to no message at all.
                     val hidden = sparse > 0 && index % sparse != 0
                     val tool = index % 8 >= 3 && !tail && sparse == 0
+                    // The tail's lines end in Markdown hard breaks: a soft break
+                    // reads as a space, which would fold the growth into a short
+                    // paragraph that one swipe scrolls entirely out of the list.
                     val block = JSONObject().put("type", if (tool) "tool_result" else "text")
                         .put(if (tool) "preview" else "text", if (tool) "Synthetic output $index\nA bounded tool result."
                             else if (hidden) " "
-                            else if (tail) "Chat tail\n" + (if (tailLines > 0) (1..tailLines).joinToString("\n") { "Streaming line $it in the same record." } else "Initial reply.")
+                            else if (tail) "Chat tail  \n" + (if (tailLines > 0) (1..tailLines).joinToString("  \n") { "Streaming line $it in the same record." } else "Initial reply.")
                             else "History record $index\nScroll older and newer while the live head advances independently.")
                     val blocks = JSONArray().put(block)
                     if (tail) blocks.put(JSONObject().put("type", "text").put("text", "End of latest reply."))

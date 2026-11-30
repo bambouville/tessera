@@ -128,7 +128,7 @@ class AgentDeferredPromptRecoveryInstrumentedTest {
                             promptActionPending = state.detail?.row?.key in state.sendingThreads)
                     }
                 }
-                withContext(Dispatchers.Main) { presenter.setEnabled(true) }
+                withContext(Dispatchers.Main) { presenter.openSurface(); presenter.setEnabled(true) }
                 endpoint.lifecycleFrames.emit(AgentLifecycleFrame(endpoint.binding.value,
                     """{"version":9,"provider":"codex","event":"SessionStart","state":"idle","timestampNs":"1","sessionId":"fixture-deferred","agentPid":102,"transcriptRef":"b3BhcXVl"}""".encodeToByteArray()))
                 val row = withTimeout(10_000) { presenter.state.first { it.threads.isNotEmpty() } }.threads.single()

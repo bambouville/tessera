@@ -210,6 +210,20 @@ final class MoshBootstrapTests: XCTestCase {
     }
 
     @MainActor
+    func test_networkRecoveryKeepsTheTabsAutoTmuxTargetThroughHostPolicyResolution() {
+        let stored = Host(address: "\(UUID()).test", user: "alice", launchMode: .autoTmux)
+        var session = stored
+        session.networkRecoveryTmuxSessionName = "session-A"
+
+        XCTAssertEqual(HostRuntimeStateStore.sessionName(for: session), "session-A")
+        XCTAssertNotEqual(HostRuntimeStateStore.sessionName(for: stored), "session-A")
+        let launchHost = MoshSession.launchHost(stored, keepingLaunchOf: session)
+        XCTAssertEqual(launchHost.launchMode, .autoTmux)
+        XCTAssertEqual(MoshBootstrap.resolvedTmuxSessionName(for: launchHost), "session-A")
+        XCTAssertTrue(MoshBootstrap.bootstrapCommand(for: launchHost).contains("session-A"))
+    }
+
+    @MainActor
     func test_controlChannelDeliversCompoundAttachThroughPOSIXShell() {
         let command = TmuxControlChannel.attachCommand(sessionName: "quoted' session")
         XCTAssertTrue(command.hasPrefix("if command -v tmux"))
@@ -965,7 +979,7 @@ final class MoshSessionFailureMessageTests: XCTestCase {
     func test_userFacingStartupFailureMessage_upgradesGenericConnectionClosed() {
         XCTAssertEqual(
             MoshSession.userFacingStartupFailureMessage(from: "Connection closed"),
-            "Could not start mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup."
+            "Could not start Mosh. The remote host may not have `mosh-server` installed or on PATH, or it exited immediately during startup."
         )
     }
 

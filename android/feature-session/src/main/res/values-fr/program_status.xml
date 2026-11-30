@@ -11,9 +11,9 @@
     <string name="program_status_unavailable">état indisponible</string>
     <string name="program_status_program">programme</string>
     <string name="program_status_programs">programmes</string>
-    <string name="program_status_needs_attention">demande votre attention</string>
-    <string name="program_status_visit_checks">ouvrir un volet le marque comme vu</string>
-    <string name="program_status_open_pane">ouvrir le volet</string>
+    <string name="program_status_needs_attention">Demande votre attention</string>
+    <string name="program_status_visit_checks">Ouvrir un volet le marque comme vu</string>
+    <string name="program_status_open_pane">Ouvrir le volet</string>
     <plurals name="program_status_count_need_input">
         <item quantity="one">%d attend une saisie</item>
         <item quantity="other">%d attendent une saisie</item>
@@ -44,13 +44,13 @@
         <item quantity="other">%d terminés</item>
         <item quantity="many">%d terminés</item>
     </plurals>
-    <string name="program_status_open_agent_center">ouvrir le centre d\'agents</string>
+    <string name="program_status_open_agent_center">Ouvrir le centre d\'agents</string>
     <string name="program_status_raw_session">session simple</string>
     <string name="program_status_window">fenêtre %1$d</string>
     <string name="program_status_named_window">fenêtre %1$d « %2$s »</string>
     <string name="program_status_pane">volet %1$s</string>
     <string name="program_status_pane_unavailable">volet indisponible</string>
-    <string name="program_status_all_caught_up">tout est à jour</string>
+    <string name="program_status_all_caught_up">Tout est à jour</string>
     <plurals name="program_status_pane_count">
         <item quantity="one">%d volet</item>
         <item quantity="many">%d volets</item>

@@ -5,6 +5,7 @@ import Foundation
 // app's transport). Usage:
 //   driver <provider> <socket> <target> observe
 //   driver <provider> <socket> <target> [--expect <observed-token>] option <id> | text <value> | control <kind>
+//   driver <provider> <socket> <target> send <text>
 
 @main
 struct PromptDriver {
@@ -75,6 +76,51 @@ func describe(_ o: AgentPromptObservationResult?) -> String {
 
 let initial = observe()
 print("observed:", describe(initial))
+if argv.count > 5, argv[4] == "send" {
+    // Both apps' guarded Agent Center send for Claude and Codex (iOS
+    // AppleAgentTerminalAdapter, Android AgentCenterPresenter): an empty
+    // composer, the production insertion bytes, then only the key the
+    // composer evidence selects once the composer holds the draft.
+    let text = argv[5]
+    func assess(requireEmpty: Bool) -> (safety: AgentComposerEvidence.Safety, screen: String, row: String) {
+        var previous = ""
+        for _ in 0..<20 {
+            let capture = run(["tmux", "-S", socket, "capture-pane", "-p", "-e", "-N", "-t", target])
+            if capture == previous { break }
+            previous = capture
+            usleep(80_000)
+        }
+        let cursor = run(["tmux", "-S", socket, "display", "-p", "-t", target, "#{cursor_y}:#{cursor_x}:#{cursor_flag}"])
+            .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ":").map { Int($0) }
+        guard cursor.count == 3, let row = cursor[0], let column = cursor[1], let flag = cursor[2] else { return (.unavailable, previous, "") }
+        let rows = previous.components(separatedBy: "\n")
+        let line = rows.indices.contains(row) ? AgentPromptGrammar.withoutEscapes(rows[row]) : ""
+        return (AgentComposerEvidence.safety(provider: provider.rawValue, visibleText: previous, cursorRow: row, cursorColumn: column,
+            cursorVisible: flag == 1, requireEmpty: requireEmpty, queueWhenWorking: false, text: requireEmpty ? nil : text), previous, line)
+    }
+    guard initial == nil else { print("refused prompt-visible"); exit(2) }
+    let empty = assess(requireEmpty: true)
+    guard empty.safety == .readyReturn else { print("refused empty-composer \(empty.safety)"); exit(2) }
+    guard let bytes = AgentTextInsertion.bytes(provider: provider.rawValue, text: text, bracketedPasteEnabled: true) else { exit(64) }
+    _ = run(["tmux", "-S", socket, "send-keys", "-t", target, "-H"] + bytes.map { String(format: "%02x", $0) })
+    print("send insertion bytes=\(bytes.count)")
+    var last = AgentComposerEvidence.Safety.unavailable
+    for _ in 0..<40 {
+        usleep(100_000)
+        // Judge the composer only once the insertion has drawn: the apps may
+        // also read the earlier empty composer, but the lane must prove the
+        // drawn draft earns the key.
+        let now = assess(requireEmpty: false)
+        last = now.safety
+        guard now.screen != empty.screen, last == .readyReturn else { continue }
+        _ = run(["tmux", "-S", socket, "send-keys", "-t", target, "-H", "0d"])
+        print("decided on cursor row: \(now.row)")
+        print("submitted return")
+        exit(0)
+    }
+    print("refused composer-not-ready \(last)")
+    exit(2)
+}
 if let expectedToken,
    initial.map({ AgentPromptGrammar.actionToken(for: $0.signature).rawValue }) != expectedToken {
     print("refused stalePrompt: expected token \(expectedToken)")

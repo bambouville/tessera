@@ -33,6 +33,8 @@ internal class AgentAuxiliaryRouteLease<T : Closeable>(
 
     val current: T get() = synchronized(lock) { route }
 
+    fun existing(): T? = synchronized(lock) { route.takeIf { !closed && !invalid && usable(it) } }
+
     suspend fun acquire(): T {
         val renewal = synchronized(lock) {
             check(!closed) { "Agent auxiliary route lease is closed" }

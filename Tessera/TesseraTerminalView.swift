@@ -2,6 +2,7 @@ import SwiftTerm
 import UIKit
 import ObjectiveC
 import TesseraCore
+import TesseraArtifactsCore
 
 extension Notification.Name {
     static let tesseraForceRefreshTerminal = Notification.Name(
@@ -49,11 +50,496 @@ enum TesseraTerminalSelectionPathAction {
     case reveal
 }
 
+/// Touch commands carry the press-start target through UIKit's menu copies.
+/// Pointer clicks pass the same validation in ArtifactTerminalLinkRouting.open.
+enum TesseraTerminalLinkMenu {
+    struct Pane {
+        let x, y, columns, rows: Int
+    }
+
+    static func allows(_ link: String) -> Bool { TerminalLinkDetector.validate(link) != nil }
+
+    @MainActor
+    static func commands(for link: String?) -> [UICommand] {
+        guard let link, let captured = TerminalLinkDetector.validate(link) else { return [] }
+        // The host and target stay captured if cells change before choice;
+        // changing a menu under the finger would hide the named destination.
+        var commands = [
+            UICommand(title: String(format: String(localized: "Open %@"), captured.displayHost),
+                      action: #selector(TesseraTerminalContainer.openTerminalLink(_:)), propertyList: captured.target),
+            UICommand(title: String(localized: "Copy Link"),
+                      action: #selector(TesseraTerminalContainer.copyTerminalLink(_:)), propertyList: captured.target),
+        ]
+        if !ArtifactsWebPolicy.isLoopback(captured.target) {
+            commands.append(UICommand(title: String(localized: "Open in Safari"),
+                action: #selector(TesseraTerminalContainer.openTerminalLinkInSafari(_:)), propertyList: captured.target))
+        }
+        return commands
+    }
+
+    @MainActor
+    static func commands(
+        at position: Position, in view: TerminalView,
+        reader: TerminalView? = nil, readerPoint: CGPoint? = nil, panes: [Pane] = []
+    ) -> [UICommand] {
+        // A scroll-only mosh reader passes touches to its canvas. Resolve
+        // the menu against the visible reader without changing that gesture.
+        if let reader, let readerPoint, reader.bounds.contains(readerPoint) {
+            return commands(for: touchLink(in: reader, at: reader.cellPosition(at: readerPoint))?.target)
+        }
+        return commands(for: touchLink(in: view, at: position, panes: panes)?.target)
+    }
+
+    @MainActor
+    private static func touchLink(in view: TerminalView, at position: Position, panes: [Pane] = []) -> TerminalLinkDetector.Link? {
+        let terminal = view.getTerminal()
+        guard position.row >= 0, position.col >= 0, position.col < terminal.cols,
+              let row = terminal.linkRowContext(at: .buffer(position)),
+              position.row < row.rowCount, position.col < row.cells.count else { return nil }
+        if let explicit = terminal.link(at: .buffer(position), mode: .explicitOnly) {
+            // A refused OSC 8 target never falls back to its visible label.
+            guard explicit.utf8.count <= explicitTargetByteLimit,
+                  let target = TerminalLinkDetector.validate(explicit),
+                  let label = explicitLabel(terminal, position: position, row: row, target: explicit),
+                  explicitLabelAgrees(label.text, target: target.target) else { return nil }
+            // A visible URL may cross an OSC run boundary. Check the press
+            // and both endpoints; contained URLs were checked in the run.
+            for point in [position, label.first, label.last] {
+                guard let pointRow = displayedRow(terminal, at: point.row, count: row.rowCount) else { return nil }
+                let visible = implicitLookup(terminal, position: point, panes: panes, row: pointRow)
+                guard !visible.refused else { return nil }
+                if let link = visible.link, !link.target.utf8.elementsEqual(target.target.utf8) { return nil }
+            }
+            return target
+        }
+        return implicitLookup(terminal, position: position, panes: panes, row: row).link
+    }
+
+    private struct ImplicitLookup {
+        let link: TerminalLinkDetector.Link?
+        let refused: Bool
+    }
+
+    private static func implicitResult(_ context: PaneContext) -> ImplicitLookup {
+        let link = TerminalLinkDetector.find(context.text, target: context.target,
+            truncatedStart: context.truncatedStart, truncatedEnd: context.truncatedEnd)
+        // Nil with uncertain edges is different from certainly no URL. This
+        // prevents an OSC alias from bypassing the ordinary touch refusal.
+        let visible = TerminalLinkDetector.find(context.text, target: context.target)
+        return ImplicitLookup(link: link, refused: link == nil && visible != nil)
+    }
+
+    private static func implicitLookup(
+        _ terminal: Terminal, position: Position, panes: [Pane], row: Terminal.LinkRowContext
+    ) -> ImplicitLookup {
+        // The context locates the pressed cell by unicode scalars: cells can
+        // join into fewer Characters than there are cells, so Characters
+        // cannot be counted here. `find` checks the range.
+        // No context means no visible text at the cell: a blank, such as
+        // the cell after an OSC 8 run that SwiftTerm marks with the run's
+        // target. There is nothing there to refuse.
+        guard let context = terminal.linkLineContext(at: .buffer(position)) else { return ImplicitLookup(link: nil, refused: false) }
+        if let scoped = paneContext(terminal, position: position, panes: panes, row: row, canvasTruncatedEnd: context.truncatedEnd) {
+            return implicitResult(scoped)
+        }
+        guard !inferredSeamRefuses(terminal, position: position, row: row) else { return ImplicitLookup(link: nil, refused: true) }
+        let before = displayedRow(terminal, at: position.row - 1, count: row.rowCount)?.cells ?? []
+        let fullRow = rowText(row.cells, position: position, left: 0, right: terminal.cols, terminal: terminal)
+        // An adjacent pane can fill the canvas while this pane ends normally.
+        // Clear only that hard-row heuristic, never a cropped or evicted start.
+        let ownStart = position.row > 0 && !row.isWrapped &&
+            !matchingDividers(row.cells, before, terminal: terminal).isEmpty &&
+            fullRow.target == context.scalarOffset &&
+            context.text.unicodeScalars.starts(with: fullRow.text.unicodeScalars)
+        return implicitResult(PaneContext(text: context.text, target: context.scalarOffset,
+            truncatedStart: context.truncatedStart && !ownStart, truncatedEnd: context.truncatedEnd))
+    }
+
+    private static func displayedRow(_ terminal: Terminal, at row: Int, count: Int) -> Terminal.LinkRowContext? {
+        // Older forks clamped these requests. A missing row is no evidence.
+        guard row >= 0 && row < count else { return nil }
+        return terminal.linkRowContext(at: .buffer(Position(col: 0, row: row)))
+    }
+
+    // Match the fork's line-context crop; an unread label is not trusted.
+    static let explicitLabelScalarLimit = 2060
+    static let explicitTargetByteLimit = 8192
+
+    private struct ExplicitLabel {
+        let text: String
+        let first, last: Position
+    }
+
+    private static func explicitLabel(
+        _ terminal: Terminal, position: Position, row: Terminal.LinkRowContext, target: String
+    ) -> ExplicitLabel? {
+        var cache = [position.row: row]
+        guard let expected = TerminalLinkDetector.validate(target)?.target else { return nil }
+        var lastPayload: String?
+        var lastMatches = false
+        func matches(_ cell: CharData) -> Bool {
+            guard let payload = cell.getPayload() as? String else { return false }
+            // TinyAtom reuses native String storage. Compare that storage
+            // first, then exact bytes (String equality also folds Unicode).
+            // Parse different payloads only, never link(at:) for every cell.
+            if let lastPayload {
+                let cached = payload.utf8.withContiguousStorageIfAvailable { bytes in
+                    lastPayload.utf8.withContiguousStorageIfAvailable { previous in
+                        bytes.count == previous.count &&
+                            (bytes.baseAddress == previous.baseAddress || bytes.elementsEqual(previous))
+                    }
+                } ?? nil
+                if cached ?? payload.utf8.elementsEqual(lastPayload.utf8) { return lastMatches }
+            }
+            lastPayload = payload
+            guard let separator = payload.firstIndex(of: ";") else { lastMatches = false; return false }
+            let value = String(payload[payload.index(after: separator)...])
+            lastMatches = value.utf8.count <= explicitTargetByteLimit &&
+                TerminalLinkDetector.validate(value)?.target.utf8.elementsEqual(expected.utf8) == true
+            return lastMatches
+        }
+        func linked(_ index: Int, _ column: Int) -> (Terminal.LinkRowContext, Int, Bool)? {
+            guard index >= 0, index < row.rowCount, column >= 0, column < terminal.cols else { return nil }
+            let line: Terminal.LinkRowContext
+            if let kept = cache[index] { line = kept }
+            else {
+                guard let read = displayedRow(terminal, at: index, count: row.rowCount) else { return nil }
+                cache[index] = read
+                line = read
+            }
+            guard column < line.cells.count else { return nil }
+            var base = column
+            if base > 0 && line.cells[base].width == 0 && line.cells[base - 1].width == 2 { base -= 1 }
+            // An empty cell left by an early wide wrap is not visible text.
+            // A typed space remains a real boundary (its scalar is U+0020).
+            if base == terminal.cols - 1,
+               terminal.getCharacter(for: line.cells[base]).unicodeScalars.first?.value == 0,
+               let next = displayedRow(terminal, at: index + 1, count: row.rowCount),
+               next.isWrapped, next.cells.first?.width == 2,
+               matches(next.cells[0]) {
+                cache[index + 1] = next
+                return (line, base, true)
+            }
+            return matches(line.cells[base]) ? (line, base, false) : nil
+        }
+        guard let pressed = linked(position.row, position.col) else { return nil }
+        func scalarCount(_ cell: CharData, padding: Bool) -> Int {
+            padding ? 0 : terminal.getCharacter(for: cell).unicodeScalars.prefix(explicitLabelScalarLimit + 1).count
+        }
+        var firstRow = position.row, firstColumn = pressed.1
+        var firstLine = pressed.0
+        var precedingScalars = scalarCount(pressed.0.cells[pressed.1], padding: pressed.2)
+        guard precedingScalars <= explicitLabelScalarLimit else { return nil }
+        while true {
+            let previousRow = firstColumn > 0 ? firstRow : firstRow - 1
+            let previousColumn = firstColumn > 0 ? firstColumn - 1 : terminal.cols - 1
+            guard let previous = linked(previousRow, previousColumn) else { break }
+            precedingScalars += scalarCount(previous.0.cells[previous.1], padding: previous.2)
+            if previousRow < firstRow && !firstLine.isWrapped { precedingScalars += 1 }
+            guard precedingScalars <= explicitLabelScalarLimit else { return nil }
+            firstRow = previousRow
+            firstColumn = previous.1
+            firstLine = previous.0
+        }
+        var text = ""
+        var first: Position?
+        var last: Position?
+        var scalars = 0
+        var index = firstRow, column = firstColumn
+        while let (line, base, padding) = linked(index, column) {
+            let character = terminal.getCharacter(for: line.cells[base])
+            if !padding {
+                scalars += scalarCount(line.cells[base], padding: false)
+                guard scalars <= explicitLabelScalarLimit else { return nil }
+                let blank = character.unicodeScalars.first?.value == 0
+                text.append(blank ? " " : character)
+                // The close also stamps the blank cell after the run, and an
+                // early wide wrap keeps that stamp: the visible ends are the
+                // endpoints, or a URL crossing the real end goes unchecked.
+                if !blank {
+                    let point = Position(col: base, row: index)
+                    if first == nil { first = point }
+                    last = point
+                }
+            }
+            column = base + max(1, Int(line.cells[base].width))
+            if column >= terminal.cols {
+                index += 1
+                column = 0
+                guard let next = linked(index, column) else { break }
+                if !next.0.isWrapped {
+                    scalars += 1
+                    guard scalars <= explicitLabelScalarLimit else { return nil }
+                    text.append("\n")
+                }
+            }
+        }
+        guard let first, let last else { return nil }
+        return ExplicitLabel(text: text, first: first, last: last)
+    }
+
+    // Ask the shared detector for body boundaries instead of copying its
+    // delimiter table. Each body owns nested schemes, so one lookup at its
+    // last h/H finds its recognized link (all supported schemes start there).
+    static func explicitLabelAgrees(_ label: String, target: String) -> Bool {
+        guard let target = TerminalLinkDetector.validate(target)?.target else { return false }
+        // Refuse the whole run rather than interpreting invisible spelling.
+        guard !label.unicodeScalars.contains(where: {
+            $0.properties.isDefaultIgnorableCodePoint || (0x202A...0x202E).contains($0.value) ||
+                (0x2066...0x2069).contains($0.value) || [0x61C, 0x200E, 0x200F].contains($0.value)
+        }) else { return false }
+        let scalars = Array(label.unicodeScalars)
+        var boundaries: [UInt32: Bool] = [:]
+        func agrees(_ start: Int, _ end: Int) -> Bool {
+            let text = String(String.UnicodeScalarView(scalars[start..<end]))
+            if let last = scalars[start..<end].lastIndex(where: { $0.value == 72 || $0.value == 104 }),
+               let link = TerminalLinkDetector.find(text, target: last - start) {
+                return link.target.utf8.elementsEqual(target.utf8)
+            }
+            return domainLabelAgrees(text, target: target)
+        }
+        var start = 0
+        for index in scalars.indices {
+            let value = scalars[index].value
+            let boundary: Bool
+            if let known = boundaries[value] { boundary = known }
+            else {
+                let probe = "http://a/" + String(scalars[index]) + "http://b"
+                boundary = TerminalLinkDetector.find(probe, target: probe.unicodeScalars.count - 1)?.target == "http://b"
+                boundaries[value] = boundary
+            }
+            if boundary && (value != 44 || startsWebURL(String(String.UnicodeScalarView(scalars.dropFirst(index + 1).prefix(8))))) {
+                if !agrees(start, index) { return false }
+                start = index + 1
+            }
+        }
+        return agrees(start, scalars.count)
+    }
+
+    private static func domainLabelAgrees(_ token: String, target: String) -> Bool {
+        // Filenames such as README.md deliberately count: .md is a TLD.
+        let token = token.drop(while: { "([{*".contains($0) })
+        let text = String(token)
+        if let separator = text.range(of: "://") {
+            // A web URL the detector refused (userinfo, a Unicode host) still
+            // names a host: not agreement. Another scheme, or the tail of a
+            // URL split across runs (`ps://…` after a plain `htt`), is left to
+            // the endpoint checks, which read the whole visible URL.
+            let scheme = text[..<separator.lowerBound].lowercased()
+            return !(scheme == "http" || scheme == "https")
+        }
+        guard let link = TerminalLinkDetector.find("https://" + text, target: 8) else {
+            // The detector refuses Unicode hostnames; one written without a
+            // scheme still reads as a domain.
+            let host = text.prefix(while: { !"/?#:".contains($0) })
+            let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+            return !(labels.count >= 2 && host.unicodeScalars.contains { $0.value > 127 } &&
+                labels.allSatisfy { label in label.unicodeScalars.contains { $0.properties.isAlphabetic } })
+        }
+        let normalized = link.target.dropFirst(8)
+        let authority = normalized.prefix(while: { !"/?#".contains($0) })
+        let writtenHost = authority.prefix(while: { $0 != ":" })
+        let host = writtenHost.last == "." ? writtenHost.dropLast() : writtenHost
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        // Version strings and addresses end in digits; punycode TLDs
+        // (`xn--p1ai`) are domains too.
+        guard labels.count >= 2, let tld = labels.last, tld.unicodeScalars.count >= 2,
+              tld.lowercased().hasPrefix("xn--") ||
+                tld.unicodeScalars.allSatisfy({ (65...90).contains($0.value) || (97...122).contains($0.value) }) else { return true }
+        let hasPath = normalized.contains("/") || normalized.contains("?") || normalized.contains("#")
+        if hasPath {
+            return ["https://", "http://"].contains { scheme in
+                TerminalLinkDetector.find(scheme + text, target: scheme.utf8.count)?.target.utf8.elementsEqual(target.utf8) == true
+            }
+        }
+        func hostAndPort(_ url: String) -> String {
+            let rest = url.dropFirst(url.hasPrefix("https://") ? 8 : 7)
+            let authority = rest.prefix(while: { !"/?#".contains($0) }).lowercased()
+            guard !authority.hasPrefix("[") else { return authority }
+            let host = authority.prefix(while: { $0 != ":" })
+            return String(host.last == "." ? host.dropLast() : host) + authority.dropFirst(host.count)
+        }
+        let named = hostAndPort(link.target)
+        let destination = hostAndPort(target)
+        return named == (authority.contains(":") ? destination : String(destination.prefix(while: { $0 != ":" })))
+    }
+
+    private static func startsWebURL(_ text: String) -> Bool {
+        let scalars = Array(text.unicodeScalars.prefix(8))
+        return [7, 8].contains { count in
+            scalars.count >= count && TerminalLinkDetector.validate(String(String.UnicodeScalarView(scalars.prefix(count))) + "a") != nil
+        }
+    }
+
+    private struct PaneContext {
+        let text: String
+        let target: Int
+        let truncatedStart, truncatedEnd: Bool
+    }
+
+    private struct RowText {
+        let text: String
+        let target, end: Int
+    }
+
+    // ASCII pipes and box glyphs are evidence only when the adjacent row
+    // carries a divider at the same column. A lone glyph is ordinary output.
+    private static func divider(_ cell: CharData, terminal: Terminal) -> Bool {
+        guard let scalar = terminal.getCharacter(for: cell).unicodeScalars.first?.value else { return false }
+        return (0x250C...0x251B).contains(scalar) || (0x2552...0x255D).contains(scalar) ||
+            (0x256D...0x2570).contains(scalar) || (0x2190...0x2193).contains(scalar) ||
+            [0x7C, 0x2502, 0x2503, 0x2551, 0x251C, 0x2524, 0x253C,
+                0x2523, 0x252B, 0x254B, 0x2560, 0x2563, 0x256C].contains(scalar)
+    }
+
+    private static func matchingDividers(_ current: [CharData], _ adjacent: [CharData], terminal: Terminal) -> [Int] {
+        (0..<min(terminal.cols, current.count, adjacent.count)).filter {
+            divider(current[$0], terminal: terminal) && divider(adjacent[$0], terminal: terminal)
+        }
+    }
+
+    private static func reach(_ data: [CharData], left: Int, right: Int, terminal: Terminal) -> Int {
+        guard data.count > left else { return left }
+        var last = left
+        for column in left..<min(right, data.count) {
+            let cell = data[column]
+            let character = terminal.getCharacter(for: cell)
+            if cell.width > 0 && character.unicodeScalars.first?.value != 0 && !character.isWhitespace {
+                last = column + max(1, Int(cell.width))
+            }
+        }
+        return min(right, last)
+    }
+
+    private static func firstText(_ data: [CharData], at column: Int, terminal: Terminal) -> Bool {
+        guard data.indices.contains(column) else { return false }
+        let character = terminal.getCharacter(for: data[column])
+        return character.unicodeScalars.first?.value != 0 && !character.isWhitespace
+    }
+
+    private static func continuation(_ data: [CharData], left: Int, right: Int, terminal: Terminal) -> Bool {
+        guard firstText(data, at: left, terminal: terminal), !divider(data[left], terminal: terminal) else { return false }
+        let text = rowText(data, position: Position(col: left, row: 0), left: left, right: right, terminal: terminal).text
+        return !startsWebURL(text)
+    }
+
+    private static func rowText(_ data: [CharData], position: Position, left: Int, right: Int, terminal: Terminal) -> RowText {
+        let end = reach(data, left: left, right: right, terminal: terminal)
+        var text = ""
+        var target = -1
+        var column = left
+        while column < end {
+            let cell = data[column]
+            let width = max(1, Int(cell.width))
+            if position.col >= column && position.col < column + width { target = text.unicodeScalars.count }
+            let character = terminal.getCharacter(for: cell)
+            text.append(character.unicodeScalars.first?.value == 0 ? " " : character)
+            column += width
+        }
+        return RowText(text: text, target: target, end: end)
+    }
+
+    private static func bounded(_ row: RowText, start: Bool, end: Bool) -> PaneContext {
+        let scalars = Array(row.text.unicodeScalars)
+        let from = max(0, row.target - 2048)
+        let to = min(scalars.count, max(0, row.target + 2049))
+        return PaneContext(text: String(String.UnicodeScalarView(scalars[from..<to])), target: row.target - from,
+            truncatedStart: start || from > 0, truncatedEnd: end || to < scalars.count)
+    }
+
+    private static func paneContext(
+        _ terminal: Terminal, position: Position, panes: [Pane],
+        row: Terminal.LinkRowContext, canvasTruncatedEnd: Bool
+    ) -> PaneContext? {
+        let above = displayedRow(terminal, at: position.row - 1, count: row.rowCount)?.cells ?? []
+        let below = displayedRow(terminal, at: position.row + 1, count: row.rowCount)?.cells ?? []
+        let borders = matchingDividers(row.cells, above, terminal: terminal) + matchingDividers(row.cells, below, terminal: terminal)
+        let pane = panes.first {
+            $0.x >= 0 && $0.y >= 0 && $0.columns > 0 && $0.rows > 0 &&
+                $0.x + $0.columns <= terminal.cols && $0.y + $0.rows <= terminal.rows &&
+                position.col >= $0.x && position.col < $0.x + $0.columns &&
+                position.row >= row.screenStartRow + $0.y && position.row < row.screenStartRow + $0.y + $0.rows
+        }
+        guard let pane else { return nil }
+        let left = borders.filter { $0 < position.col }.max().map { $0 + 1 } ?? 0
+        let right = borders.filter { $0 >= position.col }.min() ?? terminal.cols
+        // Only structural borders may override geometry awaiting a layout update.
+        guard left <= pane.x && right >= pane.x + pane.columns else { return nil }
+        if pane.x == 0 && pane.columns == terminal.cols && pane.y == 0 && pane.rows == terminal.rows { return nil }
+        let edge = pane.x + pane.columns
+        let current = rowText(row.cells, position: position, left: pane.x, right: edge, terminal: terminal)
+        let top = row.screenStartRow + pane.y
+        let bottom = top + pane.rows
+        let before = position.row > top ? above : []
+        let after = position.row + 1 < bottom ? below : []
+        let beforeEnd = reach(before, left: pane.x, right: edge, terminal: terminal)
+        let start = (position.row == 0 && row.isWrapped) ||
+            (continuation(row.cells, left: pane.x, right: edge, terminal: terminal) && beforeEnd > pane.x &&
+                !divider(before[beforeEnd - 1], terminal: terminal) &&
+                (beforeEnd >= edge || (beforeEnd == edge - 1 && row.cells[pane.x].width == 2)))
+        let wrapsAtCanvas = edge == terminal.cols &&
+            displayedRow(terminal, at: position.row + 1, count: row.rowCount)?.isWrapped == true
+        if edge == terminal.cols && current.end >= edge && wrapsAtCanvas { return nil }
+        let end = (continuation(after, left: pane.x, right: edge, terminal: terminal) &&
+            (current.end >= edge || (current.end == edge - 1 && after[pane.x].width == 2))) ||
+            (edge == terminal.cols && current.end >= edge && canvasTruncatedEnd)
+        return bounded(current, start: start, end: end)
+    }
+
+    private static func inferredSeamRefuses(_ terminal: Terminal, position: Position, row: Terminal.LinkRowContext) -> Bool {
+        // Each seam gets its own adjacent-row bounds. A border continuing
+        // above must not change the column where the next row begins.
+        for isEnd in [true, false] {
+            let adjacentRow = position.row + (isEnd ? 1 : -1)
+            guard let adjacent = displayedRow(terminal, at: adjacentRow, count: row.rowCount) else { continue }
+            let borders = matchingDividers(row.cells, adjacent.cells, terminal: terminal)
+            let left = borders.last(where: { $0 < position.col }).map { $0 + 1 } ?? 0
+            let right = borders.first(where: { $0 >= position.col }) ?? terminal.cols
+            guard left != 0 || right != terminal.cols else { continue }
+            let current = rowText(row.cells, position: position, left: left, right: right, terminal: terminal)
+            let uncertain: Bool
+            if isEnd {
+                // At the canvas edge the fork joins real wraps from column 0.
+                guard right < terminal.cols else { continue }
+                uncertain = continuation(adjacent.cells, left: left, right: right, terminal: terminal) &&
+                    (current.end >= right || (current.end == right - 1 && adjacent.cells[left].width == 2))
+            } else {
+                if (left == 0 || right == terminal.cols) && row.isWrapped { continue }
+                let beforeEnd = reach(adjacent.cells, left: left, right: right, terminal: terminal)
+                uncertain = TerminalLinkDetector.find(current.text, target: 0) != nil && !startsWebURL(current.text) && beforeEnd > left &&
+                    !divider(adjacent.cells[beforeEnd - 1], terminal: terminal) &&
+                    (beforeEnd >= right || (beforeEnd == right - 1 && row.cells[left].width == 2))
+            }
+            guard uncertain, TerminalLinkDetector.find(current.text, target: current.target) != nil else { continue }
+            let context = bounded(current, start: !isEnd, end: isEnd)
+            if TerminalLinkDetector.find(context.text, target: context.target,
+                truncatedStart: context.truncatedStart, truncatedEnd: context.truncatedEnd) == nil { return true }
+        }
+        return false
+    }
+
+    @MainActor
+    static func link(from sender: Any?) -> String? {
+        guard let link = (sender as? UICommand)?.propertyList as? String else { return nil }
+        return TerminalLinkDetector.validate(link)?.target
+    }
+}
+
 /// SwiftTerm calls `becomeFirstResponder()` from its own single-tap handler.
 /// Surface that transition so the keyboard-dismissal latch clears only
 /// for a real focus request, not merely because SwiftUI happened to update
 /// while the terminal was still first responder during the hide-button tap.
 final class TesseraResponderAwareTerminalView: TerminalView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        symbolsFont = UIFont(name: "SymbolsNFM", size: 13)
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        symbolsFont = UIFont(name: "SymbolsNFM", size: 13)
+    }
+
     private var appliedLayoutSize: CGSize?
     private var appliedLayoutGrid: TerminalResizeCoalescer.Size?
     private var appliedGridFrame: CGRect?
@@ -807,10 +1293,15 @@ final class TesseraResponderAwareTerminalView: TerminalView {
     var onDidResignFirstResponder: ((_ accepted: Bool) -> Void)?
     var onDidMoveToWindow: (() -> Void)?
     private var resigningForTransition = false
+    private let shortcutContextID = UUID()
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil { onDidMoveToWindow?() }
+        if window == nil { ScreenShortcutContexts.shared.remove(shortcutContextID) }
+        else if isFirstResponder {
+            ScreenShortcutContexts.shared.activate(shortcutContextID, anchor: self, context: .standard(.terminal), fallback: true)
+        }
     }
 
     /// Session/lifecycle cleanup is temporary focus loss, not a user request
@@ -899,6 +1390,7 @@ final class TesseraResponderAwareTerminalView: TerminalView {
         if accepted, !wasFirstResponder {
             keyboardTextInputCount = 0
             noteKeyboardDiagnostic("focus-acquired")
+            ScreenShortcutContexts.shared.activate(shortcutContextID, anchor: self, context: .standard(.terminal), fallback: true)
             onBecameFirstResponder?()
         }
         return accepted
@@ -911,6 +1403,7 @@ final class TesseraResponderAwareTerminalView: TerminalView {
         if wasFirstResponder { onDidResignFirstResponder?(accepted) }
         if accepted, wasFirstResponder {
             noteKeyboardDiagnostic("focus-resigned")
+            ScreenShortcutContexts.shared.remove(shortcutContextID)
         }
         return accepted
     }
@@ -1178,6 +1671,10 @@ final class TesseraTerminalContainer: UIView {
         // responder chain, and SwiftTerm's own canPerformAction returns
         // false for foreign selectors, so the walk lands here — the same
         // mechanism the tmux key commands ride (see the class comment).
+        terminalView.menuCommandsForLongPress = { [weak terminalView] position in
+            guard let terminalView else { return [] }
+            return TesseraTerminalLinkMenu.commands(at: position, in: terminalView)
+        }
         terminalView.additionalMenuCommands = [
             UICommand(title: String(localized: "Open in Artifacts"), action: #selector(selectionQuickLook(_:))),
             UICommand(title: String(localized: "Reveal in Files"), action: #selector(selectionRevealInFiles(_:))),
@@ -1192,27 +1689,9 @@ final class TesseraTerminalContainer: UIView {
         var commands: [UIKeyCommand] = []
 
         if agentScrollBlockingActive {
-            let pageUp = UIKeyCommand(
-                input: UIKeyCommand.inputPageUp,
-                modifierFlags: [],
-                action: #selector(agentScrollPageKeyBlocked)
-            )
-            let pageDown = UIKeyCommand(
-                input: UIKeyCommand.inputPageDown,
-                modifierFlags: [],
-                action: #selector(agentScrollPageKeyBlocked)
-            )
-            let shiftedPageUp = UIKeyCommand(
-                input: UIKeyCommand.inputPageUp,
-                modifierFlags: .shift,
-                action: #selector(agentScrollPageKeyBlocked)
-            )
-            let shiftedPageDown = UIKeyCommand(
-                input: UIKeyCommand.inputPageDown,
-                modifierFlags: .shift,
-                action: #selector(agentScrollPageKeyBlocked)
-            )
-            for command in [pageUp, pageDown, shiftedPageUp, shiftedPageDown] {
+            for binding in [ScreenShortcut.pageUp, .pageDown].flatMap(\.bindings) {
+                let command = UIKeyCommand(input: binding.key.keyCommandInput,
+                    modifierFlags: binding.modifierFlags, action: #selector(agentScrollPageKeyBlocked))
                 command.wantsPriorityOverSystemBehavior = true
                 commands.append(command)
             }
@@ -1367,6 +1846,10 @@ final class TesseraTerminalContainer: UIView {
         withSender sender: Any?
     ) -> Bool {
         switch action {
+        case #selector(openTerminalLink(_:)), #selector(openTerminalLinkInSafari(_:)), #selector(copyTerminalLink(_:)):
+            // UIKit can validate with a nil sender. Only the hook creates
+            // these commands; each action rechecks its property-list target.
+            return true
         case #selector(browserShortcutFired(_:)):
             guard let relay = ArtifactsKeyboardFocus.shared.relay(in: window) else { return false }
             guard let command = (sender as? UIKeyCommand).flatMap(ArtifactsBrowserKeyCommands.command(for:)) else { return true }
@@ -1420,6 +1903,21 @@ final class TesseraTerminalContainer: UIView {
         default:
             return super.canPerformAction(action, withSender: sender)
         }
+    }
+
+    @objc func openTerminalLink(_ sender: Any?) {
+        guard let link = TesseraTerminalLinkMenu.link(from: sender) else { return }
+        terminalView.terminalDelegate?.requestOpenLink(source: terminalView, link: link, params: [:])
+    }
+
+    @objc func openTerminalLinkInSafari(_ sender: Any?) {
+        guard let link = TesseraTerminalLinkMenu.link(from: sender), !ArtifactsWebPolicy.isLoopback(link), let url = URL(string: link) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    @objc func copyTerminalLink(_ sender: Any?) {
+        guard let link = TesseraTerminalLinkMenu.link(from: sender) else { return }
+        terminalView.terminalDelegate?.clipboardCopy(source: terminalView, content: Data(link.utf8))
     }
 
     @objc private func filesToggle() {

@@ -1,0 +1,82 @@
+{
+  "The review could not be saved; try again": {
+    "de": "Die Prüfung konnte nicht gespeichert werden; erneut versuchen",
+    "es": "No se pudo guardar la revisión; inténtalo de nuevo",
+    "fr": "Impossible d’enregistrer la relecture ; réessayez",
+    "ja": "レビューを保存できませんでした。もう一度お試しください",
+    "zh-Hans": "无法保存审阅，请重试",
+    "zh-Hant": "無法儲存審閱，請再試一次"
+  },
+  "The review was saved but not sent: the agent's input wasn't ready; try again": {
+    "de": "Die Prüfung wurde gespeichert, aber nicht gesendet: Die Eingabe des Agenten war nicht bereit; erneut versuchen",
+    "es": "La revisión se guardó pero no se envió: la entrada del agente no estaba lista; inténtalo de nuevo",
+    "fr": "La relecture a été enregistrée mais pas envoyée : la saisie de l’agent n’était pas prête ; réessayez",
+    "ja": "レビューは保存されましたが送信されませんでした。エージェントの入力欄の準備ができていませんでした。もう一度お試しください",
+    "zh-Hans": "审阅已保存但未发送：代理的输入尚未就绪，请重试",
+    "zh-Hant": "審閱已儲存但未傳送：代理程式的輸入尚未就緒，請再試一次"
+  },
+  "The review was saved but not sent: the agent's prompt already has unsent text; clear it and try again": {
+    "de": "Die Prüfung wurde gespeichert, aber nicht gesendet: Die Eingabezeile des Agenten enthält bereits ungesendeten Text; leeren und erneut versuchen",
+    "es": "La revisión se guardó pero no se envió: el prompt del agente ya tiene texto sin enviar; bórralo e inténtalo de nuevo",
+    "fr": "La relecture a été enregistrée mais pas envoyée : le prompt de l’agent contient déjà du texte non envoyé ; effacez-le et réessayez",
+    "ja": "レビューは保存されましたが送信されませんでした。エージェントのプロンプトに未送信のテキストがあります。消去してからもう一度お試しください",
+    "zh-Hans": "审阅已保存但未发送：代理的提示符中已有未发送的文字，请清除后重试",
+    "zh-Hant": "審閱已儲存但未傳送：代理程式的提示字元中已有未傳送的文字，請清除後再試一次"
+  },
+  "The review was saved but not sent: the terminal changed; try again": {
+    "de": "Die Prüfung wurde gespeichert, aber nicht gesendet: Das Terminal hat sich geändert; erneut versuchen",
+    "es": "La revisión se guardó pero no se envió: el terminal cambió; inténtalo de nuevo",
+    "fr": "La relecture a été enregistrée mais pas envoyée : le terminal a changé ; réessayez",
+    "ja": "レビューは保存されましたが送信されませんでした。ターミナルが変わりました。もう一度お試しください",
+    "zh-Hans": "审阅已保存但未发送：终端已变更，请重试",
+    "zh-Hant": "審閱已儲存但未傳送：終端機已變更，請再試一次"
+  },
+  "The review was saved but not sent: the send was cancelled; try again": {
+    "de": "Die Prüfung wurde gespeichert, aber nicht gesendet: Das Senden wurde abgebrochen; erneut versuchen",
+    "es": "La revisión se guardó pero no se envió: se canceló el envío; inténtalo de nuevo",
+    "fr": "La relecture a été enregistrée mais pas envoyée : l’envoi a été annulé ; réessayez",
+    "ja": "レビューは保存されましたが送信されませんでした。送信がキャンセルされました。もう一度お試しください",
+    "zh-Hans": "审阅已保存但未发送：发送已取消，请重试",
+    "zh-Hant": "審閱已儲存但未傳送：傳送已取消，請再試一次"
+  },
+  "The review was saved but not sent: this terminal can't take verified input right now; try again": {
+    "de": "Die Prüfung wurde gespeichert, aber nicht gesendet: Dieses Terminal kann gerade keine geprüfte Eingabe annehmen; erneut versuchen",
+    "es": "La revisión se guardó pero no se envió: este terminal no puede recibir entrada verificada ahora; inténtalo de nuevo",
+    "fr": "La relecture a été enregistrée mais pas envoyée : ce terminal ne peut pas recevoir de saisie vérifiée pour le moment ; réessayez",
+    "ja": "レビューは保存されましたが送信されませんでした。このターミナルは現在、確認済みの入力を受け付けられません。もう一度お試しください",
+    "zh-Hans": "审阅已保存但未发送：此终端暂时无法接收经验证的输入，请重试",
+    "zh-Hant": "審閱已儲存但未傳送：此終端機暫時無法接收經驗證的輸入，請再試一次"
+  },
+  "This selection can't take a comment; try selecting less": {
+    "de": "Diese Auswahl kann keinen Kommentar aufnehmen; weniger auswählen",
+    "es": "Esta selección no admite comentarios; prueba a seleccionar menos",
+    "fr": "Cette sélection ne peut pas recevoir de commentaire ; sélectionnez moins de texte",
+    "ja": "この選択範囲にはコメントできません。選択範囲を狭めてください",
+    "zh-Hans": "无法对此选区添加评论，请缩小选区",
+    "zh-Hant": "無法對此選取範圍加入評論，請縮小選取範圍"
+  },
+  "Tap an element to comment": {
+    "de": "Zum Kommentieren auf ein Element tippen",
+    "es": "Toca un elemento para comentar",
+    "fr": "Touchez un élément pour commenter",
+    "ja": "コメントする要素をタップ",
+    "zh-Hans": "轻点元素以评论",
+    "zh-Hant": "點一下元素以評論"
+  },
+  "Comment on an Element": {
+    "de": "Element kommentieren",
+    "es": "Comentar un elemento",
+    "fr": "Commenter un élément",
+    "ja": "要素にコメント",
+    "zh-Hans": "评论元素",
+    "zh-Hant": "評論元素"
+  },
+  "This selection can't take a comment; try selecting again": {
+    "de": "Diese Auswahl kann keinen Kommentar aufnehmen; erneut auswählen",
+    "es": "Esta selección no admite comentarios; prueba a seleccionar de nuevo",
+    "fr": "Cette sélection ne peut pas recevoir de commentaire ; sélectionnez à nouveau",
+    "ja": "この選択範囲にはコメントできません。もう一度選択してください",
+    "zh-Hans": "无法对此选区添加评论，请重新选择",
+    "zh-Hant": "無法對此選取範圍加入評論，請重新選取"
+  }
+}

@@ -4,6 +4,23 @@ import SwiftUI
 import TesseraCore
 import UniformTypeIdentifiers
 
+/// Shared by the thread's title, footer and composer. Keep material observation
+/// local to chrome; scrolling does not publish geometry into this modifier.
+struct AgentThreadChromeSurface<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.designTokens) private var T
+
+    func body(content: Content) -> some View {
+        content
+            .floatingGlass(reduceTransparency ? .solid : appearance?.chromeMaterial ?? .highestSupported,
+                           tint: T.sidebarBg, solidFill: T.panelBg, in: shape)
+            .overlay(shape.strokeBorder(T.border, lineWidth: 0.5))
+            .stackBoundary()
+    }
+}
+
 struct AgentComposerView: View {
     @Bindable var model: AgentCenterV2PresentationModel
     let thread: AgentThreadSnapshot
@@ -12,12 +29,15 @@ struct AgentComposerView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.duoDeckPlacement) private var deckPlacement
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(AgentThreadPresentationStore.self) private var presentationStore: AgentThreadPresentationStore?
     @State private var composerFocused = false
     @State private var composerOwner = UUID()
+    @State private var menuBackstop = AgentChromeMenuBackstop()
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: 4) {
+        HStack(alignment: .bottom, spacing: 8) {
             Menu {
                 Button("File") {
                     model.prepareAttachments(for: thread, source: .file, composerWasFocused: composerFocused)
@@ -43,7 +63,42 @@ struct AgentComposerView: View {
             .buttonStyle(AgentComposerButtonStyle())
             .disabled(isSending || isUploading || thread.binding == nil)
             .accessibilityIdentifier("agent-center-v2-attach")
-            .accessibilityLabel(isUploading ? "uploading attachment" : "add attachment")
+            .accessibilityLabel(isUploading ? "Uploading Attachment" : "Add Attachment")
+            .simultaneousGesture(backstopArming)
+            .background {
+                Circle().fill(T.opaquePanelBg).opacity(menuBackstop.isOn ? 1 : 0)
+                Color.clear.modifier(AgentThreadChromeSurface(shape: Circle()))
+            }
+            messageCapsule
+        }
+        .padding(.horizontal, isCompact ? 12 : 16)
+        .padding(.vertical, 7)
+        .background { if !floatsOverTranscript { T.panelBg } }
+        .overlay(alignment: .top) { if !floatsOverTranscript { Rectangle().fill(T.border).frame(height: 1) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("agent-center-v2-composer-chrome")
+        .stackBoundary()
+        .onAppear { model.setComposerMounted(true, for: thread.summary.id) }
+        .onDisappear {
+            menuBackstop.cancel()
+            if presentationStore?.isCurrentComposer(for: thread.summary.id, owner: composerOwner) ?? true {
+                model.setComposerMounted(false, for: thread.summary.id)
+            }
+        }
+        .stackBoundary()
+    }
+
+
+    /// Only the controls that open a menu arm the opaque backstop (a menu drops
+    /// the glass backdrop); a tap elsewhere in the composer must not flash it.
+    private var backstopArming: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { _ in menuBackstop.touchChanged(true) }
+            .onEnded { _ in menuBackstop.touchChanged(false) }
+    }
+
+    private var messageCapsule: some View {
+            HStack(alignment: .bottom, spacing: 2) {
             AgentComposerTextView(
                 threadID: thread.summary.id,
                 text: Binding(
@@ -85,6 +140,20 @@ struct AgentComposerView: View {
                 }
             }
             .padding(.vertical, 13)
+            .overlay(alignment: .topLeading) {
+                if AgentTextInsertion.shellCommand(provider: thread.summary.id.providerID.rawValue,
+                                                   text: model.draftBinding(for: thread.summary.id)) != nil {
+                    // Fixed size: it sits in the field's 13 pt top inset and
+                    // must not grow over the draft at large Dynamic Type.
+                    Label("Shell Command", systemImage: "terminal")
+                        .font(Typography.uiFixed(size: 9)).foregroundStyle(T.fgMuted)
+                        .lineLimit(1).allowsHitTesting(false)
+                        // Centres the label between the pill's edge and the draft's first line.
+                        .padding(.top, 2)
+                        .accessibilityIdentifier("agent-composer-shell-indicator")
+                        .accessibilityLabel("Shell Command")
+                }
+            }
             // A laptop-folded Duo types into the top half with the keyboard
             // over the desk; iPhone keyboards have no key to put it away.
             if deckPlacement?.keyboardUp == true {
@@ -97,7 +166,11 @@ struct AgentComposerView: View {
                 }
                 .buttonStyle(AgentComposerButtonStyle())
                 .accessibilityIdentifier("agent-center-v2-hide-keyboard")
-                .accessibilityLabel("Hide keyboard")
+                .accessibilityLabel("Hide Keyboard")
+            }
+            // The mic retains its empty-draft slot; stop is the trailing action.
+            if hasDraft {
+                AgentInterruptGate(thread: thread) { interruptButton }
             }
             Button {
                 if hasDraft { model.sendDraft(for: thread) }
@@ -107,17 +180,9 @@ struct AgentComposerView: View {
                     if isSending {
                         ProgressView().controlSize(.small)
                             .accessibilityIdentifier("agent-center-v2-send-progress")
-                    } else if showsSendShortcut {
-                        VStack(spacing: 1) {
-                            Image(systemName: "arrow.up")
-                                .font(.system(size: 15, weight: .medium))
-                            // Force Return's text glyph instead of iOS emoji presentation.
-                            Text("⌘↩\u{FE0E}")
-                                .font(.system(size: 9, weight: .medium))
-                                .foregroundStyle(T.fgMuted)
-                                .accessibilityHidden(true)
-                        }
                     } else {
+                        // ⌘↩ is listed in the system's hold-⌘ overlay (the text
+                        // view's titled key command), not drawn on the button.
                         Image(systemName: hasDraft ? "arrow.up" : "mic")
                             .font(.system(size: 17, weight: .medium))
                     }
@@ -129,35 +194,60 @@ struct AgentComposerView: View {
             .buttonStyle(AgentComposerButtonStyle())
             .disabled(isSending || isUploading)
             .accessibilityIdentifier(hasDraft || isSending ? "agent-center-v2-send" : "agent-center-v2-dictation")
-            .accessibilityLabel(isSending ? "sending message" : hasDraft ? "send" : "dictate message")
-            .accessibilityValue(showsSendShortcut ? "command return" : "")
+            .accessibilityLabel(isSending ? "Sending Message" : hasDraft ? "Send" : "Dictate Message")
+            .accessibilityValue(showsSendShortcut ? "Command return" : "")
+            .simultaneousGesture(backstopArming)
             .contextMenu {
                 if thread.summary.id.providerID == .codex, thread.summary.status == .working, hasDraft {
-                    Button("Queue message") { model.sendDraft(for: thread, queueWhenWorking: true) }
+                    Button("Queue Message") { model.sendDraft(for: thread, queueWhenWorking: true) }
                         .disabled(isSending || isUploading)
                 }
+            } preview: {
+                Text("Queue Message").padding()
+                    .background(T.opaquePanelBg)
+                    .onAppear { menuBackstop.menuPresenceChanged(true) }
+                    .onDisappear { menuBackstop.menuPresenceChanged(false) }
+            }
+            if !hasDraft {
+                AgentInterruptGate(thread: thread) { interruptButton }
             }
         }
+        .padding(.leading, 14)
         .padding(.trailing, 2)
-        .background(T.inputBgSoft, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(T.border, lineWidth: 1))
-        .padding(.horizontal, isCompact ? 12 : 16)
-        .padding(.vertical, 7)
-        .background(T.panelBg)
-        .overlay(alignment: .top) { Rectangle().fill(T.border).frame(height: 1) }
-        .onAppear { model.setComposerMounted(true, for: thread.summary.id) }
-        .onDisappear {
-            if presentationStore?.isCurrentComposer(for: thread.summary.id, owner: composerOwner) ?? true {
-                model.setComposerMounted(false, for: thread.summary.id)
+        .background {
+            if menuBackstop.isOn { RoundedRectangle(cornerRadius: 22).fill(T.opaquePanelBg) }
+            if floatsOverTranscript {
+                Color.clear.modifier(AgentThreadChromeSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)))
+            } else {
+                RoundedRectangle(cornerRadius: 22, style: .continuous).fill(T.inputBgSoft)
+                    .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(T.border, lineWidth: 1))
             }
         }
+        .stackBoundary()
+    }
+
+    private var floatsOverTranscript: Bool { !reduceTransparency && (appearance?.chromeMaterial ?? .highestSupported) != .solid }
+
+    private var interruptButton: some View {
+        Button { model.onAction?(.interrupt(thread.summary.id)) } label: {
+            ZStack {
+                Circle().fill(T.fg).frame(width: 30, height: 30)
+                Rectangle().fill(T.inputBgSoft).frame(width: 10, height: 10)
+            }
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(AgentComposerButtonStyle())
+        .accessibilityLabel("Interrupt")
+        .accessibilityIdentifier("agent-center-v2-interrupt")
     }
 
     private var isSending: Bool { model.pendingSends[thread.summary.id] != nil }
     private var isUploading: Bool { model.uploadingThreads.contains(thread.summary.id) }
     private var hasDraft: Bool { !model.draftBinding(for: thread.summary.id).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// ⌘↩ exists only on a hardware keyboard, on iPad and iPhone alike, so
-    /// the hint appears only with one attached and only while the button sends.
+    /// VoiceOver names it only with one attached and only while the button
+    /// sends. Sighted people find it in the hold-⌘ overlay.
     private var showsSendShortcut: Bool { hasDraft && !isSending && !isUploading && AgentHardwareKeyboard.shared.isConnected }
     /// Prose size scaled like `tesseraSansScaled`, shared by the UIKit text
     /// view and its placeholder so both render one font.
@@ -174,9 +264,9 @@ struct AgentComposerView: View {
     private var placeholder: String {
         // "answer above" points at the conversation's prompt card.
         switch thread.summary.status {
-        case .waitingForInput: return String(localized: "answer above, or type to redirect")
-        case .working: return String(localized: "message \(thread.summary.providerName)…")
-        case .idle, .finished, .unavailable: return String(localized: "prompt \(thread.summary.providerName)…")
+        case .waitingForInput: return String(localized: "Answer above, or type to redirect")
+        case .working: return String(localized: "Message \(thread.summary.providerName)…")
+        case .idle, .finished, .unavailable: return String(localized: "Prompt \(thread.summary.providerName)…")
         }
     }
 }
@@ -234,6 +324,7 @@ struct AgentComposerTextView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ComposerTextView {
         let view = ComposerTextView()
+        HiddenStatusBarScrollToTopPolicy.apply(to: view)
         view.delegate = context.coordinator
         view.backgroundColor = .clear
         view.smartDashesType = .no
@@ -384,9 +475,9 @@ struct AgentComposerTextView: UIViewRepresentable {
         }
 
         override var keyCommands: [UIKeyCommand]? {
-            let send = [UIKeyModifierFlags.command, .control].map { modifiers in
-                let command = UIKeyCommand(title: "send agent message", action: #selector(sendFromKeyboard),
-                                           input: "\r", modifierFlags: modifiers)
+            let send = ScreenShortcut.sendMessage.bindings.map { binding in
+                let command = UIKeyCommand(title: ScreenShortcut.sendMessage.title, action: #selector(sendFromKeyboard),
+                                           input: binding.key.keyCommandInput, modifierFlags: binding.modifierFlags)
                 command.wantsPriorityOverSystemBehavior = true
                 return command
             }
@@ -515,16 +606,16 @@ struct AgentLaunchSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    field("task") {
-                        TextField(isFork ? "what should this branch do differently…" : "describe the task…", text: $model.launchDraft.task, axis: .vertical)
+                    field("Task") {
+                        TextField(isFork ? "What should this branch do differently…" : "Describe the task…", text: $model.launchDraft.task, axis: .vertical)
                             .lineLimit(3...8)
                             .fieldStyle(T)
                     }
-                    field("name · optional") {
-                        TextField(isFork ? "name this fork…" : "name this thread…", text: $model.launchDraft.name)
+                    field("Name · Optional") {
+                        TextField(isFork ? "Name this fork…" : "Name this thread…", text: $model.launchDraft.name)
                             .fieldStyle(T)
                     }
-                    field("host · live sessions only") {
+                    field("Host · Live Sessions Only") {
                         AgentCenterV2FlowLayout(spacing: 7) {
                             ForEach(model.launchTargets) { target in
                                 choice(target.title, detail: target.detail, selected: model.launchDraft.targetID == target.id) {
@@ -541,7 +632,7 @@ struct AgentLaunchSheet: View {
                         }
                     }
                     if !isFork {
-                        field("agent") {
+                        field("Agent") {
                             AgentCenterV2FlowLayout(spacing: 7) {
                                 ForEach(availableProviders, id: \.self) { provider in
                                     choice(provider.rawValue, selected: model.launchDraft.providerID == provider) { model.launchDraft.providerID = provider }
@@ -549,81 +640,83 @@ struct AgentLaunchSheet: View {
                             }
                         }
                     }
-                    field("directory · validated remote locations") {
+                    field("Directory · Validated Remote Locations") {
                         if let directories = selectedTarget?.recentDirectories, !directories.isEmpty {
                             AgentCenterV2FlowLayout(spacing: 7) {
                                 ForEach(directories, id: \.self) { directory in
-                                    choice(directory, selected: model.launchDraft.directory == directory) { model.launchDraft.directory = directory }
+                                    choice(directory, mono: true, selected: model.launchDraft.directory == directory) { model.launchDraft.directory = directory }
                                 }
                             }
                         } else {
                             Text("No validated remote location is available for this session.")
-                                .font(Typography.tesseraMono(size: 10.5))
+                                .font(Typography.ui(size: 10.5))
                                 .foregroundStyle(T.fgDim)
                         }
                     }
-                    field("placement") {
-                        Picker("placement", selection: $model.launchDraft.placement) {
-                            Text("new window").tag(AgentCenterV2PresentationModel.LaunchDraft.Placement.newWindow)
-                            Text("split a pane").tag(AgentCenterV2PresentationModel.LaunchDraft.Placement.split)
+                    field("Placement") {
+                        Picker("Placement", selection: $model.launchDraft.placement) {
+                            Text("New Window").tag(AgentCenterV2PresentationModel.LaunchDraft.Placement.newWindow)
+                            Text("Split a Pane").tag(AgentCenterV2PresentationModel.LaunchDraft.Placement.split)
                         }
                         .pickerStyle(.segmented)
                         if model.launchDraft.placement == .split {
-                            Picker("window", selection: $model.launchDraft.windowID) {
+                            Picker("Window", selection: $model.launchDraft.windowID) {
                                 ForEach(selectedTarget?.windows ?? []) { window in
-                                    Text("window \(window.id) · \(window.title)").tag(Optional(window.id))
+                                    Text("Window \(window.id) · \(window.title)").tag(Optional(window.id))
                                 }
                             }
                             .padding(.top, 10)
-                            Picker("pane", selection: $model.launchDraft.paneID) {
-                                Text("new pane").tag(Optional<String>.none)
+                            Picker("Pane", selection: $model.launchDraft.paneID) {
+                                Text("New Pane").tag(Optional<String>.none)
                                 ForEach(selectedTarget?.windows.first(where: { $0.id == model.launchDraft.windowID })?.paneIDs ?? [], id: \.self) { paneID in
-                                    Text("pane \(paneID)").tag(Optional(paneID))
+                                    Text("Pane \(paneID)").tag(Optional(paneID))
                                 }
                             }
                             .padding(.top, 8)
-                            Picker("shape", selection: $model.launchDraft.axis) {
-                                Text("split right").tag(AgentSplitAxis.right)
-                                Text("split down").tag(AgentSplitAxis.down)
+                            Picker("Shape", selection: $model.launchDraft.axis) {
+                                Text("Split Right").tag(AgentSplitAxis.right)
+                                Text("Split Down").tag(AgentSplitAxis.down)
                             }
                             .pickerStyle(.segmented)
                             .padding(.top, 8)
                         }
                     }
-                    field("isolation") {
-                        Picker("isolation", selection: $model.launchDraft.isolation) {
-                            Text("current branch").tag(AgentCenterV2PresentationModel.LaunchDraft.Isolation.currentWorktree)
-                            Text("new worktree + branch").tag(AgentCenterV2PresentationModel.LaunchDraft.Isolation.newWorktree)
+                    field("Isolation") {
+                        Picker("Isolation", selection: $model.launchDraft.isolation) {
+                            Text("Current Branch").tag(AgentCenterV2PresentationModel.LaunchDraft.Isolation.currentWorktree)
+                            Text("New Worktree + Branch").tag(AgentCenterV2PresentationModel.LaunchDraft.Isolation.newWorktree)
                         }
                         .pickerStyle(.segmented)
                         if model.launchDraft.isolation == .newWorktree {
-                            TextField("branch name", text: $model.launchDraft.branch)
+                            TextField("Branch name", text: $model.launchDraft.branch)
                                 .fieldStyle(T)
                                 .padding(.top, 8)
                         }
                     }
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("summary")
+                        Text("Summary")
                             .font(Typography.kicker)
                             .foregroundStyle(T.fgDim)
                         Text(summary)
-                            .font(Typography.tesseraMono(size: 10.5))
+                            .font(Typography.ui(size: 10.5))
                             .foregroundStyle(T.fgMuted)
                     }
                     .padding(.top, 13)
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 18)
+                .preventHiddenStatusBarScrollToTop()
             }
-            .navigationTitle(isFork ? "fork thread" : "new agent")
+            .navigationTitle(isFork ? "Fork Thread" : "New Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("cancel") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isFork ? "fork" : "launch") {
+                    Button(isFork ? "Fork" : "Launch") {
                         model.submitLaunch()
                         dismiss()
                     }
+                    .modifier(NativeButtonStyle(prominent: true))
                     .disabled(!canLaunch)
                     .accessibilityIdentifier("agent-center-v2-submit-launch")
                 }
@@ -660,13 +753,13 @@ struct AgentLaunchSheet: View {
         .overlay(alignment: .bottom) { Rectangle().fill(T.border).frame(height: 1) }
     }
 
-    private func choice(_ title: String, detail: String? = nil, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func choice(_ title: String, detail: String? = nil, mono: Bool = false, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).lineLimit(1)
+                Text(title).font(mono ? Typography.code(size: 10.5) : Typography.ui(size: 10.5)).lineLimit(1)
                 if let detail { Text(detail).foregroundStyle(selected ? T.accent : T.fgFaint).lineLimit(1) }
             }
-            .font(Typography.tesseraMono(size: 10.5))
+            .font(Typography.ui(size: 10.5))
             .foregroundStyle(selected ? T.fg : T.fgMuted)
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -679,10 +772,65 @@ struct AgentLaunchSheet: View {
 
 private extension View {
     func fieldStyle(_ tokens: DesignTokens) -> some View {
-        font(Typography.tesseraMono(size: 11))
+        font(Typography.ui(size: 11))
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
             .background(tokens.inputBgSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(tokens.border, lineWidth: 1))
+    }
+}
+
+/// FilesPanelView's touch-down → preview → dismissal-linger pattern, scoped to
+/// the composer. Menu items are UIKit objects; their onAppear is not a signal.
+@MainActor @Observable
+final class AgentChromeMenuBackstop {
+    private(set) var isOn = false
+    private var touchActive = false
+    private var previews = 0
+    private var releaseTask: Task<Void, Never>?
+    private var failsafeTask: Task<Void, Never>?
+
+    func touchChanged(_ active: Bool) {
+        guard active != touchActive else { return }
+        touchActive = active
+        failsafeTask?.cancel()
+        if active {
+            releaseTask?.cancel()
+            isOn = true
+            failsafeTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                guard !Task.isCancelled, let self, self.previews == 0 else { return }
+                self.touchActive = false
+                self.release(after: 0)
+            }
+        } else if previews == 0 { release(after: 800_000_000) }
+    }
+
+    func menuPresenceChanged(_ present: Bool) {
+        previews = max(0, previews + (present ? 1 : -1))
+        if previews > 0 {
+            releaseTask?.cancel()
+            isOn = true
+        } else {
+            touchActive = false
+            release(after: 900_000_000)
+        }
+    }
+
+    private func release(after delay: UInt64) {
+        releaseTask?.cancel()
+        releaseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled, let self, !self.touchActive, self.previews == 0 else { return }
+            self.isOn = false
+        }
+    }
+
+    func cancel() {
+        releaseTask?.cancel()
+        failsafeTask?.cancel()
+        previews = 0
+        touchActive = false
+        isOn = false
     }
 }

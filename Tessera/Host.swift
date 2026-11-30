@@ -41,6 +41,8 @@ public struct Host: Identifiable, Equatable, Sendable {
     public var launchMode: HostLaunchMode
     /// Consulted only when `launchMode == .pinnedTmux`.
     public var tmuxSessionName: String?
+    /// Exact target for an automatic-tmux tab's network recovery.
+    var networkRecoveryTmuxSessionName: String?
     /// Consulted only when `launchMode == .customCommand`.
     public var launchCommand: String?
     /// Newline-delimited `KEY=VALUE` pairs prepended to the launch

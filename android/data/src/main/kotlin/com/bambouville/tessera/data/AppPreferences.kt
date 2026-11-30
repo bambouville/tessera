@@ -1,6 +1,8 @@
 package com.bambouville.tessera.data
 
 import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
@@ -13,6 +15,10 @@ import kotlinx.coroutines.flow.map
 private val Context.tesseraPreferences by preferencesDataStore(name = "tessera_preferences")
 
 const val AutomaticTerminalThemeId = "system"
+
+/** Matches iOS `RemoteFilesConstants.defaultReaperDays` and the files module's default. */
+const val DefaultFilesReaperDays = 7
+private const val MaxFilesReaperDays = 365
 
 private val TerminalThemeIds = setOf(AutomaticTerminalThemeId, "void", "graphite", "amber", "paper", "dracula", "nord")
 
@@ -66,17 +72,26 @@ data class AppPreferences(
     val bellVisualEnabled: Boolean = true,
     /** Post a silent local notification when a terminal BEL arrives in the background. */
     val bellNotificationEnabled: Boolean = true,
+    /** Days a pasted or temporary upload survives on a host before the reaper deletes it on connect; 0 is off. */
+    val filesReaperDays: Int = DefaultFilesReaperDays,
     val reconnectOnLaunch: Boolean = false,
     val appLockEnabled: Boolean = false,
-    val agentCenterEnabled: Boolean = false,
+    val agentCenterEnabled: Boolean = true,
     /**
      * Device-local opt-in, off by default: hide Tessera's content from Recents
      * previews (and, while Agent Center is visible, from screenshots and screen
      * sharing). Read [hidesContentInAppSwitcher], which app lock forces on.
      */
     val hideContentInAppSwitcher: Boolean = false,
-    /** Explicit opt-in; Agent Center itself never implies OS notification permission. */
-    val agentCenterNotificationsEnabled: Boolean = false,
+    /** On unless explicitly disabled; OS notification permission remains separate. */
+    val agentCenterNotificationsEnabled: Boolean = true,
+    val agentCenterNotifyInputEnabled: Boolean = true,
+    val agentCenterNotifyFinishedEnabled: Boolean = true,
+    val agentCenterNotifyFailedEnabled: Boolean = true,
+    val agentCenterNotifyDetailsEnabled: Boolean = true,
+
+    /** Device-local automatic OS-prompt receipt, excluded from setup export. */
+    val agentNotificationPermissionAutoAsked: Boolean = false,
     /** Device-local onboarding receipts; deliberately absent from the pairing export allow-list. */
     val hasSeenWelcome: Boolean = false,
     val lastSeenWhatsNewVersion: String? = null,
@@ -90,8 +105,10 @@ data class AppPreferences(
         get() = hideContentInAppSwitcher || appLockEnabled
 }
 
-class AndroidAppPreferences(private val context: Context) {
-    val values: Flow<AppPreferences> = context.tesseraPreferences.data.map { preferences ->
+class AndroidAppPreferences internal constructor(private val store: DataStore<Preferences>) {
+    constructor(context: Context) : this(context.tesseraPreferences)
+
+    val values: Flow<AppPreferences> = store.data.map { preferences ->
         AppPreferences(
             terminalTextSizeSp = (preferences[TerminalTextSize] ?: 13).coerceIn(8, 40),
             terminalFontId = preferences[TerminalFontId] ?: "jetbrains_mono",
@@ -114,13 +131,22 @@ class AndroidAppPreferences(private val context: Context) {
             bellSoundEnabled = preferences[BellSoundEnabled] ?: false,
             bellVisualEnabled = preferences[BellVisualEnabled] ?: true,
             bellNotificationEnabled = preferences[BellNotificationEnabled] ?: true,
+            filesReaperDays = (preferences[FilesReaperDays] ?: DefaultFilesReaperDays).coerceIn(0, MaxFilesReaperDays),
             reconnectOnLaunch = preferences[ReconnectOnLaunch] ?: false,
             appLockEnabled = preferences[AppLockEnabled] ?: false,
-            agentCenterEnabled = preferences[AgentCenterEnabled] ?: false,
+            // Absent means never touched: those users get Agent Center. An
+            // explicit off is stored and kept.
+            agentCenterEnabled = preferences[AgentCenterEnabled] ?: true,
             // Absent means never touched: those users get the OFF default. An
             // explicit choice made under the old Agent Center toggle is kept.
             hideContentInAppSwitcher = preferences[HideContentInAppSwitcher] ?: false,
-            agentCenterNotificationsEnabled = preferences[AgentCenterNotificationsEnabled] ?: false,
+            agentCenterNotificationsEnabled = preferences[AgentCenterNotificationsEnabled] ?: true,
+            agentCenterNotifyInputEnabled = preferences[AgentCenterNotifyInputEnabled] ?: true,
+            agentCenterNotifyFinishedEnabled = preferences[AgentCenterNotifyFinishedEnabled] ?: true,
+            agentCenterNotifyFailedEnabled = preferences[AgentCenterNotifyFailedEnabled] ?: true,
+            agentCenterNotifyDetailsEnabled = preferences[AgentCenterNotifyDetailsEnabled] ?: true,
+
+            agentNotificationPermissionAutoAsked = preferences[AgentNotificationPermissionAutoAsked] ?: false,
             hasSeenWelcome = preferences[HasSeenWelcome] ?: false,
             lastSeenWhatsNewVersion = preferences[LastSeenWhatsNewVersion],
         )
@@ -128,7 +154,7 @@ class AndroidAppPreferences(private val context: Context) {
 
     suspend fun updateTerminalTextSize(sizeSp: Int) {
         require(sizeSp in 8..40)
-        context.tesseraPreferences.edit { it[TerminalTextSize] = sizeSp }
+        store.edit { it[TerminalTextSize] = sizeSp }
     }
 
     /**
@@ -138,72 +164,77 @@ class AndroidAppPreferences(private val context: Context) {
      */
     suspend fun updateTerminalFontId(id: String) {
         require(id.isNotEmpty())
-        context.tesseraPreferences.edit { it[TerminalFontId] = id }
+        store.edit { it[TerminalFontId] = id }
     }
 
     suspend fun updateScrollbackLines(lines: Int) {
         require(lines in 1_000..50_000)
-        context.tesseraPreferences.edit { it[ScrollbackLines] = lines }
+        store.edit { it[ScrollbackLines] = lines }
+    }
+
+    suspend fun updateFilesReaperDays(days: Int) {
+        require(days in 0..MaxFilesReaperDays)
+        store.edit { it[FilesReaperDays] = days }
     }
 
     suspend fun updateReconnectOnLaunch(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[ReconnectOnLaunch] = enabled }
+        store.edit { it[ReconnectOnLaunch] = enabled }
     }
 
     suspend fun updateResizeTerminalWithKeyboard(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[ResizeTerminalWithKeyboard] = enabled }
+        store.edit { it[ResizeTerminalWithKeyboard] = enabled }
     }
 
     suspend fun updateTerminalThemeId(id: String) {
         require(id in TerminalThemeIds)
-        context.tesseraPreferences.edit { it[TerminalThemeId] = id }
+        store.edit { it[TerminalThemeId] = id }
     }
 
     suspend fun updateTerminalCursorStyle(style: String) {
         require(style in TerminalCursorStyles)
-        context.tesseraPreferences.edit { it[TerminalCursorStyle] = style }
+        store.edit { it[TerminalCursorStyle] = style }
     }
 
     suspend fun updateTerminalCursorBlink(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[TerminalCursorBlink] = enabled }
+        store.edit { it[TerminalCursorBlink] = enabled }
     }
 
     suspend fun updateTerminalBackgroundUsesImage(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[TerminalBackgroundUsesImage] = enabled }
+        store.edit { it[TerminalBackgroundUsesImage] = enabled }
     }
 
     suspend fun updateTerminalBackgroundImageId(imageId: String?) {
-        context.tesseraPreferences.edit {
+        store.edit {
             if (imageId == null) it.remove(TerminalBackgroundImageId) else it[TerminalBackgroundImageId] = imageId
         }
     }
 
     suspend fun updateTerminalBackgroundDim(dim: Float) {
         require(dim in 0f..0.85f)
-        context.tesseraPreferences.edit { it[TerminalBackgroundDim] = dim }
+        store.edit { it[TerminalBackgroundDim] = dim }
     }
 
     suspend fun updateTerminalBackgroundBlur(blur: Int) {
         require(blur in 0..24)
-        context.tesseraPreferences.edit { it[TerminalBackgroundBlur] = blur }
+        store.edit { it[TerminalBackgroundBlur] = blur }
     }
 
     suspend fun updateTerminalBackgroundFillMode(mode: String) {
         require(mode in BackgroundFillModes)
-        context.tesseraPreferences.edit { it[TerminalBackgroundFillMode] = mode }
+        store.edit { it[TerminalBackgroundFillMode] = mode }
     }
 
     suspend fun updateSmoothScrollingEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[SmoothScrollingEnabled] = enabled }
+        store.edit { it[SmoothScrollingEnabled] = enabled }
     }
 
     suspend fun updateSmoothScrollingSpeed(speed: Float) {
         require(speed in 0.15f..1.25f)
-        context.tesseraPreferences.edit { it[SmoothScrollingSpeed] = speed }
+        store.edit { it[SmoothScrollingSpeed] = speed }
     }
 
     suspend fun updateProgramStatusEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[ProgramStatusEnabled] = enabled }
+        store.edit { it[ProgramStatusEnabled] = enabled }
     }
 
     /**
@@ -212,58 +243,86 @@ class AndroidAppPreferences(private val context: Context) {
      * anything it does not recognise on the way back out.
      */
     suspend fun updateAccessoryBarKeys(keys: List<String>) {
-        context.tesseraPreferences.edit { it[AccessoryBarKeys] = keys.joinToString("|") }
+        store.edit { it[AccessoryBarKeys] = keys.joinToString("|") }
     }
 
     suspend fun updateModifierBehavior(value: String) {
         require(value in ModifierBehaviors)
-        context.tesseraPreferences.edit { it[ModifierBehavior] = value }
+        store.edit { it[ModifierBehavior] = value }
     }
 
     suspend fun updateModifierNotation(value: String) {
         require(value in ModifierNotations)
-        context.tesseraPreferences.edit { it[ModifierNotation] = value }
+        store.edit { it[ModifierNotation] = value }
     }
 
     suspend fun updateBellSoundEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[BellSoundEnabled] = enabled }
+        store.edit { it[BellSoundEnabled] = enabled }
     }
 
     suspend fun updateBellVisualEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[BellVisualEnabled] = enabled }
+        store.edit { it[BellVisualEnabled] = enabled }
     }
 
     suspend fun updateBellNotificationEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[BellNotificationEnabled] = enabled }
+        store.edit { it[BellNotificationEnabled] = enabled }
     }
 
     suspend fun updateAppLockEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[AppLockEnabled] = enabled }
+        store.edit { it[AppLockEnabled] = enabled }
     }
 
     suspend fun updateAgentCenterEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[AgentCenterEnabled] = enabled }
+        store.edit { it[AgentCenterEnabled] = enabled }
     }
 
     suspend fun updateHideContentInAppSwitcher(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[HideContentInAppSwitcher] = enabled }
+        store.edit { it[HideContentInAppSwitcher] = enabled }
     }
 
     suspend fun updateAgentCenterNotificationsEnabled(enabled: Boolean) {
-        context.tesseraPreferences.edit { it[AgentCenterNotificationsEnabled] = enabled }
+        store.edit { it[AgentCenterNotificationsEnabled] = enabled }
+    }
+
+    suspend fun updateAgentCenterNotifyInputEnabled(enabled: Boolean) {
+        store.edit { it[AgentCenterNotifyInputEnabled] = enabled }
+    }
+
+    suspend fun updateAgentCenterNotifyFinishedEnabled(enabled: Boolean) {
+        store.edit { it[AgentCenterNotifyFinishedEnabled] = enabled }
+    }
+
+    suspend fun updateAgentCenterNotifyFailedEnabled(enabled: Boolean) {
+        store.edit { it[AgentCenterNotifyFailedEnabled] = enabled }
+    }
+
+    suspend fun updateAgentCenterNotifyDetailsEnabled(enabled: Boolean) {
+        store.edit { it[AgentCenterNotifyDetailsEnabled] = enabled }
+    }
+
+    /** Persist before launching the Activity prompt; concurrent collectors can claim only once. */
+    suspend fun claimAgentNotificationPermissionAutoAsk(): Boolean {
+        var claimed = false
+        store.edit {
+            if (it[AgentNotificationPermissionAutoAsked] != true) {
+                it[AgentNotificationPermissionAutoAsked] = true
+                claimed = true
+            }
+        }
+        return claimed
     }
 
     suspend fun updateHasSeenWelcome(seen: Boolean) {
-        context.tesseraPreferences.edit { it[HasSeenWelcome] = seen }
+        store.edit { it[HasSeenWelcome] = seen }
     }
 
     suspend fun updateLastSeenWhatsNewVersion(version: String) {
-        context.tesseraPreferences.edit { it[LastSeenWhatsNewVersion] = version }
+        store.edit { it[LastSeenWhatsNewVersion] = version }
     }
 
     /** One durable receipt: a completed welcome must never trigger the update card next launch. */
     suspend fun updateOnboardingSeen(version: String) {
-        context.tesseraPreferences.edit {
+        store.edit {
             it[HasSeenWelcome] = true
             it[LastSeenWhatsNewVersion] = version
         }
@@ -292,11 +351,17 @@ class AndroidAppPreferences(private val context: Context) {
         val BellVisualEnabled = booleanPreferencesKey("bell_visual_enabled")
         val BellNotificationEnabled = booleanPreferencesKey("bell_notification_enabled")
         val ReconnectOnLaunch = booleanPreferencesKey("reconnect_on_launch")
+        val FilesReaperDays = intPreferencesKey("files_reaper_days")
         val AppLockEnabled = booleanPreferencesKey("app_lock_enabled")
         /** Historical key from the Agent Center-only capture toggle; kept so explicit choices survive. */
         val HideContentInAppSwitcher = booleanPreferencesKey("agent_center_capture_protection_enabled")
         val AgentCenterEnabled = booleanPreferencesKey("agent_center_enabled")
+        val AgentCenterNotifyInputEnabled = booleanPreferencesKey("agent_center_notify_input_enabled")
+        val AgentCenterNotifyFinishedEnabled = booleanPreferencesKey("agent_center_notify_finished_enabled")
+        val AgentCenterNotifyFailedEnabled = booleanPreferencesKey("agent_center_notify_failed_enabled")
+        val AgentCenterNotifyDetailsEnabled = booleanPreferencesKey("agent_center_notify_details_enabled")
         val AgentCenterNotificationsEnabled = booleanPreferencesKey("agent_center_notifications_enabled")
+        val AgentNotificationPermissionAutoAsked = booleanPreferencesKey("agent_notification_permission_auto_asked")
         // The entire DataStore is excluded from Android backup/device transfer;
         // continuity exports only explicitly listed portable settings.
         val HasSeenWelcome = booleanPreferencesKey("has_seen_welcome")

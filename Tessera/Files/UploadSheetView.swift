@@ -25,6 +25,7 @@ struct UploadSheetView: View {
     /// candidates flow back in and enable the cwd row live.
     var onResolveCwd: ((UploadHostCandidate) -> Void)? = nil
 
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(\.designTokens) private var T
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
@@ -80,17 +81,17 @@ struct UploadSheetView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Outside the scroll view, which is disabled (dimmed) mid-transfer.
+            if let execution, execution.item.phase.isUploadInProgress {
+                uploadProgress(execution)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("upload to host")
-                        .font(Typography.sheetTitle)
-                        .foregroundStyle(T.fg)
-
                     fileRow
 
                     if let failureMessage {
                         Label(failureMessage, systemImage: "exclamationmark.triangle")
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(T.red)
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("upload.failure")
@@ -110,7 +111,7 @@ struct UploadSheetView: View {
                     }
 
                     ToggleRow(
-                        title: "Paste path into active session",
+                        title: "Paste Path into Active Session",
                         subtitle: pasteSubtitle,
                         isOn: Binding(
                             get: { pastePath && selectionCanReceivePastePath },
@@ -128,29 +129,21 @@ struct UploadSheetView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
+            .background(T.presentationBg)
             .disabled(execution?.item.phase.isUploadInProgress == true)
 
-            HStack(spacing: 10) {
-                Spacer(minLength: 0)
-                Btn("Cancel", style: .default, action: cancelTapped)
-                if let execution, execution.item.phase.isUploadInProgress {
-                    backgroundProgressButton(execution)
-                } else {
-                    Btn(style: .primary, action: submit) {
-                        Text(failureMessage == nil ? uploadTitle : "Try Again")
-                            .font(Typography.tesseraMono(size: 13, weight: .semibold))
-                    }
-                }
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
-            .background(T.presentationBg)
-            .overlay(alignment: .top) {
-                Rectangle().fill(T.border).frame(height: 0.5)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(T.presentationBg)
+        .modifier(NativeSheetActions(title: Text("Upload to Host"), onCancel: cancelTapped) {
+            if let execution, execution.item.phase.isUploadInProgress {
+                backgroundProgressButton(execution)
+            } else {
+                Button(failureMessage == nil ? uploadTitle : "Try Again", action: submit)
+                    .modifier(NativeButtonStyle(prominent: true))
+            }
+        })
+        .presentationDetents([.large])
+        .stackBoundary()
         // Every exit must run the owner's staging/inbox cleanup. During a
         // transfer this also prevents a gesture dismissal from orphaning the
         // only foreground controls; before/after it, the explicit Cancel
@@ -174,7 +167,7 @@ struct UploadSheetView: View {
             forcedTempForMissingCwd = false
         }
         .confirmationDialog(
-            "Cancel this upload?",
+            "Cancel This Upload?",
             isPresented: $confirmCancellation,
             titleVisibility: .visible
         ) {
@@ -184,7 +177,7 @@ struct UploadSheetView: View {
             Text("The transfer will stop, the partial remote file will be removed, and its path will not be pasted into the terminal.")
         }
         .confirmationDialog(
-            "Continue upload in background?",
+            "Continue Upload in Background?",
             isPresented: $confirmBackground,
             titleVisibility: .visible
         ) {
@@ -215,11 +208,11 @@ struct UploadSheetView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(request.displayName)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.code(size: 13))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                 Text(verbatim: fileSubtitle)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11).monospacedDigit())
                     .foregroundStyle(T.fgMuted)
             }
             Spacer(minLength: 0)
@@ -245,12 +238,12 @@ struct UploadSheetView: View {
                     size: 6
                 )
                 Text(candidate.label)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(hostStatus(candidate))
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
             }
             .padding(.horizontal, 12)
@@ -269,8 +262,8 @@ struct UploadSheetView: View {
         return destinationRow(
             kind: .cwd,
             systemImage: "link",
-            title: cwd.map(abbreviateHome) ?? String(localized: "no session cwd"),
-            detail: "session cwd",
+            title: cwd.map(abbreviateHome) ?? String(localized: "No session cwd"),
+            detail: "Session cwd",
             enabled: cwd != nil
         )
     }
@@ -280,7 +273,7 @@ struct UploadSheetView: View {
             kind: .temp,
             systemImage: "clock",
             title: "~/" + RemoteFilesConstants.tempDirectory + "/",
-            detail: "temp · auto-cleans after \(reaperDays) d",
+            detail: "Temp · auto-cleans after \(reaperDays) d",
             enabled: true
         )
     }
@@ -308,13 +301,13 @@ struct UploadSheetView: View {
                     .foregroundStyle(selected ? T.accent : T.fgMuted)
                     .frame(width: 16)
                 Text(verbatim: title)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(enabled ? Typography.code(size: 13) : Typography.ui(size: 13))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                     .truncationMode(.head)
                 Spacer(minLength: 8)
                 Text(detail)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11).monospacedDigit())
                     .foregroundStyle(T.fgDim)
             }
             .padding(.horizontal, 12)
@@ -332,7 +325,7 @@ struct UploadSheetView: View {
 
     private func sectionLabel(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(Typography.tesseraMono(size: 11, weight: .medium))
+            .font(Typography.ui(size: 11, weight: .medium))
             .foregroundStyle(T.fgDim)
             .padding(.top, 2)
     }
@@ -347,31 +340,31 @@ struct UploadSheetView: View {
         }
         if let hint = request.sourceHint {
             parts.append(String(
-                localized: "from \(hint)",
+                localized: "From \(hint)",
                 comment: "Upload-sheet file subtitle naming the source app or ingress surface"
             ))
         }
-        return parts.isEmpty ? String(localized: "file") : parts.joined(separator: " · ")
+        return parts.isEmpty ? String(localized: "File") : parts.joined(separator: " · ")
     }
 
     private func hostStatus(_ candidate: UploadHostCandidate) -> String {
-        if candidate.isActiveSession { return String(localized: "connected · active session") }
-        if candidate.isConnected { return String(localized: "connected") }
-        if candidate.isConnecting { return String(localized: "connecting…") }
-        if candidate.isFailed { return String(localized: "reconnect failed") }
-        return String(localized: "connect on upload…")
+        if candidate.isActiveSession { return String(localized: "Connected · active session") }
+        if candidate.isConnected { return String(localized: "Connected") }
+        if candidate.isConnecting { return String(localized: "Connecting…") }
+        if candidate.isFailed { return String(localized: "Reconnect failed") }
+        return String(localized: "Connect on upload…")
     }
 
     /// The session label interpolates in as a `%@` argument, so translators
     /// can move it to wherever the sentence needs it in their language.
     private var pasteSubtitle: LocalizedStringKey {
         guard let selection, selectionCanReceivePastePath else {
-            return "needs a live session on the selected host"
+            return "Needs a live session on the selected host"
         }
         if selection.isConnecting {
-            return "types the file's remote path into \(selection.label) once its session finishes connecting"
+            return "Types the file's remote path into \(selection.label) once its session finishes connecting"
         }
-        return "types the file's remote path into \(selection.label) after upload — on by default for temp"
+        return "Types the file's remote path into \(selection.label) after upload — on by default for temp"
     }
 
     private var uploadTitle: LocalizedStringKey {
@@ -380,7 +373,7 @@ struct UploadSheetView: View {
         // session's reconnect progress.
         guard let selection else { return "Upload" }
         return (selection.isConnected || selection.isConnecting)
-            ? "Upload" : "Connect & upload"
+            ? "Upload" : "Connect & Upload"
     }
 
     private var failureMessage: String? {
@@ -388,6 +381,21 @@ struct UploadSheetView: View {
         guard let execution else { return nil }
         if case .failed(let message) = execution.item.phase { return message }
         return nil
+    }
+
+    /// The transfer's progress, under the toolbar: a bar once the size is
+    /// known, a spinner before. VoiceOver reads it from the Background button.
+    @ViewBuilder
+    private func uploadProgress(_ execution: UploadExecution) -> some View {
+        Group {
+            if let fraction = execution.item.phase.uploadProgressFraction {
+                ProgressView(value: max(0, min(1, fraction))).tint(T.accent)
+            } else {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, 24).padding(.vertical, 10)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -399,46 +407,11 @@ struct UploadSheetView: View {
                 continueInBackground()
             }
         } label: {
-            ZStack {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        T.accent.opacity(0.16)
-                        if let fraction = execution.item.phase.uploadProgressFraction {
-                            T.accent.opacity(0.42)
-                                .frame(width: proxy.size.width * max(0, min(1, fraction)))
-                        } else {
-                            ProgressView()
-                                .controlSize(.small)
-                                .tint(T.fg)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .opacity(0.32)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-                }
-
-                Group {
-                    if horizontalSizeClass == .compact {
-                        Text("Background")
-                    } else {
-                        ViewThatFits(in: .horizontal) {
-                            Text("Continue in Background").fixedSize(horizontal: true, vertical: false)
-                            Text("Background").fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
-                }
-                .font(Typography.tesseraMono(size: 13, weight: .semibold))
-                .foregroundStyle(T.fg)
-                .lineLimit(1)
-                .padding(.horizontal, 13)
-            }
-            .frame(height: 36)
-            .frame(minWidth: 116, maxWidth: 216)
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(T.accent.opacity(0.7), lineWidth: 0.5))
+            // A toolbar shows a Label's icon alone; the title says what it does.
+            Text("Background")
         }
-        .buttonStyle(.plain)
+        .modifier(NativeButtonStyle())
         .disabled(execution.item.phase.isCancellingUpload)
-        .opacity(execution.item.phase.isCancellingUpload ? 0.55 : 1)
         .accessibilityIdentifier("upload.background")
         .accessibilityValue(execution.item.phase.uploadAccessibilityProgress)
     }

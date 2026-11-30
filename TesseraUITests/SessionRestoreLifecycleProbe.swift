@@ -158,7 +158,7 @@ final class SessionRestoreLifecycleProbe: XCTestCase {
         // the identity here — the probe deliberately does not answer it, so
         // the buttons stay untouched.
         XCTAssertTrue(
-            app.staticTexts["reopen previous connections"].waitForExistence(timeout: 5),
+            app.staticTexts["Reopen Previous Connections"].waitForExistence(timeout: 5),
             "the restore prompt should still be on screen after the window has ticked"
         )
     }

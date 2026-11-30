@@ -75,6 +75,8 @@ data class SessionSwitcherWindow(
     val panes: List<SessionSwitcherPane>,
     val zoomed: Boolean,
     val splitTargetReady: Boolean = false,
+    /** The active pane's working directory, for the window menu's changes entry. */
+    val currentPath: String? = null,
 )
 
 sealed interface SessionSwitcherEntry {
@@ -235,5 +237,6 @@ internal fun SharedTmuxSnapshot.switcherWindows(
             },
             zoomed = window.zoomed,
             splitTargetReady = isWindowListHydrated && tmuxWindowSplitTargetPane(window) != null,
+            currentPath = window.panes.firstOrNull { it.id == window.activePaneId }?.currentPath,
         )
     }

@@ -469,7 +469,7 @@ class AgentCenterLiveInstrumentedTest {
                 check(presenter.state.value.projectedDetails[detail.row.key] != null) {
                     "switching windows retired a thread on the same live carrier"
                 }
-                compose.onNodeWithContentDescription("open terminal").performClick()
+                compose.onNodeWithContentDescription("Open terminal").performClick()
                 check(withTimeoutOrNull(10_000) {
                     while (!showingTerminal || controller.tmuxSnapshot.value?.activePaneId != pane.removePrefix("%").toInt()) delay(50)
                     true
@@ -877,6 +877,7 @@ class AgentCenterLiveInstrumentedTest {
             // `activate()` — as AgentSessionViewModel's init does — leaves the
             // directory unobserved, so no lifecycle frame is ever collected.
             integration.setEnabled(true)
+            presenter.openSurface()
             presenter.setEnabled(true)
         }
         val authentication = scope.launch {

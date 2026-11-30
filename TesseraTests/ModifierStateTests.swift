@@ -461,15 +461,20 @@ final class TerminalKeyboardDismissalTests: XCTestCase {
     /// transition, so the wait starts again and a late show keeps focus.
     func testAHideInAStillChangingSceneWaitsAgainForItsShow() async throws {
         try await withSurface { state, coordinator, view, window in
-            coordinator.transitionReshowGrace = 0.3
+            coordinator.transitionReshowGrace = 0.6
             window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
             postSyntheticKeyboard(UIResponder.keyboardWillShowNotification)
             window.frame = CGRect(x: 0, y: 0, width: 669, height: 951)
+            let hidden = ContinuousClock.now
             postSyntheticKeyboard(UIResponder.keyboardWillHideNotification)
-            try await Task.sleep(for: .milliseconds(100))
+            // The hide armed its first wait in the laptop pose; the scene
+            // changes again inside that wait. Changing it after a sleep let
+            // a loaded host run the first wait before the change.
             window.frame = CGRect(x: 0, y: 0, width: 594, height: 466)
             // Past the first wait, inside the second.
-            try await Task.sleep(for: .milliseconds(350))
+            try await Task.sleep(for: .milliseconds(900))
+            let elapsed = ContinuousClock.now - hidden
+            try XCTSkipIf(elapsed >= .milliseconds(1_200), "the host slept past the second wait (\(elapsed))")
             XCTAssertFalse(state.suppressesSoftwareKeyboardReclaim)
             postSyntheticKeyboard(UIResponder.keyboardWillShowNotification)
             try await Task.sleep(for: .milliseconds(500))

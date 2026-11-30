@@ -82,16 +82,51 @@ translating it would be meaningless.
 
 ## Conventions
 
-- **Technical terms stay English.** Protocol and tool names (SSH, mosh, tmux,
+- **Technical terms stay English.** Protocol and tool names (SSH, Mosh, tmux,
   Tessera) are never translated, and neither is the terminal jargon developers
   actually use in each language — host, port, key, fingerprint. Surrounding
   prose is fully translated.
-- **Case follows each language, not the English styling.** Tessera's English UI
-  is deliberately lowercase. French and Spanish keep that look, and CJK has no
-  case, but German capitalizes nouns as its orthography requires — lowercase
-  German reads as a typo, not as a style.
+- **English follows Apple capitalization.** Use Title Case for buttons, menu
+  items, navigation/page/sheet/popover titles, tabs, sidebar items, toolbar
+  labels, segmented controls, picker options, section headers, settings rows,
+  toggle labels, alert titles, context menus, swipe actions, keyboard-shortcut
+  discoverability titles, and button accessibility labels. Capitalize each word
+  except articles, coordinating conjunctions, and prepositions of four letters
+  or fewer, unless first or last (for example, “Send to Lead”, “Open in
+  Artifacts”, “Reveal in Files”). Use sentence case for descriptions, footers,
+  explanations, status lines, empty states, placeholders, errors, alert
+  messages, toasts, onboarding body text, accessibility hints, and values.
+- **Translations follow their language's conventions.** French and Spanish
+  capitalize the first letter and proper nouns for both control titles and
+  prose; they do not copy English Title Case (“Envoyer la révision”, “Mostrar
+  en Archivos”). German capitalizes the first letter and all nouns. Japanese,
+  Simplified Chinese, and Traditional Chinese have no case; preserve their
+  copy except for embedded English names whose capitalization changes.
+- **Preserve proper names and literal data.** Use SSH, Mosh, tmux (always
+  lowercase), Tessera, Claude Code, Codex, OpenCode, Kimi, Pi, iPad, iPhone,
+  Mac, Liquid Glass, Files, Artifacts, Agents, Tailscale, and GitHub. Do not
+  recase commands, file names, paths, key types, identifiers, verbatim data,
+  diagnostics, accessibility identifiers, preference keys, or harness-only
+  copy. Classify each use by its UI role: a status such as “Needs you” and a
+  section title such as “Needs You” may need separate source keys.
 - **Never assemble a sentence from fragments.** Fragments inflect with tense,
   gender, and word order, and verb-final languages have nowhere to put a stem.
   Spell out each variant as a whole string and let the catalog vary it.
 - **Diagnostics stay English.** The diagnostics log is written to be sent to
   the developer, so translating it would make reports harder to read.
+
+When build extraction is unavailable, append a reviewed simple-string batch
+without replacing existing catalog entries:
+
+```sh
+python3 scripts/l10n/build-catalog.py --append-strings l10n/strings/<batch>.json
+```
+
+New entries are marked manual. The next normal extracted rebuild still checks
+that the source keys match; this mode is not extraction or translation proof.
+
+To change plural variations for keys already in the catalog without new build
+extraction, run `python3 scripts/l10n/build-catalog.py --refresh-plurals "<key>" [...]`.
+This preserves other catalog entries and refuses new keys. Then run
+`python3 scripts/l10n/check-translations.py --catalog-only`; a normal extracted
+rebuild and full check remain required after the next coordinator build.

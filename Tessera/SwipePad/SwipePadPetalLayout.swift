@@ -249,7 +249,7 @@ enum SwipePadPetalLayout {
     private static func modeSwitchPetal() -> SwipePadPetalModel {
         SwipePadPetalModel(
             direction: .up,
-            label: String(localized: "switch mode"),
+            label: String(localized: "Switch Mode"),
             caption: "shift-tab",
             action: .macro("shift-tab"),
             tint: .neutral

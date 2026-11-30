@@ -35,10 +35,9 @@ enum ManagementSplitPolicy {
 
     /// Over the laptop's fold, SwiftUI ends the container at the keyboard,
     /// which rises from the fold: a field on the desk leaves its detail too
-    /// little room. The detail then covers the list, above the fold, until
-    /// the keyboard goes.
-    static func detailFrame(_ split: Split) -> CGRect {
-        split.detail.height < minimumDetailHeight ? split.list : split.detail
+    /// little room. Move detail above the fold only if the list isn't typing.
+    static func detailFrame(_ split: Split, listOwnsFocus: Bool = false) -> CGRect {
+        split.detail.height < minimumDetailHeight && !listOwnsFocus ? split.list : split.detail
     }
 
     /// Both orientations use the workspace's clamped fold edges. Callers also

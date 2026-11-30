@@ -15,252 +15,113 @@ struct KeyboardSettingsView: View {
     var body: some View {
         @Bindable var appearance = appearance
 
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsH("keyboard & input")
+        Form {
 
-            ToggleRow(
-                title: "natural text editing",
-                subtitle: "mac-style word, line, and delete shortcuts in shells and terminal apps",
+            SettingsFormToggle(
+                title: "Natural Text Editing",
+                subtitle: "Mac-style word, line, and delete shortcuts in shells and terminal apps",
                 isOn: $appearance.naturalTextEditingEnabled
             )
-            .padding(.bottom, 22)
 
-            ToggleRow(
-                title: "show accessory bar",
-                subtitle: "row of special keys above the on-screen keyboard",
+            SettingsFormToggle(
+                title: "Show Accessory Bar",
+                subtitle: "Row of special keys above the on-screen keyboard",
                 isOn: $appearance.showAccessoryBar
             )
-            .padding(.bottom, 22)
 
-            ToggleRow(
-                title: "resize terminal with keyboard",
-                subtitle: "reflow terminal rows when the software keyboard appears or hides",
+            SettingsFormToggle(
+                title: "Resize Terminal with Keyboard",
+                subtitle: "Reflow terminal rows when the software keyboard appears or hides",
                 isOn: $appearance.resizeTerminalWithKeyboard
             )
-            .padding(.bottom, 22)
 
-            Field(label: "accessory bar layout") {
-                AccessoryBarEditor()
+            Section("Accessory Bar") {
+                NavigationLink("Accessory Bar Layout") {
+                    Form { AccessoryBarEditor() }
+                        .formStyle(.grouped)
+                        .navigationTitle("Accessory Bar Layout")
+                        .stackBoundary()
+                }
             }
 
-            Field(
-                label: "modifier behavior",
-                sub: "one-shot: tap \(KeyToken.control.rendered(appearance.modifierNotation)), then a key — modifier auto-clears after one press · sticky: tap to lock the modifier, tap again to release"
-            ) {
-                ModifierBehaviorSegmented()
+            Section {
+                Picker("Modifier Behavior", selection: $appearance.modifierBehavior) {
+                    Text("One-Shot").tag("oneShot")
+                    Text("Sticky").tag("sticky")
+                }
+                .pickerStyle(.menu)
+                Picker("Modifier Notation", selection: $appearance.modifierNotation) {
+                    ForEach(ModifierNotation.allCases) { notation in
+                        Text(notation.label).tag(notation)
+                            .accessibilityIdentifier("modifier-notation-\(notation.rawValue)")
+                    }
+                }
+                .pickerStyle(.menu)
+                VStack(alignment: .leading) {
+                    Text(Chord.cmd("n").rendered(appearance.modifierNotation))
+                    Text(Chord.cmdShift("e").rendered(appearance.modifierNotation))
+                    Text(Chord([.option], .left).rendered(appearance.modifierNotation))
+                    Text(Chord([.command], .return).rendered(appearance.modifierNotation))
+                }
+                .accessibilityIdentifier("modifier-notation-preview")
+            } header: {
+                Text("Modifiers")
+            } footer: {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("One-shot: tap \(KeyToken.control.rendered(appearance.modifierNotation)), then a key — modifier auto-clears after one press · sticky: tap to lock the modifier, tap again to release")
+                    Text("How modifier keys are written everywhere in the app — the accessory bar, the shortcut list, window tabs, and hints")
+                }
             }
 
-            Field(
-                label: "modifier notation",
-                sub: "how modifier keys are written everywhere in the app — the accessory bar, the shortcut list, window tabs, and hints"
-            ) {
-                ModifierNotationSegmented()
-            }
-
-            ToggleRow(
-                title: "hold \(KeyToken.command.rendered(appearance.modifierNotation)) for shortcuts",
-                subtitle: "with a hardware keyboard, hold \(KeyToken.command.rendered(appearance.modifierNotation)) for a moment to see every shortcut — let go to hide it",
+            SettingsFormToggle(
+                title: "Hold \(KeyToken.command.rendered(appearance.modifierNotation)) for Shortcuts",
+                subtitle: "With a hardware keyboard, hold \(KeyToken.command.rendered(appearance.modifierNotation)) for a moment to see every shortcut — let go to hide it",
                 isOn: $appearance.shortcutCheatSheetEnabled
             )
-            .padding(.bottom, 22)
 
             // Was an iPad-only read-only legend. Gated on nothing now: the
             // list is worth reading on iPhone too, and chord *editing* gates on
             // a hardware keyboard being attached rather than on the idiom.
-            Field(label: "shortcuts") {
+            SettingsFormField(label: "Shortcuts", sub: "Remap any app shortcut · add your own") {
                 ShortcutsSummaryCard()
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .formStyle(.grouped)
+        .stackBoundary()
     }
 }
-
-// MARK: - Shortcut legend (read-only)
-
-private struct ShortcutLegend: View {
-    @Environment(\.designTokens) private var T
-    @Environment(AppearancePreferences.self) private var appearance
-
-    private struct Row: Identifiable {
-        let keys: ChordDisplay
-        let label: LocalizedStringResource
-        /// Stable across notation changes, so `ForEach` identity doesn't churn
-        /// when the user flips the preference. Keyed on the untranslated
-        /// literal so identity is the same in every language.
-        var id: String { String(describing: label.key) }
-    }
-
-    private struct Group: Identifiable {
-        let title: LocalizedStringResource
-        let rows: [Row]
-        var id: String { String(describing: title.key) }
-    }
-
-    // Reference for the primary chords the app registers:
-    //   · global ⌘N / ⌘K / ⌘, live on hidden buttons in ContentView
-    //   · session ⌘⇧K / ⌘⇧J + the find / settings chords ride
-    //     TesseraTerminalContainer's UIKeyCommands (see
-    //     SessionSwitcher.swift for why letters, not ⌃Tab or ⌘⌥[ — both
-    //     are dropped by iPadOS before the keyCommand can match).
-    //     The bare ⌘[ / ⌘] brackets were reassigned to in-window pane
-    //     cycling, so session switching moved to the ⌘⇧K / ⌘⇧J letters.
-    //   · ⌘↩ connect lives on HostDetailView's regular-width connect button
-    //   · the tmux block is only active while a tmux session is attached;
-    //     the pane chords (⌘D / ⌘[ / ⌘] / ⇧⌘↩) only do anything once a
-    //     window holds more than one pane
-    private var groups: [Group] {
-        [
-            Group(title: "global", rows: [
-                Row(keys: .one(.cmd("n")), label: "new host"),
-                Row(keys: .one(.cmd("k")), label: "quick-switch palette"),
-                Row(keys: .one(Chord([.command], .character(","))), label: "settings"),
-                Row(keys: .one(.cmdShift("a")), label: "toggle agent center"),
-            ]),
-            Group(title: "sessions", rows: [
-                Row(keys: .pair(ChordPair(first: .cmdShift("k"), second: .cmdShift("j"))),
-                    label: "previous / next session"),
-                Row(keys: .one(.cmdShift("e")), label: "toggle files panel"),
-                Row(keys: .one(.cmd("r")), label: "refresh terminal"),
-                Row(keys: .one(Chord([.command], .return)), label: "connect (host editor)"),
-            ]),
-            Group(title: "find in scrollback", rows: [
-                Row(keys: .one(.cmd("f")), label: "open find bar"),
-                Row(keys: .pair(ChordPair(first: .cmd("g"), second: .cmdShift("g"))),
-                    label: "next / previous match"),
-                Row(keys: .pair(ChordPair(first: Chord([], .return),
-                                          second: Chord([.shift], .return))),
-                    label: "next / previous match (while searching)"),
-                Row(keys: .one(Chord([], .escape)), label: "close find bar"),
-            ]),
-            Group(title: "text editing", rows: [
-                Row(keys: .pair(ChordPair(first: Chord([.option], .left),
-                                          second: Chord([.option], .right))),
-                    label: "previous / next word"),
-                Row(keys: .pair(ChordPair(first: Chord([.command], .left),
-                                          second: Chord([.command], .right))),
-                    label: "start / end of line"),
-                Row(keys: .one(Chord([.option], .delete)), label: "delete word left"),
-                Row(keys: .one(Chord([.command], .delete)), label: "delete to start of line"),
-            ]),
-            Group(title: "tmux", rows: [
-                Row(keys: .one(.cmd("t")), label: "new window"),
-                Row(keys: .one(.cmdShift("w")), label: "close pane / window"),
-                Row(keys: .pair(ChordPair(first: .cmdShift("["), second: .cmdShift("]"))),
-                    label: "previous / next window"),
-                Row(keys: .range(ChordRange(modifiers: [.command], from: "1", to: "9")),
-                    label: "jump to window 1–9"),
-            ]),
-            Group(title: "panes", rows: [
-                Row(keys: .pair(ChordPair(first: .cmd("d"), second: .cmdShift("d"))),
-                    label: "split side-by-side / stacked"),
-                Row(keys: .pair(ChordPair(first: .cmd("["), second: .cmd("]"))),
-                    label: "previous / next pane"),
-                Row(keys: .one(Chord([.command, .shift], .return)), label: "zoom pane"),
-            ]),
-        ]
-    }
-
-    /// The key column has to fit the widest row. Words mode needs half again as
-    /// much room ("cmd-shift-k / cmd-shift-j"), so derive it rather than adding
-    /// a second magic number.
-    private var keyColumnWidth: CGFloat {
-        appearance.modifierNotation == .words ? 168 : 116
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            ForEach(groups) { group in
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(group.title)
-                        .font(Typography.kicker)
-                        .foregroundStyle(T.fgDim)
-                        .tracking(0.6)
-                        // Locale-aware uppercasing, unlike `.uppercased()`.
-                        .textCase(.uppercase)
-                        .padding(.bottom, 6)
-
-                    ForEach(group.rows) { row in
-                        HStack(alignment: .firstTextBaseline, spacing: 12) {
-                            Text(verbatim: row.keys.rendered(appearance.modifierNotation))
-                                .font(Typography.tesseraMono(size: 12, weight: .medium))
-                                .foregroundStyle(T.fg)
-                                .frame(minWidth: keyColumnWidth, alignment: .leading)
-                            Text(row.label)
-                                .font(Typography.tesseraMono(size: 12))
-                                .foregroundStyle(T.fgMuted)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 6)
-                        .overlay(alignment: .bottom) {
-                            if row.id != group.rows.last?.id {
-                                Rectangle().fill(T.border).frame(height: 1)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(T.panelBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(T.border, lineWidth: 1)
-        )
-    }
-}
-
-// MARK: - Accessory bar editor (preview + palette + restore-defaults)
 
 private struct AccessoryBarEditor: View {
     @Environment(AppearancePreferences.self) private var appearance
     @Environment(ShortcutStore.self) private var shortcutStore
     @Environment(\.designTokens) private var T
 
+    @State private var confirmRestore = false
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Group {
             previewCard
             paletteCard
-            HStack(spacing: 10) {
-                Button {
-                    appearance.accessoryBarKeys = AccessoryChip.defaultBarOrder.map(\.rawValue)
-                } label: {
-                    Text("restore defaults")
-                        .font(Typography.tesseraMono(size: 12))
-                        .foregroundStyle(T.fgMuted)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 14)
-                        .background(T.inputBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7)
-                                .stroke(T.border, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-                Spacer(minLength: 0)
+            Section {
+                Button("Restore Defaults", role: .destructive) { confirmRestore = true }
+                    .confirmationDialog("Restore Defaults", isPresented: $confirmRestore, titleVisibility: .visible) {
+                        Button("Restore Defaults", role: .destructive) {
+                            appearance.accessoryBarKeys = AccessoryChip.defaultBarOrder.map(\.rawValue)
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
+            } footer: {
+                Text("Tap a palette chip to add · tap a preview chip to remove · long-press a preview chip to drag-reorder · dimmed palette entries are already on the bar\nshortcuts you write appear under Your Shortcuts — add one from Keyboard Shortcuts above\n⌘ is different from the other modifiers: it runs a Tessera shortcut instead of sending anything to the remote, so app shortcuts work without a hardware keyboard")
             }
-            Text("tap a palette chip to add · tap a preview chip to remove · long-press a preview chip to drag-reorder · dimmed palette entries are already on the bar\nshortcuts you write appear under YOUR SHORTCUTS — add one from keyboard shortcuts above\n⌘ is different from the other modifiers: it runs a Tessera shortcut instead of sending anything to the remote, so app shortcuts work without a hardware keyboard")
-                .font(Typography.tesseraMono(size: 11))
-                .foregroundStyle(T.fgDim)
-                .lineSpacing(2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .stackBoundary()
     }
 
     // MARK: preview
 
     private var previewCard: some View {
         @Bindable var appearance = appearance
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("PREVIEW")
-                .font(Typography.tesseraMono(size: 9))
-                .foregroundStyle(T.fgFaint)
-                .tracking(1)
-                .padding(.leading, 4)
-
+        return Section("Preview") {
             ScrollView(.horizontal, showsIndicators: false) {
                 DraggableChipBar(
                     keys: $appearance.accessoryBarKeys,
@@ -283,39 +144,23 @@ private struct AccessoryBarEditor: View {
                 AccessoryBarOverflowFade(background: T.panelBg)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(T.panelBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(T.border, lineWidth: 1)
-        )
     }
 
     // MARK: palette
 
     private var paletteCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        Group {
             // Yours first: it's the section a user goes looking for, and the
             // only one whose contents they authored.
             if !customItems.isEmpty {
-                paletteSection("your shortcuts", items: customItems)
+                paletteSection("Your Shortcuts", items: customItems)
             }
-            paletteSection("navigation", chips: navChips)
-            paletteSection("modifiers", chips: modifierChips)
-            paletteSection("control shortcuts", chips: controlChips)
-            paletteSection("function keys", chips: fkeyChips)
-            paletteSection("symbols", chips: symbolChips)
+            paletteSection("Navigation", chips: navChips)
+            paletteSection("Modifiers", chips: modifierChips)
+            paletteSection("Control Shortcuts", chips: controlChips)
+            paletteSection("Function Keys", chips: fkeyChips)
+            paletteSection("Symbols", chips: symbolChips)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(T.panelBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(T.border, lineWidth: 1)
-        )
     }
 
     private func paletteSection(_ title: LocalizedStringKey, chips: [AccessoryChip]) -> some View {
@@ -323,16 +168,12 @@ private struct AccessoryBarEditor: View {
     }
 
     private func paletteSection(_ title: LocalizedStringKey, items: [AccessoryBarItem]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(Typography.tesseraMono(size: 9))
-                .foregroundStyle(T.fgFaint)
-                .tracking(1)
-                .textCase(.uppercase)
-
+        Section {
             FlowChipRow(items: items, current: Set(appearance.accessoryBarKeys), accent: T.accent) { item in
                 add(item)
             }
+        } header: {
+            Text(title)
         }
     }
 
@@ -392,9 +233,9 @@ private struct ChipLabel: View {
 
     var body: some View {
         labelView
-            .font(Typography.tesseraMono(size: chipFontSize, weight: .medium))
+            .font(Typography.ui(size: chipFontSize, weight: .medium))
             .foregroundStyle(foreground)
-            .frame(minWidth: 36, minHeight: 30)
+            .frame(minWidth: 44, minHeight: 44)
             .padding(.horizontal, 10)
             .background(background)
             .clipShape(RoundedRectangle(cornerRadius: 7))
@@ -528,122 +369,5 @@ private struct HFlow: Layout {
             rows[i].height = max(rows[i].height, size.height)
         }
         return rows
-    }
-}
-
-// MARK: - Modifier behavior segmented control
-
-private struct ModifierBehaviorSegmented: View {
-    @Environment(AppearancePreferences.self) private var appearance
-    @Environment(\.designTokens) private var T
-
-    var body: some View {
-        @Bindable var appearance = appearance
-
-        HStack(spacing: 2) {
-            segment("one-shot", value: "oneShot", binding: $appearance.modifierBehavior)
-            segment("sticky", value: "sticky", binding: $appearance.modifierBehavior)
-        }
-        .padding(3)
-        .background(T.inputBg)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(
-            RoundedRectangle(cornerRadius: 9)
-                .stroke(T.border, lineWidth: 1)
-        )
-        .fixedSize()
-    }
-
-    private func segment(_ label: LocalizedStringKey, value: String, binding: Binding<String>) -> some View {
-        let active = binding.wrappedValue == value
-        return Button {
-            binding.wrappedValue = value
-        } label: {
-            Text(label)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(active ? T.accent : T.fgMuted)
-                .padding(.vertical, 7)
-                .padding(.horizontal, 14)
-                .background(active ? T.accentSoft : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-// MARK: - Modifier notation segmented control
-
-/// Glyphs (⌘⇧E) vs words (cmd-shift-e). Sits directly under modifier behavior —
-/// the two are the pair of "how modifiers work / how they're written" controls.
-private struct ModifierNotationSegmented: View {
-    @Environment(AppearancePreferences.self) private var appearance
-    @Environment(\.designTokens) private var T
-
-    var body: some View {
-        @Bindable var appearance = appearance
-
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 2) {
-                ForEach(ModifierNotation.allCases) { notation in
-                    segment(notation, binding: $appearance.modifierNotation)
-                }
-            }
-            .padding(3)
-            .background(T.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9)
-                    .stroke(T.border, lineWidth: 1)
-            )
-            .fixedSize()
-
-            // A live sample beats describing the difference in prose.
-            HStack(spacing: 8) {
-                ForEach(sampleChords, id: \.self) { rendered in
-                    Text(rendered)
-                        .font(Typography.tesseraMono(size: 11, weight: .medium))
-                        .foregroundStyle(T.fg)
-                        .padding(.vertical, 4)
-                        .padding(.horizontal, 8)
-                        .background(T.inputBgSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(T.border, lineWidth: 1)
-                        )
-                }
-            }
-            .accessibilityIdentifier("modifier-notation-preview")
-        }
-    }
-
-    private var sampleChords: [String] {
-        let n = appearance.modifierNotation
-        return [
-            Chord.cmd("n").rendered(n),
-            Chord.cmdShift("e").rendered(n),
-            Chord([.option], .left).rendered(n),
-            Chord([.command], .return).rendered(n),
-        ]
-    }
-
-    private func segment(
-        _ notation: ModifierNotation,
-        binding: Binding<ModifierNotation>
-    ) -> some View {
-        let active = binding.wrappedValue == notation
-        return Button {
-            binding.wrappedValue = notation
-        } label: {
-            Text(notation.label)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(active ? T.accent : T.fgMuted)
-                .padding(.vertical, 7)
-                .padding(.horizontal, 14)
-                .background(active ? T.accentSoft : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("modifier-notation-\(notation.rawValue)")
     }
 }

@@ -1,0 +1,1204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera — diff viewer</title>
+<style>
+
+  @font-face{font-family:"JetBrains Mono";
+    src:url("../../../SharedAssets/fonts/font/jetbrains_mono.ttf") format("truetype");
+    font-weight:100 800;font-display:swap}
+  :root{
+    /* DesignTokens dark */
+    --bg:#000; --panel:#0A0A0A; --input:#141414; --input-soft:#1C1C1E; --chrome-solid:#1C1C1E;
+    --fg:#FFF; --fg-muted:rgba(235,235,245,.60); --fg-dim:rgba(235,235,245,.35); --fg-faint:rgba(235,235,245,.18);
+    --accent:#5B9FFF; --accent-soft:rgba(91,159,255,.14);
+    --green:#30D158; --red:#FF453A; --amber:#FF9F0A;
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.14);
+    --sidebar-tint:rgba(210,210,214,.18);
+    /* system fills used by the proposal */
+    --fill:rgba(118,118,128,.24); --fill2:rgba(118,118,128,.16); --row:#2C2C2E; --grouped:#1C1C1E;
+    --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro","Helvetica Neue",sans-serif;
+    --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro","Helvetica Neue",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:#17181b;color:var(--fg);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+  svg.i{width:1em;height:1em;display:inline-block;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  svg.i.f{fill:currentColor;stroke:none}
+
+  /* ---------- page ---------- */
+  .page{max-width:1780px;margin:0 auto;padding:36px 28px 80px}
+  .mast h1{font:600 26px/1.2 var(--display);letter-spacing:-.2px}
+  .mast p{color:var(--fg-muted);font-size:14px;line-height:1.6;margin-top:6px;max-width:980px}
+  .specbar{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;margin-top:20px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--border)}
+  .specbar>div{background:#111214;padding:12px 14px}
+  .specbar .k{font-size:11px;color:var(--fg-dim);letter-spacing:.3px}
+  .specbar .v{font-size:13.5px;margin-top:4px;line-height:1.4}
+  .specbar .n{font-size:11.5px;color:var(--fg-dim);margin-top:4px;line-height:1.5}
+  .oq{margin-top:18px;border:1px solid rgba(255,159,10,.35);border-radius:12px;background:rgba(255,159,10,.05);padding:14px 16px}
+  .oq h2{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--amber);font-weight:600}
+  .oq ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:12px 28px}
+  .oq li{font-size:13px;line-height:1.55;color:#d5d5dc;padding-left:28px;position:relative}
+  .oq li .qn{position:absolute;left:0;top:1px;width:19px;height:19px;border-radius:10px;border:1px dashed var(--amber);color:var(--amber);font-size:11px;display:flex;align-items:center;justify-content:center}
+  .oq li span.o{display:block;color:#9a9aa2;font-size:12px;margin-top:3px}
+  .oq li span.o b{color:var(--amber);font-weight:500}
+  nav.toc{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+  nav.toc a{color:var(--fg-muted);text-decoration:none;font-size:12.5px;border:1px solid var(--border-strong);border-radius:999px;padding:5px 12px}
+  nav.toc a:hover{color:var(--fg);background:var(--fill2)}
+  .modes{display:inline-flex;margin-left:auto;border:1px solid var(--border-strong);border-radius:999px;overflow:hidden}
+  .modes button{background:none;border:0;color:var(--fg-muted);font:500 12.5px var(--sans);padding:5px 12px;cursor:pointer}
+  .modes button.on{background:var(--fill);color:var(--fg)}
+
+  section.board{margin-top:46px}
+  section.board>h2{font:600 19px/1.3 var(--display)}
+  section.board>h2 .num{color:var(--fg-dim);font-weight:500;margin-right:8px}
+  section.board>.lede{color:var(--fg-muted);font-size:13.5px;margin-top:4px;line-height:1.55;max-width:1100px}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:14px;align-items:start}
+  body.only-before .pair figure.after, body.only-after .pair figure.before{display:none}
+  body.only-before .pair, body.only-after .pair{grid-template-columns:1fr}
+  figure{min-width:0}
+  .pairs{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:14px;align-items:start}
+  figcaption{font-size:12.5px;color:var(--fg-muted);margin-top:8px;line-height:1.5}
+  figcaption b{color:var(--fg);font-weight:600}
+  .dev{position:relative;border-radius:18px;overflow:hidden;box-shadow:0 0 0 1px #2a2b30,0 18px 50px rgba(0,0,0,.45);background:#000}
+  .scr{position:absolute;left:0;top:0;transform-origin:0 0;background:#000;color:var(--fg);font-family:var(--sans);overflow:hidden}
+  .stat{height:24px;display:flex;justify-content:space-between;align-items:center;padding:0 22px;font:600 13px var(--sans)}
+  .brow{height:56px;display:flex;gap:10px;align-items:center;padding:0 12px}
+  .cap{height:46px;border-radius:23px;background:rgba(58,58,60,.78);display:flex;align-items:center;justify-content:space-around;padding:0 8px;font-size:21px;color:#ddd}
+  .cap .dim{color:#666}.cap .acc{color:var(--accent)}
+  .cap.addr{flex:1;flex-direction:column;align-items:flex-start;justify-content:center;padding:0 18px;position:relative}
+  .ad1{font:500 15px var(--mono)}.ad2{font:12px var(--mono);color:var(--fg-muted);margin-top:2px}
+  .cap.addr .rl{position:absolute;right:18px;top:12px}
+  .i.small{font-size:12px}
+  .tabs{height:44px;margin:4px 12px 0;border-radius:14px;background:rgba(44,44,46,.9);display:flex;align-items:center;padding:0 6px;gap:4px;overflow:hidden}
+  .tab{flex:1;font:14px var(--sans);color:#cfcfd4;padding:0 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid #48484a}
+  .tab.on{background:rgba(99,99,102,.55);border-radius:10px;height:34px;display:flex;align-items:center;gap:8px;border:0;color:#fff;font-weight:600;flex:1.2}
+  .tab.on .tt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .tab .x{color:#aaa}
+  /* review toolbar: one solid bar, never floating over the diff */
+  .tbar{height:46px;margin-top:4px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:.5px solid var(--border-strong);background:var(--chrome-solid);font-size:13px;color:var(--fg-muted)}
+  .tb{width:40px;height:40px;display:flex;align-items:center;justify-content:center;font-size:20px;color:#cfcfd4;position:relative}
+  .tb.cm i{position:absolute;right:3px;top:4px;font:600 10px var(--sans);font-style:normal;background:var(--accent);color:#000;border-radius:7px;padding:0 4px;line-height:14px}
+  .sum{font:13px var(--sans);color:var(--fg-muted);margin-left:4px}.sum b{font:500 12.5px var(--mono);margin-left:4px}
+  .pa{color:var(--green);font:500 12px var(--mono)}.pr{color:var(--red);font:500 12px var(--mono);margin-left:5px}
+  .sp{flex:1}
+  .vw2{display:flex;gap:6px;align-items:center;font:13px var(--sans);color:var(--fg-muted)}.vw2 svg{font-size:16px}
+  .sep{width:1px;height:22px;background:var(--border-strong);margin:0 6px}
+  .step{display:flex;align-items:center;gap:4px;font-size:18px;color:#cfcfd4}.step i{font:500 12.5px var(--mono);font-style:normal;color:var(--fg-muted);padding:0 4px}
+  .send{margin-left:6px;height:32px;border-radius:16px;background:var(--accent);color:#000;font:600 14px var(--sans);display:flex;align-items:center;gap:7px;padding:0 14px}
+  .send i{font-style:normal;background:rgba(0,0,0,.18);border-radius:8px;padding:0 6px;font-size:12px}
+  .body{position:absolute;left:0;right:0;top:178px;bottom:0;display:flex}
+  .flist{border-right:.5px solid var(--border-strong);padding-top:6px;overflow:hidden;background:#050505}
+  .tr{height:30px;display:flex;align-items:center;gap:6px;font:13px var(--sans);color:#d6d6db;padding-right:10px;white-space:nowrap}
+  .tr.d{color:var(--fg-muted)}.tr .chev{font-size:12px;color:var(--fg-dim)}.tr .fold{font-size:15px;color:#8e8e93}
+  .tr .fi{font-size:14px;color:#8e8e93}
+  .tr .nm{flex:1;overflow:hidden;text-overflow:ellipsis;font:12.5px var(--mono)}
+  .tr.sel{background:rgba(118,118,128,.28)}
+  .tr .vw{font-size:15px;color:var(--fg-dim);margin-left:6px}.tr .vw.on{color:var(--green)}
+  .tr.flat{height:44px}.tr.flat .m{color:var(--fg-dim);font:12px var(--mono);width:16px}
+  .tr.flat .nm em{display:block;font-style:normal;color:var(--fg-dim);font-size:11px;margin-top:2px}
+  .diff{flex:1;position:relative;overflow:hidden;min-width:0}
+  .fh{height:40px;display:flex;align-items:center;gap:8px;padding:0 10px 0 12px;border-bottom:.5px solid var(--border-strong);background:#0d0d0f;font-size:15px}
+  .fh .dim{color:var(--fg-dim)}.fh .path{font:500 13px var(--mono);color:var(--fg)}
+  .bars{display:flex;gap:2px;margin:0 6px}.bars i{width:8px;height:8px;border-radius:2px;background:#3a3a3c}.bars i.g{background:var(--green)}.bars i.r{background:var(--red)}
+  .vbox{height:28px;border:1px solid var(--border-strong);border-radius:7px;display:flex;align-items:center;gap:6px;padding:0 10px;font:13px var(--sans);color:#d6d6db}
+  .fh .tb{width:36px;height:36px;font-size:18px}
+  .rows{font:12px/1 var(--mono)}
+  .row{display:flex;align-items:center;white-space:pre;color:#d0d0d5}
+  .row .ln{width:48px;text-align:right;padding-right:10px;color:var(--fg-dim);font-size:11px;flex:none}
+  .row .sg{width:16px;flex:none;color:var(--fg-dim)}
+  .row.add{background:rgba(48,209,88,.10)}.row.add .sg{color:var(--green)}.row.add .ln{background:rgba(48,209,88,.14)}
+  .row.del{background:rgba(255,69,58,.10)}.row.del .sg{color:var(--red)}.row.del .ln{background:rgba(255,69,58,.14)}
+  .row.sel{box-shadow:inset 2px 0 0 var(--accent);background:rgba(91,159,255,.16)}
+  .hunk{display:flex;align-items:center;background:rgba(91,159,255,.08);color:var(--fg-dim);font:11.5px var(--mono);white-space:pre}
+  .hunk .hg{width:64px;flex:none;display:flex;justify-content:center;font-size:15px;color:var(--accent);background:rgba(91,159,255,.14);align-self:stretch;align-items:center}
+  .hunk .hl{padding-left:10px;flex:1}.hunk .hn{padding-right:14px;font-family:var(--sans);font-size:11.5px}
+  .inl{margin:6px 14px 8px 64px;border:1px solid var(--border-strong);border-radius:12px;background:#151517;padding:10px 12px;font-family:var(--sans);white-space:normal}
+  .inl-h{font:600 13px var(--sans);color:var(--fg)}
+  .inl-f{margin-top:8px;min-height:64px;border:1px solid var(--accent);border-radius:8px;padding:8px 10px;font:14px var(--sans);color:#e5e5ea;background:#0b0b0c}
+  .caret{display:inline-block;width:2px;height:16px;background:var(--accent);vertical-align:-3px;margin-left:1px}
+  .inl-b{display:flex;justify-content:flex-end;gap:8px;margin-top:8px}
+  .tbtn{height:30px;border-radius:15px;padding:0 14px;display:flex;align-items:center;font:500 13.5px var(--sans);background:var(--fill);color:#e5e5ea}
+  .tbtn.pri{background:var(--accent);color:#000;font-weight:600}
+  .insp{border-left:.5px solid var(--border-strong);background:#0b0b0c;padding:0 12px;display:flex;flex-direction:column;gap:10px}
+  .ih{height:44px;display:flex;align-items:center;font:600 16px var(--sans)}.ih .dim{color:var(--fg-dim);font-size:16px}
+  .card{border-radius:12px;background:#1c1c1e;padding:10px 12px}.ch{font:11.5px var(--mono);color:var(--fg-dim)}.cb{font:14px/1.4 var(--sans);margin-top:5px;color:#e5e5ea}
+  .ifoot{margin-top:auto;margin-bottom:18px;font:13px var(--sans);color:var(--fg-muted)}
+  .menu{position:absolute;width:236px;border-radius:14px;background:rgba(44,44,46,.97);box-shadow:0 12px 40px rgba(0,0,0,.6),0 0 0 .5px rgba(255,255,255,.12);padding:6px 0;font:15px var(--sans);z-index:5}
+  .mh{font:600 12px var(--sans);color:var(--fg-dim);padding:8px 16px 4px}
+  .mi{height:36px;display:flex;align-items:center;padding:0 16px 0 40px;position:relative;color:#f2f2f7}
+  .mi .ck{position:absolute;left:14px;font-size:16px;color:#f2f2f7}
+  .mi .kb{margin-left:auto;color:var(--fg-dim);font-size:13px}
+  .msep{height:.5px;background:rgba(255,255,255,.14);margin:6px 0}
+  .qm{position:absolute;border:2px dashed var(--amber);border-radius:10px;pointer-events:none;z-index:6}
+  .qm span{position:absolute;left:-13px;top:-13px;width:26px;height:26px;border-radius:13px;background:var(--amber);color:#000;font:700 14px var(--sans);display:flex;align-items:center;justify-content:center}
+  /* Android: Material 3 tones, same structure */
+  .scr.android{font-family:Roboto,var(--sans)}
+  .stat.and{font:500 13px Roboto,var(--sans)}
+  .brow.and{height:64px;gap:4px}
+  .mtb{width:48px;height:48px;display:flex;align-items:center;justify-content:center;font-size:22px;color:#e3e3e3}
+  .addr2{flex:1;height:48px;border-radius:24px;background:#2b2930;display:flex;flex-direction:column;justify-content:center;padding:0 20px}
+  .tabs.and{border-radius:24px;background:#211f26;margin-top:0}
+  .tabs.and .tab.on{background:#4a4458;border-radius:18px}
+  .tbar.and{height:56px;background:#141218}
+  .tbar.and .send{height:40px;border-radius:20px;background:#d0bcff;color:#381e72;font-family:Roboto,var(--sans);font-weight:500}
+  .tbar.and .tb{width:48px;height:48px;font-size:22px}
+  .scr.android .body{top:200px}
+  .fh.and .vbox{border-radius:8px}
+  .menu.and{border-radius:4px;background:#2b2930;width:224px}
+  .menu.and .mi{height:48px}
+  .inl.and{border-radius:16px;background:#211f26}
+  .inl.and .tbtn{border-radius:20px;height:36px}
+  .inl.and .tbtn.pri{background:#d0bcff;color:#381e72}
+
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M9.5 4.5v15M5.5 8h2M5.5 11h2"/></symbol>
+    <symbol id="sidebarR" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M14.5 4.5v15M16.5 8h2M16.5 11h2"/></symbol>
+    <symbol id="chevL" viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></symbol>
+    <symbol id="chevR" viewBox="0 0 24 24"><path d="M9 4.5 16.5 12 9 19.5"/></symbol>
+    <symbol id="chevD" viewBox="0 0 24 24"><path d="M5.5 9 12 15.5 18.5 9"/></symbol>
+    <symbol id="chevUD" viewBox="0 0 24 24"><path d="M8 9.5 12 5.5l4 4M8 14.5l4 4 4-4"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4.5v15M4.5 12h15"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.2"/><path d="m15.2 15.2 5 5"/></symbol>
+    <symbol id="filter" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M7.5 9.5h9M9.5 12.5h5M11 15.5h2"/></symbol>
+    <symbol id="compose" viewBox="0 0 24 24"><path d="M11 4.5H6.5a2.5 2.5 0 0 0-2.5 2.5v10.5A2.5 2.5 0 0 0 6.5 20H17a2.5 2.5 0 0 0 2.5-2.5V13"/><path d="m17.6 3.6 2.8 2.8-8.6 8.6-3.6.8.8-3.6z"/></symbol>
+    <symbol id="ellipsis" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/></symbol>
+    <symbol id="sparkles" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10 3.5c.5 3.6 2 5.6 6 6.5-4 .9-5.5 2.9-6 6.5-.5-3.6-2-5.6-6-6.5 4-.9 5.5-2.9 6-6.5zM18 13.5c.3 1.9 1 2.8 3 3.2-2 .4-2.7 1.3-3 3.2-.3-1.9-1-2.8-3-3.2 2-.4 2.7-1.3 3-3.2z"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><rect x="3.5" y="9" width="14" height="11" rx="2.5"/><path d="M7 6h11a2.5 2.5 0 0 1 2.5 2.5V16"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M5.5 18.5l1.9-1.9M16.6 7.4l1.9-1.9"/><circle cx="12" cy="12" r="6.6"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    <symbol id="desktop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M9 20h6M12 16v4"/></symbol>
+    <symbol id="bubble" viewBox="0 0 24 24"><path d="M5.5 4.5h13A2.5 2.5 0 0 1 21 7v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5v-3.5h-1A2.5 2.5 0 0 1 3 15V7a2.5 2.5 0 0 1 2.5-2.5z"/></symbol>
+    <symbol id="share" viewBox="0 0 24 24"><path d="M12 3.5v11M8 7.5l4-4 4 4M8.5 10.5H6.5A1.5 1.5 0 0 0 5 12v7a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-7a1.5 1.5 0 0 0-1.5-1.5h-2"/></symbol>
+    <symbol id="tabs" viewBox="0 0 24 24"><rect x="8" y="8" width="12.5" height="12.5" rx="2.5"/><path d="M16 4.5H6A2.5 2.5 0 0 0 3.5 7v10"/></symbol>
+    <symbol id="reload" viewBox="0 0 24 24"><path d="M19 12.5a7 7 0 1 1-2-5M19.5 3.8v4.4h-4.4"/></symbol>
+    <symbol id="xmark" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="arrowUp" viewBox="0 0 24 24"><path d="M12 19.5v-15M6 10.5l6-6 6 6"/></symbol>
+    <symbol id="arrowDown" viewBox="0 0 24 24"><path d="M12 4.5v15M6 13.5l6 6 6-6"/></symbol>
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5"/></symbol>
+    <symbol id="doc" viewBox="0 0 24 24"><path d="M7 3h6.8L19 8.2V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M13.5 3v5.5H19"/></symbol>
+    <symbol id="pencil" viewBox="0 0 24 24"><path d="m4.5 19.5 1-4.2L16.2 4.6l3.2 3.2L8.7 18.5z"/></symbol>
+    <symbol id="checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8 12.3 2.7 2.7L16.2 9.5" stroke="#000" stroke-width="2"/></symbol>
+    <symbol id="dashc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke-dasharray="3 3"/></symbol>
+    <symbol id="warn" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10.3 4.2a2 2 0 0 1 3.4 0l7.6 13.3A2 2 0 0 1 19.6 20.5H4.4a2 2 0 0 1-1.7-3L10.3 4.2z"/><path d="M12 9.5v4.5M12 17h.01" stroke="#1C1C1E" stroke-width="2"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.7l2 2h7.3A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></symbol>
+    <symbol id="viewfinder" viewBox="0 0 24 24"><path d="M4 9V6.5A2.5 2.5 0 0 1 6.5 4H9M15 4h2.5A2.5 2.5 0 0 1 20 6.5V9M20 15v2.5a2.5 2.5 0 0 1-2.5 2.5H15M9 20H6.5A2.5 2.5 0 0 1 4 17.5V15"/></symbol>
+    <symbol id="windows" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M12 4.5v15"/></symbol>
+    <symbol id="arrows" viewBox="0 0 24 24"><path d="M4 8.5h14.5M15 5l3.5 3.5L15 12M20 15.5H5.5M9 12l-3.5 3.5L9 19"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l1 13a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l1-13"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
+    <symbol id="halfc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></symbol>
+    <symbol id="kbd" viewBox="0 0 24 24"><rect x="2.8" y="6" width="18.4" height="12" rx="2.2"/><path d="M6.5 9.8h.01M10 9.8h.01M13.5 9.8h.01M17 9.8h.01M8 14.2h8"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3.2 5 6v5.2c0 4.3 3 7.9 7 9.6 4-1.7 7-5.3 7-9.6V6z"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M15.5 12v2"/></symbol>
+    <symbol id="flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5L5 18.5A1.6 1.6 0 0 0 6.4 21h11.2a1.6 1.6 0 0 0 1.4-2.5L13.5 9V3.5M7.5 15h9"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12.5h4l2-5 4 10 2.5-6.5 1.5 1.5H21"/></symbol>
+    <symbol id="infinity" viewBox="0 0 24 24"><path d="M12 12c-2-2.6-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.4 5.5-4zm0 0c2 2.6 3.6 4 5.5 4a4 4 0 0 0 0-8c-1.9 0-3.5 1.4-5.5 4z"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.5M12 7.8h.01"/></symbol>
+    <symbol id="palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 0 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.8 0-1 .8-1.6 1.8-1.6h2.1a3.8 3.8 0 0 0 3.8-3.8C20.5 6.8 16.7 3.5 12 3.5z"/><path d="M7.6 11.2h.01M9.5 7.6h.01M14 7.4h.01"/></symbol>
+    <symbol id="sync" viewBox="0 0 24 24"><rect x="2.8" y="5" width="12" height="9" rx="1.6"/><rect x="15.5" y="8" width="5.7" height="11" rx="1.4"/><path d="M6 18h6"/></symbol>
+  
+    <symbol id="chl" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+    <symbol id="chr" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+    <symbol id="chd" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+    <symbol id="aup" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="adn" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="sq" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3"/></symbol>
+    <symbol id="sqc" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="3" fill="currentColor" stroke="none"/><path d="m8.5 12.2 2.4 2.4 4.8-5" stroke="#000"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/></symbol>
+    <symbol id="chk" viewBox="0 0 24 24"><path d="m5.5 12.5 4.2 4.2 8.8-9.4"/></symbol>
+  </defs>
+</svg>
+<div class="page">
+  <header class="mast">
+    <h1>Diff viewer on iPad and Android tablets</h1>
+    <p>GitHub's layout: one toolbar row above the diff, a sticky header per file, compact rows, and nothing floating over the code. The browser's address bar and tabs stay as they are. Phones keep today's bar (‹ n of m ›, comments, Send).</p>
+    <div class="specbar">
+      <div><div class="k">Toolbar</div><div class="v">One solid 46 pt row</div><div class="n">files ± · viewed · ↑ change ↓ · ⚙ · 💬 · Send Review</div></div>
+      <div><div class="k">File header</div><div class="v">Sticky 40 pt row</div><div class="n">path, copy, +/−, Viewed, comment on file, ⋯</div></div>
+      <div><div class="k">Rows</div><div class="v">22 pt, 12 pt mono</div><div class="n">about 34 lines on a landscape iPad (today 15)</div></div>
+      <div><div class="k">Hidden lines</div><div class="v">In the hunk row</div><div class="n">↕ in the gutter expands them; no separate “Show N lines” bar</div></div>
+      <div><div class="k">Android</div><div class="v">Same layout, Material 3</div><div class="n">48 dp targets, sentence case, M3 menus and buttons</div></div>
+    </div>
+
+    <div class="oq">
+      <h2>Open questions — marked on the frames below</h2>
+      <ol>
+        <li><span class="qn">1</span>Row height. Today every diff line is 44 pt tall, so an iPad screen shows about 15 lines.
+          <span class="o"><b>Drawn:</b> 22 pt rows, like GitHub's; tap a line to comment on it. <b>Or:</b> 30 pt rows, a little looser and easier to hit with a finger.</span></li>
+        <li><span class="qn">2</span>The view switches (Unified / Side by Side, Changes Only / Full File, Wrap Lines). Today they float as a second row of segmented controls.
+          <span class="o"><b>Drawn:</b> one ⚙ menu in the toolbar, like GitHub's settings menu. <b>Or:</b> Unified / Side by Side stays a visible segmented switch in the toolbar; the rest go in ⚙.</span></li>
+        <li><span class="qn">3</span>The file list.
+          <span class="o"><b>Drawn:</b> a folder tree like GitHub's, each file with its +/− and a viewed check. <b>Or:</b> today's flat list, each file's folder under its name.</span></li>
+        <li><span class="qn">4</span>Writing a comment on a line.
+          <span class="o"><b>Drawn:</b> the composer opens inline under the line, like GitHub; the Comments column lists them all. <b>Or:</b> keep today's popover pointing at the line.</span></li>
+        <li><span class="qn">5</span>Sending the review.
+          <span class="o"><b>Drawn:</b> a prominent Send Review button at the toolbar's right end with the comment count, like GitHub's Submit review; the 💬 button opens the Comments column. <b>Or:</b> Send stays inside the Comments column only.</span></li>
+      </ol>
+    </div>
+  </header>
+
+  <section class="board">
+    <h2><span class="num">1</span>iPad landscape</h2>
+    <p class="lede">The diff starts right under the toolbar and file header; nothing covers the first rows.</p>
+    <figure style="margin-top:14px"><div class="dev" style="width:1366.0px;height:1024.0px">
+<div class="scr" style="width:1366px;height:1024px;transform:scale(1.0)">
+
+<div class="stat"><span>2:36 PM&nbsp;&nbsp;Wed Nov 25</span><span>100%</span></div>
+<div class="brow">
+  <div class="cap" style="width:150px"><svg class="i"><use href="#sidebar"/></svg><svg class="i dim"><use href="#chl"/></svg><svg class="i dim"><use href="#chr"/></svg></div>
+  <div class="cap addr"><span class="ad1"><svg class="i small"><use href="#expand"/></svg> native-polish</span><span class="ad2">mac mini · Live</span><svg class="i rl"><use href="#reload"/></svg></div>
+  <div class="cap" style="width:150px"><svg class="i"><use href="#bubble"/></svg><svg class="i acc"><use href="#share"/></svg><svg class="i"><use href="#ellipsis"/></svg></div>
+  <div class="cap" style="width:104px"><svg class="i"><use href="#plus"/></svg><svg class="i"><use href="#tabs"/></svg></div>
+</div>
+<div class="tabs">
+  <span class="tab">terminal-symbo…</span><span class="tab">Tessera — chang…</span><span class="tab">Tessera — pane to…</span>
+  <span class="tab">Greenhouse Senso…</span><span class="tab">Tessera — native p…</span>
+  <span class="tab on"><svg class="i x"><use href="#xmark"/></svg><span class="tt">native-polish</span></span>
+</div>
+<div class="tbar">
+  <span class="tb"><svg class="i"><use href="#sidebar"/></svg></span>
+  <span class="sum">17 files <b class="pa">+280</b> <b class="pr">−47</b></span>
+  <span class="sp"></span>
+  <span class="vw2"><svg class="i"><use href="#halfc"/></svg> 3 / 17 viewed</span>
+  <span class="sep"></span>
+  <span class="step"><svg class="i"><use href="#aup"/></svg><i>2 / 8</i><svg class="i"><use href="#adn"/></svg></span>
+  <span class="sep"></span>
+  <span class="tb"><svg class="i"><use href="#gear"/></svg></span>
+  <span class="tb cm"><svg class="i"><use href="#bubble"/></svg><i>2</i></span>
+  <span class="send">Send Review <i>2</i></span>
+</div>
+<div class="body">
+  <div class="flist" style="width:272px"><div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Tessera</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Navigation</span></div>
+<div class="tr f sel" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">SessionTmuxChrome.swift</span><span class="pa">+28</span><span class="pr">−32</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">WhatsNewCard.swift</span><span class="pa">+4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">Localizable.xcstrings</span><span class="pa">+164</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraTests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingControllerTests.swift</span><span class="pa">+5</span><span class="pr">−4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraUITests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">TerminalScrollHarnessTests.swift</span><span class="pa">+5</span><span class="pr">−6</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">VisualCaptureProbe.swift</span><span class="pa">+2</span><span class="pr">−2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>android/app/src/main</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>kotlin/…/onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingCard.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingStep.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>res</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-de/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-es/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-fr/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-ja/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div></div>
+  <div class="diff">
+    <div class="fh">
+  <svg class="i dim"><use href="#chd"/></svg><span class="path">Tessera/Navigation/SessionTmuxChrome.swift</span><svg class="i dim"><use href="#copy"/></svg>
+  <span class="sp"></span>
+  <span class="pa">+28</span><span class="pr">−32</span><span class="bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="r"></i><i></i></span>
+  <span class="vbox"><svg class="i"><use href="#sq"/></svg> Viewed</span>
+  <span class="tb"><svg class="i"><use href="#bubble"/></svg></span><span class="tb"><svg class="i"><use href="#ellipsis"/></svg></span>
+</div>
+    <div class="rows"><div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -582,7 +582,11 @@ struct SessionTopBar: View {</span><span class="hn">581 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">582</span><span class="sg"></span><span class="tx">            if let peerName = tmux.gridAuthority.peerDisplayName {</span></div>
+<div class="row " style="height:22px"><span class="ln">583</span><span class="sg"></span><span class="tx">                continuedElsewhereChip(peerName: peerName)</span></div>
+<div class="row " style="height:22px"><span class="ln">584</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">585</span><span class="sg"></span><span class="tx"></span></div>
+<div class="row add" style="height:22px"><span class="ln">586</span><span class="sg">+</span><span class="tx">            // Find, Files and the agent chip always stay on the bar, as on</span></div>
+<div class="row add" style="height:22px"><span class="ln">587</span><span class="sg">+</span><span class="tx">            // Android; everything else lives in More.</span></div>
+<div class="row " style="height:22px"><span class="ln">588</span><span class="sg"></span><span class="tx">            HStack(spacing: 0) {</span></div>
+<div class="row add" style="height:22px"><span class="ln">589</span><span class="sg">+</span><span class="tx">                regularFindButton</span></div>
+<div class="row add" style="height:22px"><span class="ln">590</span><span class="sg">+</span><span class="tx">                regularFilesButton</span></div>
+<div class="row " style="height:22px"><span class="ln">591</span><span class="sg"></span><span class="tx">                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {</span></div>
+<div class="row " style="height:22px"><span class="ln">592</span><span class="sg"></span><span class="tx">                    agentAttentionButton</span></div>
+<div class="row " style="height:22px"><span class="ln">593</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">594</span><span class="sg"></span><span class="tx">                if integrationWarningVisible { agentIntegrationWarningButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">595</span><span class="sg"></span><span class="tx">                if hasTmuxWindows { windowListButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">596</span><span class="sg"></span><span class="tx">                regularMoreMenu</span></div>
+<div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -666,14 +670,6 @@ struct SessionTopBar: View {</span><span class="hn">77 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">670</span><span class="sg"></span><span class="tx">            Button(action: openCompactSwitcher) {</span></div>
+<div class="row " style="height:22px"><span class="ln">671</span><span class="sg"></span><span class="tx">                Label(&quot;Switch Session, Window, or Pane&quot;, systemImage: &quot;chevron.up.chevron.down&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">672</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">669</span><span class="sg">−</span><span class="tx">            Button { findController.isOpen ? findController.close() : findController.open() } label: {</span></div>
+<div class="row del" style="height:22px"><span class="ln">670</span><span class="sg">−</span><span class="tx">                Label(&quot;Find in Terminal&quot;, systemImage: &quot;magnifyingglass&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">671</span><span class="sg">−</span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">672</span><span class="sg">−</span><span class="tx">            .disabled(tmux.gridAuthority.isPeer)</span></div>
+<div class="row del" style="height:22px"><span class="ln">673</span><span class="sg">−</span><span class="tx">            .accessibilityIdentifier(&quot;session-find&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">674</span><span class="sg">−</span><span class="tx">            Button(action: onToggleFiles) { Label(&quot;Files&quot;, systemImage: &quot;folder&quot;) }</span></div>
+<div class="row del" style="height:22px"><span class="ln">675</span><span class="sg">−</span><span class="tx">                .accessibilityLabel(filesAccessibilityLabel)</span></div>
+<div class="row del" style="height:22px"><span class="ln">676</span><span class="sg">−</span><span class="tx">                .accessibilityIdentifier(&quot;session-files&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">673</span><span class="sg"></span><span class="tx">            if forwarderManager?.forwarders.isEmpty == false {</span></div>
+<div class="row " style="height:22px"><span class="ln">674</span><span class="sg"></span><span class="tx">                Button { compactForwardingVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">675</span><span class="sg"></span><span class="tx">                    Label(&quot;Active Tunnels&quot;, systemImage: &quot;arrow.left.arrow.right&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">676</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">677</span><span class="sg"></span><span class="tx">                .accessibilityValue(forwarderManager?.hasError == true ? String(localized: &quot;Error&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">678</span><span class="sg"></span><span class="tx">                    : (forwarderManager?.servingCount ?? 0) &gt; 0 ? String(localized: &quot;Serving&quot;) : String(localized: &quot;Nothing serving&quot;))</span></div>
+<div class="row " style="height:22px"><span class="ln">679</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-forwarding-button&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">680</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">681</span><span class="sg"></span><span class="tx">            if continuityActions != nil {</span></div>
+<div class="row " style="height:22px"><span class="ln">682</span><span class="sg"></span><span class="tx">                Button { continuityPopoverVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">683</span><span class="sg"></span><span class="tx">                    Label(&quot;Continue on Another Device&quot;, systemImage: &quot;rectangle.on.rectangle.angled&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">684</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">685</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-continuity-menu&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">686</span><span class="sg"></span><span class="tx">            }</span></div></div>
+  </div>
+  
+</div>
+
+<div class="qm" style="left:276px;top:242px;width:520px;height:66px"><span>1</span></div><div class="qm" style="left:1114px;top:130px;width:44px;height:40px"><span>2</span></div><div class="qm" style="left:4px;top:176px;width:264px;height:180px"><span>3</span></div><div class="qm" style="left:1218px;top:130px;width:144px;height:40px"><span>5</span></div>
+</div></div>
+      <figcaption><b>Toolbar:</b> file list toggle and totals on the left; viewed count, change stepper, ⚙, Comments and Send Review on the right. <b>File header:</b> sticks while its file scrolls.</figcaption></figure>
+  </section>
+
+  <section class="board">
+    <h2><span class="num">2</span>Menus and comments</h2>
+    <div class="pairs">
+      <figure><div class="dev" style="width:683.0px;height:512.0px">
+<div class="scr" style="width:1366px;height:1024px;transform:scale(0.5)">
+
+<div class="stat"><span>2:36 PM&nbsp;&nbsp;Wed Nov 25</span><span>100%</span></div>
+<div class="brow">
+  <div class="cap" style="width:150px"><svg class="i"><use href="#sidebar"/></svg><svg class="i dim"><use href="#chl"/></svg><svg class="i dim"><use href="#chr"/></svg></div>
+  <div class="cap addr"><span class="ad1"><svg class="i small"><use href="#expand"/></svg> native-polish</span><span class="ad2">mac mini · Live</span><svg class="i rl"><use href="#reload"/></svg></div>
+  <div class="cap" style="width:150px"><svg class="i"><use href="#bubble"/></svg><svg class="i acc"><use href="#share"/></svg><svg class="i"><use href="#ellipsis"/></svg></div>
+  <div class="cap" style="width:104px"><svg class="i"><use href="#plus"/></svg><svg class="i"><use href="#tabs"/></svg></div>
+</div>
+<div class="tabs">
+  <span class="tab">terminal-symbo…</span><span class="tab">Tessera — chang…</span><span class="tab">Tessera — pane to…</span>
+  <span class="tab">Greenhouse Senso…</span><span class="tab">Tessera — native p…</span>
+  <span class="tab on"><svg class="i x"><use href="#xmark"/></svg><span class="tt">native-polish</span></span>
+</div>
+<div class="tbar">
+  <span class="tb"><svg class="i"><use href="#sidebar"/></svg></span>
+  <span class="sum">17 files <b class="pa">+280</b> <b class="pr">−47</b></span>
+  <span class="sp"></span>
+  <span class="vw2"><svg class="i"><use href="#halfc"/></svg> 3 / 17 viewed</span>
+  <span class="sep"></span>
+  <span class="step"><svg class="i"><use href="#aup"/></svg><i>2 / 8</i><svg class="i"><use href="#adn"/></svg></span>
+  <span class="sep"></span>
+  <span class="tb"><svg class="i"><use href="#gear"/></svg></span>
+  <span class="tb cm"><svg class="i"><use href="#bubble"/></svg><i>2</i></span>
+  <span class="send">Send Review <i>2</i></span>
+</div>
+<div class="body">
+  <div class="flist" style="width:272px"><div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Tessera</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Navigation</span></div>
+<div class="tr f sel" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">SessionTmuxChrome.swift</span><span class="pa">+28</span><span class="pr">−32</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">WhatsNewCard.swift</span><span class="pa">+4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">Localizable.xcstrings</span><span class="pa">+164</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraTests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingControllerTests.swift</span><span class="pa">+5</span><span class="pr">−4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraUITests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">TerminalScrollHarnessTests.swift</span><span class="pa">+5</span><span class="pr">−6</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">VisualCaptureProbe.swift</span><span class="pa">+2</span><span class="pr">−2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>android/app/src/main</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>kotlin/…/onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingCard.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingStep.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>res</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-de/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-es/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-fr/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-ja/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div></div>
+  <div class="diff">
+    <div class="fh">
+  <svg class="i dim"><use href="#chd"/></svg><span class="path">Tessera/Navigation/SessionTmuxChrome.swift</span><svg class="i dim"><use href="#copy"/></svg>
+  <span class="sp"></span>
+  <span class="pa">+28</span><span class="pr">−32</span><span class="bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="r"></i><i></i></span>
+  <span class="vbox"><svg class="i"><use href="#sq"/></svg> Viewed</span>
+  <span class="tb"><svg class="i"><use href="#bubble"/></svg></span><span class="tb"><svg class="i"><use href="#ellipsis"/></svg></span>
+</div>
+    <div class="rows"><div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -582,7 +582,11 @@ struct SessionTopBar: View {</span><span class="hn">581 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">582</span><span class="sg"></span><span class="tx">            if let peerName = tmux.gridAuthority.peerDisplayName {</span></div>
+<div class="row " style="height:22px"><span class="ln">583</span><span class="sg"></span><span class="tx">                continuedElsewhereChip(peerName: peerName)</span></div>
+<div class="row " style="height:22px"><span class="ln">584</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">585</span><span class="sg"></span><span class="tx"></span></div>
+<div class="row add" style="height:22px"><span class="ln">586</span><span class="sg">+</span><span class="tx">            // Find, Files and the agent chip always stay on the bar, as on</span></div>
+<div class="row add" style="height:22px"><span class="ln">587</span><span class="sg">+</span><span class="tx">            // Android; everything else lives in More.</span></div>
+<div class="row " style="height:22px"><span class="ln">588</span><span class="sg"></span><span class="tx">            HStack(spacing: 0) {</span></div>
+<div class="row add" style="height:22px"><span class="ln">589</span><span class="sg">+</span><span class="tx">                regularFindButton</span></div>
+<div class="row add" style="height:22px"><span class="ln">590</span><span class="sg">+</span><span class="tx">                regularFilesButton</span></div>
+<div class="row " style="height:22px"><span class="ln">591</span><span class="sg"></span><span class="tx">                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {</span></div>
+<div class="row " style="height:22px"><span class="ln">592</span><span class="sg"></span><span class="tx">                    agentAttentionButton</span></div>
+<div class="row " style="height:22px"><span class="ln">593</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">594</span><span class="sg"></span><span class="tx">                if integrationWarningVisible { agentIntegrationWarningButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">595</span><span class="sg"></span><span class="tx">                if hasTmuxWindows { windowListButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">596</span><span class="sg"></span><span class="tx">                regularMoreMenu</span></div>
+<div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -666,14 +670,6 @@ struct SessionTopBar: View {</span><span class="hn">77 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">670</span><span class="sg"></span><span class="tx">            Button(action: openCompactSwitcher) {</span></div>
+<div class="row " style="height:22px"><span class="ln">671</span><span class="sg"></span><span class="tx">                Label(&quot;Switch Session, Window, or Pane&quot;, systemImage: &quot;chevron.up.chevron.down&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">672</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">669</span><span class="sg">−</span><span class="tx">            Button { findController.isOpen ? findController.close() : findController.open() } label: {</span></div>
+<div class="row del" style="height:22px"><span class="ln">670</span><span class="sg">−</span><span class="tx">                Label(&quot;Find in Terminal&quot;, systemImage: &quot;magnifyingglass&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">671</span><span class="sg">−</span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">672</span><span class="sg">−</span><span class="tx">            .disabled(tmux.gridAuthority.isPeer)</span></div>
+<div class="row del" style="height:22px"><span class="ln">673</span><span class="sg">−</span><span class="tx">            .accessibilityIdentifier(&quot;session-find&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">674</span><span class="sg">−</span><span class="tx">            Button(action: onToggleFiles) { Label(&quot;Files&quot;, systemImage: &quot;folder&quot;) }</span></div>
+<div class="row del" style="height:22px"><span class="ln">675</span><span class="sg">−</span><span class="tx">                .accessibilityLabel(filesAccessibilityLabel)</span></div>
+<div class="row del" style="height:22px"><span class="ln">676</span><span class="sg">−</span><span class="tx">                .accessibilityIdentifier(&quot;session-files&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">673</span><span class="sg"></span><span class="tx">            if forwarderManager?.forwarders.isEmpty == false {</span></div>
+<div class="row " style="height:22px"><span class="ln">674</span><span class="sg"></span><span class="tx">                Button { compactForwardingVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">675</span><span class="sg"></span><span class="tx">                    Label(&quot;Active Tunnels&quot;, systemImage: &quot;arrow.left.arrow.right&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">676</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">677</span><span class="sg"></span><span class="tx">                .accessibilityValue(forwarderManager?.hasError == true ? String(localized: &quot;Error&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">678</span><span class="sg"></span><span class="tx">                    : (forwarderManager?.servingCount ?? 0) &gt; 0 ? String(localized: &quot;Serving&quot;) : String(localized: &quot;Nothing serving&quot;))</span></div>
+<div class="row " style="height:22px"><span class="ln">679</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-forwarding-button&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">680</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">681</span><span class="sg"></span><span class="tx">            if continuityActions != nil {</span></div>
+<div class="row " style="height:22px"><span class="ln">682</span><span class="sg"></span><span class="tx">                Button { continuityPopoverVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">683</span><span class="sg"></span><span class="tx">                    Label(&quot;Continue on Another Device&quot;, systemImage: &quot;rectangle.on.rectangle.angled&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">684</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">685</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-continuity-menu&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">686</span><span class="sg"></span><span class="tx">            }</span></div></div>
+  </div>
+  
+</div>
+<div class="menu" style="right:214px;top:174px">
+  <div class="mh">Layout</div>
+  <div class="mi"><svg class="i ck"><use href="#chk"/></svg>Unified</div><div class="mi">Side by Side</div>
+  <div class="msep"></div><div class="mh">Contents</div>
+  <div class="mi"><svg class="i ck"><use href="#chk"/></svg>Changes Only</div><div class="mi">Full File</div>
+  <div class="msep"></div>
+  <div class="mi"><svg class="i ck"><use href="#chk"/></svg>Wrap Lines</div>
+</div>
+
+</div></div>
+        <figcaption><b>⚙</b> holds the layout, contents and wrap choices (question 2).</figcaption></figure>
+      <figure><div class="dev" style="width:683.0px;height:512.0px">
+<div class="scr" style="width:1366px;height:1024px;transform:scale(0.5)">
+
+<div class="stat"><span>2:36 PM&nbsp;&nbsp;Wed Nov 25</span><span>100%</span></div>
+<div class="brow">
+  <div class="cap" style="width:150px"><svg class="i"><use href="#sidebar"/></svg><svg class="i dim"><use href="#chl"/></svg><svg class="i dim"><use href="#chr"/></svg></div>
+  <div class="cap addr"><span class="ad1"><svg class="i small"><use href="#expand"/></svg> native-polish</span><span class="ad2">mac mini · Live</span><svg class="i rl"><use href="#reload"/></svg></div>
+  <div class="cap" style="width:150px"><svg class="i"><use href="#bubble"/></svg><svg class="i acc"><use href="#share"/></svg><svg class="i"><use href="#ellipsis"/></svg></div>
+  <div class="cap" style="width:104px"><svg class="i"><use href="#plus"/></svg><svg class="i"><use href="#tabs"/></svg></div>
+</div>
+<div class="tabs">
+  <span class="tab">terminal-symbo…</span><span class="tab">Tessera — chang…</span><span class="tab">Tessera — pane to…</span>
+  <span class="tab">Greenhouse Senso…</span><span class="tab">Tessera — native p…</span>
+  <span class="tab on"><svg class="i x"><use href="#xmark"/></svg><span class="tt">native-polish</span></span>
+</div>
+<div class="tbar">
+  <span class="tb"><svg class="i"><use href="#sidebar"/></svg></span>
+  <span class="sum">17 files <b class="pa">+280</b> <b class="pr">−47</b></span>
+  <span class="sp"></span>
+  <span class="vw2"><svg class="i"><use href="#halfc"/></svg> 3 / 17 viewed</span>
+  <span class="sep"></span>
+  <span class="step"><svg class="i"><use href="#aup"/></svg><i>2 / 8</i><svg class="i"><use href="#adn"/></svg></span>
+  <span class="sep"></span>
+  <span class="tb"><svg class="i"><use href="#gear"/></svg></span>
+  <span class="tb cm"><svg class="i"><use href="#bubble"/></svg><i>2</i></span>
+  <span class="send">Send Review <i>2</i></span>
+</div>
+<div class="body">
+  <div class="flist" style="width:272px"><div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Tessera</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Navigation</span></div>
+<div class="tr f sel" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">SessionTmuxChrome.swift</span><span class="pa">+28</span><span class="pr">−32</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">WhatsNewCard.swift</span><span class="pa">+4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">Localizable.xcstrings</span><span class="pa">+164</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraTests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingControllerTests.swift</span><span class="pa">+5</span><span class="pr">−4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraUITests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">TerminalScrollHarnessTests.swift</span><span class="pa">+5</span><span class="pr">−6</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">VisualCaptureProbe.swift</span><span class="pa">+2</span><span class="pr">−2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>android/app/src/main</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>kotlin/…/onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingCard.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingStep.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>res</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-de/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-es/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-fr/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-ja/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div></div>
+  <div class="diff">
+    <div class="fh">
+  <svg class="i dim"><use href="#chd"/></svg><span class="path">Tessera/Navigation/SessionTmuxChrome.swift</span><svg class="i dim"><use href="#copy"/></svg>
+  <span class="sp"></span>
+  <span class="pa">+28</span><span class="pr">−32</span><span class="bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="r"></i><i></i></span>
+  <span class="vbox"><svg class="i"><use href="#sq"/></svg> Viewed</span>
+  <span class="tb"><svg class="i"><use href="#bubble"/></svg></span><span class="tb"><svg class="i"><use href="#ellipsis"/></svg></span>
+</div>
+    <div class="rows"><div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -582,7 +582,11 @@ struct SessionTopBar: View {</span><span class="hn">581 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">582</span><span class="sg"></span><span class="tx">            if let peerName = tmux.gridAuthority.peerDisplayName {</span></div>
+<div class="row " style="height:22px"><span class="ln">583</span><span class="sg"></span><span class="tx">                continuedElsewhereChip(peerName: peerName)</span></div>
+<div class="row " style="height:22px"><span class="ln">584</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">585</span><span class="sg"></span><span class="tx"></span></div>
+<div class="row add" style="height:22px"><span class="ln">586</span><span class="sg">+</span><span class="tx">            // Find, Files and the agent chip always stay on the bar, as on</span></div>
+<div class="row add" style="height:22px"><span class="ln">587</span><span class="sg">+</span><span class="tx">            // Android; everything else lives in More.</span></div>
+<div class="row " style="height:22px"><span class="ln">588</span><span class="sg"></span><span class="tx">            HStack(spacing: 0) {</span></div>
+<div class="row add" style="height:22px"><span class="ln">589</span><span class="sg">+</span><span class="tx">                regularFindButton</span></div>
+<div class="row add" style="height:22px"><span class="ln">590</span><span class="sg">+</span><span class="tx">                regularFilesButton</span></div>
+<div class="row " style="height:22px"><span class="ln">591</span><span class="sg"></span><span class="tx">                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {</span></div>
+<div class="row " style="height:22px"><span class="ln">592</span><span class="sg"></span><span class="tx">                    agentAttentionButton</span></div>
+<div class="row " style="height:22px"><span class="ln">593</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">594</span><span class="sg"></span><span class="tx">                if integrationWarningVisible { agentIntegrationWarningButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">595</span><span class="sg"></span><span class="tx">                if hasTmuxWindows { windowListButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">596</span><span class="sg"></span><span class="tx">                regularMoreMenu</span></div>
+<div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -666,14 +670,6 @@ struct SessionTopBar: View {</span><span class="hn">77 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">670</span><span class="sg"></span><span class="tx">            Button(action: openCompactSwitcher) {</span></div>
+<div class="row " style="height:22px"><span class="ln">671</span><span class="sg"></span><span class="tx">                Label(&quot;Switch Session, Window, or Pane&quot;, systemImage: &quot;chevron.up.chevron.down&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">672</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">669</span><span class="sg">−</span><span class="tx">            Button { findController.isOpen ? findController.close() : findController.open() } label: {</span></div>
+<div class="row del" style="height:22px"><span class="ln">670</span><span class="sg">−</span><span class="tx">                Label(&quot;Find in Terminal&quot;, systemImage: &quot;magnifyingglass&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">671</span><span class="sg">−</span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">672</span><span class="sg">−</span><span class="tx">            .disabled(tmux.gridAuthority.isPeer)</span></div>
+<div class="row del" style="height:22px"><span class="ln">673</span><span class="sg">−</span><span class="tx">            .accessibilityIdentifier(&quot;session-find&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">674</span><span class="sg">−</span><span class="tx">            Button(action: onToggleFiles) { Label(&quot;Files&quot;, systemImage: &quot;folder&quot;) }</span></div>
+<div class="row del" style="height:22px"><span class="ln">675</span><span class="sg">−</span><span class="tx">                .accessibilityLabel(filesAccessibilityLabel)</span></div>
+<div class="row del" style="height:22px"><span class="ln">676</span><span class="sg">−</span><span class="tx">                .accessibilityIdentifier(&quot;session-files&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">673</span><span class="sg"></span><span class="tx">            if forwarderManager?.forwarders.isEmpty == false {</span></div>
+<div class="row " style="height:22px"><span class="ln">674</span><span class="sg"></span><span class="tx">                Button { compactForwardingVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">675</span><span class="sg"></span><span class="tx">                    Label(&quot;Active Tunnels&quot;, systemImage: &quot;arrow.left.arrow.right&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">676</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">677</span><span class="sg"></span><span class="tx">                .accessibilityValue(forwarderManager?.hasError == true ? String(localized: &quot;Error&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">678</span><span class="sg"></span><span class="tx">                    : (forwarderManager?.servingCount ?? 0) &gt; 0 ? String(localized: &quot;Serving&quot;) : String(localized: &quot;Nothing serving&quot;))</span></div>
+<div class="row " style="height:22px"><span class="ln">679</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-forwarding-button&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">680</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">681</span><span class="sg"></span><span class="tx">            if continuityActions != nil {</span></div>
+<div class="row " style="height:22px"><span class="ln">682</span><span class="sg"></span><span class="tx">                Button { continuityPopoverVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">683</span><span class="sg"></span><span class="tx">                    Label(&quot;Continue on Another Device&quot;, systemImage: &quot;rectangle.on.rectangle.angled&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">684</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">685</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-continuity-menu&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">686</span><span class="sg"></span><span class="tx">            }</span></div></div>
+  </div>
+  
+</div>
+<div class="menu" style="right:14px;top:258px">
+  <div class="mi">Comment on File</div><div class="mi">Copy Path</div><div class="mi">Open File</div>
+  <div class="msep"></div><div class="mi">Previous File <span class="kb">⌥↑</span></div><div class="mi">Next File <span class="kb">⌥↓</span></div>
+</div>
+
+</div></div>
+        <figcaption><b>File ⋯</b> holds the per-file actions: Comment on File, Copy Path, Open File, Previous and Next File.</figcaption></figure>
+      <figure><div class="dev" style="width:683.0px;height:512.0px">
+<div class="scr" style="width:1366px;height:1024px;transform:scale(0.5)">
+
+<div class="stat"><span>2:36 PM&nbsp;&nbsp;Wed Nov 25</span><span>100%</span></div>
+<div class="brow">
+  <div class="cap" style="width:150px"><svg class="i"><use href="#sidebar"/></svg><svg class="i dim"><use href="#chl"/></svg><svg class="i dim"><use href="#chr"/></svg></div>
+  <div class="cap addr"><span class="ad1"><svg class="i small"><use href="#expand"/></svg> native-polish</span><span class="ad2">mac mini · Live</span><svg class="i rl"><use href="#reload"/></svg></div>
+  <div class="cap" style="width:150px"><svg class="i"><use href="#bubble"/></svg><svg class="i acc"><use href="#share"/></svg><svg class="i"><use href="#ellipsis"/></svg></div>
+  <div class="cap" style="width:104px"><svg class="i"><use href="#plus"/></svg><svg class="i"><use href="#tabs"/></svg></div>
+</div>
+<div class="tabs">
+  <span class="tab">terminal-symbo…</span><span class="tab">Tessera — chang…</span><span class="tab">Tessera — pane to…</span>
+  <span class="tab">Greenhouse Senso…</span><span class="tab">Tessera — native p…</span>
+  <span class="tab on"><svg class="i x"><use href="#xmark"/></svg><span class="tt">native-polish</span></span>
+</div>
+<div class="tbar">
+  <span class="tb"><svg class="i"><use href="#sidebar"/></svg></span>
+  <span class="sum">17 files <b class="pa">+280</b> <b class="pr">−47</b></span>
+  <span class="sp"></span>
+  <span class="vw2"><svg class="i"><use href="#halfc"/></svg> 3 / 17 viewed</span>
+  <span class="sep"></span>
+  <span class="step"><svg class="i"><use href="#aup"/></svg><i>2 / 8</i><svg class="i"><use href="#adn"/></svg></span>
+  <span class="sep"></span>
+  <span class="tb"><svg class="i"><use href="#gear"/></svg></span>
+  <span class="tb cm"><svg class="i"><use href="#bubble"/></svg><i>2</i></span>
+  <span class="send">Send Review <i>2</i></span>
+</div>
+<div class="body">
+  <div class="flist" style="width:272px"><div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Tessera</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Navigation</span></div>
+<div class="tr f sel" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">SessionTmuxChrome.swift</span><span class="pa">+28</span><span class="pr">−32</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">WhatsNewCard.swift</span><span class="pa">+4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">Localizable.xcstrings</span><span class="pa">+164</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraTests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingControllerTests.swift</span><span class="pa">+5</span><span class="pr">−4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraUITests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">TerminalScrollHarnessTests.swift</span><span class="pa">+5</span><span class="pr">−6</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">VisualCaptureProbe.swift</span><span class="pa">+2</span><span class="pr">−2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>android/app/src/main</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>kotlin/…/onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingCard.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingStep.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>res</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-de/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-es/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-fr/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-ja/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div></div>
+  <div class="diff">
+    <div class="fh">
+  <svg class="i dim"><use href="#chd"/></svg><span class="path">Tessera/Navigation/SessionTmuxChrome.swift</span><svg class="i dim"><use href="#copy"/></svg>
+  <span class="sp"></span>
+  <span class="pa">+28</span><span class="pr">−32</span><span class="bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="r"></i><i></i></span>
+  <span class="vbox"><svg class="i"><use href="#sq"/></svg> Viewed</span>
+  <span class="tb"><svg class="i"><use href="#bubble"/></svg></span><span class="tb"><svg class="i"><use href="#ellipsis"/></svg></span>
+</div>
+    <div class="rows"><div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -582,7 +582,11 @@ struct SessionTopBar: View {</span><span class="hn">581 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">582</span><span class="sg"></span><span class="tx">            if let peerName = tmux.gridAuthority.peerDisplayName {</span></div>
+<div class="row " style="height:22px"><span class="ln">583</span><span class="sg"></span><span class="tx">                continuedElsewhereChip(peerName: peerName)</span></div>
+<div class="row " style="height:22px"><span class="ln">584</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">585</span><span class="sg"></span><span class="tx"></span></div>
+<div class="row add" style="height:22px"><span class="ln">586</span><span class="sg">+</span><span class="tx">            // Find, Files and the agent chip always stay on the bar, as on</span></div>
+<div class="row add" style="height:22px"><span class="ln">587</span><span class="sg">+</span><span class="tx">            // Android; everything else lives in More.</span></div>
+<div class="row " style="height:22px"><span class="ln">588</span><span class="sg"></span><span class="tx">            HStack(spacing: 0) {</span></div>
+<div class="row add" style="height:22px"><span class="ln">589</span><span class="sg">+</span><span class="tx">                regularFindButton</span></div>
+<div class="row add sel" style="height:22px"><span class="ln">590</span><span class="sg">+</span><span class="tx">                regularFilesButton</span></div>
+<div class="inl">
+  <div class="inl-h">Comment on line 590</div>
+  <div class="inl-f">Keep Find out of the bar when the session is read-only?<span class="caret"></span></div>
+  <div class="inl-b"><span class="tbtn">Cancel</span><span class="tbtn pri">Comment</span></div>
+</div>
+<div class="row " style="height:22px"><span class="ln">591</span><span class="sg"></span><span class="tx">                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {</span></div>
+<div class="row " style="height:22px"><span class="ln">592</span><span class="sg"></span><span class="tx">                    agentAttentionButton</span></div>
+<div class="row " style="height:22px"><span class="ln">593</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">594</span><span class="sg"></span><span class="tx">                if integrationWarningVisible { agentIntegrationWarningButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">595</span><span class="sg"></span><span class="tx">                if hasTmuxWindows { windowListButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">596</span><span class="sg"></span><span class="tx">                regularMoreMenu</span></div>
+<div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -666,14 +670,6 @@ struct SessionTopBar: View {</span><span class="hn">77 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">670</span><span class="sg"></span><span class="tx">            Button(action: openCompactSwitcher) {</span></div>
+<div class="row " style="height:22px"><span class="ln">671</span><span class="sg"></span><span class="tx">                Label(&quot;Switch Session, Window, or Pane&quot;, systemImage: &quot;chevron.up.chevron.down&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">672</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">669</span><span class="sg">−</span><span class="tx">            Button { findController.isOpen ? findController.close() : findController.open() } label: {</span></div>
+<div class="row del" style="height:22px"><span class="ln">670</span><span class="sg">−</span><span class="tx">                Label(&quot;Find in Terminal&quot;, systemImage: &quot;magnifyingglass&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">671</span><span class="sg">−</span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">672</span><span class="sg">−</span><span class="tx">            .disabled(tmux.gridAuthority.isPeer)</span></div>
+<div class="row del" style="height:22px"><span class="ln">673</span><span class="sg">−</span><span class="tx">            .accessibilityIdentifier(&quot;session-find&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">674</span><span class="sg">−</span><span class="tx">            Button(action: onToggleFiles) { Label(&quot;Files&quot;, systemImage: &quot;folder&quot;) }</span></div>
+<div class="row del" style="height:22px"><span class="ln">675</span><span class="sg">−</span><span class="tx">                .accessibilityLabel(filesAccessibilityLabel)</span></div>
+<div class="row del" style="height:22px"><span class="ln">676</span><span class="sg">−</span><span class="tx">                .accessibilityIdentifier(&quot;session-files&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">673</span><span class="sg"></span><span class="tx">            if forwarderManager?.forwarders.isEmpty == false {</span></div>
+<div class="row " style="height:22px"><span class="ln">674</span><span class="sg"></span><span class="tx">                Button { compactForwardingVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">675</span><span class="sg"></span><span class="tx">                    Label(&quot;Active Tunnels&quot;, systemImage: &quot;arrow.left.arrow.right&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">676</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">677</span><span class="sg"></span><span class="tx">                .accessibilityValue(forwarderManager?.hasError == true ? String(localized: &quot;Error&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">678</span><span class="sg"></span><span class="tx">                    : (forwarderManager?.servingCount ?? 0) &gt; 0 ? String(localized: &quot;Serving&quot;) : String(localized: &quot;Nothing serving&quot;))</span></div>
+<div class="row " style="height:22px"><span class="ln">679</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-forwarding-button&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">680</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">681</span><span class="sg"></span><span class="tx">            if continuityActions != nil {</span></div>
+<div class="row " style="height:22px"><span class="ln">682</span><span class="sg"></span><span class="tx">                Button { continuityPopoverVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">683</span><span class="sg"></span><span class="tx">                    Label(&quot;Continue on Another Device&quot;, systemImage: &quot;rectangle.on.rectangle.angled&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">684</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">685</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-continuity-menu&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">686</span><span class="sg"></span><span class="tx">            }</span></div></div>
+  </div>
+  <div class="insp" style="width:340px">
+  <div class="ih"><b>Comments</b><span class="sp"></span><svg class="i dim"><use href="#xmark"/></svg></div>
+  <div class="card"><div class="ch">SessionTmuxChrome.swift · line 590</div><div class="cb">Keep Find out of the bar when the session is read-only?</div></div>
+  <div class="card"><div class="ch">WhatsNewCard.swift · lines 16–17</div><div class="cb">“A New Look” first — good. Shorter detail?</div></div>
+  <div class="ifoot">To <b>Claude Code · tessera</b></div>
+</div>
+</div>
+
+
+</div></div>
+        <figcaption><b>Commenting:</b> the composer opens under line 590 (question 4); the Comments column lists every comment for the agent.</figcaption></figure>
+      <figure><div class="dev" style="width:683.0px;height:512.0px">
+<div class="scr" style="width:1366px;height:1024px;transform:scale(0.5)">
+
+<div class="stat"><span>2:36 PM&nbsp;&nbsp;Wed Nov 25</span><span>100%</span></div>
+<div class="brow">
+  <div class="cap" style="width:150px"><svg class="i"><use href="#sidebar"/></svg><svg class="i dim"><use href="#chl"/></svg><svg class="i dim"><use href="#chr"/></svg></div>
+  <div class="cap addr"><span class="ad1"><svg class="i small"><use href="#expand"/></svg> native-polish</span><span class="ad2">mac mini · Live</span><svg class="i rl"><use href="#reload"/></svg></div>
+  <div class="cap" style="width:150px"><svg class="i"><use href="#bubble"/></svg><svg class="i acc"><use href="#share"/></svg><svg class="i"><use href="#ellipsis"/></svg></div>
+  <div class="cap" style="width:104px"><svg class="i"><use href="#plus"/></svg><svg class="i"><use href="#tabs"/></svg></div>
+</div>
+<div class="tabs">
+  <span class="tab">terminal-symbo…</span><span class="tab">Tessera — chang…</span><span class="tab">Tessera — pane to…</span>
+  <span class="tab">Greenhouse Senso…</span><span class="tab">Tessera — native p…</span>
+  <span class="tab on"><svg class="i x"><use href="#xmark"/></svg><span class="tt">native-polish</span></span>
+</div>
+<div class="tbar">
+  <span class="tb"><svg class="i"><use href="#sidebar"/></svg></span>
+  <span class="sum">17 files <b class="pa">+280</b> <b class="pr">−47</b></span>
+  <span class="sp"></span>
+  <span class="vw2"><svg class="i"><use href="#halfc"/></svg> 3 / 17 viewed</span>
+  <span class="sep"></span>
+  <span class="step"><svg class="i"><use href="#aup"/></svg><i>2 / 8</i><svg class="i"><use href="#adn"/></svg></span>
+  <span class="sep"></span>
+  <span class="tb"><svg class="i"><use href="#gear"/></svg></span>
+  <span class="tb cm"><svg class="i"><use href="#bubble"/></svg><i>2</i></span>
+  <span class="send">Send Review <i>2</i></span>
+</div>
+<div class="body">
+  <div class="flist" style="width:272px"><div class="tr f flat sel"><span class="m">M</span><span class="nm">SessionTmuxChrome.swift<em>Tessera/…</em></span><span class="pa">+28</span><span class="pr">−32</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">WhatsNewCard.swift<em>Tessera/…</em></span><span class="pa">+4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">Localizable.xcstrings<em>Tessera/…</em></span><span class="pa">+164</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">OnboardingControllerTests.swift<em>Tessera/…</em></span><span class="pa">+5</span><span class="pr">−4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">TerminalScrollHarnessTests.swift<em>Tessera/…</em></span><span class="pa">+5</span><span class="pr">−6</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">VisualCaptureProbe.swift<em>Tessera/…</em></span><span class="pa">+2</span><span class="pr">−2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">OnboardingCard.kt<em>Tessera/…</em></span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">OnboardingStep.kt<em>Tessera/…</em></span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">values/strings.xml<em>Tessera/…</em></span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">values-de/strings.xml<em>Tessera/…</em></span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">values-es/strings.xml<em>Tessera/…</em></span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">values-fr/strings.xml<em>Tessera/…</em></span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f flat"><span class="m">M</span><span class="nm">values-ja/strings.xml<em>Tessera/…</em></span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div></div>
+  <div class="diff">
+    <div class="fh">
+  <svg class="i dim"><use href="#chd"/></svg><span class="path">Tessera/Navigation/SessionTmuxChrome.swift</span><svg class="i dim"><use href="#copy"/></svg>
+  <span class="sp"></span>
+  <span class="pa">+28</span><span class="pr">−32</span><span class="bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="r"></i><i></i></span>
+  <span class="vbox"><svg class="i"><use href="#sq"/></svg> Viewed</span>
+  <span class="tb"><svg class="i"><use href="#bubble"/></svg></span><span class="tb"><svg class="i"><use href="#ellipsis"/></svg></span>
+</div>
+    <div class="rows"><div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -582,7 +582,11 @@ struct SessionTopBar: View {</span><span class="hn">581 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">582</span><span class="sg"></span><span class="tx">            if let peerName = tmux.gridAuthority.peerDisplayName {</span></div>
+<div class="row " style="height:22px"><span class="ln">583</span><span class="sg"></span><span class="tx">                continuedElsewhereChip(peerName: peerName)</span></div>
+<div class="row " style="height:22px"><span class="ln">584</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">585</span><span class="sg"></span><span class="tx"></span></div>
+<div class="row add" style="height:22px"><span class="ln">586</span><span class="sg">+</span><span class="tx">            // Find, Files and the agent chip always stay on the bar, as on</span></div>
+<div class="row add" style="height:22px"><span class="ln">587</span><span class="sg">+</span><span class="tx">            // Android; everything else lives in More.</span></div>
+<div class="row " style="height:22px"><span class="ln">588</span><span class="sg"></span><span class="tx">            HStack(spacing: 0) {</span></div>
+<div class="row add" style="height:22px"><span class="ln">589</span><span class="sg">+</span><span class="tx">                regularFindButton</span></div>
+<div class="row add" style="height:22px"><span class="ln">590</span><span class="sg">+</span><span class="tx">                regularFilesButton</span></div>
+<div class="row " style="height:22px"><span class="ln">591</span><span class="sg"></span><span class="tx">                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {</span></div>
+<div class="row " style="height:22px"><span class="ln">592</span><span class="sg"></span><span class="tx">                    agentAttentionButton</span></div>
+<div class="row " style="height:22px"><span class="ln">593</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">594</span><span class="sg"></span><span class="tx">                if integrationWarningVisible { agentIntegrationWarningButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">595</span><span class="sg"></span><span class="tx">                if hasTmuxWindows { windowListButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">596</span><span class="sg"></span><span class="tx">                regularMoreMenu</span></div>
+<div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -666,14 +670,6 @@ struct SessionTopBar: View {</span><span class="hn">77 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">670</span><span class="sg"></span><span class="tx">            Button(action: openCompactSwitcher) {</span></div>
+<div class="row " style="height:22px"><span class="ln">671</span><span class="sg"></span><span class="tx">                Label(&quot;Switch Session, Window, or Pane&quot;, systemImage: &quot;chevron.up.chevron.down&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">672</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">669</span><span class="sg">−</span><span class="tx">            Button { findController.isOpen ? findController.close() : findController.open() } label: {</span></div>
+<div class="row del" style="height:22px"><span class="ln">670</span><span class="sg">−</span><span class="tx">                Label(&quot;Find in Terminal&quot;, systemImage: &quot;magnifyingglass&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">671</span><span class="sg">−</span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">672</span><span class="sg">−</span><span class="tx">            .disabled(tmux.gridAuthority.isPeer)</span></div>
+<div class="row del" style="height:22px"><span class="ln">673</span><span class="sg">−</span><span class="tx">            .accessibilityIdentifier(&quot;session-find&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">674</span><span class="sg">−</span><span class="tx">            Button(action: onToggleFiles) { Label(&quot;Files&quot;, systemImage: &quot;folder&quot;) }</span></div>
+<div class="row del" style="height:22px"><span class="ln">675</span><span class="sg">−</span><span class="tx">                .accessibilityLabel(filesAccessibilityLabel)</span></div>
+<div class="row del" style="height:22px"><span class="ln">676</span><span class="sg">−</span><span class="tx">                .accessibilityIdentifier(&quot;session-files&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">673</span><span class="sg"></span><span class="tx">            if forwarderManager?.forwarders.isEmpty == false {</span></div>
+<div class="row " style="height:22px"><span class="ln">674</span><span class="sg"></span><span class="tx">                Button { compactForwardingVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">675</span><span class="sg"></span><span class="tx">                    Label(&quot;Active Tunnels&quot;, systemImage: &quot;arrow.left.arrow.right&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">676</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">677</span><span class="sg"></span><span class="tx">                .accessibilityValue(forwarderManager?.hasError == true ? String(localized: &quot;Error&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">678</span><span class="sg"></span><span class="tx">                    : (forwarderManager?.servingCount ?? 0) &gt; 0 ? String(localized: &quot;Serving&quot;) : String(localized: &quot;Nothing serving&quot;))</span></div>
+<div class="row " style="height:22px"><span class="ln">679</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-forwarding-button&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">680</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">681</span><span class="sg"></span><span class="tx">            if continuityActions != nil {</span></div>
+<div class="row " style="height:22px"><span class="ln">682</span><span class="sg"></span><span class="tx">                Button { continuityPopoverVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">683</span><span class="sg"></span><span class="tx">                    Label(&quot;Continue on Another Device&quot;, systemImage: &quot;rectangle.on.rectangle.angled&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">684</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">685</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-continuity-menu&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">686</span><span class="sg"></span><span class="tx">            }</span></div></div>
+  </div>
+  
+</div>
+
+
+</div></div>
+        <figcaption><b>Or for question 3:</b> today's flat file list with the folder under each name.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="board">
+    <h2><span class="num">3</span>Android tablet</h2>
+    <p class="lede">The same layout in Material 3: a 56 dp toolbar, 48 dp icon buttons, a filled tonal “Send review”, M3 menus.</p>
+    <div class="pairs">
+      <figure><div class="dev" style="width:683.0px;height:512.0px">
+<div class="scr android" style="width:1366px;height:1024px;transform:scale(0.5)">
+
+<div class="stat and"><span>2:36</span><span>100%</span></div>
+<div class="brow and">
+  <div class="mtb"><svg class="i"><use href="#chl"/></svg></div>
+  <div class="addr2"><span class="ad1">native-polish</span><span class="ad2">mac mini · Live</span></div>
+  <div class="mtb"><svg class="i"><use href="#reload"/></svg></div><div class="mtb"><svg class="i"><use href="#bubble"/></svg></div><div class="mtb"><svg class="i"><use href="#share"/></svg></div><div class="mtb"><svg class="i"><use href="#ellipsis"/></svg></div>
+</div>
+<div class="tabs and"><span class="tab">Tessera — chang…</span><span class="tab">Tessera — pane to…</span><span class="tab on">native-polish</span></div>
+<div class="tbar and">
+  <span class="tb"><svg class="i"><use href="#sidebar"/></svg></span>
+  <span class="sum">17 files <b class="pa">+280</b> <b class="pr">−47</b></span>
+  <span class="sp"></span>
+  <span class="vw2"><svg class="i"><use href="#halfc"/></svg> 3 / 17 viewed</span>
+  <span class="sep"></span>
+  <span class="step"><svg class="i"><use href="#aup"/></svg><i>2 / 8</i><svg class="i"><use href="#adn"/></svg></span>
+  <span class="sep"></span>
+  <span class="tb"><svg class="i"><use href="#gear"/></svg></span>
+  <span class="tb cm"><svg class="i"><use href="#bubble"/></svg><i>2</i></span>
+  <span class="send">Send review <i>2</i></span>
+</div>
+<div class="body">
+  <div class="flist" style="width:272px"><div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Tessera</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Navigation</span></div>
+<div class="tr f sel" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">SessionTmuxChrome.swift</span><span class="pa">+28</span><span class="pr">−32</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">WhatsNewCard.swift</span><span class="pa">+4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">Localizable.xcstrings</span><span class="pa">+164</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraTests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingControllerTests.swift</span><span class="pa">+5</span><span class="pr">−4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraUITests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">TerminalScrollHarnessTests.swift</span><span class="pa">+5</span><span class="pr">−6</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">VisualCaptureProbe.swift</span><span class="pa">+2</span><span class="pr">−2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>android/app/src/main</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>kotlin/…/onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingCard.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingStep.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>res</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-de/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-es/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-fr/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-ja/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div></div>
+  <div class="diff">
+    <div class="fh and">
+  <svg class="i dim"><use href="#chd"/></svg><span class="path">Tessera/Navigation/SessionTmuxChrome.swift</span><svg class="i dim"><use href="#copy"/></svg>
+  <span class="sp"></span>
+  <span class="pa">+28</span><span class="pr">−32</span><span class="bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="r"></i><i></i></span>
+  <span class="vbox"><svg class="i"><use href="#sq"/></svg> Viewed</span>
+  <span class="tb"><svg class="i"><use href="#bubble"/></svg></span><span class="tb"><svg class="i"><use href="#ellipsis"/></svg></span>
+</div>
+    <div class="rows"><div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -582,7 +582,11 @@ struct SessionTopBar: View {</span><span class="hn">581 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">582</span><span class="sg"></span><span class="tx">            if let peerName = tmux.gridAuthority.peerDisplayName {</span></div>
+<div class="row " style="height:22px"><span class="ln">583</span><span class="sg"></span><span class="tx">                continuedElsewhereChip(peerName: peerName)</span></div>
+<div class="row " style="height:22px"><span class="ln">584</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">585</span><span class="sg"></span><span class="tx"></span></div>
+<div class="row add" style="height:22px"><span class="ln">586</span><span class="sg">+</span><span class="tx">            // Find, Files and the agent chip always stay on the bar, as on</span></div>
+<div class="row add" style="height:22px"><span class="ln">587</span><span class="sg">+</span><span class="tx">            // Android; everything else lives in More.</span></div>
+<div class="row " style="height:22px"><span class="ln">588</span><span class="sg"></span><span class="tx">            HStack(spacing: 0) {</span></div>
+<div class="row add" style="height:22px"><span class="ln">589</span><span class="sg">+</span><span class="tx">                regularFindButton</span></div>
+<div class="row add" style="height:22px"><span class="ln">590</span><span class="sg">+</span><span class="tx">                regularFilesButton</span></div>
+<div class="row " style="height:22px"><span class="ln">591</span><span class="sg"></span><span class="tx">                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {</span></div>
+<div class="row " style="height:22px"><span class="ln">592</span><span class="sg"></span><span class="tx">                    agentAttentionButton</span></div>
+<div class="row " style="height:22px"><span class="ln">593</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">594</span><span class="sg"></span><span class="tx">                if integrationWarningVisible { agentIntegrationWarningButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">595</span><span class="sg"></span><span class="tx">                if hasTmuxWindows { windowListButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">596</span><span class="sg"></span><span class="tx">                regularMoreMenu</span></div>
+<div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -666,14 +670,6 @@ struct SessionTopBar: View {</span><span class="hn">77 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">670</span><span class="sg"></span><span class="tx">            Button(action: openCompactSwitcher) {</span></div>
+<div class="row " style="height:22px"><span class="ln">671</span><span class="sg"></span><span class="tx">                Label(&quot;Switch Session, Window, or Pane&quot;, systemImage: &quot;chevron.up.chevron.down&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">672</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">669</span><span class="sg">−</span><span class="tx">            Button { findController.isOpen ? findController.close() : findController.open() } label: {</span></div>
+<div class="row del" style="height:22px"><span class="ln">670</span><span class="sg">−</span><span class="tx">                Label(&quot;Find in Terminal&quot;, systemImage: &quot;magnifyingglass&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">671</span><span class="sg">−</span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">672</span><span class="sg">−</span><span class="tx">            .disabled(tmux.gridAuthority.isPeer)</span></div>
+<div class="row del" style="height:22px"><span class="ln">673</span><span class="sg">−</span><span class="tx">            .accessibilityIdentifier(&quot;session-find&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">674</span><span class="sg">−</span><span class="tx">            Button(action: onToggleFiles) { Label(&quot;Files&quot;, systemImage: &quot;folder&quot;) }</span></div>
+<div class="row del" style="height:22px"><span class="ln">675</span><span class="sg">−</span><span class="tx">                .accessibilityLabel(filesAccessibilityLabel)</span></div>
+<div class="row del" style="height:22px"><span class="ln">676</span><span class="sg">−</span><span class="tx">                .accessibilityIdentifier(&quot;session-files&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">673</span><span class="sg"></span><span class="tx">            if forwarderManager?.forwarders.isEmpty == false {</span></div>
+<div class="row " style="height:22px"><span class="ln">674</span><span class="sg"></span><span class="tx">                Button { compactForwardingVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">675</span><span class="sg"></span><span class="tx">                    Label(&quot;Active Tunnels&quot;, systemImage: &quot;arrow.left.arrow.right&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">676</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">677</span><span class="sg"></span><span class="tx">                .accessibilityValue(forwarderManager?.hasError == true ? String(localized: &quot;Error&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">678</span><span class="sg"></span><span class="tx">                    : (forwarderManager?.servingCount ?? 0) &gt; 0 ? String(localized: &quot;Serving&quot;) : String(localized: &quot;Nothing serving&quot;))</span></div>
+<div class="row " style="height:22px"><span class="ln">679</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-forwarding-button&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">680</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">681</span><span class="sg"></span><span class="tx">            if continuityActions != nil {</span></div>
+<div class="row " style="height:22px"><span class="ln">682</span><span class="sg"></span><span class="tx">                Button { continuityPopoverVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">683</span><span class="sg"></span><span class="tx">                    Label(&quot;Continue on Another Device&quot;, systemImage: &quot;rectangle.on.rectangle.angled&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">684</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">685</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-continuity-menu&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">686</span><span class="sg"></span><span class="tx">            }</span></div></div>
+  </div>
+  
+</div>
+
+
+</div></div>
+        <figcaption>Toolbar and file header as on iPad.</figcaption></figure>
+      <figure><div class="dev" style="width:683.0px;height:512.0px">
+<div class="scr android" style="width:1366px;height:1024px;transform:scale(0.5)">
+
+<div class="stat and"><span>2:36</span><span>100%</span></div>
+<div class="brow and">
+  <div class="mtb"><svg class="i"><use href="#chl"/></svg></div>
+  <div class="addr2"><span class="ad1">native-polish</span><span class="ad2">mac mini · Live</span></div>
+  <div class="mtb"><svg class="i"><use href="#reload"/></svg></div><div class="mtb"><svg class="i"><use href="#bubble"/></svg></div><div class="mtb"><svg class="i"><use href="#share"/></svg></div><div class="mtb"><svg class="i"><use href="#ellipsis"/></svg></div>
+</div>
+<div class="tabs and"><span class="tab">Tessera — chang…</span><span class="tab">Tessera — pane to…</span><span class="tab on">native-polish</span></div>
+<div class="tbar and">
+  <span class="tb"><svg class="i"><use href="#sidebar"/></svg></span>
+  <span class="sum">17 files <b class="pa">+280</b> <b class="pr">−47</b></span>
+  <span class="sp"></span>
+  <span class="vw2"><svg class="i"><use href="#halfc"/></svg> 3 / 17 viewed</span>
+  <span class="sep"></span>
+  <span class="step"><svg class="i"><use href="#aup"/></svg><i>2 / 8</i><svg class="i"><use href="#adn"/></svg></span>
+  <span class="sep"></span>
+  <span class="tb"><svg class="i"><use href="#gear"/></svg></span>
+  <span class="tb cm"><svg class="i"><use href="#bubble"/></svg><i>2</i></span>
+  <span class="send">Send review <i>2</i></span>
+</div>
+<div class="body">
+  <div class="flist" style="width:272px"><div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Tessera</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Navigation</span></div>
+<div class="tr f sel" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">SessionTmuxChrome.swift</span><span class="pa">+28</span><span class="pr">−32</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>Onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">WhatsNewCard.swift</span><span class="pa">+4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">Localizable.xcstrings</span><span class="pa">+164</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraTests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingControllerTests.swift</span><span class="pa">+5</span><span class="pr">−4</span><svg class="i vw on"><use href="#checkc"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>TesseraUITests</span></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">TerminalScrollHarnessTests.swift</span><span class="pa">+5</span><span class="pr">−6</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:44px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">VisualCaptureProbe.swift</span><span class="pa">+2</span><span class="pr">−2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:12px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>android/app/src/main</span></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>kotlin/…/onboarding</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingCard.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">OnboardingStep.kt</span><span class="pa">+2</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr d" style="padding-left:28px"><svg class="i chev"><use href="#chd"/></svg><svg class="i fold"><use href="#folder"/></svg><span>res</span></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-de/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-es/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-fr/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div>
+<div class="tr f" style="padding-left:60px"><svg class="i fi"><use href="#doc"/></svg><span class="nm">values-ja/strings.xml</span><span class="pa">+4</span><svg class="i vw"><use href="#sq"/></svg></div></div>
+  <div class="diff">
+    <div class="fh and">
+  <svg class="i dim"><use href="#chd"/></svg><span class="path">Tessera/Navigation/SessionTmuxChrome.swift</span><svg class="i dim"><use href="#copy"/></svg>
+  <span class="sp"></span>
+  <span class="pa">+28</span><span class="pr">−32</span><span class="bars"><i class="g"></i><i class="g"></i><i class="r"></i><i class="r"></i><i></i></span>
+  <span class="vbox"><svg class="i"><use href="#sq"/></svg> Viewed</span>
+  <span class="tb"><svg class="i"><use href="#bubble"/></svg></span><span class="tb"><svg class="i"><use href="#ellipsis"/></svg></span>
+</div>
+    <div class="rows"><div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -582,7 +582,11 @@ struct SessionTopBar: View {</span><span class="hn">581 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">582</span><span class="sg"></span><span class="tx">            if let peerName = tmux.gridAuthority.peerDisplayName {</span></div>
+<div class="row " style="height:22px"><span class="ln">583</span><span class="sg"></span><span class="tx">                continuedElsewhereChip(peerName: peerName)</span></div>
+<div class="row " style="height:22px"><span class="ln">584</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">585</span><span class="sg"></span><span class="tx"></span></div>
+<div class="row add" style="height:22px"><span class="ln">586</span><span class="sg">+</span><span class="tx">            // Find, Files and the agent chip always stay on the bar, as on</span></div>
+<div class="row add" style="height:22px"><span class="ln">587</span><span class="sg">+</span><span class="tx">            // Android; everything else lives in More.</span></div>
+<div class="row " style="height:22px"><span class="ln">588</span><span class="sg"></span><span class="tx">            HStack(spacing: 0) {</span></div>
+<div class="row add" style="height:22px"><span class="ln">589</span><span class="sg">+</span><span class="tx">                regularFindButton</span></div>
+<div class="row add sel" style="height:22px"><span class="ln">590</span><span class="sg">+</span><span class="tx">                regularFilesButton</span></div>
+<div class="inl and">
+  <div class="inl-h">Comment on line 590</div>
+  <div class="inl-f">Keep Find out of the bar when the session is read-only?<span class="caret"></span></div>
+  <div class="inl-b"><span class="tbtn">Cancel</span><span class="tbtn pri">Comment</span></div>
+</div>
+<div class="row " style="height:22px"><span class="ln">591</span><span class="sg"></span><span class="tx">                if sessionIsActive, appPhase.isActive, appearance.agentCenterEnabled || paneChip.visible {</span></div>
+<div class="row " style="height:22px"><span class="ln">592</span><span class="sg"></span><span class="tx">                    agentAttentionButton</span></div>
+<div class="row " style="height:22px"><span class="ln">593</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">594</span><span class="sg"></span><span class="tx">                if integrationWarningVisible { agentIntegrationWarningButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">595</span><span class="sg"></span><span class="tx">                if hasTmuxWindows { windowListButton }</span></div>
+<div class="row " style="height:22px"><span class="ln">596</span><span class="sg"></span><span class="tx">                regularMoreMenu</span></div>
+<div class="hunk" style="height:28px"><span class="hg"><svg class="i"><use href="#expand"/></svg></span><span class="hl">@@ -666,14 +670,6 @@ struct SessionTopBar: View {</span><span class="hn">77 unchanged lines</span></div>
+<div class="row " style="height:22px"><span class="ln">670</span><span class="sg"></span><span class="tx">            Button(action: openCompactSwitcher) {</span></div>
+<div class="row " style="height:22px"><span class="ln">671</span><span class="sg"></span><span class="tx">                Label(&quot;Switch Session, Window, or Pane&quot;, systemImage: &quot;chevron.up.chevron.down&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">672</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">669</span><span class="sg">−</span><span class="tx">            Button { findController.isOpen ? findController.close() : findController.open() } label: {</span></div>
+<div class="row del" style="height:22px"><span class="ln">670</span><span class="sg">−</span><span class="tx">                Label(&quot;Find in Terminal&quot;, systemImage: &quot;magnifyingglass&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">671</span><span class="sg">−</span><span class="tx">            }</span></div>
+<div class="row del" style="height:22px"><span class="ln">672</span><span class="sg">−</span><span class="tx">            .disabled(tmux.gridAuthority.isPeer)</span></div>
+<div class="row del" style="height:22px"><span class="ln">673</span><span class="sg">−</span><span class="tx">            .accessibilityIdentifier(&quot;session-find&quot;)</span></div>
+<div class="row del" style="height:22px"><span class="ln">674</span><span class="sg">−</span><span class="tx">            Button(action: onToggleFiles) { Label(&quot;Files&quot;, systemImage: &quot;folder&quot;) }</span></div>
+<div class="row del" style="height:22px"><span class="ln">675</span><span class="sg">−</span><span class="tx">                .accessibilityLabel(filesAccessibilityLabel)</span></div>
+<div class="row del" style="height:22px"><span class="ln">676</span><span class="sg">−</span><span class="tx">                .accessibilityIdentifier(&quot;session-files&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">673</span><span class="sg"></span><span class="tx">            if forwarderManager?.forwarders.isEmpty == false {</span></div>
+<div class="row " style="height:22px"><span class="ln">674</span><span class="sg"></span><span class="tx">                Button { compactForwardingVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">675</span><span class="sg"></span><span class="tx">                    Label(&quot;Active Tunnels&quot;, systemImage: &quot;arrow.left.arrow.right&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">676</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">677</span><span class="sg"></span><span class="tx">                .accessibilityValue(forwarderManager?.hasError == true ? String(localized: &quot;Error&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">678</span><span class="sg"></span><span class="tx">                    : (forwarderManager?.servingCount ?? 0) &gt; 0 ? String(localized: &quot;Serving&quot;) : String(localized: &quot;Nothing serving&quot;))</span></div>
+<div class="row " style="height:22px"><span class="ln">679</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-forwarding-button&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">680</span><span class="sg"></span><span class="tx">            }</span></div>
+<div class="row " style="height:22px"><span class="ln">681</span><span class="sg"></span><span class="tx">            if continuityActions != nil {</span></div>
+<div class="row " style="height:22px"><span class="ln">682</span><span class="sg"></span><span class="tx">                Button { continuityPopoverVisible = true } label: {</span></div>
+<div class="row " style="height:22px"><span class="ln">683</span><span class="sg"></span><span class="tx">                    Label(&quot;Continue on Another Device&quot;, systemImage: &quot;rectangle.on.rectangle.angled&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">684</span><span class="sg"></span><span class="tx">                }</span></div>
+<div class="row " style="height:22px"><span class="ln">685</span><span class="sg"></span><span class="tx">                .accessibilityIdentifier(&quot;session-continuity-menu&quot;)</span></div>
+<div class="row " style="height:22px"><span class="ln">686</span><span class="sg"></span><span class="tx">            }</span></div></div>
+  </div>
+  
+</div>
+<div class="menu and" style="right:214px;top:174px">
+  <div class="mh">Layout</div>
+  <div class="mi"><svg class="i ck"><use href="#chk"/></svg>Unified</div><div class="mi">Side by Side</div>
+  <div class="msep"></div><div class="mh">Contents</div>
+  <div class="mi"><svg class="i ck"><use href="#chk"/></svg>Changes Only</div><div class="mi">Full File</div>
+  <div class="msep"></div>
+  <div class="mi"><svg class="i ck"><use href="#chk"/></svg>Wrap Lines</div>
+</div>
+
+</div></div>
+        <figcaption>⚙ menu and the inline composer.</figcaption></figure>
+    </div>
+  </section>
+</div>
+<!-- inline answers (same block in every mock page): pick an option, add a note.
+     Served by docs/mockups/answers-server.py the answers save to answers.json
+     beside this page; opened from disk they stay in this browser. -->
+<style>
+  .oq li span.o .opt{cursor:pointer;border-radius:4px;padding:1px 3px;margin:0 -3px;transition:background .12s,color .12s}
+  .oq li span.o .opt:hover{background:rgba(255,159,10,.10);color:#d5d5dc}
+  .oq li span.o .opt.on{background:rgba(255,159,10,.16);color:var(--fg);box-shadow:inset 0 0 0 1px rgba(255,159,10,.6)}
+  .oq li span.o .opt.on b::before{content:"✓ ";color:var(--amber)}
+  .oq .ans{margin-top:7px}
+  .oq .ans textarea{display:block;width:100%;min-height:38px;resize:vertical;box-sizing:border-box;background:rgba(0,0,0,.35);
+    border:1px solid var(--border-strong);border-radius:6px;color:var(--fg);font:11px/1.55 var(--mono);padding:6px 8px}
+  .oq .ans textarea::placeholder{color:var(--fg-dim)}
+  .oq .ans textarea:focus{outline:none;border-color:rgba(255,159,10,.7)}
+  .oq .oqbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,159,10,.2);
+    font:10.5px/1.5 var(--mono);color:var(--fg-dim)}
+  .oq .oqbar button{font:10.5px var(--mono);color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);
+    border-radius:6px;padding:5px 10px;cursor:pointer}
+  .oq .oqbar button:hover{color:var(--fg);border-color:rgba(255,255,255,.3)}
+  .oq .oqbar button.send{color:var(--amber);border-color:rgba(255,159,10,.6)}
+  .oq .oqbar .st{flex:1;min-width:200px}
+  .oq .oqbar .st.ok{color:var(--green)}
+</style>
+<script>
+(() => {
+  const box = document.querySelector('.oq');
+  if (!box) return;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  const page = (/\.html?$/.test(last) ? parts[parts.length - 2] : last) || 'mock';
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  const storeKey = 'mock-answers:' + page;
+  const items = [...box.querySelectorAll('ol > li')];
+  let state = { page, title: document.title, submitted: false, answers: [] };
+
+  const textOf = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const questionOf = (li) => {
+    const copy = li.cloneNode(true);
+    copy.querySelectorAll('.qn, span.o, .ans').forEach((el) => el.remove());
+    return textOf(copy);
+  };
+
+  // Split each "drawn: … or: …" line into options you can pick.
+  const options = items.map((li, i) => {
+    const o = li.querySelector('span.o');
+    if (!o) return [];
+    const nodes = [...o.childNodes];
+    o.textContent = '';
+    const opts = [];
+    let current = null;
+    let ors = 0;
+    for (const node of nodes) {
+      const label = node.nodeType === 1 && node.tagName === 'B' ? textOf(node).replace(/:$/, '').toLowerCase() : '';
+      if (label === 'drawn' || label === 'or') {
+        current = document.createElement('span');
+        current.className = 'opt';
+        current.dataset.key = label === 'drawn' ? 'drawn' : 'or ' + (++ors);
+        current.title = 'pick this answer (click again to clear)';
+        o.appendChild(current);
+        opts.push(current);
+      }
+      (current || o).appendChild(node);
+    }
+    opts.forEach((opt) => opt.addEventListener('click', () => {
+      const a = answer(i);
+      a.choice = a.choice === opt.dataset.key ? null : opt.dataset.key;
+      render();
+      save();
+    }));
+    return opts;
+  });
+
+  const notes = items.map((li, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ans';
+    const area = document.createElement('textarea');
+    area.rows = 2;
+    area.placeholder = 'your answer, or a note on the option you picked…';
+    area.addEventListener('input', () => { answer(i).note = area.value; save(); });
+    wrap.appendChild(area);
+    li.appendChild(wrap);
+    return area;
+  });
+
+  const bar = document.createElement('div');
+  bar.className = 'oqbar';
+  bar.innerHTML = '<span class="st"></span>' +
+    '<button type="button" class="copy">copy as text</button>' +
+    '<button type="button" class="send">' + (served ? 'done — send to Claude' : 'done — copy for Claude') + '</button>';
+  box.appendChild(bar);
+  const status = bar.querySelector('.st');
+
+  function answer(i) {
+    let a = state.answers.find((x) => x.n === i + 1);
+    if (!a) { a = { n: i + 1, question: questionOf(items[i]), choice: null, choiceText: '', note: '' }; state.answers.push(a); }
+    return a;
+  }
+  function refreshTexts() {
+    state.answers.forEach((a) => {
+      const li = items[a.n - 1];
+      if (!li) return;
+      a.question = questionOf(li);
+      const opt = options[a.n - 1].find((x) => x.dataset.key === a.choice);
+      a.choiceText = opt ? textOf(opt).replace(/^(drawn|or)\s*:?\s*/i, '') : '';
+    });
+    state.answers.sort((x, y) => x.n - y.n);
+  }
+  function render() {
+    options.forEach((opts, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      opts.forEach((opt) => opt.classList.toggle('on', !!a && a.choice === opt.dataset.key));
+    });
+    notes.forEach((area, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      if (document.activeElement !== area) area.value = a ? a.note : '';
+    });
+  }
+  function markdown() {
+    refreshTexts();
+    const lines = ['# ' + document.title + ' — answers', ''];
+    items.forEach((li, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      lines.push((i + 1) + '. ' + questionOf(li));
+      if (a && a.choice) lines.push('   - pick: ' + a.choice + ' — ' + a.choiceText);
+      if (a && a.note.trim()) lines.push('   - note: ' + a.note.trim().replace(/\n/g, '\n     '));
+      if (!a || (!a.choice && !a.note.trim())) lines.push('   - (no answer)');
+    });
+    return lines.join('\n') + '\n';
+  }
+  function setStatus(text, ok) { status.textContent = text; status.classList.toggle('ok', !!ok); }
+  function clock() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  let timer = null;
+  function save(immediate) {
+    refreshTexts();
+    state.updated = new Date().toISOString();
+    try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {}
+    if (!served) { setStatus('saved in this browser · ' + clock() + ' — use "copy" to hand them over'); return Promise.resolve(); }
+    clearTimeout(timer);
+    const post = () => fetch('/answers/' + page, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mock-Answers': '1' }, body: JSON.stringify(state)
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      setStatus((state.submitted ? 'sent to Claude' : 'saved to docs/mockups/' + page + '/answers.json') + ' · ' + clock(), true);
+    }).catch(() => setStatus('could not reach the answers server — kept in this browser'));
+    if (immediate) return post();
+    setStatus('saving…');
+    timer = setTimeout(post, 400);
+    return Promise.resolve();
+  }
+  function copy() {
+    const text = markdown();
+    return navigator.clipboard.writeText(text).then(() => true, () => {
+      const area = document.createElement('textarea');
+      area.value = text; document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove(); return ok;
+    });
+  }
+
+  bar.querySelector('.copy').addEventListener('click', () => copy().then((ok) =>
+    setStatus(ok ? 'copied as text · ' + clock() : 'copy failed', ok)));
+  bar.querySelector('.send').addEventListener('click', () => {
+    state.submitted = true;
+    state.submittedAt = new Date().toISOString();
+    if (served) save(true);
+    else copy().then((ok) => setStatus(ok ? 'copied — paste it to Claude' : 'copy failed', ok));
+  });
+
+  const local = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } };
+  const apply = (saved) => { if (saved && Array.isArray(saved.answers)) state = Object.assign(state, saved, { page }); render(); };
+  if (served) {
+    fetch('/answers/' + page, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : local()))
+      .catch(local)
+      .then((saved) => { apply(saved); setStatus((saved && saved.answers ? 'answers loaded · ' : '') + 'click a “drawn” or “or” to pick it, add a note if you like · saves as you type', true); });
+  } else {
+    apply(local());
+    setStatus('click a “drawn” or “or” to pick it, add a note if you like · opened from disk, so answers stay in this browser');
+  }
+})();
+</script>
+</body>
+</html>

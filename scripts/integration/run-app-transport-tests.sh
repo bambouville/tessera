@@ -29,7 +29,17 @@ if [[ "$BUILD_CONFIGURATION" != Debug ]]; then
 fi
 
 load_fixture_config
+if [[ "${TESSERA_REAL_HOST_AGENT_FORWARDING:-0}" == 1 ]]; then
+  [[ -f "$FIXTURE_STATE/client_ed25519" ]] || die 'agent forwarding requires the existing app fixture key'
+fi
 ensure_fixture_credentials
+agent_key_b64=''
+agent_helper_b64=''
+if [[ "${TESSERA_REAL_HOST_AGENT_FORWARDING:-0}" == 1 ]]; then
+  [[ -f "$FIXTURE_STATE/client_ed25519" ]] || die 'agent forwarding requires the existing app fixture key'
+  agent_key_b64="$(base64 <"$FIXTURE_STATE/client_ed25519" | tr -d '\n')"
+  agent_helper_b64="$(base64 <"$HERE/agent-forwarding-live.py" | tr -d '\n')"
+fi
 require_command base64
 require_command jq
 require_command openssl
@@ -50,9 +60,11 @@ config_json="$(
     --argjson port "$TESSERA_FIXTURE_APP_PORT" \
     --arg user "$TESSERA_FIXTURE_USER" \
     --arg password "$password" \
+    --arg agentPrivateKeyBase64 "$agent_key_b64" \
+    --arg agentHelperBase64 "$agent_helper_b64" \
     --argjson echoPort 18080 \
     --argjson localForwardPort 39081 \
-    '{stableHost: $stableHost, chaosHost: $chaosHost, port: $port, user: $user, password: $password, echoPort: $echoPort, localForwardPort: $localForwardPort}'
+    '{stableHost: $stableHost, chaosHost: $chaosHost, port: $port, user: $user, password: $password, agentPrivateKeyBase64: $agentPrivateKeyBase64, agentHelperBase64: $agentHelperBase64, echoPort: $echoPort, localForwardPort: $localForwardPort}'
 )"
 config_b64="$(printf '%s' "$config_json" | base64 | tr -d '\n')"
 isolation_run_id="ios-$(fixture_run_token)"
@@ -144,7 +156,16 @@ REMOTE
   if ! fixture_ssh "$TESSERA_FIXTURE_STABLE_HOST" \
     "find /tmp -maxdepth 1 \( -name '$run_session_prefix-latest-*.fifo' -o -name '$run_session_prefix-latest-*.script.log' \) -delete" \
     >/dev/null 2>&1; then cleanup_status=1; fi
+  if [[ "${TESSERA_REAL_HOST_AGENT_FORWARDING:-0}" == 1 ]]; then
+    if ! fixture_ssh "$TESSERA_FIXTURE_STABLE_HOST" \
+      "timeout -k 2 10 sh -c 'rm -rf -- /tmp/tessera-agent-live-$run_session_prefix-*; test -z \"\$(find /tmp -maxdepth 1 -name tessera-agent-live-$run_session_prefix-\\* -print -quit)\"'"; then
+      printf 'agent forwarding run directory cleanup failed\n' >&2
+      cleanup_status=1
+    fi
+  fi
   if [[ -n "$udid" ]]; then
+    xcrun simctl spawn "$udid" launchctl unsetenv TESSERA_REAL_HOST_AGENT_FORWARDING \
+      >/dev/null 2>&1 || true
     xcrun simctl spawn "$udid" launchctl unsetenv TESSERA_REAL_HOST_CONFIG_B64 \
       >/dev/null 2>&1 || true
     xcrun simctl spawn "$udid" launchctl unsetenv TESSERA_RUN_PERFORMANCE_AUDIT \
@@ -179,6 +200,11 @@ udid="$($HERE/ensure-test-simulator.sh | tail -n 1)"
 
 xcrun simctl spawn "$udid" launchctl setenv \
   TESSERA_REAL_HOST_CONFIG_B64 "$config_b64"
+# Always clear a stale opt-in on a reused disposable test device.
+xcrun simctl spawn "$udid" launchctl unsetenv TESSERA_REAL_HOST_AGENT_FORWARDING
+if [[ "${TESSERA_REAL_HOST_AGENT_FORWARDING:-0}" == 1 ]]; then
+  xcrun simctl spawn "$udid" launchctl setenv TESSERA_REAL_HOST_AGENT_FORWARDING 1
+fi
 # This programmatic lane is the canonical iOS owner-isolation acceptance
 # harness. Keep the expensive live fixture case unavailable to incidental
 # XCTest invocations that happen to provide connection credentials.
@@ -303,6 +329,12 @@ if [[ "$TEST_FILTER" == TesseraTests ||
     [.. | objects | select(.nodeType? == "Test Case" and ((.name? // "") | contains($test)))]
     | length == 1 and .[0].result == "Passed"
   ' "$tests_json" >/dev/null || die 'relaunch XCTest must pass without skipping'
+fi
+
+# A skipped opt-in suite is not live evidence. Require every selected case.
+if [[ "$TEST_FILTER" == *RealHostAgentForwardingIntegrationTests* ]]; then
+  [[ "${TESSERA_REAL_HOST_AGENT_FORWARDING:-0}" == 1 ]] || die 'agent suite requires TESSERA_REAL_HOST_AGENT_FORWARDING=1'
+  python3 "$HERE/check-agent-live-results.py" ios "$tests_json" "$TEST_FILTER"
 fi
 
 # Explicit focused filters are supported by this runner too. Require the

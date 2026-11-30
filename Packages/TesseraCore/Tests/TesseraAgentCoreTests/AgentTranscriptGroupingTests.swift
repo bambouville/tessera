@@ -56,6 +56,17 @@ final class AgentTranscriptGroupingTests: XCTestCase {
         guard case .message(let part) = items[0] else { return XCTFail("expected a message") }
         XCTAssertEqual(part.blocks, [.thinking("weighing options"), .text("answer")])
         XCTAssertEqual(part.displayTime, stamp)
+        XCTAssertEqual(part.copyText, "answer")
+    }
+
+    func testPlainUserPromptCopiesExactMarkdown() {
+        let markdown = "  **Prompt** with `code`  \nNext line\n"
+        let items = AgentTranscriptGrouping.items([message("prompt", role: .user, time: stamp, [.text(markdown)])])
+        XCTAssertEqual(items.count, 1)
+        guard case .message(let part) = items.first else { return XCTFail("expected a user prompt") }
+        XCTAssertEqual(part.role, .user)
+        XCTAssertEqual(part.displayTime, stamp)
+        XCTAssertEqual(part.copyText, markdown)
     }
 
     func testTimestampFollowsTheLastVisiblePartOfASplitMessage() {
@@ -65,7 +76,9 @@ final class AgentTranscriptGroupingTests: XCTestCase {
         XCTAssertEqual(items.map(\.id), ["m1#0", "m1#1", "m1#2"])
         guard case .message(let before) = items[0], case .message(let after) = items[2] else { return XCTFail("expected parts") }
         XCTAssertNil(before.displayTime)
+        XCTAssertNil(before.copyText)
         XCTAssertEqual(after.displayTime, stamp)
+        XCTAssertEqual(after.copyText, "before\n\nafter")
     }
 
     func testEmptyMessageSurvivesAsAnEmptyPart() {
@@ -73,6 +86,7 @@ final class AgentTranscriptGroupingTests: XCTestCase {
         guard case .message(let part) = items.first else { return XCTFail("expected a part") }
         XCTAssertEqual(part.blocks, [])
         XCTAssertEqual(part.displayTime, stamp)
+        XCTAssertNil(part.copyText)
     }
 
     func testToolOnlyAndSplitMessageTimestampsRemainAvailableExactlyOnce() {
@@ -84,7 +98,46 @@ final class AgentTranscriptGroupingTests: XCTestCase {
             return XCTFail("expected prose followed by a run")
         }
         XCTAssertNil(part.displayTime)
+        XCTAssertEqual(part.copyText, "plan")
         XCTAssertEqual(run.entries.map(\.displayTime), [stamp, stamp])
+    }
+
+    func testCopyStaysOnLastProsePartWhenLaterAttachmentCarriesTimestamp() {
+        let items = AgentTranscriptGrouping.items([
+            message("reply", time: stamp, [
+                .text("**First**  \nline"),
+                .thinking("thinking"),
+                .toolCall(name: "Bash", preview: "pwd"),
+                .toolResult(preview: "/tmp", truncated: false),
+                .attachment(name: "notes.txt", mediaType: "text/plain"),
+                .shellCommand(command: "pwd", output: "/tmp", exitCode: 0, outputTruncated: false),
+                .text("`Second`\n"),
+                .toolCall(name: "Read", preview: "notes.txt"),
+                .attachment(name: "image.png", mediaType: "image/png"),
+            ]),
+        ])
+        XCTAssertEqual(items.map(\.id), ["reply#0", "reply#1", "reply#4", "reply#7", "reply#8"])
+        guard case .message(let first) = items[0], case .message(let lastProse) = items[2],
+              case .message(let attachment) = items[4] else { return XCTFail("expected three message parts") }
+        XCTAssertEqual(lastProse.role, .assistant)
+        XCTAssertNil(first.copyText)
+        XCTAssertEqual(lastProse.copyText, "**First**  \nline\n\n`Second`\n")
+        XCTAssertNil(lastProse.displayTime)
+        XCTAssertNil(attachment.copyText)
+        XCTAssertEqual(attachment.displayTime, stamp)
+    }
+
+    func testImageOnlyUserAndSystemMessagesHaveNoCopyText() {
+        let items = AgentTranscriptGrouping.items([
+            message("image", role: .user, [.attachment(name: "image.png", mediaType: "image/png")]),
+            message("system", role: .system, [.text("system text")]),
+        ])
+        XCTAssertEqual(items.map(\.id), ["image#0", "system#0"])
+        guard case .message(let image) = items[0], case .message(let system) = items[1] else {
+            return XCTFail("expected separate image and system messages")
+        }
+        XCTAssertNil(image.copyText)
+        XCTAssertNil(system.copyText)
     }
 
     func testSummaryStrings() {

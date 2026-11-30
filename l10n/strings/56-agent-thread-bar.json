@@ -1,0 +1,20 @@
+{
+  "Info": {
+    "en": "Info",
+    "fr": "Infos",
+    "de": "Info",
+    "es": "Información",
+    "ja": "情報",
+    "zh-Hans": "信息",
+    "zh-Hant": "資訊"
+  },
+  "Conversation identity unavailable": {
+    "en": "Conversation identity unavailable",
+    "fr": "Identité de conversation indisponible",
+    "de": "Gesprächsidentität nicht verfügbar",
+    "es": "Identidad de conversación no disponible",
+    "ja": "会話の識別情報を確認できません",
+    "zh-Hans": "无法确认会话身份",
+    "zh-Hant": "無法確認對話身分"
+  }
+}

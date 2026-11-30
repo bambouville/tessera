@@ -1,7 +1,9 @@
 import SwiftUI
+import UIKit
 import TesseraCore
 import TmuxControl
 import TmuxControlCore
+import PortForwarding
 
 /// The session top bar's attention-chip list: agents and other programs that
 /// need input, failed or finished away from the user's view. Each row offers
@@ -9,9 +11,10 @@ import TmuxControlCore
 /// program's opens its pane. Opening the list acknowledges nothing; visiting
 /// the pane does, so the unread model stays honest.
 ///
-/// iPad-width bar only. The compact phone bar has no attention chip; there the
-/// switcher's status words and the Sessions badge cover the same jump.
+/// iPad list mode. Phones use the chip for their own pane only; other attention
+/// stays in the switcher and the Sessions badge.
 struct AgentAttentionPopover: View {
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     /// A tmux window as the top bar's own strip shows it: 1-based position
     /// (the ⌘N number) and name.
     struct WindowLabel: Equatable {
@@ -45,6 +48,9 @@ struct AgentAttentionPopover: View {
         }
     }
 
+    let thisPane: AgentCenterV2Coordinator.PaneThread?
+    let onOpenThisPane: () -> Void
+    let thisPaneState: String?
     let entries: [AgentAttentionEntry]
     let programItems: [ProgramAttentionItem]
     let T: DesignTokens
@@ -62,6 +68,9 @@ struct AgentAttentionPopover: View {
     init(
         entries: [AgentAttentionEntry],
         programItems: [ProgramAttentionItem] = [],
+        thisPane: AgentCenterV2Coordinator.PaneThread? = nil,
+        onOpenThisPane: @escaping () -> Void = {},
+        thisPaneState: String? = nil,
         T: DesignTokens,
         windowLabel: @escaping (AgentTerminalBinding) -> WindowLabel?,
         agentStatus: @escaping (AgentAttentionEntry) -> AgentStatus? = { entry in
@@ -72,6 +81,9 @@ struct AgentAttentionPopover: View {
         onOpenProgram: @escaping (ProgramAttentionItem) -> Void = { _ in },
         onOpenAgentCenter: (() -> Void)?
     ) {
+        self.thisPane = thisPane
+        self.onOpenThisPane = onOpenThisPane
+        self.thisPaneState = thisPaneState
         self.entries = entries
         self.programItems = programItems
         self.T = T
@@ -103,27 +115,50 @@ struct AgentAttentionPopover: View {
     var body: some View {
         let rows = allRows
         VStack(alignment: .leading, spacing: 0) {
-            Text("needs attention", comment: "Attention list title, for agents and other programs alike.")
-                .font(Typography.tesseraMono(size: 13, weight: .semibold))
+            Text("Needs Attention", comment: "Attention list title, for agents and other programs alike.")
+                .font(Typography.ui(size: 13, weight: .semibold))
                 .foregroundStyle(T.fg)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("agent-attention-popover")
                 .padding(.bottom, 4)
 
-            Text("visiting a pane marks it checked", comment: "Attention list caption: how a finished or failed row goes away.")
-                .font(Typography.tesseraMono(size: 10))
+            Text("Visiting a pane marks it checked", comment: "Attention list caption: how a finished or failed row goes away.")
+                .font(Typography.ui(size: 10))
                 .foregroundStyle(T.fgDim)
                 .padding(.bottom, 12)
 
-            if rows.isEmpty {
-                Text("all caught up")
-                    .font(Typography.tesseraMono(size: 11))
+            if let thisPane {
+                Text("This Pane")
+                    .font(Typography.ui(size: 10, weight: .medium))
+                    .foregroundStyle(T.fgDim)
+                Button(action: onOpenThisPane) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(verbatim: thisPane.title).foregroundStyle(T.fg)
+                            Text(verbatim: [thisPane.provider, PaneThreadGlyph.words(thisPaneState ?? "idle"),
+                                attentionWindowText(thisPane.binding)].compactMap { $0 }.joined(separator: " · "))
+                                .foregroundStyle(T.fgMuted).lineLimit(1)
+                        }
+                        .font(Typography.ui(size: 11))
+                        Spacer()
+                        Label("Open Thread", systemImage: "chevron.right")
+                            .font(Typography.ui(size: 10)).foregroundStyle(T.fgMuted)
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("agent-attention-this-pane")
+                Divider().padding(.vertical, 8)
+            }
+            if rows.isEmpty, thisPane == nil {
+                Text("All caught up")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgMuted)
                     .frame(minHeight: 44)
             } else if rows.count > Self.unscrolledRowLimit {
                 // Popovers collapse greedy ScrollViews to zero, so the
                 // scrolling list is sized explicitly.
-                ScrollView { rowStack(rows) }
+                ScrollView { rowStack(rows).preventHiddenStatusBarScrollToTop() }
                     .frame(height: (rowHeight + Self.rowSpacing) * (CGFloat(Self.unscrolledRowLimit) + 0.5))
             } else {
                 rowStack(rows)
@@ -138,8 +173,8 @@ struct AgentAttentionPopover: View {
                     HStack(spacing: 8) {
                         Image(systemName: "sparkles")
                             .font(.system(size: 11, weight: .medium))
-                        Text("open agent center")
-                            .font(Typography.tesseraMono(size: 11, weight: .medium))
+                        Text("Open Agent Center")
+                            .font(Typography.ui(size: 11, weight: .medium))
                         Spacer(minLength: 0)
                     }
                     .foregroundStyle(T.fgMuted)
@@ -154,8 +189,14 @@ struct AgentAttentionPopover: View {
         .padding(.top, 14)
         .padding(.bottom, onOpenAgentCenter == nil ? 14 : 4)
         .frame(width: 380, alignment: .leading)
-        .presentationBackground(T.bg.opacity(0.94))
+        .chromePresentationBackground((appearance?.chromeMaterial ?? .highestSupported), solidFill: T.chromeSolidBg)
         .presentationCornerRadius(13)
+    }
+
+    private func attentionWindowText(_ binding: AgentTerminalBinding) -> String? {
+        guard let label = windowLabel(binding) else { return nil }
+        return label.name.isEmpty ? String(localized: "Window \(label.position)")
+            : String(localized: "Window \(label.position) “\(label.name)”")
     }
 
     private func rowStack(_ rows: [Row]) -> some View {
@@ -185,7 +226,8 @@ struct AgentAttentionPopover: View {
         source: String?,
         attention: ProgramStatusAttention,
         message: String?,
-        location: String
+        location: String,
+        paneID: String?
     ) -> some View {
         let tint = attention.tone.color(T)
         return HStack(spacing: 10) {
@@ -204,7 +246,7 @@ struct AgentAttentionPopover: View {
                             .accessibilityHidden(true)
                     }
                     Text(verbatim: title)
-                        .font(Typography.tesseraMono(size: 11.5, weight: .medium))
+                        .font(Typography.ui(size: 11.5, weight: .medium))
                         .foregroundStyle(T.fg)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -217,7 +259,7 @@ struct AgentAttentionPopover: View {
                     Text(verbatim: ProgramStatusWords.attention(attention))
                         .foregroundStyle(tint)
                 }
-                .font(Typography.tesseraMono(size: 10, weight: .medium))
+                .font(Typography.ui(size: 10, weight: .medium))
                 .lineLimit(1)
                 if let message, !message.isEmpty {
                     // Reported prose reads in the system face, like transcripts.
@@ -229,8 +271,8 @@ struct AgentAttentionPopover: View {
                 }
                 // Two lines: a named window plus its pane rarely fit
                 // beside the open-pane pill, and longer locales less so.
-                Text(verbatim: location)
-                    .font(Typography.tesseraMono(size: 9))
+                Typography.uiText(location, size: 9, codeTokens: paneID.map { ["%" + $0] } ?? [])
+                    .font(Typography.ui(size: 9))
                     .foregroundStyle(T.fgDim)
                     .lineLimit(2)
                     .truncationMode(.middle)
@@ -244,8 +286,8 @@ struct AgentAttentionPopover: View {
 
     private func openPaneButton(label: String, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label("open pane", systemImage: "terminal")
-                .font(Typography.tesseraMono(size: 10, weight: .medium))
+            Label("Open Pane", systemImage: "terminal")
+                .font(Typography.ui(size: 10, weight: .medium))
                 .foregroundStyle(T.accent)
                 .padding(.horizontal, 9)
                 .frame(minHeight: 30)
@@ -278,7 +320,8 @@ struct AgentAttentionPopover: View {
                     source: entry.providerName,
                     attention: status.attention,
                     message: status.message,
-                    location: location
+                    location: location,
+                    paneID: entry.lastKnownBinding?.paneID
                 )
             }
             .buttonStyle(.plain)
@@ -299,8 +342,8 @@ struct AgentAttentionPopover: View {
                     identifier: "agent-attention-open-\(index)"
                 ) { onOpenPane(entry) }
             } else {
-                Text("pane unavailable")
-                    .font(Typography.tesseraMono(size: 9.5))
+                Text("Pane unavailable")
+                    .font(Typography.ui(size: 9.5))
                     .foregroundStyle(T.fgFaint)
                     .lineLimit(1)
                     .fixedSize()
@@ -321,7 +364,8 @@ struct AgentAttentionPopover: View {
                     source: item.entry.title == nil ? nil : item.entry.app,
                     attention: item.attention,
                     message: item.entry.message,
-                    location: location
+                    location: location,
+                    paneID: item.terminal.paneNumber.map(String.init)
                 )
             }
             .buttonStyle(.plain)
@@ -355,14 +399,14 @@ struct AgentAttentionPopover: View {
         var parts = host.isEmpty ? [] : [host]
         if let location = item.location {
             parts.append(location.windowName.isEmpty
-                ? String(localized: "window \(location.windowPosition)", comment: "Agent location: tmux window number")
+                ? String(localized: "Window \(location.windowPosition)", comment: "Agent location: tmux window number")
                 : String(
-                    localized: "window \(location.windowPosition) “\(location.windowName)”",
+                    localized: "Window \(location.windowPosition) “\(location.windowName)”",
                     comment: "Agent location: tmux window number and its name"
                 ))
         }
         let identifier = "%" + String(pane)
-        parts.append(String(localized: "pane \(identifier)", comment: "Program or agent location: tmux pane identifier, including its percent prefix."))
+        parts.append(String(localized: "Pane \(identifier)", comment: "Program or agent location: tmux pane identifier, including its percent prefix."))
         return parts.joined(separator: " · ")
     }
 
@@ -381,9 +425,9 @@ struct AgentAttentionPopover: View {
         var parts = host.isEmpty ? [] : [host]
         if let label = windowLabel(binding) {
             parts.append(label.name.isEmpty
-                ? String(localized: "window \(label.position)", comment: "Agent location: tmux window number")
+                ? String(localized: "Window \(label.position)", comment: "Agent location: tmux window number")
                 : String(
-                    localized: "window \(label.position) “\(label.name)”",
+                    localized: "Window \(label.position) “\(label.name)”",
                     comment: "Agent location: tmux window number and its name"
                 ))
         }
@@ -391,7 +435,7 @@ struct AgentAttentionPopover: View {
         // `%21` is tmux's own pane identifier syntax, not prose.
         if let paneID = binding.paneID {
             let identifier = "%" + paneID
-            parts.append(String(localized: "pane \(identifier)", comment: "Program or agent location: tmux pane identifier, including its percent prefix."))
+            parts.append(String(localized: "Pane \(identifier)", comment: "Program or agent location: tmux pane identifier, including its percent prefix."))
         }
         return parts.joined(separator: " · ")
     }
@@ -408,6 +452,7 @@ struct AgentAttentionHarnessView: View {
     private static let sessionID = UUID(uuidString: "A77E0000-0000-4000-8000-0000000000A1")!
     private static let rawSessionID = UUID(uuidString: "A77E0000-0000-4000-8000-0000000000A2")!
     private static let droppedSessionID = UUID(uuidString: "A77E0000-0000-4000-8000-0000000000A3")!
+    private static let failedSessionID = UUID(uuidString: "A77E0000-0000-4000-8000-0000000000A4")!
 
     @State private var appearance: AppearancePreferences
     @State private var agentCenterV2: AgentCenterV2Coordinator
@@ -417,6 +462,7 @@ struct AgentAttentionHarnessView: View {
     @State private var tmux: TmuxController
     @State private var commandSession = SessionTopBarHarnessSession()
     @State private var findController = FindController()
+    @State private var phoneBarForwarder = PortForwarderManager()
     @State private var ready = false
     @State private var result = "none"
     @Environment(BellController.self) private var bellController
@@ -475,6 +521,17 @@ struct AgentAttentionHarnessView: View {
                 (10, "state=working:app=vim:progress=42"),
             ])
         }
+        let manager = PortForwarderManager()
+        if let fixture = ProcessInfo.processInfo.environment["TESSERA_SESSION_BAR_TUNNELS"], fixture != "0" {
+            let count = Int(fixture) ?? 1
+            for index in 0..<count {
+                let forwarder = PortForwarder(rule: .localForward(localPort: UInt16(8080 + index), remotePort: 8080))
+                forwarder.harnessForceState(fixture == "unconfirmed" ? .listening : .active(connectionCount: 1))
+                forwarder.harnessServiceProbe = { _ in fixture == "unconfirmed" ? .notServing : .serving }
+                manager.harnessInsert(forwarder)
+            }
+        }
+        _phoneBarForwarder = State(initialValue: manager)
         _tmux = State(initialValue: controller)
     }
 
@@ -495,14 +552,16 @@ struct AgentAttentionHarnessView: View {
                         onToggleSidebar: {},
                         sidebarVisible: false,
                         onBack: {},
-                        onDisconnect: {},
+                        onDisconnect: { result = "disconnect" },
                         findController: findController,
                         filesPanelOpen: false,
                         onToggleFiles: {},
                         bellController: bellController,
-                        forwarderManager: nil,
+                        forwarderManager: phoneBarForwarder,
                         T: DesignTokens.make(mode: .dark, accent: .blue),
-                        onOpenAgentCenter: { result = "agent-center" }
+                        onOpenAgentCenter: { result = "agent-center" },
+                        continuityActions: ProcessInfo.processInfo.environment["TESSERA_SESSION_BAR_HARNESS"] == "1"
+                            ? SessionContinuityActions(continueSession: { result = "continue" }, setUpAndContinue: { result = "setup" }) : nil
                     )
                     .frame(height: SessionTopBar.reservedHeight(
                         pillHeight: appearance.topBarHeight,
@@ -510,7 +569,7 @@ struct AgentAttentionHarnessView: View {
                     ))
                 }
                 Text(verbatim: "attention harness · \(result)")
-                    .font(Typography.tesseraMono(size: 13, weight: .medium))
+                    .font(Typography.ui(size: 13, weight: .medium))
                     .foregroundStyle(Color.white.opacity(0.72))
                     .padding(.top, 28)
                     .accessibilityLabel(Text(verbatim: "Attention harness result"))
@@ -541,15 +600,55 @@ struct AgentAttentionHarnessView: View {
             result = "pane session=\(binding.liveSessionID.uuidString.suffix(2)) window=\(binding.windowID ?? "raw") pane=\(binding.paneID ?? "raw")"
         }
         coordinator.onRevealThread = { _ in result = "review" }
-        _ = Self.register(coordinator, sessionID: Self.sessionID, host: "mac mini", windowID: 3, paneID: 30)
-        _ = Self.register(coordinator, sessionID: Self.rawSessionID, host: "linux box", windowID: nil, paneID: nil)
-        let dropped = Self.register(coordinator, sessionID: Self.droppedSessionID, host: "windows", windowID: 1, paneID: 4)
-        var attempts = 0
-        while coordinator.attentionEntries().filter({ $0.terminalBinding != nil }).count < 3, attempts < 150 {
-            attempts += 1
-            try? await Task.sleep(for: .milliseconds(40))
+        let env = ProcessInfo.processInfo.environment
+        if let state = env["TESSERA_PANE_THREAD_STATE"] {
+            if state != "shell" {
+                _ = Self.register(coordinator, sessionID: Self.sessionID, host: "mac mini", windowID: 1, paneID: 10, state: state)
+            }
+            let others = env["TESSERA_PANE_THREAD_OTHERS"] ?? ""
+            let hasWaiting = ["1", "waiting", "mixed"].contains(others)
+            if hasWaiting {
+                _ = Self.register(coordinator, sessionID: Self.rawSessionID, host: "linux box", windowID: nil, paneID: nil, state: "needsYou")
+            }
+            if others == "mixed" || others == "finished" {
+                _ = Self.register(coordinator, sessionID: Self.droppedSessionID, host: "finished box", windowID: nil, paneID: nil, state: "finished")
+            }
+            if others == "mixed" || others == "failed" {
+                _ = Self.register(coordinator, sessionID: Self.failedSessionID, host: "failed box", windowID: nil, paneID: nil, state: "failed")
+                let failed = TmuxController(controlPath: .inline)
+                failed.programStatusEnabled = true
+                failed.feedTerminal = { _ in }
+                failed.ingest(Array("\u{1B}]7501;state=error:app=codex\u{7}".utf8))
+                programStatusCenter.publish(sessionID: Self.failedSessionID,
+                    state: .init(hostLabel: "failed box", snapshot: failed.programStatus, locations: [:]), acknowledge: { _, _ in })
+            }
+            var attempts = 0
+            while attempts < 150 {
+                let own = coordinator.paneThread(sessionID: Self.sessionID, paneID: 10)
+                let ownReady = state == "shell" ? own == nil
+                    : state == "working" ? own?.status == .working
+                    : state == "needsYou" ? own?.status == .waitingForInput
+                    : state == "idle" ? own?.status == .idle
+                    : state == "failed" ? own?.status == .unavailable && own?.lifecycleEvents.last == "StopFailure"
+                    : own?.attention == .unreadCompletion
+                let other = coordinator.paneThread(sessionID: Self.rawSessionID, paneID: nil)
+                let finishedReady = others != "mixed" && others != "finished" ||
+                    coordinator.paneThread(sessionID: Self.droppedSessionID, paneID: nil)?.attention == .unreadCompletion
+                let failedReady = others != "mixed" && others != "failed" ||
+                    coordinator.paneThread(sessionID: Self.failedSessionID, paneID: nil)?.status == .unavailable
+                if ownReady && (!hasWaiting || other?.status == .waitingForInput) && finishedReady && failedReady { break }
+                attempts += 1; try? await Task.sleep(for: .milliseconds(40))
+            }
+        } else {
+            _ = Self.register(coordinator, sessionID: Self.sessionID, host: "mac mini", windowID: 3, paneID: 30)
+            _ = Self.register(coordinator, sessionID: Self.rawSessionID, host: "linux box", windowID: nil, paneID: nil)
+            let dropped = Self.register(coordinator, sessionID: Self.droppedSessionID, host: "windows", windowID: 1, paneID: 4)
+            var attempts = 0
+            while coordinator.attentionEntries().filter({ $0.terminalBinding != nil }).count < 3, attempts < 150 {
+                attempts += 1; try? await Task.sleep(for: .milliseconds(40))
+            }
+            coordinator.unregisterSessionSource(sessionID: Self.droppedSessionID, registrationID: dropped)
         }
-        coordinator.unregisterSessionSource(sessionID: Self.droppedSessionID, registrationID: dropped)
         programStatusCenter.publish(sessionID: Self.sessionID, hostLabel: "mac mini", tmux: tmux)
         ready = true
     }
@@ -560,12 +659,19 @@ struct AgentAttentionHarnessView: View {
         sessionID: UUID,
         host: String,
         windowID: Int?,
-        paneID: Int?
+        paneID: Int?,
+        state: String = "finished"
     ) -> UUID {
         let registrationID = UUID()
         let hostID = UUID()
+        // Core keeps a Codex PermissionRequest working (guardian approval may
+        // answer it); Claude's means the person must act.
+        let provider = state == "needsYou" ? "claude" : "codex"
         let event = AgentLifecycleEvent(
-            version: 9, provider: "codex", event: "Stop", state: .idle, reason: "turn-stopped",
+            version: 9, provider: provider,
+            event: state == "working" ? "UserPromptSubmit" : state == "needsYou" ? "PermissionRequest" : state == "idle" ? "SessionStart" : state == "failed" ? "StopFailure" : "Stop",
+            state: state == "working" ? .working : state == "needsYou" ? .waitingForInput : state == "failed" ? .unavailable : .idle,
+            reason: state == "finished" || state == "failed" ? "turn-stopped" : "harness",
             timestampNanoseconds: 100, providerSessionID: "harness-\(host)", turnID: "turn",
             notificationType: "", permissionMode: "", agentPID: 42, transcriptRef: "c2Vzc2lvbg"
         )
@@ -575,7 +681,7 @@ struct AgentAttentionHarnessView: View {
             windowName: nil, paneID: paneID
         )
         let target = AgentProbeTarget(
-            location: location, processNames: ["codex"], processIDs: [42], visibleText: "completed",
+            location: location, processNames: [provider], processIDs: [42], visibleText: "completed",
             lifecycleEvent: paneID == nil ? nil : event, bracketedPasteEnabled: false
         )
         let source = AgentSessionSource(
@@ -584,7 +690,7 @@ struct AgentAttentionHarnessView: View {
             inspect: { _ in target }, automaticallyProbeLifecycleIntegration: false,
             send: { _, _ in false }, jump: { _ in }
         )
-        coordinator.registerSessionSource(source, hostID: hostID, hostDisplayLabel: host, profiles: { [.builtInCodexCLI] })
+        coordinator.registerSessionSource(source, hostID: hostID, hostDisplayLabel: host, profiles: { [.builtInCodexCLI, .builtInClaudeCode] })
         if paneID == nil {
             coordinator.scheduleSessionRefresh(sessionID: sessionID, lifecycle: event)
         }
@@ -592,3 +698,182 @@ struct AgentAttentionHarnessView: View {
     }
 }
 #endif
+
+
+/// Only this UIImageView's layer animates: no per-frame bar/body publications.
+struct PaneThreadGlyph: UIViewRepresentable {
+    let state: String
+    let provider: String
+    let T: DesignTokens
+    let glyphTone: String?
+    var breathes = false
+    var workingMark = false
+    /// The top-bar chip and count glyphs speak one combined label; a pane
+    /// header glyph is its own VoiceOver element.
+    var accessible = true
+    var pointSize: CGFloat = 14
+
+    static func toneColor(_ tone: String?, _ T: DesignTokens) -> Color {
+        switch tone {
+        case "green": T.green
+        case "amber": T.amber
+        case "red": T.red
+        default: T.fgMuted
+        }
+    }
+
+    static func countSummary(_ glyphs: [PaneThreadChip.CountGlyph]) -> String {
+        glyphs.map { glyph in
+            switch glyph.kind {
+            case "waiting": String(localized: "\(glyph.count) waiting")
+            case "failed": String(localized: "\(glyph.count) failed")
+            default: String(localized: "\(glyph.count) finished")
+            }
+        }.joined(separator: ", ")
+    }
+
+    static func words(_ state: String) -> String {
+        switch state {
+        case "working": String(localized: "Working")
+        case "finished": String(localized: "Finished")
+        case "needsYou": String(localized: "Needs you")
+        case "failed": String(localized: "Failed")
+        default: String(localized: "Idle")
+        }
+    }
+
+    func makeUIView(context: Context) -> PaneThreadGlyphView {
+        let view = PaneThreadGlyphView(frame: .zero)
+        view.isAccessibilityElement = true
+        view.accessibilityIdentifier = "pane-thread-glyph"
+        return view
+    }
+
+    func updateUIView(_ view: PaneThreadGlyphView, context: Context) {
+        let image = view.image
+        let dots = view.dots
+        image.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
+        let color = UIColor(Self.toneColor(glyphTone, T))
+        image.tintColor = color; dots.textColor = color; dots.isHidden = !workingMark
+        view.isAccessibilityElement = accessible
+        view.accessibilityLabel = accessible ? String(localized: "\(provider), \(Self.words(state))") : nil
+        let shouldBreathe = breathes && !ContinuousMotion.isSuppressed
+        view.setOpacityPulseEnabled(shouldBreathe)
+        if !shouldBreathe { image.layer.opacity = 1 }
+    }
+
+    static func dismantleUIView(_ view: PaneThreadGlyphView, coordinator: ()) {
+        view.setOpacityPulseEnabled(false)
+    }
+}
+
+
+/// The image is centred on the slot, with a separate overlay below its centre.
+/// Layout, including the image centre, never depends on the working state.
+final class PaneThreadGlyphView: OpacityPulseView {
+    let image: UIImageView
+    let dots = UILabel()
+
+    init(frame: CGRect) {
+        let image = UIImageView(image: UIImage(systemName: "sparkles",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)))
+        self.image = image
+        super.init(frame: frame, pulseKey: "pane-working", pulseLayer: image.layer)
+        image.tag = 1; image.contentMode = .center
+        addSubview(image)
+        dots.tag = 2; dots.text = "•••"
+        dots.font = .systemFont(ofSize: 6, weight: .bold); dots.textAlignment = .center
+        addSubview(dots)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        image.frame = bounds
+        dots.frame = CGRect(x: bounds.midX - 8, y: bounds.midY + 7, width: 16, height: 8)
+    }
+}
+
+/// The bar has one identity sparkle, even when only other agents need attention.
+struct PaneThreadChipGlyphs: View {
+    let chip: PaneThreadChip.Presentation
+    let provider: String
+    let T: DesignTokens
+    var scale: CGFloat = 1
+
+    var body: some View {
+        HStack(spacing: 5 * scale) {
+            PaneThreadGlyph(state: chip.state ?? "idle", provider: provider, T: T,
+                glyphTone: chip.glyphTone, breathes: chip.breathes, workingMark: chip.workingMark,
+                accessible: false, pointSize: 14 * scale)
+                .frame(width: 20 * scale, height: 20 * scale)
+                .accessibilityHidden(true)
+            if !chip.countGlyphs.isEmpty {
+                PaneThreadCountGlyphs(glyphs: chip.countGlyphs, T: T, scale: scale)
+            }
+        }
+    }
+}
+
+struct PaneThreadCountGlyphs: View {
+    let glyphs: [PaneThreadChip.CountGlyph]
+    let T: DesignTokens
+    var scale: CGFloat = 1
+
+    static func symbol(_ kind: String) -> String {
+        switch kind {
+        case "waiting": "exclamationmark"
+        case "failed": "xmark"
+        default: "checkmark"
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 6 * scale) {
+            ForEach(glyphs, id: \.kind) { glyph in
+                HStack(alignment: .firstTextBaseline, spacing: 3 * scale) {
+                    Image(systemName: Self.symbol(glyph.kind))
+                        .font(.system(size: 10 * scale, weight: .semibold))
+                        .foregroundStyle(PaneThreadGlyph.toneColor(glyph.tone, T))
+                    Text(verbatim: glyph.count.formatted())
+                        .font(Typography.ui(size: 10 * scale, weight: .medium).monospacedDigit())
+                        .foregroundStyle(T.fg)
+                }
+                .accessibilityIdentifier("pane-thread-count-\(glyph.kind)")
+            }
+        }
+        // The chip supplies one localized, complete summary for VoiceOver.
+        .accessibilityHidden(true)
+    }
+}
+
+struct PaneThreadHeaderGlyph: View {
+    let isFocused: Bool
+    let thread: AgentCenterV2Coordinator.PaneThread
+    let T: DesignTokens
+    let sessionIsActive: Bool
+    @Environment(ProgramStatusCenter.self) private var programs
+    @Environment(AppPhase.self) private var appPhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.paneThreadReduceMotionOverride) private var reduceMotionOverride
+
+    var body: some View {
+        let key: ProgramStatusTerminalKey = thread.binding.paneID.flatMap(Int.init).map { .pane(PaneId($0)) } ?? .raw
+        let program = programs.terminal(sessionID: thread.binding.liveSessionID, key: key)?.entries.first {
+            !$0.isHistorical && $0.idPath.isEmpty && $0.app == thread.threadID.providerID.rawValue
+        }
+        let chip = PaneThreadChip.project(.init(status: thread.status.coreName,
+            attention: thread.attention.rawValue, lifecycleEvents: thread.lifecycleEvents,
+            programState: program.flatMap { $0.isHistorical ? nil : $0.state.rawValue },
+            reduceMotion: reduceMotionOverride ?? (reduceMotion || PaneThreadMotion.forcedReduce),
+            active: sessionIsActive && appPhase.isActive))
+        PaneThreadGlyph(state: chip.state ?? "idle", provider: thread.provider, T: T,
+            glyphTone: chip.glyphTone, breathes: chip.breathes, workingMark: chip.workingMark)
+            .paneThreadHoverHelp(provider: thread.provider, state: chip.state, focused: isFocused)
+    }
+}
+
+extension EnvironmentValues {
+    /// Overrides Reduce Motion for pane → thread glyphs (tests); the system
+    /// `accessibilityReduceMotion` value itself is read-only.
+    @Entry var paneThreadReduceMotionOverride: Bool? = nil
+}

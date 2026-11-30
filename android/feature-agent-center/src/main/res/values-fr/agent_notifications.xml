@@ -4,6 +4,19 @@
     <string name="agent_notification_channel_description">Demandes et fins de tâche du centre d\'agents</string>
     <string name="agent_notification_needs_input">L\'agent attend une saisie</string>
     <string name="agent_notification_finished">L\'agent a terminé</string>
+    <string name="agent_notification_failed">L\'agent a échoué</string>
     <string name="agent_notification_body">Ouvrez Tessera pour vérifier.</string>
     <string name="agent_notification_review">Vérifier</string>
+    <string name="agent_notification_input_session_host">la session %1$s « %2$s » sur %3$s demande votre attention</string>
+    <string name="agent_notification_input_session">la session %1$s « %2$s » demande votre attention</string>
+    <string name="agent_notification_input_host">la session %1$s sur %2$s demande votre attention</string>
+    <string name="agent_notification_input_agent">la session %1$s demande votre attention</string>
+    <string name="agent_notification_finished_session_host">la session %1$s « %2$s » sur %3$s vient de terminer</string>
+    <string name="agent_notification_finished_session">la session %1$s « %2$s » vient de terminer</string>
+    <string name="agent_notification_finished_host">la session %1$s sur %2$s vient de terminer</string>
+    <string name="agent_notification_finished_agent">la session %1$s vient de terminer</string>
+    <string name="agent_notification_failed_session_host">la session %1$s « %2$s » sur %3$s a échoué</string>
+    <string name="agent_notification_failed_session">la session %1$s « %2$s » a échoué</string>
+    <string name="agent_notification_failed_host">la session %1$s sur %2$s a échoué</string>
+    <string name="agent_notification_failed_agent">la session %1$s a échoué</string>
 </resources>

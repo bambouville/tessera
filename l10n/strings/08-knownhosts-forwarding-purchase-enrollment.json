@@ -1,144 +1,104 @@
 {
-  "known hosts": {
-    "de": "bekannte Hosts",
-    "es": "hosts conocidos",
-    "fr": "hôtes connus",
+  "Known Hosts": {
+    "de": "Bekannte Hosts",
+    "es": "Hosts conocidos",
+    "fr": "Hôtes connus",
     "ja": "既知のホスト",
     "zh-Hans": "已知主机",
     "zh-Hant": "已知主機"
   },
-  "host": {
-    "de": "Host",
-    "es": "host",
-    "fr": "hôte",
-    "ja": "ホスト",
-    "zh-Hans": "主机",
-    "zh-Hant": "主機"
-  },
-  "algo": {
-    "de": "Algo",
-    "es": "algoritmo",
-    "fr": "algo",
-    "ja": "アルゴリズム",
-    "zh-Hans": "算法",
-    "zh-Hant": "演算法"
-  },
-  "status": {
+  "Status": {
     "de": "Status",
-    "es": "estado",
-    "fr": "état",
+    "es": "Estado",
+    "fr": "État",
     "ja": "状態",
     "zh-Hans": "状态",
     "zh-Hant": "狀態"
   },
-  "added": {
-    "de": "hinzugefügt",
-    "es": "añadido",
-    "fr": "ajouté",
-    "ja": "追加日",
-    "zh-Hans": "添加时间",
-    "zh-Hant": "加入時間"
-  },
-  "added %@": {
-    "de": "hinzugefügt %@",
-    "es": "añadido el %@",
-    "fr": "ajouté le %@",
-    "ja": "%@ に追加",
-    "zh-Hans": "于 %@ 添加",
-    "zh-Hant": "於 %@ 加入"
-  },
-  "verified": {
-    "de": "geprüft",
-    "es": "verificado",
-    "fr": "vérifié",
+  "Verified": {
+    "de": "Geprüft",
+    "es": "Verificado",
+    "fr": "Vérifié",
     "ja": "検証済み",
     "zh-Hans": "已验证",
     "zh-Hant": "已驗證"
   },
-  "changed": {
-    "de": "geändert",
-    "es": "cambiado",
-    "fr": "modifié",
+  "Changed": {
+    "de": "Geändert",
+    "es": "Cambiado",
+    "fr": "Modifié",
     "ja": "変更あり",
     "zh-Hans": "已变更",
     "zh-Hant": "已變更"
   },
-  "stale": {
-    "de": "veraltet",
-    "es": "obsoleto",
-    "fr": "obsolète",
+  "Stale": {
+    "de": "Veraltet",
+    "es": "Obsoleto",
+    "fr": "Obsolète",
     "ja": "古い記録",
     "zh-Hans": "已过时",
     "zh-Hant": "已過時"
   },
-  "matched peer": {
-    "de": "passt zur Gegenstelle",
-    "es": "coincide con el par",
-    "fr": "correspond au pair",
+  "Matched Peer": {
+    "de": "Passt zur Gegenstelle",
+    "es": "Coincide con el par",
+    "fr": "Correspond au pair",
     "ja": "接続先と一致",
     "zh-Hans": "与对端匹配",
     "zh-Hant": "與對端相符"
   },
-  "matched %@ at trust time": {
-    "de": "stimmte beim Vertrauensaufbau mit %@ überein",
-    "es": "coincidía con %@ cuando se estableció la confianza",
-    "fr": "correspondait à %@ au moment de l'approbation",
+  "Matched %@ at trust time": {
+    "de": "Stimmte beim Vertrauensaufbau mit %@ überein",
+    "es": "Coincidía con %@ cuando se estableció la confianza",
+    "fr": "Correspondait à %@ au moment de l'approbation",
     "ja": "信頼した時点では %@ と一致していました",
     "zh-Hans": "建立信任时与 %@ 匹配",
     "zh-Hant": "建立信任時與 %@ 相符"
   },
-  "replaces %@": {
-    "de": "ersetzt %@",
-    "es": "sustituye a %@",
-    "fr": "remplace %@",
+  "Replaces %@": {
+    "de": "Ersetzt %@",
+    "es": "Sustituye a %@",
+    "fr": "Remplace %@",
     "ja": "%@ を置き換えます",
     "zh-Hans": "替换 %@",
     "zh-Hant": "取代 %@"
   },
-  "line %lld · %@": {
+  "Line %lld · %@": {
     "de": "Zeile %lld · %@",
-    "es": "línea %lld · %@",
-    "fr": "ligne %lld · %@",
+    "es": "Línea %lld · %@",
+    "fr": "Ligne %lld · %@",
     "ja": "%lld 行目 · %@",
     "zh-Hans": "第 %lld 行 · %@",
     "zh-Hant": "第 %lld 行 · %@"
   },
-  "all · %lld": {
-    "de": "alle · %lld",
-    "es": "todos · %lld",
-    "fr": "tous · %lld",
-    "ja": "すべて · %lld",
-    "zh-Hans": "全部 · %lld",
-    "zh-Hant": "全部 · %lld"
-  },
-  "copy fingerprint": {
+  "Copy Fingerprint": {
     "de": "Fingerabdruck kopieren",
-    "es": "copiar la huella",
-    "fr": "copier l'empreinte",
+    "es": "Copiar la huella",
+    "fr": "Copier l'empreinte",
     "ja": "フィンガープリントをコピー",
     "zh-Hans": "拷贝指纹",
     "zh-Hant": "拷貝指紋"
   },
-  "accept new key": {
-    "de": "neuen Key akzeptieren",
-    "es": "aceptar la clave nueva",
-    "fr": "accepter la nouvelle clé",
+  "Accept New Key": {
+    "de": "Neuen Key akzeptieren",
+    "es": "Aceptar la clave nueva",
+    "fr": "Accepter la nouvelle clé",
     "ja": "新しいキーを受け入れる",
     "zh-Hans": "接受新密钥",
     "zh-Hant": "接受新金鑰"
   },
-  "remove": {
-    "de": "entfernen",
-    "es": "quitar",
-    "fr": "retirer",
+  "Remove": {
+    "de": "Entfernen",
+    "es": "Quitar",
+    "fr": "Retirer",
     "ja": "削除",
     "zh-Hans": "移除",
     "zh-Hant": "移除"
   },
-  "export": {
-    "de": "exportieren",
-    "es": "exportar",
-    "fr": "exporter",
+  "Export": {
+    "de": "Exportieren",
+    "es": "Exportar",
+    "fr": "Exporter",
     "ja": "書き出す",
     "zh-Hans": "导出",
     "zh-Hant": "輸出"
@@ -159,10 +119,10 @@
     "zh-Hans": "在合并前先审阅 OpenSSH known hosts 文件",
     "zh-Hant": "在合併前先審閱 OpenSSH known hosts 檔案"
   },
-  "review known hosts import": {
+  "Review Known Hosts Import": {
     "de": "Import bekannter Hosts prüfen",
-    "es": "revisar la importación de hosts conocidos",
-    "fr": "vérifier l'import des hôtes connus",
+    "es": "Revisar la importación de hosts conocidos",
+    "fr": "Vérifier l'import des hôtes connus",
     "ja": "既知のホストの読み込みを確認",
     "zh-Hans": "审阅已知主机的导入",
     "zh-Hant": "審閱已知主機的輸入"
@@ -183,7 +143,7 @@
     "zh-Hans": "在你确认之前不会有任何更改。替换时会在「已知主机」中保留原有指纹以供查看。",
     "zh-Hant": "在你確認之前不會有任何更改。取代時會在「已知主機」中保留原有指紋以供查看。"
   },
-  "⚠ remote host identification has changed. man-in-the-middle attack, or server key was rotated.": {
+  "⚠ Remote host identification has changed. Man-in-the-middle attack, or server key was rotated.": {
     "de": "⚠ Die Identifikation des entfernten Hosts hat sich geändert. Entweder ein Man-in-the-Middle-Angriff oder der Server-Key wurde gewechselt.",
     "es": "⚠ La identificación del host remoto ha cambiado. Puede ser un ataque de intermediario o que se haya rotado la clave del servidor.",
     "fr": "⚠ L'identification de l'hôte distant a changé. Attaque de l'intercepteur, ou clé du serveur renouvelée.",
@@ -191,63 +151,63 @@
     "zh-Hans": "⚠ 远程主机的标识已改变。可能是中间人攻击，也可能是服务器密钥被轮换了。",
     "zh-Hant": "⚠ 遠端主機的識別資訊已改變。可能是中間人攻擊，也可能是伺服器金鑰被輪換了。"
   },
-  "port forwarding rules applied when this host connects.": {
+  "Port forwarding rules applied when this host connects.": {
     "de": "Regeln zur Portweiterleitung, die beim Verbinden mit diesem Host angewandt werden.",
-    "es": "reglas de reenvío de puertos que se aplican al conectar con este host.",
-    "fr": "règles de redirection de ports appliquées lors de la connexion à cet hôte.",
+    "es": "Reglas de reenvío de puertos que se aplican al conectar con este host.",
+    "fr": "Règles de redirection de ports appliquées lors de la connexion à cet hôte.",
     "ja": "このホストに接続したときに適用されるポート転送ルール。",
     "zh-Hans": "连接此主机时应用的端口转发规则。",
     "zh-Hant": "連線此主機時套用的連接埠轉發規則。"
   },
-  "no rules configured": {
-    "de": "keine Regeln eingerichtet",
-    "es": "no hay reglas configuradas",
-    "fr": "aucune règle configurée",
+  "No rules configured": {
+    "de": "Keine Regeln eingerichtet",
+    "es": "No hay reglas configuradas",
+    "fr": "Aucune règle configurée",
     "ja": "ルールが設定されていません",
     "zh-Hans": "尚未配置规则",
     "zh-Hant": "尚未設定規則"
   },
-  "+ add forwarding rule": {
+  "+ Add Forwarding Rule": {
     "de": "+ Weiterleitungsregel hinzufügen",
-    "es": "+ añadir regla de reenvío",
-    "fr": "+ ajouter une règle de redirection",
+    "es": "+ Añadir regla de reenvío",
+    "fr": "+ Ajouter une règle de redirection",
     "ja": "+ 転送ルールを追加",
     "zh-Hans": "+ 添加转发规则",
     "zh-Hant": "+ 加入轉發規則"
   },
-  "add rule": {
+  "Add Rule": {
     "de": "Regel hinzufügen",
-    "es": "añadir regla",
-    "fr": "ajouter la règle",
+    "es": "Añadir regla",
+    "fr": "Ajouter la règle",
     "ja": "ルールを追加",
     "zh-Hans": "添加规则",
     "zh-Hant": "加入規則"
   },
-  "new rule": {
-    "de": "neue Regel",
-    "es": "regla nueva",
-    "fr": "nouvelle règle",
+  "New Rule": {
+    "de": "Neue Regel",
+    "es": "Regla nueva",
+    "fr": "Nouvelle règle",
     "ja": "新規ルール",
     "zh-Hans": "新建规则",
     "zh-Hant": "新增規則"
   },
-  "adding": {
-    "de": "wird hinzugefügt",
-    "es": "añadiendo",
-    "fr": "ajout",
+  "Adding": {
+    "de": "Wird hinzugefügt",
+    "es": "Añadiendo",
+    "fr": "Ajout",
     "ja": "追加中",
     "zh-Hans": "添加中",
     "zh-Hant": "加入中"
   },
-  "editing": {
-    "de": "wird bearbeitet",
-    "es": "editando",
-    "fr": "modification",
+  "Editing": {
+    "de": "Wird bearbeitet",
+    "es": "Editando",
+    "fr": "Modification",
     "ja": "編集中",
     "zh-Hans": "编辑中",
     "zh-Hant": "編輯中"
   },
-  "delete rule?": {
+  "Delete Rule?": {
     "de": "Regel löschen?",
     "es": "¿Eliminar la regla?",
     "fr": "Supprimer la règle ?",
@@ -255,15 +215,7 @@
     "zh-Hans": "要删除此规则吗？",
     "zh-Hant": "要刪除此規則嗎？"
   },
-  "discard": {
-    "de": "verwerfen",
-    "es": "descartar",
-    "fr": "abandonner",
-    "ja": "破棄",
-    "zh-Hans": "放弃",
-    "zh-Hant": "放棄"
-  },
-  "discard changes?": {
+  "Discard Changes?": {
     "de": "Änderungen verwerfen?",
     "es": "¿Descartar los cambios?",
     "fr": "Abandonner les modifications ?",
@@ -271,122 +223,114 @@
     "zh-Hans": "要放弃更改吗？",
     "zh-Hant": "要放棄更改嗎？"
   },
-  "keep editing": {
-    "de": "weiter bearbeiten",
-    "es": "seguir editando",
-    "fr": "continuer la modification",
+  "Keep Editing": {
+    "de": "Weiter bearbeiten",
+    "es": "Seguir editando",
+    "fr": "Continuer la modification",
     "ja": "編集を続ける",
     "zh-Hans": "继续编辑",
     "zh-Hant": "繼續編輯"
   },
-  "the form has unsaved changes.": {
+  "The form has unsaved changes.": {
     "de": "Das Formular enthält ungesicherte Änderungen.",
-    "es": "el formulario tiene cambios sin guardar.",
-    "fr": "le formulaire contient des modifications non enregistrées.",
+    "es": "El formulario tiene cambios sin guardar.",
+    "fr": "Le formulaire contient des modifications non enregistrées.",
     "ja": "フォームに保存していない変更があります。",
     "zh-Hans": "表单中有未保存的更改。",
     "zh-Hant": "表單中有未儲存的更改。"
   },
-  "label (optional)": {
+  "Label (Optional)": {
     "de": "Beschriftung (optional)",
-    "es": "etiqueta (opcional)",
-    "fr": "libellé (facultatif)",
+    "es": "Etiqueta (opcional)",
+    "fr": "Libellé (facultatif)",
     "ja": "ラベル（省略可能）",
     "zh-Hans": "标签（可选）",
     "zh-Hant": "標籤（選用）"
   },
-  "local port": {
-    "de": "lokaler Port",
-    "es": "puerto local",
-    "fr": "port local",
+  "Local Port": {
+    "de": "Lokaler Port",
+    "es": "Puerto local",
+    "fr": "Port local",
     "ja": "ローカルポート",
     "zh-Hans": "本地端口",
     "zh-Hant": "本機連接埠"
   },
-  "remote host": {
-    "de": "entfernter Host",
-    "es": "host remoto",
-    "fr": "hôte distant",
+  "Remote Host": {
+    "de": "Entfernter Host",
+    "es": "Host remoto",
+    "fr": "Hôte distant",
     "ja": "リモートホスト",
     "zh-Hans": "远程主机",
     "zh-Hant": "遠端主機"
   },
-  "remote port": {
-    "de": "entfernter Port",
-    "es": "puerto remoto",
-    "fr": "port distant",
+  "Remote Port": {
+    "de": "Entfernter Port",
+    "es": "Puerto remoto",
+    "fr": "Port distant",
     "ja": "リモートポート",
     "zh-Hans": "远程端口",
     "zh-Hant": "遠端連接埠"
   },
-  "the address as seen from the SSH server": {
-    "de": "die Adresse, wie sie der SSH-Server sieht",
-    "es": "la dirección tal como la ve el servidor SSH",
-    "fr": "l'adresse telle que la voit le serveur SSH",
+  "The address as seen from the SSH server": {
+    "de": "Die Adresse, wie sie der SSH-Server sieht",
+    "es": "La dirección tal como la ve el servidor SSH",
+    "fr": "L'adresse telle que la voit le serveur SSH",
     "ja": "SSH サーバーから見たアドレス",
     "zh-Hans": "从 SSH 服务器看到的地址",
     "zh-Hant": "從 SSH 伺服器看到的位址"
   },
-  "presets": {
+  "Presets": {
     "de": "Vorlagen",
-    "es": "ajustes predefinidos",
-    "fr": "préréglages",
+    "es": "Ajustes predefinidos",
+    "fr": "Préréglages",
     "ja": "プリセット",
     "zh-Hans": "预设",
     "zh-Hant": "預設組合"
   },
-  "web app": {
+  "Web app": {
     "de": "Web-App",
-    "es": "app web",
-    "fr": "app web",
+    "es": "App web",
+    "fr": "App web",
     "ja": "Web アプリ",
     "zh-Hans": "网页应用",
     "zh-Hant": "網頁 App"
   },
-  "auto-start when connecting": {
-    "de": "beim Verbinden automatisch starten",
-    "es": "iniciar automáticamente al conectar",
-    "fr": "démarrer automatiquement à la connexion",
+  "Auto-Start When Connecting": {
+    "de": "Beim Verbinden automatisch starten",
+    "es": "Iniciar automáticamente al conectar",
+    "fr": "Démarrer automatiquement à la connexion",
     "ja": "接続時に自動で開始",
     "zh-Hans": "连接时自动启动",
     "zh-Hant": "連線時自動啟動"
   },
-  "open the listener automatically once the SSH session is up": {
-    "de": "den Listener automatisch öffnen, sobald die SSH-Sitzung steht",
-    "es": "abrir la escucha automáticamente en cuanto la sesión SSH esté activa",
-    "fr": "ouvrir l'écouteur automatiquement dès que la session SSH est établie",
+  "Open the listener automatically once the SSH session is up": {
+    "de": "Den Listener automatisch öffnen, sobald die SSH-Sitzung steht",
+    "es": "Abrir la escucha automáticamente en cuanto la sesión SSH esté activa",
+    "fr": "Ouvrir l'écouteur automatiquement dès que la session SSH est établie",
     "ja": "SSH セッションが確立したら、自動的にリスナーを開きます",
     "zh-Hans": "SSH 会话建立后自动打开监听器",
     "zh-Hant": "SSH 工作階段建立後自動打開監聽器"
   },
-  "this launch mode has no ssh connection to carry forwards. switch the launch mode to auto-tmux or pinned-tmux on the connection tab — those modes keep an ssh side-channel for tmux that forwarding can ride on. (or change transport to ssh.)": {
+  "This launch mode has no SSH connection to carry forwards. Switch the launch mode to auto-tmux or pinned-tmux on the connection tab — those modes keep an SSH side-channel for tmux that forwarding can ride on. (Or change transport to SSH.)": {
     "de": "Dieser Startmodus hat keine SSH-Verbindung, über die Weiterleitungen laufen könnten. Stelle den Startmodus im Tab „Verbindung“ auf Auto-tmux oder festgelegtes tmux um – diese Modi halten für tmux einen SSH-Seitenkanal offen, den die Weiterleitung mitbenutzen kann. (Oder wechsle den Transport auf SSH.)",
-    "es": "este modo de inicio no tiene ninguna conexión ssh por la que llevar los reenvíos. cambia el modo de inicio a auto-tmux o tmux fijo en la pestaña de conexión: esos modos mantienen un canal lateral ssh para tmux que el reenvío puede aprovechar. (o cambia el transporte a ssh.)",
-    "fr": "ce mode de lancement n'a aucune connexion ssh pour transporter les redirections. passez le mode de lancement à auto-tmux ou tmux fixé dans l'onglet connexion — ces modes gardent un canal ssh secondaire pour tmux, que la redirection peut emprunter. (ou changez le transport pour ssh.)",
-    "ja": "この起動モードには、転送を通せる ssh 接続がありません。「接続」タブで起動モードを auto-tmux または固定 tmux に切り替えてください。これらのモードは tmux 用の ssh サイドチャネルを保持しており、転送はそこに相乗りできます。（または、トランスポートを ssh に変更してください。）",
-    "zh-Hans": "此启动模式没有可承载转发的 ssh 连接。请在「连接」标签中将启动模式改为 auto-tmux 或固定 tmux —— 这两种模式会为 tmux 保留一条 ssh 侧信道，转发可以搭载其上。（或者把传输方式改为 ssh。）",
-    "zh-Hant": "此啟動模式沒有可承載轉發的 ssh 連線。請在「連線」標籤中將啟動模式改為 auto-tmux 或固定 tmux —— 這兩種模式會為 tmux 保留一條 ssh 側通道，轉發可以搭載其上。（或者把傳輸方式改為 ssh。）"
+    "es": "Este modo de inicio no tiene ninguna conexión SSH por la que llevar los reenvíos. Cambia el modo de inicio a auto-tmux o tmux fijo en la pestaña de conexión: esos modos mantienen un canal lateral SSH para tmux que el reenvío puede aprovechar. (o cambia el transporte a SSH.)",
+    "fr": "Ce mode de lancement n'a aucune connexion SSH pour transporter les redirections. Passez le mode de lancement à auto-tmux ou tmux fixé dans l'onglet connexion — ces modes gardent un canal SSH secondaire pour tmux, que la redirection peut emprunter. (ou changez le transport pour SSH.)",
+    "ja": "この起動モードには、転送を通せる SSH 接続がありません。「接続」タブで起動モードを auto-tmux または固定 tmux に切り替えてください。これらのモードは tmux 用の SSH サイドチャネルを保持しており、転送はそこに相乗りできます。（または、トランスポートを SSH に変更してください。）",
+    "zh-Hans": "此启动模式没有可承载转发的 SSH 连接。请在「连接」标签中将启动模式改为 auto-tmux 或固定 tmux —— 这两种模式会为 tmux 保留一条 SSH 侧信道，转发可以搭载其上。（或者把传输方式改为 SSH。）",
+    "zh-Hant": "此啟動模式沒有可承載轉發的 SSH 連線。請在「連線」標籤中將啟動模式改為 auto-tmux 或固定 tmux —— 這兩種模式會為 tmux 保留一條 SSH 側通道，轉發可以搭載其上。（或者把傳輸方式改為 SSH。）"
   },
-  "free tessera remembers one host": {
+  "Free Tessera remembers one host": {
     "de": "Das kostenlose Tessera merkt sich einen Host",
-    "es": "tessera gratis recuerda un host",
-    "fr": "tessera gratuit retient un hôte",
-    "ja": "無料版の tessera が記憶できるホストは 1 台です",
-    "zh-Hans": "免费版 tessera 只记住一台主机",
-    "zh-Hant": "免費版 tessera 只記住一台主機"
+    "es": "Tessera gratis recuerda un host",
+    "fr": "Tessera gratuit retient un hôte",
+    "ja": "無料版の Tessera が記憶できるホストは 1 台です",
+    "zh-Hans": "免费版 Tessera 只记住一台主机",
+    "zh-Hant": "免費版 Tessera 只記住一台主機"
   },
-  "save every host": {
-    "de": "Jeden Host sichern",
-    "es": "guarda todos tus hosts",
-    "fr": "enregistrez tous vos hôtes",
-    "ja": "すべてのホストを保存",
-    "zh-Hans": "保存每一台主机",
-    "zh-Hant": "儲存每一台主機"
-  },
-  "unlimited saved hosts": {
-    "de": "unbegrenzt gesicherte Hosts",
-    "es": "hosts guardados ilimitados",
-    "fr": "hôtes enregistrés illimités",
+  "Unlimited Saved Hosts": {
+    "de": "Unbegrenzt gesicherte Hosts",
+    "es": "Hosts guardados ilimitados",
+    "fr": "Hôtes enregistrés illimités",
     "ja": "保存できるホスト数が無制限",
     "zh-Hans": "无限量保存主机",
     "zh-Hant": "無限量儲存主機"
@@ -399,149 +343,125 @@
     "zh-Hans": "%@ —— 唯一的付费升级",
     "zh-Hant": "%@ —— 唯一的付費升級"
   },
-  "iphone and ipad": {
+  "iPhone and iPad": {
     "de": "iPhone und iPad",
-    "es": "iphone y ipad",
-    "fr": "iphone et ipad",
+    "es": "iPhone y iPad",
+    "fr": "iPhone et iPad",
     "ja": "iPhone と iPad",
     "zh-Hans": "iPhone 和 iPad",
     "zh-Hant": "iPhone 和 iPad"
   },
-  "one purchase on your %@": {
-    "de": "ein Kauf für dein %@",
-    "es": "una sola compra para tu %@",
-    "fr": "un seul achat pour vos %@",
+  "One purchase on your %@": {
+    "de": "Ein Kauf für dein %@",
+    "es": "Una sola compra para tu %@",
+    "fr": "Un seul achat pour vos %@",
     "ja": "%@ をまとめて 1 回の購入で",
     "zh-Hans": "一次购买，%@ 通用",
     "zh-Hant": "一次購買，%@ 通用"
   },
-  "no subscription": {
-    "de": "kein Abo",
-    "es": "sin suscripción",
-    "fr": "aucun abonnement",
+  "No subscription": {
+    "de": "Kein Abo",
+    "es": "Sin suscripción",
+    "fr": "Aucun abonnement",
     "ja": "サブスクリプションなし",
     "zh-Hans": "无订阅",
     "zh-Hant": "無訂閱"
   },
-  "%@ and no tessera account": {
+  "%@ and no Tessera account": {
     "de": "%@ und kein Tessera-Konto",
-    "es": "%@ y sin cuenta de tessera",
-    "fr": "%@ et aucun compte tessera",
-    "ja": "%@、tessera アカウントも不要",
-    "zh-Hans": "%@，也无需 tessera 账户",
-    "zh-Hant": "%@，也無需 tessera 帳戶"
+    "es": "%@ y sin cuenta de Tessera",
+    "fr": "%@ et aucun compte Tessera",
+    "ja": "%@、Tessera アカウントも不要",
+    "zh-Hans": "%@，也无需 Tessera 账户",
+    "zh-Hant": "%@，也無需 Tessera 帳戶"
   },
-  "payment is handled by the app store. your saved hosts remain unchanged if you cancel.": {
+  "Payment is handled by the App Store. Your saved hosts remain unchanged if you cancel.": {
     "de": "Die Zahlung wickelt der App Store ab. Deine gesicherten Hosts bleiben unverändert, wenn du abbrichst.",
-    "es": "el pago lo gestiona el app store. tus hosts guardados no cambian si cancelas.",
-    "fr": "le paiement est géré par l'app store. vos hôtes enregistrés restent inchangés si vous annulez.",
+    "es": "El pago lo gestiona el App Store. Tus hosts guardados no cambian si cancelas.",
+    "fr": "Le paiement est géré par l'App Store. Vos hôtes enregistrés restent inchangés si vous annulez.",
     "ja": "支払いは App Store が処理します。キャンセルしても、保存済みのホストはそのまま残ります。",
-    "zh-Hans": "付款由 app store 处理。即使你取消，已保存的主机也不会改变。",
-    "zh-Hant": "付款由 app store 處理。即使你取消，已儲存的主機也不會改變。"
+    "zh-Hans": "付款由 App Store 处理。即使你取消，已保存的主机也不会改变。",
+    "zh-Hant": "付款由 App Store 處理。即使你取消，已儲存的主機也不會改變。"
   },
-  "restore purchases": {
+  "Restore Purchases": {
     "de": "Käufe wiederherstellen",
-    "es": "restaurar compras",
-    "fr": "restaurer les achats",
+    "es": "Restaurar compras",
+    "fr": "Restaurer les achats",
     "ja": "購入を復元",
     "zh-Hans": "恢复购买",
     "zh-Hant": "回復購買"
   },
-  "view unlimited hosts": {
-    "de": "unbegrenzte Hosts ansehen",
-    "es": "ver hosts ilimitados",
-    "fr": "voir les hôtes illimités",
+  "View Unlimited Hosts": {
+    "de": "Unbegrenzte Hosts ansehen",
+    "es": "Ver hosts ilimitados",
+    "fr": "Voir les hôtes illimités",
     "ja": "ホスト数無制限を見る",
     "zh-Hans": "查看无限主机",
     "zh-Hant": "查看無限主機"
   },
-  "checking host access": {
-    "de": "Host-Zugang wird geprüft",
-    "es": "comprobando el acceso a hosts",
-    "fr": "vérification de l'accès aux hôtes",
-    "ja": "ホストの利用権を確認中",
-    "zh-Hans": "正在检查主机权限",
-    "zh-Hant": "正在檢查主機權限"
-  },
-  "tessera will not offer a purchase until existing access is confirmed. your saved hosts remain available.": {
+  "Tessera will not offer a purchase until existing access is confirmed. Your saved hosts remain available.": {
     "de": "Tessera bietet keinen Kauf an, bevor der bestehende Zugang bestätigt ist. Deine gesicherten Hosts bleiben verfügbar.",
-    "es": "tessera no ofrecerá ninguna compra hasta confirmar el acceso que ya tienes. tus hosts guardados siguen disponibles.",
-    "fr": "tessera ne proposera aucun achat tant que l'accès existant n'est pas confirmé. vos hôtes enregistrés restent disponibles.",
-    "ja": "既存の利用権が確認できるまで、tessera が購入を提案することはありません。保存済みのホストは引き続き利用できます。",
-    "zh-Hans": "在确认你已有的权限之前，tessera 不会提示购买。你已保存的主机仍可正常使用。",
-    "zh-Hant": "在確認你既有的權限之前，tessera 不會提示購買。你已儲存的主機仍可正常使用。"
+    "es": "Tessera no ofrecerá ninguna compra hasta confirmar el acceso que ya tienes. Tus hosts guardados siguen disponibles.",
+    "fr": "Tessera ne proposera aucun achat tant que l'accès existant n'est pas confirmé. Vos hôtes enregistrés restent disponibles.",
+    "ja": "既存の利用権が確認できるまで、Tessera が購入を提案することはありません。保存済みのホストは引き続き利用できます。",
+    "zh-Hans": "在确认你已有的权限之前，Tessera 不会提示购买。你已保存的主机仍可正常使用。",
+    "zh-Hant": "在確認你既有的權限之前，Tessera 不會提示購買。你已儲存的主機仍可正常使用。"
   },
-  "try again": {
-    "de": "erneut versuchen",
-    "es": "reintentar",
-    "fr": "réessayer",
-    "ja": "再試行",
-    "zh-Hans": "重试",
-    "zh-Hant": "重試"
-  },
-  "double-tap to try again": {
+  "Double-tap to try again": {
     "de": "Zum erneuten Versuch doppeltippen",
-    "es": "toca dos veces para reintentar",
-    "fr": "appuyez deux fois pour réessayer",
+    "es": "Toca dos veces para reintentar",
+    "fr": "Appuyez deux fois pour réessayer",
     "ja": "ダブルタップで再試行します",
     "zh-Hans": "双点以重试",
     "zh-Hant": "點兩下以重試"
   },
-  "no free host slot": {
-    "de": "kein freier Host-Platz",
-    "es": "no hay ningún hueco de host libre",
-    "fr": "aucun emplacement d'hôte libre",
+  "No free host slot": {
+    "de": "Kein freier Host-Platz",
+    "es": "No hay ningún hueco de host libre",
+    "fr": "Aucun emplacement d'hôte libre",
     "ja": "空いているホスト枠がありません",
     "zh-Hans": "没有空闲的主机名额",
     "zh-Hant": "沒有空閒的主機名額"
   },
-  "your saved hosts are unchanged. edit an existing host, remove saved hosts until a slot is free, or view the one-time unlimited-hosts option.": {
+  "Your saved hosts are unchanged. Edit an existing host, remove saved hosts until a slot is free, or view the one-time unlimited-hosts option.": {
     "de": "Deine gesicherten Hosts bleiben unverändert. Bearbeite einen vorhandenen Host, entferne gesicherte Hosts, bis ein Platz frei wird, oder sieh dir die einmalige Option für unbegrenzte Hosts an.",
-    "es": "tus hosts guardados no cambian. edita un host existente, elimina hosts guardados hasta liberar un hueco, o mira la opción de pago único de hosts ilimitados.",
-    "fr": "vos hôtes enregistrés restent inchangés. modifiez un hôte existant, supprimez des hôtes enregistrés jusqu'à libérer un emplacement, ou consultez l'option d'achat unique pour des hôtes illimités.",
+    "es": "Tus hosts guardados no cambian. Edita un host existente, elimina hosts guardados hasta liberar un hueco, o mira la opción de pago único de hosts ilimitados.",
+    "fr": "Vos hôtes enregistrés restent inchangés. Modifiez un hôte existant, supprimez des hôtes enregistrés jusqu'à libérer un emplacement, ou consultez l'option d'achat unique pour des hôtes illimités.",
     "ja": "保存済みのホストは変更されません。既存のホストを編集するか、枠が空くまで保存済みホストを削除するか、買い切りのホスト数無制限オプションをご覧ください。",
     "zh-Hans": "你已保存的主机不会改变。可以编辑现有主机、删除已保存的主机以腾出名额，或查看一次性的无限主机选项。",
     "zh-Hant": "你已儲存的主機不會改變。可以編輯現有主機、刪除已儲存的主機以騰出名額，或查看一次性的無限主機選項。"
   },
-  "choose what to keep": {
-    "de": "wähle, was du behalten willst",
-    "es": "elige qué conservar",
-    "fr": "choisissez ce que vous gardez",
+  "Choose What to Keep": {
+    "de": "Wähle, was du behalten willst",
+    "es": "Elige qué conservar",
+    "fr": "Choisissez ce que vous gardez",
     "ja": "残すものを選んでください",
     "zh-Hans": "选择要保留的内容",
     "zh-Hant": "選擇要保留的內容"
   },
-  "double-tap to keep only this route": {
+  "Double-tap to keep only this route": {
     "de": "Doppeltippen, um nur diese Route zu behalten",
-    "es": "toca dos veces para conservar solo esta ruta",
-    "fr": "appuyez deux fois pour ne garder que cette route",
+    "es": "Toca dos veces para conservar solo esta ruta",
+    "fr": "Appuyez deux fois pour ne garder que cette route",
     "ja": "ダブルタップすると、この経路だけを残します",
     "zh-Hans": "双点以仅保留此路由",
     "zh-Hant": "點兩下以僅保留此路由"
   },
-  "needs a jump host too": {
-    "de": "braucht zusätzlich einen Jump-Host",
-    "es": "también necesita un host de salto",
-    "fr": "nécessite aussi un hôte de rebond",
+  "Needs a jump host too": {
+    "de": "Braucht zusätzlich einen Jump-Host",
+    "es": "También necesita un host de salto",
+    "fr": "Nécessite aussi un hôte de rebond",
     "ja": "踏み台ホストも必要です",
     "zh-Hans": "还需要一台跳板主机",
     "zh-Hant": "還需要一台跳板主機"
   },
-  "not selectable within the free limit": {
-    "de": "im kostenlosen Rahmen nicht auswählbar",
-    "es": "no se puede elegir dentro del límite gratuito",
-    "fr": "non sélectionnable dans la limite gratuite",
+  "Not selectable within the free limit": {
+    "de": "Im kostenlosen Rahmen nicht auswählbar",
+    "es": "No se puede elegir dentro del límite gratuito",
+    "fr": "Non sélectionnable dans la limite gratuite",
     "ja": "無料の上限内では選択できません",
     "zh-Hans": "在免费上限内无法选择",
     "zh-Hant": "在免費上限內無法選擇"
-  },
-  "cancel transfer": {
-    "de": "Übertragung abbrechen",
-    "es": "cancelar la transferencia",
-    "fr": "annuler le transfert",
-    "ja": "転送をキャンセル",
-    "zh-Hans": "取消传输",
-    "zh-Hant": "取消傳輸"
   },
   "Enrollment frame payload is empty.": {
     "de": "Die Nutzlast des Enrollment-Frames ist leer.",

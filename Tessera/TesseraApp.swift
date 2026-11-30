@@ -12,6 +12,7 @@ import class SwiftTerm.Terminal
 import class SwiftTerm.TerminalView
 import TmuxControlCore
 import Combine
+import notify
 import NIOSSH
 #endif
 import UserNotifications
@@ -251,6 +252,9 @@ struct TesseraApp: App {
     /// Seed the dev key + a few demo hosts on first launch. DEBUG-only.
     init() {
         DeviceStackGuard.install()
+        #if DEBUG
+        AnimationCensus.startIfRequested()
+        #endif
         BrokenPipeGuard.install()
         LiteralTextInputPolicy.install()
         UNUserNotificationCenter.current().delegate = TesseraNotificationDelegate.shared
@@ -311,7 +315,10 @@ struct TesseraApp: App {
                 inMemory: bootstrapNetworkHarness != nil
                     || usesCompactNavigationHarness
                     || usesHostAccessHarness
+                    || DocumentReviewHarnessView.isEnabled
+                    || ChangesetReviewHarnessView.isEnabled
                     || ArtifactsBrowserHarnessView.isEnabled
+                    || ReadingPlaceShellFixture.isEnabled
             )
             #else
             modelContainer = try TesseraModelContainer.make()
@@ -327,14 +334,11 @@ struct TesseraApp: App {
 
         registerEmbeddedFonts()
 
-        // Brand the compact-root tab bar labels: the iPad sidebar's navigation
-        // rows are JetBrains Mono, so the iPhone's equivalent chrome matches.
-        // Appearance is a no-op if the embedded font failed to register.
-        if let tabFont = UIFont(name: "JetBrainsMono-Regular", size: 10) {
-            let attributes: [NSAttributedString.Key: Any] = [.font: tabFont]
-            UITabBarItem.appearance().setTitleTextAttributes(attributes, for: .normal)
-            UITabBarItem.appearance().setTitleTextAttributes(attributes, for: .selected)
-        }
+        // Compact-root tab labels use the system interface face, like the sidebar.
+        let tabFont = UIFont.systemFont(ofSize: 10)
+        let tabAttributes: [NSAttributedString.Key: Any] = [.font: tabFont]
+        UITabBarItem.appearance().setTitleTextAttributes(tabAttributes, for: .normal)
+        UITabBarItem.appearance().setTitleTextAttributes(tabAttributes, for: .selected)
 
         #if DEBUG
         // Before any other seeding: the restore harness wipes its own fixtures
@@ -343,6 +347,7 @@ struct TesseraApp: App {
         // one still being built underneath it.
         MainActor.assumeIsolated {
             SessionRestoreDebugHarness.applyIfRequested(into: modelContainer)
+            FixtureConnectDebugLaunch.prepare(in: modelContainer)
         }
         if bootstrapNetworkHarness == nil && !usesCompactNavigationHarness && !usesHostAccessHarness {
             seedDevStateIfNeeded(into: modelContainer)
@@ -543,7 +548,17 @@ struct RootView: View {
     var body: some View {
         ZStack {
             #if DEBUG
-            if ArtifactsBrowserHarnessView.isEnabled {
+            if ReadingPlaceShellFixture.isEnabled {
+                mainContent
+            } else if DocumentReviewHarnessView.isEnabled {
+                DocumentReviewHarnessView()
+                    .accessibilityIdentifier("artifacts-page")
+                    .statusBarHidden(UIDevice.current.userInterfaceIdiom == .pad)
+            } else if ChangesetReviewHarnessView.isEnabled {
+                ChangesetReviewHarnessView()
+                    .accessibilityIdentifier("artifacts-page")
+                    .statusBarHidden(UIDevice.current.userInterfaceIdiom == .pad)
+            } else if ArtifactsBrowserHarnessView.isEnabled {
                 ArtifactsBrowserHarnessView()
                     .accessibilityIdentifier("artifacts-page")
                     // As ContentView: the iPad shell never shows the status bar.
@@ -581,7 +596,11 @@ struct RootView: View {
             } else if ProcessInfo.processInfo.environment["TESSERA_TMUX_WINDOW_CLOSE_HARNESS"] == "1" {
                 TmuxWindowCloseHarnessView()
             } else if ProcessInfo.processInfo.environment["TESSERA_TMUX_WINDOW_LIST_HARNESS"] == "1" {
-                TmuxWindowListHarnessView()
+                if ProcessInfo.processInfo.environment["TESSERA_TMUX_MORE_RENAME_HARNESS"] == "1" {
+                    TmuxMoreRenameHarnessView()
+                } else {
+                    TmuxWindowListHarnessView()
+                }
             } else if ProcessInfo.processInfo.environment["TESSERA_GRID_AUTHORITY_HARNESS"] == "1" {
                 GridAuthorityEventHarnessView()
             } else if ProcessInfo.processInfo.environment["TESSERA_UPLOAD_HARNESS"] == "1" {
@@ -608,6 +627,8 @@ struct RootView: View {
                 MarkdownPreviewHarnessView()
             } else if ProcessInfo.processInfo.environment["TESSERA_APPEARANCE_HARNESS"] == "1" {
                 AppearanceSettingsHarnessView()
+            } else if ProcessInfo.processInfo.environment["TESSERA_SIDEBAR_GLASS_HARNESS"] == "1" {
+                SidebarGlassHarnessView()
             } else if ProcessInfo.processInfo.environment["TESSERA_TUNNEL_BROWSER_HARNESS"] == "1" {
                 TunnelBrowserHarnessView()
             } else {
@@ -835,6 +856,142 @@ struct RootView: View {
 }
 
 #if DEBUG
+/// Window-list fixture variant with a settled menu before the first rename.
+/// This stays outside the session chrome so the same probe runs against main.
+@MainActor
+private struct TmuxMoreRenameHarnessView: View {
+    @Environment(AppearancePreferences.self) private var appearance
+    @Environment(BellController.self) private var bellController
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var sessionID = UUID()
+    @State private var tmux: TmuxController
+    @State private var commandSession = SessionTopBarHarnessSession()
+    @State private var agentCenter = AgentCenterV2Coordinator()
+    @State private var programStatus = ProgramStatusCenter()
+    @State private var registry = SessionRegistry()
+    @State private var palette = CommandPalette()
+    @State private var findController = FindController()
+    @State private var forwarders = PortForwarderManager()
+    @State private var triggerReady = false
+    @State private var keyboardInput = ""
+
+    init() {
+        let controller = TmuxController(controlPath: .sideChannel)
+        let windows = ["shell", "logs", "editor", "build", "tests"].enumerated().map { index, name in
+            let id = index + 1
+            let pane = id * 10
+            // An empty pane title lets the window rename drive the label.
+            return TmuxHarnessServer.Window(id: id, name: name, layout: "b25d,80x24,0,0,\(pane)", panes: [
+                .init(id: pane, width: 80, height: 24, title: "")
+            ])
+        }
+        TmuxHarnessServer(controller: controller, windows: windows, activeWindowID: 1).attach()
+        _tmux = State(initialValue: controller)
+    }
+
+    var body: some View {
+        let T = DesignTokens.make(mode: .light, accent: .blue)
+        VStack(spacing: 0) {
+            SessionTopBar(
+                state: .connected,
+                host: commandSession.host,
+                sessionID: sessionID,
+                sessionIsActive: false,
+                tmux: tmux,
+                sessionCommands: commandSession.sessionCommands(tmux: tmux),
+                tmuxIsDegraded: false,
+                connectionStatus: .ssh(state: .connected),
+                onToggleSidebar: {},
+                sidebarVisible: false,
+                onBack: {},
+                onDisconnect: {},
+                findController: findController,
+                filesPanelOpen: false,
+                onToggleFiles: {},
+                bellController: bellController,
+                forwarderManager: forwarders,
+                T: T,
+                continuityActions: SessionContinuityActions(continueSession: {}, setUpAndContinue: {})
+            )
+            .frame(height: SessionTopBar.reservedHeight(
+                pillHeight: appearance.topBarHeight,
+                compact: CompactLayout.isPhone(horizontalSizeClass)
+            ))
+
+            Spacer()
+            VStack(alignment: .leading, spacing: 12) {
+                if UIDevice.current.userInterfaceIdiom == .pad {
+                    TextField(text: $keyboardInput) { Text(verbatim: "Fixture input") }
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 160)
+                        .accessibilityIdentifier("tmux-more-keyboard-input")
+                }
+                if triggerReady && tmux.isWindowListHydrated {
+                    Text(verbatim: "More probe ready")
+                        .accessibilityIdentifier("tmux-more-ready")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+        }
+        .background { Color(rgbInt: 0xF7F7F8).ignoresSafeArea() }
+        .environment(agentCenter)
+        .environment(programStatus)
+        .environment(registry)
+        .environment(palette)
+        .environment(\.designTokens, T)
+        .statusBarHidden(true)
+        .task { await listenForProbeCommands() }
+    }
+
+    private enum ProbeCommand { case rename, tunnel }
+
+    private func listenForProbeCommands() async {
+        // A launch-scoped Darwin notification lets XCTest drive the fixture
+        // without interacting with the window underneath the presented menu.
+        guard let trigger = ProcessInfo.processInfo.environment["TESSERA_TMUX_MORE_RENAME_TRIGGER"] else { return }
+        let (commands, continuation) = AsyncStream<ProbeCommand>.makeStream()
+        defer { continuation.finish() }
+
+        let appliedName = trigger + ".applied"
+        var appliedToken: Int32 = 0
+        guard notify_register_check(appliedName, &appliedToken) == NOTIFY_STATUS_OK else { return }
+        defer { notify_cancel(appliedToken) }
+
+        var renameToken: Int32 = 0
+        guard notify_register_dispatch(trigger + ".rename", &renameToken, .main, { _ in
+            continuation.yield(.rename)
+        }) == NOTIFY_STATUS_OK else { return }
+        defer { notify_cancel(renameToken) }
+
+        var tunnelToken: Int32 = 0
+        guard notify_register_dispatch(trigger + ".tunnel", &tunnelToken, .main, { _ in
+            continuation.yield(.tunnel)
+        }) == NOTIFY_STATUS_OK else { return }
+        defer { notify_cancel(tunnelToken) }
+
+        triggerReady = true
+        var renameCount = 0
+        for await command in commands {
+            switch command {
+            case .rename:
+                let title = renameCount.isMultiple(of: 2) ? "diagnostics and build output" : "out"
+                tmux.ingest(Array("%window-renamed @2 \(title)\r\n".utf8))
+                guard tmux.windows.first(where: { $0.id.rawValue == 2 })?.name == title else { return }
+                renameCount += 1
+                let appliedAt = ProcessInfo.processInfo.systemUptime
+                guard notify_set_state(appliedToken, appliedAt.bitPattern) == NOTIFY_STATUS_OK else { return }
+                notify_post(appliedName)
+            case .tunnel:
+                // An idle rule exercises the real row and sheet with no listener or client.
+                forwarders.harnessInsert(PortForwarder(rule: .localForward(
+                    autoStart: false, localPort: 18472, remotePort: 8080
+                )))
+            }
+        }
+    }
+}
+
 /// Host-free oracle for the takeover veil. The controller's one Equatable
 /// presentation (S3′) drives both the top chip and the veil; a tap goes
 /// through the session command facade to the shared reducer.
@@ -861,11 +1018,11 @@ private struct GridAuthorityEventHarnessView: View {
             VStack(spacing: 0) {
                 HStack {
                     Text("mac mini  ·  tmux")
-                        .font(Typography.tesseraMono(size: 13, weight: .medium))
+                        .font(Typography.ui(size: 13, weight: .medium))
                     Spacer()
                     if let peer = tmux.gridAuthority.peerDisplayName {
-                        Text("on \(peer)")
-                            .font(Typography.tesseraMono(size: 11, weight: .medium))
+                        Text("On \(peer)")
+                            .font(Typography.ui(size: 11, weight: .medium))
                             .padding(.horizontal, 12)
                             .frame(height: 28)
                             .overlay(Capsule().stroke(tokens.borderStrong, lineWidth: 0.5))
@@ -877,7 +1034,7 @@ private struct GridAuthorityEventHarnessView: View {
                 .frame(height: 48)
 
                 Text(verbatim: "terminal must pause while another device holds the grid")
-                    .font(Typography.tesseraMono(size: 14))
+                    .font(Typography.ui(size: 14))
                     .foregroundStyle(tokens.fg)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(28)
@@ -954,9 +1111,8 @@ private struct AccessoryEditorHarnessView: View {
     @Environment(AppearancePreferences.self) private var appearance
 
     var body: some View {
-        ScrollView {
+        NavigationStack {
             KeyboardSettingsView()
-                .padding(24)
         }
         .onAppear {
             appearance.accessoryBarKeys = [
@@ -1008,9 +1164,9 @@ struct SwipePadOverflowHarnessView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: "SWIPEPAD OVERFLOW HIT TEST")
-                    .font(Typography.tesseraMono(size: 16, weight: .bold))
+                    .font(Typography.ui(size: 16, weight: .bold))
                 Text(verbatim: "more \(moreOpenCount) · sent \(lastSentBytes)")
-                    .font(Typography.tesseraMono(size: 14))
+                    .font(Typography.ui(size: 14).monospacedDigit())
                     .accessibilityIdentifier("swipepad-overflow-outcome")
             }
             .foregroundStyle(.white)
@@ -1412,7 +1568,7 @@ private struct SessionQueueHarnessView: View {
     @State private var model = SessionQueueHarnessModel()
     var body: some View {
         VStack {
-            Text(model.status).font(.system(size: 11, design: .monospaced))
+            Text(model.status).font(Typography.ui(size: 11).monospacedDigit())
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 24).padding(.horizontal, 16)
                 .accessibilityIdentifier("session-queue-status")
@@ -1750,7 +1906,7 @@ struct TerminalCanvasHarnessView: View {
                         VStack(alignment: .leading, spacing: 7) {
                             ForEach(0..<24, id: \.self) { row in
                                 Text(String(repeating: "canvas row \(row)  ", count: 10))
-                                    .font(Typography.tesseraMonoFixed(size: 13, weight: .medium))
+                                    .font(Typography.uiFixed(size: 13, weight: .medium))
                                     .foregroundStyle(.white)
                                     .lineLimit(1)
                                     .fixedSize()
@@ -1863,7 +2019,7 @@ private struct UploadIngressHarnessView: View {
         )
         .overlay(alignment: .topTrailing) {
             Text(verbatim: status)
-                .font(Typography.tesseraMonoFixed(size: 10, weight: .medium))
+                .font(Typography.uiFixed(size: 10, weight: .medium))
                 .opacity(0.01)
                 .accessibilityIdentifier("upload.harness.status")
         }
@@ -2184,7 +2340,7 @@ struct FilesPanelHarnessView: View {
             // observable model. If its platter repaints on the same
             // schedule the panel's does, the repaint is the platform's.
             Text(verbatim: "plain probe row")
-                .font(Typography.tesseraMonoFixed(size: 15, weight: .bold))
+                .font(Typography.uiFixed(size: 15, weight: .bold))
                 .foregroundStyle(.white)
                 .padding(10)
                 .background(.black)
@@ -2206,7 +2362,7 @@ struct FilesPanelHarnessView: View {
             // captures need it on screen), so `close()` is otherwise
             // invisible. Surface the state for hit-test probes.
             Text(verbatim: "isOpen: \(controller.isOpen ? "true" : "false") action: \(lastMenuAction)")
-                .font(Typography.tesseraMonoFixed(size: 15, weight: .bold))
+                .font(Typography.uiFixed(size: 15, weight: .bold).monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(6)
                 .background(.black)
@@ -2254,7 +2410,7 @@ struct FilesPanelHarnessView: View {
                         // Overlay so the overflowing text can't widen the
                         // layout (it pushed the card off-screen as a bg).
                         Text(String(repeating: "HARNESS ROW \(i) ", count: 12))
-                            .font(Typography.tesseraMonoFixed(size: 13, weight: .bold))
+                            .font(Typography.uiFixed(size: 13, weight: .bold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                             .fixedSize()
@@ -2370,11 +2526,11 @@ struct HostAccessHarnessView: View {
     private var hostsBackdrop: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(verbatim: "hosts")
-                .font(Typography.tesseraMonoFixed(size: 22, weight: .bold))
+                .font(Typography.uiFixed(size: 22, weight: .bold))
                 .foregroundStyle(T.fg)
             ForEach(0..<max(scenario.seededHostCount, 1), id: \.self) { index in
-                Text(verbatim: "harness host \(index + 1)  192.0.2.\(index + 1)")
-                    .font(Typography.tesseraMonoFixed(size: 13, weight: .medium))
+                (Text(verbatim: "harness host \(index + 1)  ") + Text(verbatim: "192.0.2.\(index + 1)").font(Typography.codeFixed(size: 13, weight: .medium)))
+                    .font(Typography.uiFixed(size: 13, weight: .medium))
                     .foregroundStyle(T.fgMuted)
             }
             Spacer()
@@ -2569,7 +2725,7 @@ struct LiveScrollVisualHarnessView: View {
                 if ProcessInfo.processInfo.environment["TESSERA_AGENT_CENTER_LIVE_VERIFY"] == "1",
                    showAgentVerification {
                     AgentCenterV2RootView(model: agentCenterV2.presentation) {
-                        Button("terminal") { showAgentVerification = false }
+                        Button("Terminal") { showAgentVerification = false }
                     }
                     .background(Color(uiColor: .systemBackground))
                 }
@@ -2625,7 +2781,7 @@ struct LiveScrollVisualHarnessView: View {
             }
         } else {
             Text(verbatim: "LIVE SCROLL HARNESS CONFIGURATION ERROR")
-                .font(Typography.tesseraMonoFixed(size: 18, weight: .bold))
+                .font(Typography.uiFixed(size: 18, weight: .bold))
                 .foregroundStyle(.red)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.black)
@@ -2704,7 +2860,7 @@ private struct SSHLiveScrollVisualHarness: View {
             onOpenAgentCenter: {}
         )
         .overlay(alignment: .bottomLeading) { statusProbe }
-        .onReceive(session.sessionCommands.statePublisher) { sharedState = $0 }
+        .onReceive(session.sessionCommands.statePublisher) { if sharedState != $0 { sharedState = $0 } }
         .onReceive(session.sessionCommands.challengeRequests.compactMap { $0 }) { request in
             _ = session.sessionCommands.respondToHostKeyChallenge(
                 request.id,
@@ -2789,7 +2945,7 @@ private struct MoshLiveScrollVisualHarness: View {
             onOpenAgentCenter: {}
         )
         .overlay(alignment: .bottomLeading) { statusProbe }
-        .onReceive(session.sessionCommands.statePublisher) { sharedState = $0 }
+        .onReceive(session.sessionCommands.statePublisher) { if sharedState != $0 { sharedState = $0 } }
         .onReceive(session.sessionCommands.challengeRequests.compactMap { $0 }) { request in
             _ = session.sessionCommands.respondToHostKeyChallenge(
                 request.id,
@@ -3113,20 +3269,50 @@ struct TerminalScrollHarnessView: View {
         ] == "1"
     }
 
+    private static var linkMenuProbe: Bool {
+        ProcessInfo.processInfo.environment["TESSERA_TERMINAL_LINK_MENU_PROBE"] == "1"
+    }
+
+    /// Feeds the fixture once the font and grid settle, like the link-menu
+    /// probe, but without forcing CoreGraphics: with TESSERA_SCROLL_HARNESS_METAL
+    /// it gives Metal captures the final geometry.
+    private static var delayedFeed: Bool {
+        linkMenuProbe || ProcessInfo.processInfo.environment["TESSERA_SCROLL_HARNESS_DELAYED_FEED"] == "1"
+    }
+
     var body: some View {
         ZStack(alignment: .top) {
             TerminalSurfaceBound(
-                initialData: previewResizeMode ? [] : Self.fixtureBytes,
+                initialData: previewResizeMode || Self.delayedFeed ? [] : Self.fixtureBytes,
                 onMade: { view in
                     view.isAccessibilityElement = true
                     view.accessibilityIdentifier = "terminal-scroll-harness"
                     view.accessibilityLabel = "terminal scroll harness"
                     oracle.terminalView = view
+                    if ProcessInfo.processInfo.environment["TESSERA_SCROLL_HARNESS_METAL"] == "1" {
+                        do { try view.setUseMetal(true) }
+                        catch { NSLog("[Tessera][ScrollHarness] Metal unavailable: %@", String(describing: error)) }
+                    }
+                    if Self.linkMenuProbe {
+                        // Keep the full grid visible during menu captures.
+                        // Focus still goes through the real long-press path.
+                        view.inputView = UIView(frame: .zero)
+                        try? view.setUseMetal(false)
+                        UIPasteboard.general.string = "terminal-link-probe-sentinel"
+                    }
                     if ProcessInfo.processInfo.environment["TESSERA_SCROLL_BENCHMARK"] == "1",
                        let view = view as? TesseraResponderAwareTerminalView {
                         oracle.benchmark = TerminalScrollBenchmark(view: view)
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                        if Self.delayedFeed {
+                            // Feed after the fixed font and final grid settle:
+                            // the wrap fixture starts in the last real column.
+                            view.feed(byteArray: Self.fixtureBytes[...])
+                        }
+                        if Self.linkMenuProbe { oracle.linkProbeReady = true }
+                        // Which renderer the captures show (Metal can fall back).
+                        NSLog("[Tessera][ScrollHarness] renderer=%@", view.isUsingMetalRenderer ? "metal" : "coregraphics")
                         oracle.update()
                     }
                 },
@@ -3142,6 +3328,11 @@ struct TerminalScrollHarnessView: View {
                 onTitle: { _ in },
                 onUserActivity: nil,
                 onBell: nil,
+                onOpenLink: Self.linkMenuProbe ? { link in
+                    NSLog("[Tessera][LinkHarness] open %@", link)
+                    oracle.noteLinkOpen(link)
+                    return true
+                } : nil,
                 agentScrollBlockingActive: blocksAgentScrolling,
                 onAgentScrollBlocked: {
                     oracle.noteAgentScrollBlocked()
@@ -3154,7 +3345,7 @@ struct TerminalScrollHarnessView: View {
                 onFindShortcut: nil,
                 onSwitcherShortcut: nil,
                 onOpenSettings: nil,
-                suppressFirstResponderReclaim: ProcessInfo.processInfo.environment["TESSERA_IDLE_REDRAW_HARNESS"] != nil,
+                suppressFirstResponderReclaim: Self.linkMenuProbe || ProcessInfo.processInfo.environment["TESSERA_IDLE_REDRAW_HARNESS"] != nil,
                 onHardwareKey: nil,
                 onTerminalScrolled: { _ in oracle.update() },
                 scrollRetentionID: "integration-scroll-harness",
@@ -3166,6 +3357,26 @@ struct TerminalScrollHarnessView: View {
                     oracle.update()
                 }
             )
+
+            if Self.linkMenuProbe {
+                // Halfway down the trailing edge, clear of the fixture rows.
+                // Body-size labels: on iOS 27 a 12 pt label (14.5 pt tall)
+                // over the terminal never received XCUITest's tap, here or
+                // anywhere else in this view, while a body-size one always did.
+                VStack {
+                    Spacer()
+                    HStack(spacing: 16) {
+                        Spacer()
+                        // Test-only labels: verbatim keeps them out of the String Catalog.
+                        Button { oracle.addLinkProbeHistory() } label: { Text(verbatim: "history") }
+                            .accessibilityIdentifier("terminal-link-probe-history")
+                        Button { oracle.dismissLinkProbeMenu() } label: { Text(verbatim: "dismiss") }
+                            .accessibilityIdentifier("terminal-link-probe-dismiss")
+                    }
+                    Spacer()
+                }
+                .padding(12)
+            }
 
             if previewResizeMode {
                 Button("Open Markdown") {
@@ -3189,12 +3400,26 @@ struct TerminalScrollHarnessView: View {
             }
         }
         .padding(ProcessInfo.processInfo.environment["TESSERA_IDLE_REDRAW_HARNESS"] != nil ? 32 : 0)
-        .ignoresSafeArea(.all, edges: ProcessInfo.processInfo.environment["TESSERA_IDLE_REDRAW_HARNESS"] == nil ? .all : [])
+        // The link-menu probe keeps the safe areas, as a session does: the
+        // system owns the top edge strip and the home-indicator strip, so a
+        // press on the first row or a tap on the probe buttons there never
+        // reaches the app.
+        .ignoresSafeArea(
+            .all,
+            edges: ProcessInfo.processInfo.environment["TESSERA_IDLE_REDRAW_HARNESS"] == nil && !Self.linkMenuProbe ? .all : []
+        )
         .background(Color.black)
         .padding(.bottom, previewResizePulse ? 32 : 0)
         .quickLookPreview(item: $previewRequest)
         .statusBarHidden(previewResizeMode)
         .preferredColorScheme(.dark)
+        .task {
+            guard Self.linkMenuProbe else { return }
+            while !Task.isCancelled {
+                oracle.update()
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
         .task {
             guard let mode = ProcessInfo.processInfo.environment["TESSERA_IDLE_REDRAW_HARNESS"] else { return }
             guard mode != "benchmark" else { return }
@@ -3285,6 +3510,12 @@ struct TerminalScrollHarnessView: View {
     }
 
     private static let fixtureBytes: [UInt8] = {
+        // Visual cases (fallback glyphs, links) supply their own screen as a
+        // file of terminal bytes; the simulator reads it from the Mac.
+        if let path = ProcessInfo.processInfo.environment["TESSERA_SCROLL_HARNESS_FIXTURE_FILE"],
+           let data = FileManager.default.contents(atPath: path) {
+            return Array(data)
+        }
         var text = ""
         for row in 1...500 {
             if ProcessInfo.processInfo.environment["TESSERA_SCROLL_BENCHMARK"] == "1" {
@@ -3625,6 +3856,67 @@ private final class TerminalScrollHarnessOracle {
     var previewRows = 0
     var previewNeedsFullPaint = true
     private var agentScrollWasBlocked = false
+    var linkProbeReady = false
+    private var linkOpen = ""
+    private var linkOpenCount = 0
+
+    func noteLinkOpen(_ link: String) {
+        guard ProcessInfo.processInfo.environment["TESSERA_TERMINAL_LINK_MENU_PROBE"] == "1" else { return }
+        linkOpen = "[Tessera][LinkHarness] open " + link
+        linkOpenCount += 1
+        update()
+    }
+
+    func dismissLinkProbeMenu() {
+        guard let view = terminalView as? TerminalView else { return }
+        for interaction in view.interactions.compactMap({ $0 as? UIEditMenuInteraction }) {
+            interaction.dismissMenu()
+        }
+        update()
+    }
+
+    private var linkProbeHistoryRequests = 0
+
+    func addLinkProbeHistory() {
+        linkProbeHistoryRequests += 1
+        guard let view = terminalView as? TerminalView else { return }
+        // Scrollable history on both device sizes, without a host or PTY.
+        view.feed(text: "\r\n" + String(repeating: "probe history filler\r\n", count: view.getTerminal().rows))
+        update()
+    }
+
+    private func publishLinkProbe(_ view: TerminalView) {
+        let terminal = view.getTerminal()
+        guard linkProbeReady, view.window != nil, terminal.cols > 0, terminal.rows > 0 else { return }
+        let grid = view.getOptimalFrameSize()
+        let cellWidth = grid.width / CGFloat(terminal.cols)
+        let cellHeight = grid.height / CGFloat(terminal.rows)
+        guard cellWidth > 0, cellHeight > 0 else { return }
+        let origin = view.convert(CGPoint.zero, to: view.window)
+        // The byte dump and CharData.getCharacter() keep only a cell's base
+        // scalar; the terminal resolves the whole grapheme, as link lookup does.
+        var lines: [String] = []
+        while let line = terminal.getScrollInvariantLine(row: lines.count) {
+            lines.append(String(line.getData().map { terminal.getCharacter(for: $0) }))
+        }
+        let state: [String: Any] = [
+            "cellWidth": cellWidth, "cellHeight": cellHeight,
+            "originX": origin.x, "originY": origin.y,
+            "columns": terminal.cols, "screenRows": terminal.rows,
+            "offsetY": view.contentOffset.y,
+            "maxOffsetY": max(0, view.contentSize.height - view.bounds.height),
+            "firstDrawnRow": view.firstDrawnRow(from: max(0, Int(floor(view.contentOffset.y / cellHeight)))),
+            "lines": lines.map { $0.replacingOccurrences(of: "\0", with: " ") },
+            "lastOpen": linkOpen, "openCount": linkOpenCount,
+            "historyRequests": linkProbeHistoryRequests,
+            "contentHeight": view.contentSize.height, "boundsHeight": view.bounds.height,
+            "pasteboard": UIPasteboard.general.string ?? "",
+            "pasteboardChangeCount": UIPasteboard.general.changeCount,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]),
+              let value = String(data: data, encoding: .utf8), view.accessibilityValue != value else { return }
+        view.accessibilityValue = value
+    }
 
     func noteAgentScrollBlocked() {
         agentScrollWasBlocked = true
@@ -3633,6 +3925,11 @@ private final class TerminalScrollHarnessOracle {
 
     func update() {
         guard let view = terminalView else { return }
+        if ProcessInfo.processInfo.environment["TESSERA_TERMINAL_LINK_MENU_PROBE"] == "1",
+           let terminal = view as? TerminalView {
+            publishLinkProbe(terminal)
+            return
+        }
         let maxOffset = max(0, view.contentSize.height - view.bounds.height)
         let state: String
         if maxOffset <= 1 {
@@ -4037,9 +4334,9 @@ struct SwipePadStatusHarnessView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: "SWIPEPAD STATUS")
-                    .font(Typography.tesseraMono(size: 16, weight: .bold))
+                    .font(Typography.ui(size: 16, weight: .bold))
                 Text(String(describing: requestedStatus))
-                    .font(Typography.tesseraMono(size: 14))
+                    .font(Typography.ui(size: 14))
                     .accessibilityIdentifier("swipepad-status-harness-state")
             }
             .foregroundStyle(.white)
@@ -4104,11 +4401,73 @@ struct AppearanceSettingsHarnessView: View {
     @Environment(\.designTokens) private var T
 
     var body: some View {
-        ScrollView {
+        NavigationStack {
             AppearanceSettingsView()
-                .padding(20)
         }
         .background(T.bg.ignoresSafeArea())
+    }
+}
+
+/// DEBUG: the regular shell's floating sidebar over a busy terminal-like
+/// canvas and the open-sidebar scrim, as ContentView layers them, for judging
+/// each chrome material (`-tessera.pref.chromeMaterial liquidGlass|frosted|solid`).
+struct SidebarGlassHarnessView: View {
+    @State private var sessions: [LiveSession] = []
+    @State private var selected: SidebarItem? = nil
+    @State private var agentCenterV2 = AgentCenterV2Coordinator()
+    /// `TESSERA_SIDEBAR_GLASS_HARNESS_FILES=1` adds the floating Files card
+    /// on the trailing side, so the two panels' materials compare in one
+    /// capture.
+    @State private var files = FilesPanelController()
+    @Environment(\.designTokens) private var T
+    private static let showsFiles = ProcessInfo.processInfo.environment["TESSERA_SIDEBAR_GLASS_HARNESS_FILES"] == "1"
+
+    var body: some View {
+        GeometryReader { proxy in
+            SidebarGlassCanvas()
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .overlay { Color.black.opacity(0.28) }
+                .overlay(alignment: .leading) {
+                    SessionSidebar(activeSessions: $sessions, selectedItem: $selected, onDisconnectSession: { _ in })
+                }
+                .overlay(alignment: .trailing) {
+                    if Self.showsFiles { FilesPanelView(controller: files, T: T) }
+                }
+                .clipped()
+        }
+        .ignoresSafeArea()
+        .environment(agentCenterV2)
+        .onAppear {
+            guard Self.showsFiles, files.bridge == nil else { return }
+            files.attach(bridge: MockFileBridge())
+            files.open()
+            files.terminalReportedDirectory("/home/mock/projects/dashboard")
+        }
+    }
+}
+
+/// Coloured, diff-highlighted monospace rows: enough contrast behind chrome
+/// to tell refraction from blur from an opaque fill.
+struct SidebarGlassCanvas: View {
+    private static let palette: [Color] = [
+        Color(white: 0.85), .orange, Color(red: 0.55, green: 0.75, blue: 1), .green, .pink, .yellow,
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(0..<40, id: \.self) { i in
+                Text(String(repeating: i % 3 == 0 ? "let value = render(row) " : ".padding(.top, 50) // strip ", count: 6))
+                    .font(.system(size: 15, design: .monospaced))
+                    .foregroundStyle(Self.palette[i % Self.palette.count])
+                    .lineLimit(1)
+                    .frame(width: 1340, alignment: .leading)
+                    .background(i % 7 == 2 ? Color.red.opacity(0.28) : i % 7 == 3 ? Color.green.opacity(0.28) : .clear)
+            }
+        }
+        .padding(.leading, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .clipped()
+        .background(Color.black)
     }
 }
 
@@ -4134,9 +4493,9 @@ struct SwipePadFanHarnessView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: "SWIPEPAD FAN")
-                    .font(Typography.tesseraMono(size: 16, weight: .bold))
+                    .font(Typography.ui(size: 16, weight: .bold))
                 Text(verbatim: "sent \(lastSentBytes)")
-                    .font(Typography.tesseraMono(size: 14))
+                    .font(Typography.ui(size: 14).monospacedDigit())
                     .accessibilityIdentifier("swipepad-fan-outcome")
             }
             .foregroundStyle(.white)
@@ -4256,12 +4615,12 @@ struct SwipePadDictationHarnessView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Text(verbatim: "SWIPEPAD DICTATION HIT TEST")
-                    .font(Typography.tesseraMono(size: 16, weight: .bold))
+                    .font(Typography.ui(size: 16, weight: .bold))
                 Text(verbatim: "outcome: \(lastOutcome)  ·  taps: \(tapCount)")
-                    .font(Typography.tesseraMono(size: 14))
+                    .font(Typography.ui(size: 14).monospacedDigit())
                     .accessibilityIdentifier("swipepad-harness-outcome")
                 Button("RESTART DICTATION") { startFakeDictation() }
-                    .font(Typography.tesseraMono(size: 14, weight: .semibold))
+                    .font(Typography.ui(size: 14, weight: .semibold))
                     .buttonStyle(.borderedProminent)
                     .accessibilityIdentifier("swipepad-harness-restart")
             }
@@ -4458,7 +4817,7 @@ struct HardwareKeyHarnessView: View {
                         Button("Show") { modifierState.showSoftwareKeyboard() }
                             .accessibilityIdentifier("keyboard-show")
                     }
-                    Text(modifierState.suppressesSoftwareKeyboardReclaim ? "dismissed" : "automatic")
+                    Text(verbatim: modifierState.suppressesSoftwareKeyboardReclaim ? "dismissed" : "automatic")
                         .accessibilityIdentifier("keyboard-intent")
                 }
                 .padding(.top, 150)
@@ -4526,7 +4885,7 @@ private struct HardwareKeyHarnessLogView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text("SENT BYTES (newest first)")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .font(Typography.ui(size: 11, weight: .bold))
                 .foregroundStyle(.yellow)
             ForEach(Array(log.lines.enumerated()), id: \.offset) { _, line in
                 Text(line)

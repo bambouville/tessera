@@ -151,6 +151,11 @@ public enum BootstrapSyncClassification {
         "bellVisualEnabled": .syncable,
         "bellNotificationEnabled": .syncable,
         "agentCenterNotificationsEnabled": .neverSyncs,
+        "agentCenterNotifyInputEnabled": .neverSyncs,
+        "agentCenterNotifyFinishedEnabled": .neverSyncs,
+        "agentCenterNotifyFailedEnabled": .neverSyncs,
+        "agentCenterNotifyDetailsEnabled": .neverSyncs,
+
         "agentCenterEnabled": .syncable,
         "agentScrollLockClaudeCodeEnabled": .neverSyncs,
         "agentScrollLockCodexEnabled": .neverSyncs,

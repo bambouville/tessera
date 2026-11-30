@@ -42,15 +42,15 @@ struct LockScreenView: View {
                 TesseraLogo(size: 84, color: tokens.fg)
                     .padding(.bottom, 2)
 
-                Text("— locked —")
-                    .font(Typography.tesseraMono(size: 11, weight: .semibold))
+                Text("— Locked —")
+                    .font(Typography.ui(size: 11, weight: .semibold))
                     .tracking(2)
                     .foregroundStyle(tokens.fgDim)
 
                 VStack(spacing: 10) {
                     if let message = authErrorMessage {
                         Text(message)
-                            .font(Typography.tesseraMono(size: 11, weight: .medium))
+                            .font(Typography.ui(size: 11, weight: .medium))
                             .foregroundStyle(tokens.red)
                             .multilineTextAlignment(.center)
                             .lineLimit(3)
@@ -69,8 +69,8 @@ struct LockScreenView: View {
                     }
 
                     Button(action: requestUnlock) {
-                        Text(isUnlocking ? "unlocking..." : "tap to unlock")
-                            .font(Typography.tesseraMono(size: 13, weight: .medium))
+                        Text(isUnlocking ? "Unlocking..." : "Tap to Unlock")
+                            .font(Typography.ui(size: 13, weight: .medium))
                             .foregroundStyle(tokens.fg)
                             .frame(minWidth: 164)
                             .padding(.horizontal, 18)
@@ -89,8 +89,8 @@ struct LockScreenView: View {
                 }
                 .padding(.top, 8)
 
-                Text("face id · or device passcode")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Face ID · or device passcode")
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(tokens.fgDim)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -118,9 +118,9 @@ struct LockScreenView: View {
         guard let result = controller.lastAuthError else { return nil }
         switch result {
         case .failed:
-            return String(localized: "face id didn't match. tap to try again or use device passcode.")
+            return String(localized: "Face ID didn't match. Tap to try again or use device passcode.")
         case .unavailable:
-            return String(localized: "biometric authentication is unavailable. tap to use device passcode.")
+            return String(localized: "Biometric authentication is unavailable. Tap to use device passcode.")
         case .authenticated, .userCancelled:
             return nil
         }

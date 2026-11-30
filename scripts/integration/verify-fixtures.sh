@@ -40,7 +40,7 @@ verify_one() {
   local role="$1"
   local host="$2"
   local expected_tmux="$3"
-  local identity tmux_version no_tmux_path echo_response
+  local identity tmux_version no_tmux_path echo_response mosh_timeout
   local isolation_token isolation_session isolation_output cleanup_output
 
   note "verifying $role fixture at $host"
@@ -64,6 +64,10 @@ verify_one() {
     "$TESSERA_FIXTURE_NOTMUX_USER@$host" \
     'command -v tmux || true')"
   [[ -z "$no_tmux_path" ]] || die "$role no-tmux user unexpectedly resolves $no_tmux_path"
+
+  mosh_timeout="$(fixture_ssh "$host" 'printf %s "${MOSH_SERVER_NETWORK_TMOUT:-}"')"
+  [[ "$mosh_timeout" == 3600 ]] \
+    || die "$role fixture sessions lack the mosh-server network timeout (got '$mosh_timeout')"
 
   echo_response="$(fixture_ssh "$host" curl -fsS http://127.0.0.1:18080/)"
   [[ "$echo_response" == TESSERA_FORWARD_OK ]] \
@@ -112,5 +116,5 @@ wait "$stable_pid" || status=1
 wait "$chaos_pid" || status=1
 [[ $status -eq 0 ]] || die "fixture verification failed"
 
-note "both fixtures passed SSH, tmux-version, no-tmux, forwarding-target, and probe checks"
+note "both fixtures passed SSH, tmux-version, no-tmux, mosh-timeout, forwarding-target, and probe checks"
 script_completed=1

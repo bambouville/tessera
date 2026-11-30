@@ -38,7 +38,7 @@ struct OSBadge: View {
             logo.foregroundStyle(.white)
         } else {
             Text(verbatim: "?")
-                .font(Typography.tesseraMono(size: size * 0.52, weight: .semibold))
+                .font(Typography.ui(size: size * 0.52, weight: .semibold))
                 .foregroundStyle(.white)
         }
     }

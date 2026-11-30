@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera — prompt bar</title>
+<style>
+  @font-face{font-family:TesseraMono;src:url("data:font/woff2;base64,d09GMgABAAAAACYAABEAAAAAUaQAACWiAAJN0wAAAAAAAAAAAAAAAAAAAAAAAAAAGiIbIBwqBmAAgmYIgSgJnAwRCArxaOBwATYCJAOECAuCBgAEIAWEJgcgDIFWG/tGVSMqjwPDoEc0EiFsHEAJzOOjKJWkGwD+/3S8GCEKV/0mnVZ6ErN9TEUxrd2gxhlkiuJ6pN8zHkeHzWabwtHZM/yx+amujMruu3JNVsaDESqFInNl6a74h+Jf6sLFy5r5s7j2hhH24WxrogLv+MQISWbb4Wlb/RuwcKONRJFwARsFBoYZYkAwxpEcA0kFC3tL/55uuO1Gev/WzXSj48SLbBXc9uUGlOh+RPxQVzYjy7LlNaAMvMRHrBDshbH7qst3Tbj+tnmCbCxn98mxMARVFRZI1gHqstCVja/RgL7GVb1SPf//1ZX3vvS/JCTQTF6xIQU2pIwTixOLy1j60Iy72uW6qV0W9v1sLTkxHRiy77Hzm+qCmMyeQydtBSUn++2hkgqJzDojVHISty9PRE6GlaqZi8rOcFj4nDWkQ/oQQVKyM19OOEfgxVdRq6jRVQt+bp4enx9+NX3dlfTtmX26MYoBDKwABcB2RdK56cvuMK2K6lO30rAz3I0mAP9/m362946kb8ne81c/KIdQdtBFF6amSJ3qzXsDb2bEY/mPRsbRB5mlUWDsJVESGUIEpQxxxvaCYYmrIHbchcuk26ZIUactAxLd9LbZB2hZl0hg0fNyIl/SAhbwU6lutckejJYUqSnbgGdjLAyVtHSN99iWoVYtjElrxhJSN5Nr/wMABIDxCAbS0EFYGlsOhHDlg44NQKQESaAtvMgIIoQAAIyNYZFhHsrBQ/vyJt442ptADCSCbiFphQaEArQn7wwAwHDYFjoHOYECQAMYwJeaD9CBvStkX/0GAOAKYM6a4//8A4CVDwH1LQFtKkEAAFOYYSKArk1vBnQ8FRKkhmC+3yGSZJJAUWr4+M3R47TXzOnMWGYik8OUpqxtP+9OTXXYZG2wATvZXwaXBo9H07jR3GZp9mfKIoWp4OBXb+4YD57GjGEmvGSSlIFA03Q4MHZF/4DPlfPlAjC2ugysVB+oP0A+qD8YAPDesveM79Hfnfuud7RztCN4IXg6uHPEM+J8+1MCQQBAAcDt9CzqPMc1Ck446r/C9FwazeVQrEQhDyUTjIGKml8dH605yhQhNbB6Q6l5CPVaNGkWUDSKgaBW8qFNAcaK5JOx3yTr/z+8xu2df8f3+hNaxjGvjDE0rQT0UgH/P5foWGffb30FYQ9dBc22dwlzEJ75RoEPZ2BffiC7/uW52+f4MUyRnj2QSDzXKUOziewbawmvCNek7gFJgyuIYOOnBQnEii2oAN2h0rg05yoGihBcJo3K5UFcSfTbDDStc5QqdqQXs57EYhoc28UNu6W6t5vzkxv4qRLXB1zPbyWEh/5Ae8ExokCrFMdI/SB1IGSgG2rQgf+1pMGvfsxFbSYN2a63VETHv31BtUkvDR9ehDW5czxcmzt8VOQyFTuOu9xDMMJaX0PDfxWYIn2LXDC0ENWb7bqxJuzDvhVU4XuQCE2dEB57wr2jZmPcdKFyV8fxzKUJVNczlaaqXVSiO7IUoNeTQsVpQRVoQCqxAzVtPTXrqOuCsbas5AsylZMBbiZrUwcAKnLCiEA/WVT9Q95saAGWIskb/Z1dXieFNNjzoTVxrF7UKiivPdEZ3cjsbFdQA7kOeiCmBr2SWycgnCGRZDolzixq4WNzgONKWydnlKaPBsOWXsHMUP98OwM9L5E27rF1Hug0OlPCHOmK0QnhGqkENKkXoVN4DnKjLLLpUyrNoiKoRE1mPdYQWfYrEVouYFOh/A6tAsV3W2+NWH1s2eMgk9guv2KnCrp4OMh29P0gokOKbKXbg4/RJZT14DHF+OKM0iz1InoakD6aQ0Agvj4+fPOZzmu9S2shsygEZ/b8h6/nrLFPIIgPkcGvvnPfchMjR8+FnYtEXHYu6HqJLQEVaaFUhW5ScembIT3lhlZKlfWEgQEianYrKx0dLdLETBODtWPGfTPABamJSjjvkfl6p0WYy0B2v3n61qGhbR0tS9U7hNOkM0/VuQtzzjktQNidGOUw4/iv69/R7hXIEA0KxraAkAgEUkGBTKCQCyoUAoNS0KASdKgFPj6D2GBTMv/hmxeUxNeIIatzDtAjgl9PuOgZBr+/ag3m6DhZzxCj4zMtDTJiiw120WAPDfbR4AANDtHgCA2O0eAEDU7RlJbAhtPCqjow8agkZFRmddBz6beZNRDcPTz0vipbAEawqCNxRZJ7+1C60QBsSycn26ldr9uKW2FWudn4pyppckdFbcOVdoFX3I/tYa6ssUvXJjp+Wm9zQBzBy7J6S1byLjfl/arsAxsYyWARrs0/o4IHKK9sFDwEzxCzYon3CJlQ6x7K2yb0Iqb8Ln3bt3Imwu+bzOu1rj9kbl583KuPQRCMvywVxUD9s0kTdnRwkJYW2EiH15M4GUY55jky6zBs8GNe8cpLf0jNsjHWTLDcU5dtZw1F6mFZMgxzVQ1ZPWQ8ac/UhWrohKrGboqBbDRDD9muKV4hCip2CWQYV4zQ0CGJmIzSWwxYdCmaZPVgkIIqUTcFtEkDRgTRFEvOpnX0uH6pU31oyOTVoFiysZLuOTNpwPAhUcLUkqnz7UwgSdskOuSpL7Eh1ihnHbwlKVCWSWTFu/mLZMiWHi9bTLdun7p4UgsoN3LebeOnTTGzJSFYqkmi/WP1rRmrx4aWec2NAeKJr7zw2LRrX8VvG+uzvgYeO6KV18ETl5pN/eytTIfgVWRacl0FN0wQPpoItG9Fmq8kPr1zKTuLUlZouG8iGwlx5TXt1v8TI0+mctFc9skbsmKsz+St8gq3xuF4oBntdoTsvJUmS6SqAe8kotDP9RDl/EIuvB8+JXfL95ABA1keDH4fpx2ZsNkJRCMoMUy9SGO5Szh1lhu36gF6gOEdzkNxHh0kHsv7BI6RT+8yzw4Sz+XvBQ5hUz0vdzivLiTU8GGFp5CikJKQstAqdNGoolFDo45mDTh0mui00Gmjex3eUOeizkOdj7oAdSHqItTFqP8EmWBE/23QniyZFUyR1TPFs4ocz5NJwEERQqAMAarTxJGxDopNUKMt7IGd/IA+BBhC0MavJ5yC4RwMl2C4ygW2EGAPQTuoZzyD4xUc7+D4yAXeEOALofQD4r8zu732ZP2exuK7Xqyxqm5AfUFlq53tsDcpokCgMgbHS6RXFKqC67YXYPwCMKEHAMwAMALR/e9CcEdpcQ1K623qJ0qR3prjPmmuVDjal5T1gOgyUmvsJ6JCU/6kof5FKdjj6xEJEjGKJ/OW86FpyOu3yzQHFlvxbbsqVmynOKL7Vp04xrAT2QXvlvCgtCPDrpv9kW2vkh1OQih/2+g3vWqzNAth8h2mudbAMo39Zhtja1FQMXTJH4x0PcJwIHqFfZr+iPhZq+uhddb68ntTp4GimEXvkD0wqbsNhgjACzNCJ9rFivawixQ1DEzU0ECwADWdxM87RWZoMFRSpETNnVcEhSXDamXMVQGQv3jjKGFDEObCpFqwetiqUFMUk4agbr29sTIsj0HtaAFCRBJKAEZNWJFEINwEoAkqGd2qPJJUMhbDEUW51GOXS37NSnKULfFnpn2SXkGj5jomelUmGNNJ80niRdHF+UgJQuE/1FbNHN5b0pkjbYaOIfWpsk27rHz7MHIlj6NKX1qoIoOsiEoPVML6umEH0gWMnWKWR1ugt33mjZI7V7xt0jFLceOQANnMZzATp+bYpe+U08VOnlvDx45GmIumE6PopO+3D8BDMSvqV2Qqtjis2VIVJAiHNUCEZV45nG+etLjUUVGq1NRAGktgOpT3kBziMgOIZEKspKJJFuUzIMgHsXAH279ICiwjIpEr6UibCnbmJUCMjskmpa5uAFUojEMGFIKCiyQwDDY+2ck8RFIRB/VhdlOZof6SXBJQsV0OPHCNCkCG/daOWaEzBEmHtpAyvi4bp8Q8aC4hzMXjGmGiqQwJ587jCgVsTlARUtFfA4dgQpK365EKfzeGLCpuKWoTNdaTPg/hcpnE33AcuWOobNgbGoG2rWQyipQqAIu6cXlZ1CIY6mUCs1hJIkDpCvPH8MwsshjTDmEC+molLZpNzu8+7SThkd4Fg3Z4tP9Sug1tXAfvH0IfdDeJzGatwlL9cfmfd37pJy9MaXYY82B/y7qU/ZeUv4tRq3zBgjHHjpKp75X8B53AMfehm8YxAmAernxsjAEOqrPaXI/kycB3T5k5aRFLnaGYJJpkcNPCWsbXUkKV0J6QWmEbYs63Np1IdAXvnbOSEMpyVJIfk/MN8YsKtx5JX1/nQ5G3SS2ba0OT6syeGQ6ZHfGbbgs9T5xfmHWgTY8hnEYcJ7EUS/7m1ATmsW5K569aHNttVlz25Jzzt8+0s+ZzndHLRtqGGkvb2UktblyJgRN+74PuIwmL03xyC/MDX/Pv+JY/uHjJQjfA8Wteagw/snXOvTLzvWFKFrcksXdG3rQPSaEiSDQLYETNMfV0OC6mt4yT7CJrb4jl5iIMCmHOi9eIsDH1ItI0B4ymojWj7CaV7VIeT4nPkHqm7/Eht5BhtYmbmnB5D7Fxk/VfSA/p8SHdtmXzzuWi76SvKcwtKayDNs5ZGN2XIcn5gcz4m2rCp+6zFegeTVJm+SQ6b2ik6r8o4uOk6l/OufxWlpJd76cdB+xVkHvn7Hvj3mrzxnqY4xdrn/boO6hzTs11Lqhm+dkYeUnuksike/H0axWLjKTjeJfOf5nVx3ukkk2OW8PDTuLvu7N4UQRWW4fQ7xsygYRCRlxgghCCTvP2Q4+LP3Z034qkNrxtaC7ywu2VY1bxw1ukyQeqqbMZ2TVriMYO7UIyD40+mqJ4pfJBgr9CTiqJQ+lLrZ4PrFKEyT/nhSXMvUoybqH0B755Z7zpVgSNyPp8ombOsBtbt9/+JFDW0GUaVk2gWcuz/6fsqCEDIVcx9vsWYl9fg7lRczbp+pqa0YTQmaCuQquHqC4hj2g9gAuSGH1KjMSQALKep9Rj3lS0RDhdkVSZRKFzkCQVypkm1OkPeZ9PC/NK/M6+/lY8V99VXTB1Xv0/5hm/jIQE/o79J6gKPnYHXDYxbltK34lmpxVlVLc2uBdu75Qq5SIRJpd2iecpdEqpTKdXzJPkMtxtzU69k7mbdgk4KARVwrBSiegRpQNohnKkfODK4EWtVyR2qFgqsZM20DpLXUp9oZKFGf/JLq47uJM0fMQjeCEGMtMePEyaf5KRUnV65vhRDDGgyqNC3OvI70450h6kKkiJvxJT1lbEVwTXR67PX08u+tM9fQLD19XhpVS4DkX1T5IqgorwzurgVwYpacM2ifOE/dLs2n2Er0zYG6T69WSyLriwEq6BFwYttmxaT+gbuR2zSgLN4YWhR1y2DCo4671ATIiORqRtsfj97wai6d3YW9L4DGdLiz/fvzWnE/EVOA4CRjQBSE6qKKRzYZv82jurHUb0gb2rBd2rYVwnR3AtvJq/a9i7P2Qg1NMJyKDObXhWPCqJS9d+5cM/oVahHOWsDq6xEFQe+a0VVwU/xBx5oiqF3uD7ZB3iWimanb+4X6zCpbBKI+7PzWT4u5udlLxYjSKFWqkgAz3flKSeVuLFpbmWqiw5Up0lMkuoHBUiEmFIDm+vvyVZN41oKqqZ3QKP9TvkV+Sd/hQ+w1sfcEylpsqkGrkM1sjW7ej0N6d9d36kct4P1ydb8vOnWq93fV91YSSl3jxSLo7PouMh08PwLG28A5sPCsenTw/5zkvjS60jLRg7m45OmUJHMZzN4T1tuVVbF3g9n0PpOfNbX7tuOZ521c77fD7HYGDP7/6CMzZl9E7NCv6ZZ9HRH535eFVfOoVlonRCNbn1/ISVk4K/GSZXdXGu0FA2U7SfX9+R9+sUKgRtMla6/XbzHJub1mqSZhmUxYqC4iGBW5BxY4GBgZTKPJCPClJD0DyonZAj5Y5G+7bq4RcolvytGlL/JSlANcgG5Hr8+lyGu6vZucH5vXXb2z00C5WGicUwrkQ2IrgKFmMSFkWztHvgcQzS2Vi9ze5oLEcIeTsEzRuigpQP8pTKkovFihEJ+Yolf6mHVH/X8xmOzvba3trrZ92B1eSKqlCnNU+uwaU5KKeGilC3Ea8MoMCUuFyuxDHk9ZIhcqgNK9PrtpHbUGnbh+SHS4RDw+RgplGYA9nogeI82OSor26vdjSa4OKCAM1u45R7a2yT04gHfGUEE3eL6be2uTJIJUJeA6wod3isrZQLQZT5YlSDVgtN5PXeIyTjxVmSaxsm5yFqlfxkCFkd7uhq8bAdQWqjb/NHtUdDzyX7tv5S/2v2vEKzEf/2EhmjSDUz95M8GaekkKaewEmL3QG5GBwRUqLYbtyR8ltC/K8pO/VOJD7hk82VHMrHw0mnonsRP9zV3lbX42trdbu15eupi3icpbASQ9eg24alqhVCY8KKYdXOIeWOBrvS+0vlbvqb6/rdgpes2zY8BM2ju0utfM7ubCDt/0ZPf7fMb++f6H70z7oAh/LR3AY5aq702jOpzFkdsFyFVlMzwivdZBHFobIFOfU8LRqxcUaXvEihc5ZZBIS7RFGRwE4XZEjSpNoV05ZNGyh2Gythl7qsRKl6i3xrkBr8kPxQlUCLHyJFMxn2loCjmqqWKfACMYrLXF9HWyDtx3NsR1fL0D9Z6DsDi9sjvimzbeySgj62EbhqkbqPUneKyA1cI1vSp69iu5C5cNNk0GPA5nJzrsWdivQ37PPfLeDerd1Pjbsa6+8Y9j/Qib+Zc901cI4NEy8f0B1vlLeNZmaOumaV26eMpFJU7mwBuZqSzNaQAj4j4XTBRDXOPGWRTFc0MnJdU9oS+Kf4CQnx4+PV9zxhAkKRt6Q319bunDO3fzuZbi7/ia7lW2bK1Dgsx3UIRXN2tbk8nS3OPHGbWnvjYRGZx2R4OgIOSqbRyJqeU+8SSkuOXxSQa4xHztnCapsqchydAdXAkH4F46B3xhXuD8epnVls1EMIZSqN9LZrIZkNXer0NDZ5hOt2QgQM3C+F6zRZLPdnezPcw+KUK9nJWI0436XEYX8djJdihOkvEJ3EPt9Z4kv0xVGd1J0nRmghyWdofCJpjUJT4sIi6ctVVqlEZK7JUqD2BMmlsUMvp2ORJS6NQlpTJ9IcEaswkUiFiQvUjej4/Gq0VC+TayiF5bJ/kOb6sDhlK8lUVItFLqUW9vlgjdbH4mrV/CzN5zPY91nsh2x1HNb9uKdb87MbNNki/mD6xtTUjennN+bt6igIUzbLKeZ+5vQpemadBGvDoi8ZURdj8diLUdGHvjc9tLbnifdUZNFejaP51YMLRuOmxFlJiR+0f5upcYKHr/bnoHochvU41m3qxr15YrtSkkkZRa12GfwdEmAc9aqz0Mqr13OH34/yc+NL6rmhsxsL8Wndxu5p5sJu34z6BElWRL0/nPviKFgsOEjV0fizZ+OOxZdznlowZ8qwA2vwOP5oQ1aLbit76tBaMqTVN0blHrTr09GH1ryfdK1MfvP+lhNbNnm7Wf6rLs+ZV3qiJKf78v4X1tplQSdWlQeskhOlKdJIS1sQDhJ2v9Faaw4rmbhD3YO1EW1Yj/qQEAlXWoWEMFMqPWU9huvDpIUVF74kxjNTBXl1Y7qr3x+zo19SwuNKNP0eiYjJSiFs5QgK22lJ+2Gsm+hGL63jtAn0Vg4sftB48FdicPwgwVvfeOr260Fe4iL/oqa9ixqkmQRfyO1tilmWQqBEUinDGSuVsNL1gl2GDwyc0a0Fc/o2T0o80+spX5w4/fVegVP0zUj8gt4tff0Jq3ce3kPa1LmgFbGMSu7d7+Uy7/1vH/3IXs/9qPs6f1XZ4FDie8P4sVOX9VWF++sgE5V9yBy2Rx9F1BcSztry8AWyPjLcVQseUZmRt/6Yp4sqbdSTdfWWiL5NJ4WZ2MNPT4VuGh9ekSXIQC8OS41/Fx0uOvT6dlF0TNYvE5evW1u5eHAxa7moXJG6YvnAAGsSk+cGloQZNxOHiUPfn8NlGlGLaCNvfMsbieGiTdShV+4wGspkyZvCCREHCNP8h8NaXMqOjdo9Mj2zADf5E7gWPl+vutLy4wuNRxeWNUNtN9IlL/paIe6mVaheNwGbYBjoCiDl+6t+HNGfi2PPk1jJWDIr6ZbF3sZwBBwwCIijUCel3iPJibf3xNTNmZuGt/5bEeUn/GJ49OS2etqHIR/MYGT//87qdXeI6yf63vz/XV8wajQmKxP1ZwmC1+MKo7C4pDKa+ndGcXZdJ537+u5v9p24TtxZt3qm6pPBffEgvld79g1GZ10ed+mR9A28/+b72fxs63KCWG61EcvsmNW2jIjZrMTyw8esfyoQrQ9b/69gvWjSNIV7vjvpz1XAf3C3A0anaRFs1Yq/WtSZ+ffCrBX9z54+f755jDx9tvb/J0w9bOrG1b1W4+JVW3pae3tbJ5WYKH2h2aJt12sINN2+jIabjDaCcrXVGd3+1qomQ6qQM8DvELzF4WwVtPMHDK8irB6vVULY7Ab6sAgv0NotxQVkZoZRYs0pEbC/5XBvXPubanGvPDJwwVXzv12xJI9NSFpzsXlbkzL9uZLc/YP/NR6kDkaXVQRfyPiKvmxyyt6dF+ENsjAsQZ1Qv9iu8Ib2hjn5nW/U/eH6M8hQF1qRh6vy3sexduySFWlC2CAVnkeaCKFUuolW0u6YJn5/SlliEpmSQiYllnGVC1qXuRuXJSemcZAGgHD/y1oAnhAH9sboDYD5Qk3AZSsrshQKBza+D+kiHvfLjmcAwk70CtAME3ZpflrBS2Q6Pt/ERwcFAMwkbU0Zu78U8foNC0IhUA+0my+OxPe0D8A70L5YlEGwKg7H3evnbnmk8gHUCrbnwmh/OGsrJxYa+BQGoclnAJc2qgo5wkugyEhIrecxvjmT+zq68CkEbuIzqGKC9IpgxkkQ0XdPU2RpHHgwgP5uja8XDz0EUVfxxZS6/TUaD+IU5PUwpgcDbsBzYjMRoWNVZQ50mDOsdfYphUVO2CargW2iQrlbpQJzC2r0QTOQjKH3u4/UGVSo2hdL413JkxlmVHJuRKGjBQoqNmzb6AREQyUWiInRhP0TKTPMX/V+v51Y68sJU9pMSOYrYS6qI4WjvzQFSZlA5NKGEmDdMwaqKIVMVZ2EMZWZ2KxX5TBFn30n/9Wbamjk0/KIHnqtnyiUViblk2pbRqREHW5RvrFcM8dUVU8BrYHKgmwjJvB8WY4Kz1cbbwsiIhLghVR527m3ddWbOqaqfGOVokz2G+Ltt3Mnj9Wsg0peUJD1mdZlgymcZpa95kaJcl/LuJ3Z8xHUo5NGIcaoqmEwPLi2yWoIGGZhG7Wc24Oehru45igWCWdncCeWZuGw6XrkOdCgaeNWO179QzCnGxegOOUvuOsUqtdtcyK0HWSK0D73OYwTLb4iCHCi0+aKVaRgE1S9dYqmRt6iqcvshha9P+9UMdS0ajlq28RGcXoZI8uYUCymUOM75KiXJPUr7gWWRjs+yjqs+4mvNcA1laTVoDmsOBOGcklDvE8CEZ3IOKhAseT5m/7ZIEt8+uR78vKlhVGoLo+PFEwziNgUZreecUZg6lnO72Un5+BnwX2EY2YurrHMywITUnlYDmMxxxy7l1zQeKW/pYo5I0YZf4oZnVvPNAb4CIP6ai3MWSBHgKkgGY1FtO/2POqKrmPlFI4VDFNBWynwqbhFOX22bclGUMqTUYXCW61aLNexZzrKkBMwUTG9NMRcZohoYdVQsrCjmAOi0Hcts7iO8QibTCnSiSDSpJzQXBojRswBskswrqTteZ7Oh7O/q4l4SBbX6Oigm3NEyNS/oreewRKbJJpdo78dfbCS6pUN7KpYjjiWUVUC9vfKaTWFIXThYNRyPy9PFRRdOhZV/w0p7NFWYKUX9PN9yMfOlY1CEm3sHDq6oKMA+Hrg2qAavTZo34xcJmIdC0VrLxmnBiMzZjVQERhl+JkyhVtaTLoDn1QzBTMzi/WaKxs9uTankxl0UggklVu9nBpLl++T4V6wbND3ON8++6MqZWAjsDsyfUVbdifjUVvp8d2NpXVWs/wT3nqyt6mnP7GOuFOn5mXmLt7YMCUzT38B4EorOEIQhoByxgfjy9P55uzvQGgpuqEF8MzASZEWcK0LYX1QGpWZycD/ZFOxhVJltyJvugJo1K0CJF3utwzL3Tb3PE9wK3B7UJ4mIuB3P4Sjx9sGFd1yhmXC5FuIwKfkZjSoS1VZZGeLLWOgy3ujp82VJ39lsZ85TNvT4MpTcoXXtIqQDFx7b2rU5Sm88rvIE/BME7f5rCSgBePoO0rXQezrluNqHEdO4RY6Q8OmkN4eqlQ2wmyf90UIAf3UBpUo29Cbk1uImgwerKAuIjLVr5u9Ics86gZsiK4/mpEicpVI12CYpj9obG7LMVa7NNl4lJXA9xzr7kMsMgvWCbNZO8DEZ1YbyMqTzLzvz3jViyugDJ0MgeXN6Kk/+to16bZih3md3TPQpFK31n8p8hws4biZdTHjtueijVtXkbGKEaczfxKJiEEjkagp/CvUSbGc0TpTDarb5YSGJs9SmUM5V4VGflsZTmz1Bl6h7xKPfXRaVwinV9O92d6gV03qiWvDdiyLuYPzyW8WVEAU84mlPAMdWxcgUgZWpTnszyZfOQYSU1HWNslRsdJibZYRDNMxQZbxGl520gOU1IcN+4IvxtIAoNBW4eu71jcC9sQ5mdKHG9vUPWLZM2MrptITnTEW8/2UJzUIdbdxxw9QdFYQDWw707SSnFrdUbMX7gMqlaYmW5JwiZzthWOHw4cUk3KSxlmZmFD8dUplFm5v4Qb0CmtVVzBk5EVr2VBD01Az9yerQee7vyuI8Gmm+21/3skR8Fsfi0bnACwjYya0xDL69cb/AL+w+ef8UZlMBv2myGPbKJw9PALw57KPMtyY65qL9rMIVT43hbBXCipiFgyBHVyLVNWocwn8P618Zeigy9Lkf3JZ2nvZhNczGQKILRt3/GnKtjaVfyXwjCVULnmcI0rAHwomanMI6MIZHPDxZA+P4xWxt4046nb4LPZhXws/4AEF5jgfCED+QAzuOAX4FTn8FYADsL8dtvN2zrEzQAFnEFX5kCvfRfTFLyUUFiQCAQD6gCcJJ6coAd0ocpzDlxRmy0jNzSID9S39P2jJJWxj9TwSGk6vLYiP6Uf8eBfq7Ye70XnfPvrrvS3xnbiakpfg+cAFDGppJjEcMup8YXlBnBDzUgzK0JSbAo6P8rKrxuY8KNpE/uoDnhYkLN8EL/V2qINxFriU8Mwo5xRytKujjZv4FBRuQSBbgGLLqPongL2wNyxCG8+fAYJOM5z4LcqsuduHHZNPppu/yNkMyJWMlYUlM5x6jrPox9YSCnKR8AAbdp9J02j/YjkIXT6AFCHyfciXJf5iLO2j+Sti59POAUY/DjjlpZ4LnYVdoERlHvLjuvd9+fKlzAkCRtgcVOUYpH4fLkp93ckJCAxii6BT6boAxgnXcZAYHdJB1+/5/R7zMeaJE4WOwVFUkcbm/3SaJLsiLq/L3EQriWSYI6HIqZjPVXe6tLGZs07rqKb5a+yiNP4iSLxch1eKDDHNiNtBt2y2WrZN4Ns2cWF3ebI6GQ+bRbvIEr8O6v0BRm/dJ9i9rF6VDAmPAfy5igFdXJi42ELxlm2gf4MAP8DvRokXE7OKFS9Q2SZf3O/opkKk1GtsDqSPUm6SzsfROv+2o45lrzb0Xcq2zeTSNkUf22UrIUwxg5G+5+EENL6oBV9mUlMR7Lga69iIMk1WyA5RpC/HwhrmL3rOqCnkBQdtZ5J1sAyOrNe1t7SH3k5R0989haZ5wYB4yMSBfa/knwlcg+eHxwinluO9yd7evC7jyLV5wkEcGRpfxg+1VU61PC3CrGN3DjiDnJjHBekTEXe2EF7YGEypg34hsP4t1FeICSJGh1TxBUG0HA72PzoZrIfrpi4LEfqebaZdDXba2sP9jgOuJxUGH7vBsLC5wmEw9d+x8h+HtZOoOW9WqIKBSVSg87ZDZFmPFJYk5gVTWaaxGZ/K6ZIgxg/m1el1nrnO269fPn/88MHmzq3r1+T58eHB3vrD1oflfDxsqqyf96PASd3U8/ttzLJZ5DGmhHFg2vlqWqYGaDuyURyEjnG1Ic/++1N8RXGu/p8dJeAvAADg/S/s2Z/3dhf8OfqPyr/VGgBAGJo6CgH/roMM7fANj1W8G/Ay3ZtWQD2Yg1Whygtu9qzb+BJu10uHytqPqKreC8Y1HQ+LKRUOK8tifI31ZHrnkJQMJuNnlgJwMlHyJZezjoqoisLfGaDIlFXQMyMekvmw3u3SsDJUZ2ur2fHaUK21HAGQeWf19ayvtcUqfwJ0TGHjPPl0AkeYeOfp+B25/h37jZeTfOOv2LohFGtM2REA8N8KgP/013aQR/yKM5osFoaW6yq/QexCLyeOB/QrHLX2qTLmdgEYSIILQzPR20Mn89mEEETqhDJGyX9hZsZ2Ks0CZmvlU6tOO6YcWe+EApMxih5NbxXaKZEDHXyatBWKNXvYXCC03pofZ7jGKGA6mlYXN1qhDd7YZGqBSEEqUxZr+aAIdtopg2u+h0aZlFr3K7TXn85ZgeTpQzs0cGiVMzBXljzwe6sEj72KEL/9uhrzqJkjVG7DB7OSSdtg6qHo5dAQ6Ubdj9Guo0KnbLQm1pg3sICQiPv95ZTOrUn38rKOeZADAMj2hh9wh7Qeg6CVR0ehf/R0j4djIHzjFADY+iAUzOy4AnR8SQgekp85OSaFRnZvQdL0NCQyItn/7D5+49K0K94V6wrjShgKQo1jmJIH6KtU9vwX6ID6NQ3qP7AeRfutfeAWeKNnIkBzAfVR/OvoWHEuYj6oih1xGTfSlwOj4wmajiYOXsR56MSZX3Bs4YuteBWI+z3UHQbUWwA=") format("woff2");font-weight:100 800;font-display:swap}
+  /* DesignTokens.make(.dark, .blue) */
+  :root{
+    --bg:#000; --panel:#0a0a0a; --input:#141414; --input-soft:#1c1c1e;
+    --fg:#fff; --fg-muted:rgba(235,235,245,.60); --fg-dim:rgba(235,235,245,.35); --fg-faint:rgba(235,235,245,.18);
+    --accent:#5b9fff; --accent-soft:rgba(91,159,255,.14); --accent-line:rgba(91,159,255,.45);
+    --green:#30d158; --red:#ff453a; --amber:#ff9f0a;
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.14);
+    --chrome-solid:#1c1c1e; --page:#17181b; --bubble:#121a26;
+    --mono:TesseraMono,ui-monospace,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+    --roboto:Roboto,"Google Sans",-apple-system,sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:var(--page);font-family:var(--mono);color:var(--fg);-webkit-font-smoothing:antialiased}
+  body{padding-bottom:90px}
+  .wrap{max-width:1260px;margin:0 auto;padding:0 24px}
+  b{font-weight:500}
+  svg.i{width:1em;height:1em;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+  svg.i.f{fill:currentColor;stroke:none}
+
+  /* ---------- page furniture ---------- */
+  .masthead{padding:48px 0 6px}
+  .kick{font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:var(--fg-dim)}
+  .masthead h1{font-size:26px;font-weight:500;letter-spacing:.2px;margin-top:10px}
+  .lead{font-size:12.5px;line-height:1.78;color:#9a9aa2;margin-top:14px;max-width:920px}
+  .lead b{color:#d5d5dc}
+  .sec{margin-top:48px}
+  .sec-h{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--fg-dim);padding-bottom:10px;
+         border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .sec-h .r{margin-left:auto;text-transform:none;letter-spacing:0}
+  .cap{font-size:11px;line-height:1.7;color:#9a9aa2;margin-top:12px;max-width:920px}
+  .cap b{color:#d5d5dc}
+  .specbar{display:flex;flex-wrap:wrap;margin-top:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .specbar > div{flex:1;min-width:200px;padding:12px 16px;border-right:1px solid var(--border)}
+  .specbar > div:last-child{border-right:0}
+  .specbar .k{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim)}
+  .specbar .v{font-size:12.5px;color:var(--fg);margin-top:5px}
+  .specbar .n{font-size:10px;color:var(--fg-dim);margin-top:4px;line-height:1.55}
+
+  /* open questions */
+  .oq{margin-top:18px;border:1px solid rgba(255,159,10,.35);border-radius:10px;background:rgba(255,159,10,.05);padding:14px 16px}
+  .oq h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--amber);font-weight:500}
+  .oq ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:12px 28px}
+  .oq li{font-size:11.5px;line-height:1.6;color:#d5d5dc;padding-left:28px;position:relative}
+  .oq li > .qn{position:absolute;left:0;top:1px}
+  .oq li span.o{display:block;color:#9a9aa2;font-size:10.5px;margin-top:3px}
+  .oq li span.o b{color:var(--amber);font-weight:400}
+  .qn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:9px;
+      border:1px dashed var(--amber);color:var(--amber);font:10px var(--mono);background:var(--page);flex:none}
+  .dec{margin-top:18px;border:1px solid rgba(48,209,88,.3);border-radius:10px;background:rgba(48,209,88,.04);padding:14px 16px}
+  .dec h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--green);font-weight:500}
+  .dec ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px 28px}
+  .dec li{font-size:11.5px;line-height:1.6;color:#d5d5dc}
+  .dec li b{color:var(--green);font-weight:400;margin-right:6px}
+  .q{position:relative;outline:1px dashed rgba(255,159,10,.75);outline-offset:3px;border-radius:6px}
+  .q > .qn{position:absolute;top:-13px;right:-13px;z-index:40}
+
+  .boards{display:flex;flex-wrap:wrap;gap:28px;margin-top:20px;align-items:flex-start}
+  .board .lbl{font-size:10.5px;line-height:1.6;color:#9a9aa2;margin-bottom:10px;max-width:560px}
+  .board .lbl b{color:#d5d5dc}
+
+  /* ---------- devices ---------- */
+  .dev{position:relative;background:var(--bg);border:1px solid var(--border-strong);overflow:hidden;font-family:var(--sans)}
+  .dev.ipad{width:880px;height:600px;border-radius:18px}
+  .dev.phone{width:390px;height:780px;border-radius:44px}
+  .dev.android{width:390px;height:800px;border-radius:30px;font-family:var(--roboto)}
+  .status{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 30px;font:600 14px var(--sans);color:var(--fg)}
+  .dev.android .status{height:30px;font:500 12px var(--roboto);padding:0 20px}
+
+  /* thread header (iPad: 0.4.1 sizes, title 15 semibold, subtitle 11) */
+  .thead{height:56px;display:flex;align-items:center;padding:0 16px 0 22px;background:var(--bg)}
+  .thead .t{font-size:15px;font-weight:600;letter-spacing:-.1px}
+  .thead .s{font-size:11px;color:var(--fg-muted);margin-top:2px;display:flex;align-items:center;gap:5px}
+  .dot{width:6px;height:6px;border-radius:3px;background:var(--fg-dim);display:inline-block}
+  .dot.g{background:var(--green)}
+  .caps{margin-left:auto;display:flex;gap:2px;padding:4px;border-radius:22px;background:rgba(255,255,255,.07);border:1px solid var(--border)}
+  .caps span{width:36px;height:30px;display:flex;align-items:center;justify-content:center;font-size:17px;color:var(--fg)}
+
+  /* ---------- the prompt bar ---------- */
+  .pbar{position:relative;height:32px;display:flex;align-items:center;gap:10px;padding:0 6px 0 22px;
+        background:var(--chrome-solid);border-top:1px solid var(--border);border-bottom:1px solid var(--border);cursor:pointer;user-select:none}
+  .pbar:active{background:#242426}
+  .track{width:2px;height:18px;border-radius:1px;background:var(--fg-faint);position:relative;flex:none}
+  .track i{position:absolute;left:0;width:2px;border-radius:1px;background:var(--accent);transition:top .18s,height .18s}
+  .track.seg{background:none;display:flex;flex-direction:column;gap:2px}
+  .track.seg b{flex:1;width:2px;border-radius:1px;background:var(--fg-faint)}
+  .track.seg b.on{background:var(--accent)}
+  .ptext{flex:1;min-width:0;display:flex;align-items:center;gap:8px;line-height:1.2}
+  .ptext .h{font-size:12px;font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums;flex:none}
+  .ptext .h em{font-style:normal;font-weight:400;color:var(--fg-dim)}
+  .ptext .x{flex:1;min-width:0;font-size:13px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:5px;align-items:center}
+  .ptext .x svg{color:var(--fg-muted);font-size:12px}
+  .ptext .x .tt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pbtn{width:44px;height:32px;display:flex;align-items:center;justify-content:center;font-size:19px;color:var(--fg-muted);border-radius:22px;flex:none}
+  .pbtn:hover{color:var(--fg)}
+  .spin{width:12px;height:12px;border:1.5px solid var(--fg-faint);border-top-color:var(--accent);border-radius:50%;animation:sp .8s linear infinite;flex:none}
+  @keyframes sp{to{transform:rotate(360deg)}}
+
+  /* transcript */
+  .tx{position:absolute;left:0;right:0;overflow-y:auto;scroll-behavior:smooth;padding:14px 22px 90px;scrollbar-width:none}
+  .tx::-webkit-scrollbar{display:none}
+  .msg{margin:12px 0;font-size:13.5px;line-height:1.55;color:var(--fg)}
+  .ub{white-space:pre-wrap;margin:16px 0 10px auto;max-width:72%;padding:9px 13px;border-radius:14px;background:var(--bubble);border:1px solid var(--accent-line);
+      font-size:13.5px;line-height:1.5;width:fit-content;transition:box-shadow .3s,border-color .3s}
+  .ub.flash{box-shadow:0 0 0 3px rgba(91,159,255,.35);border-color:var(--accent)}
+  .ub .att{display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--fg-muted);margin-bottom:5px}
+  .quiet{display:flex;align-items:center;gap:9px;font-size:10.5px;color:var(--fg-muted);padding:7px 0}
+  .quiet svg{color:var(--fg-dim);font-size:12px}
+  .quiet .chev{margin-left:auto}
+  .sys{font-size:10.5px;color:var(--fg-dim);text-align:center;margin:14px 0;display:flex;align-items:center;gap:10px}
+  .sys:before,.sys:after{content:"";flex:1;height:1px;background:var(--border)}
+  .latest{position:absolute;right:18px;bottom:78px;width:44px;height:44px;padding:0;border-radius:22px;justify-content:center;display:none;align-items:center;gap:6px;
+          font-size:12px;color:var(--fg);background:rgba(40,40,44,.92);border:1px solid var(--border-strong)}
+  .latest.on{display:flex}
+  .composer{position:absolute;left:0;right:0;bottom:0;height:68px;display:flex;align-items:center;gap:10px;padding:0 16px;background:linear-gradient(to top,var(--bg) 70%,rgba(0,0,0,0))}
+  .composer .plus{width:40px;height:40px;border-radius:20px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--fg-muted)}
+  .composer .field{flex:1;height:40px;border-radius:20px;background:rgba(255,255,255,.08);display:flex;align-items:center;padding:0 16px;font-size:13.5px;color:var(--fg-dim)}
+
+  /* list popover (iPad) and sheets (phones) */
+  .pop{position:absolute;right:12px;top:104px;width:380px;max-height:440px;display:none;flex-direction:column;border-radius:14px;
+       background:rgba(36,36,40,.98);border:1px solid var(--border-strong);box-shadow:0 18px 60px rgba(0,0,0,.6);z-index:30;overflow:hidden}
+  .pop.on,.pop.static{display:flex}
+  .pop .ph{display:flex;align-items:center;padding:12px 14px 8px;font-size:13px;font-weight:600}
+  .pop .ph em{font-style:normal;font-weight:400;color:var(--fg-dim);margin-left:6px}
+  .filter{margin:0 12px 8px;height:32px;border-radius:9px;background:rgba(255,255,255,.07);display:flex;align-items:center;gap:7px;padding:0 10px;font-size:12.5px;color:var(--fg-dim)}
+  .rows{overflow-y:auto;scrollbar-width:thin;padding-bottom:6px}
+  .row{display:flex;gap:10px;padding:8px 14px;min-height:44px;cursor:pointer;align-items:flex-start;border-left:2px solid transparent}
+  .row:hover{background:rgba(255,255,255,.04)}
+  .row.cur{border-left-color:var(--accent);background:var(--accent-soft)}
+  .row .n{font:10.5px var(--mono);color:var(--fg-dim);width:30px;flex:none;padding-top:2px;text-align:right}
+  .row .b{flex:1;min-width:0}
+  .row .e{font-size:12.5px;line-height:1.4;color:var(--fg);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .row .e code{font-family:var(--mono);font-size:11.5px}
+  .row .e svg{font-size:12px;color:var(--fg-muted);vertical-align:-1px;margin-right:3px}
+  .row .xp{width:36px;height:36px;margin:-6px -8px 0 0;display:flex;align-items:center;justify-content:center;flex:none;
+          color:var(--fg-dim);border-radius:18px;visibility:hidden;cursor:pointer}
+  .row .xp.on{visibility:visible}
+  .row .xp:hover{color:var(--fg);background:rgba(255,255,255,.06)}
+  .row .xp svg{font-size:14px;transition:transform .18s}
+  .row.open .xp svg{transform:rotate(180deg)}
+  .row.open .e{display:block;-webkit-line-clamp:unset;overflow:visible;white-space:pre-wrap;word-break:break-word}
+  .row .less{display:inline-flex;align-items:center;min-height:32px;margin-top:2px;font-size:11.5px;color:var(--accent);cursor:pointer}
+  .row .m{font-size:10.5px;color:var(--fg-dim);margin-top:2px;display:flex;gap:6px;align-items:center}
+  .row.more{justify-content:center;color:var(--fg-dim);font-size:11.5px;align-items:center;cursor:default}
+  .row.foot{color:var(--fg-dim);font-size:11px;line-height:1.5;cursor:default}
+
+  .sheet{position:absolute;left:0;right:0;bottom:0;border-radius:22px 22px 0 0;background:#1c1c1e;border-top:1px solid var(--border-strong);
+         display:flex;flex-direction:column;z-index:30}
+  .sheet .pop.static{min-height:0;overflow:hidden}
+  .sheet .rows{flex:1;min-height:0;overflow:hidden}
+  .grab{width:36px;height:5px;border-radius:3px;background:rgba(255,255,255,.25);margin:7px auto 4px}
+  .scrim{position:absolute;inset:0;background:rgba(0,0,0,.45);z-index:20}
+
+  /* phone nav bar */
+  .nav{height:44px;display:flex;align-items:center;padding:0 10px;position:relative}
+  .nav .back{font-size:22px;color:var(--accent);width:36px}
+  .nav .ttl{position:absolute;left:60px;right:60px;text-align:center;line-height:1.15}
+  .nav .ttl .t{font-size:15px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .nav .ttl .s{font-size:11px;color:var(--fg-muted);display:flex;justify-content:center;align-items:center;gap:5px}
+  .nav .more{margin-left:auto;font-size:20px;color:var(--fg);width:36px;text-align:center}
+  .dev.phone .pbar,.dev.android .pbar{padding-left:16px}
+  .dev.android .pbar{height:40px}
+  .dev.android .appbar{height:56px;display:flex;align-items:center;gap:14px;padding:0 8px 0 4px}
+  .dev.android .appbar .ic{width:48px;height:48px;display:flex;align-items:center;justify-content:center;font-size:20px}
+  .dev.android .appbar .t{font-size:16px;font-weight:500}
+  .dev.android .appbar .s{font-size:11.5px;color:var(--fg-muted);display:flex;gap:5px;align-items:center}
+  .dev.android .ptext .x{font-size:14px}
+  .dev.android .ptext .h{font-size:13px}
+  .dev.android .sheet{border-radius:28px 28px 0 0}
+  .dev.android .grab{width:32px;height:4px;margin:14px auto 10px}
+
+  /* state strip */
+  .states{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:20px}
+  .state{background:var(--bg);border:1px solid var(--border-strong);border-radius:12px;overflow:hidden;font-family:var(--sans);position:relative}
+  .state .tag{font:10.5px/1.6 var(--mono);color:#9a9aa2;padding:10px 14px;border-bottom:1px solid var(--border);background:var(--page)}
+  .state .tag b{color:#d5d5dc}
+  .state .pbar{cursor:default}
+
+  /* rules table */
+  .rules{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:20px}
+  .rules > div{border:1px solid var(--border);border-radius:10px;background:var(--panel);padding:14px 16px}
+  .rules h3{font-size:10px;letter-spacing:1.1px;text-transform:uppercase;font-weight:500}
+  .rules h3.in{color:var(--green)} .rules h3.out{color:var(--fg-dim)}
+  .rules li{list-style:none;font-size:11.5px;line-height:1.6;color:#d5d5dc;margin-top:8px;padding-left:14px;position:relative}
+  .rules li:before{content:"·";position:absolute;left:2px;color:var(--fg-dim)}
+  .rules li em{font-style:normal;color:#9a9aa2}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.1" fill="currentColor"/><circle cx="4.5" cy="12" r="1.1" fill="currentColor"/><circle cx="4.5" cy="18" r="1.1" fill="currentColor"/></symbol>
+  <symbol id="term" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M7 9.5l3 2.5-3 2.5M12.5 15h4"/></symbol>
+  <symbol id="dots" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.4" fill="currentColor"/><circle cx="12" cy="12" r="1.4" fill="currentColor"/><circle cx="18.5" cy="12" r="1.4" fill="currentColor"/></symbol>
+  <symbol id="vdots" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="18.5" r="1.5" fill="currentColor"/></symbol>
+  <symbol id="wrench" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0 5 5l-8.5 8.5a2.1 2.1 0 0 1-3-3l8.5-8.5"/><path d="M4 4l5 5M6 9l3-3"/></symbol>
+  <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
+  <symbol id="clip" viewBox="0 0 24 24"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.6-7.6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="aback" viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="chevdown" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="go" viewBox="0 0 24 24"><path d="M5 12h13M13 7l5 5-5 5"/></symbol>
+</svg>
+<div class="wrap">
+  <div class="masthead">
+    <div class="kick">Tessera · Agent Center · threads</div>
+    <h1>Prompt bar</h1>
+    <p class="lead">A bar under the thread header shows <b>your last prompt</b>. Tap it and the transcript jumps to that prompt; the bar then shows the
+      <b>one before</b>, so each tap steps back one prompt. The button at its right end lists <b>every prompt</b> in the session.
+      A prompt is what the transcript draws as your bubble, nothing injected. Long sessions stay cheap: the Agent Host keeps an index of where
+      each prompt sits, and a jump to an old prompt loads one page around it, as a search hit does today.</p>
+  </div>
+
+  <div class="specbar">
+    <div><div class="k">Bar</div><div class="v">One line · 32 pt · Android 40 dp</div><div class="n">Under the thread header, solid chrome and hairlines. The count in accent (7/12), then the prompt in 13 pt, cut with an ellipsis. Hit targets stay 44 pt (48 dp).</div></div>
+    <div><div class="k">Prompt index</div><div class="v">Host pages of 100</div><div class="n">Newest first, ≤ 192 KiB a reply, as search replies are. Up to 2,000 per thread: under 2 MB of excerpts even in CJK text.</div></div>
+    <div><div class="k">Jump</div><div class="v">Loaded → scroll · older → 1 page</div><div class="n">An older prompt is fetched with the search-hit seek. Quick taps move the bar at once and fetch only the last one.</div></div>
+    <div><div class="k">Long prompts</div><div class="v">Bar 1 line · list 2 lines · expand</div><div class="n">Line breaks fold into spaces and code fences drop. A row's chevron opens the prompt as written, up to the 16 KB the transcript keeps.</div></div>
+  </div>
+
+  <div class="dec">
+    <h2>Decided — 2026-11-24</h2>
+    <ol>
+      <li><b>Scroll</b>The bar follows your reading: your latest prompt at the bottom, the newest prompt above the screen once you scroll up.</li>
+      <li><b>Taps</b>Each tap jumps and steps one prompt back; after prompt 1 it wraps to your latest.</li>
+      <li><b>Shown</b>From the second prompt.</li>
+      <li><b>Long sessions</b>The Agent Host indexes prompts (a new host version): up to 2,000 per thread. An older host covers loaded history.</li>
+      <li><b>List</b>Oldest at the top, opened at the bar's prompt.</li>
+      <li><b>Slash commands</b>Listed as typed, in monospace.</li>
+      <li><b>One line</b>The bar is one line on every device (32 pt; Android 40 dp). Rows expand to the whole prompt.</li>
+      <li><b>Release</b>0.4.2.</li>
+    </ol>
+  </div>
+  </div>
+
+  <!-- ============ 1. iPad, interactive ============ -->
+  <div class="sec">
+    <div class="sec-h">1 · iPad — the bar<span class="r">tap the bar to step back; scroll to see it follow; the list button opens every prompt</span></div>
+    <div class="boards">
+      <div class="board">
+        <div class="lbl"><b>Claude is working on prompt 7.</b> At the bottom the bar shows prompt 7. Each tap lands on the bar's prompt, flashes it and shows the one before;
+          scrolling by hand re-aims the bar at the newest prompt above the screen. The round ↓ brings you down again. Frame cropped to the thread column.</div>
+        <div class="dev ipad" id="padA">
+          <div class="thead"><div><div class="t">Fix flaky upload resume</div><div class="s"><span class="dot g"></span>Claude · Working</div></div>
+            <div class="caps"><span><svg class="i"><use href="#term"/></svg></span><span><svg class="i"><use href="#dots"/></svg></span></div></div>
+          <div class="pbar" data-bar tabindex="0" role="button">
+            <span class="track" data-track><i></i></span>
+            <div class="ptext"><div class="h" data-h>7/7</div><div class="x" data-x></div></div>
+            <span class="pbtn" data-listbtn title="All prompts"><svg class="i"><use href="#list"/></svg></span>
+          </div>
+          <div class="tx" data-tx style="top:90px;bottom:0"></div>
+          <span class="latest" data-latest role="button" aria-label="Return to Latest"><svg class="i"><use href="#down"/></svg></span>
+          <div class="composer"><span class="plus">+</span><span class="field">Prompt claude…</span></div>
+          <div class="pop" data-pop>
+            <div class="ph">Prompts<em data-count>7</em></div>
+            <div class="filter"><svg class="i"><use href="#search"/></svg>Filter prompts</div>
+            <div class="rows" data-rows></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 2. long sessions ============ -->
+  <div class="sec">
+    <div class="sec-h">2 · Long sessions<span class="r">412 prompts; the reader has loaded the newest 3 pages</span></div>
+    <div class="states">
+      <div class="state">
+        <div class="tag"><b>Tap to an unloaded prompt.</b> The bar names it at once; the track shows a spinner while one page around it loads. Taps meanwhile keep stepping; only the last is fetched.</div>
+        <div class="pbar"><span class="spin"></span>
+          <div class="ptext"><div class="h">37/412</div><div class="x"><span class="tt">Why does the resume token survive a host restart but not a reinstall?</span></div></div>
+          <span class="pbtn"><svg class="i"><use href="#list"/></svg></span></div>
+        <div style="padding:14px 22px 18px"><div class="ub flash" style="margin-top:4px">Why does the resume token survive a host restart but not a reinstall?</div>
+          <div class="msg" style="color:var(--fg-muted)">Landed: the page around prompt 37 replaces the loaded window. The bubble flashes; The round ↓ goes back to the live end.</div></div>
+      </div>
+      <div class="state">
+        <div class="tag"><b>The list while the index loads.</b> The host reads the thread's prompts in the background when it opens (pages of 100, newest first); until it finishes, the list shows what it has, with this row at the top. Notes about earlier prompts sit there too.</div>
+        <div class="pop static" style="position:relative;top:auto;right:auto;width:auto;max-height:none;margin:0;border:0;border-radius:0;box-shadow:none;background:#1f1f22">
+          <div class="ph">Prompts<em>412</em></div>
+          <div class="rows" style="max-height:none">
+            <div class="row more"><span class="spin"></span>&nbsp; Loading earlier prompts</div>
+            <div class="row"><span class="n">36</span><div class="b"><div class="e">Add a test that kills the upload mid-chunk and resumes from the token</div><div class="m">Nov 18</div></div></div>
+            <div class="row cur"><span class="n">37</span><div class="b"><div class="e">Why does the resume token survive a host restart but not a reinstall?</div><div class="m">Nov 18</div></div></div>
+            <div class="row"><span class="n">38</span><div class="b"><div class="e"><code>/review uploads</code></div><div class="m">Nov 18</div></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="state">
+        <div class="tag"><b>A host not yet updated</b> (no prompt index). The bar and list cover loaded history; stepping past the oldest loaded prompt wraps to the latest, and scrolling up loads more.</div>
+        <div class="pbar"><span class="track"><i style="top:0;height:18px;opacity:.5"></i></span>
+          <div class="ptext"><div class="h">3/9 <em>loaded</em></div><div class="x"><span class="tt">Rename the retry policy and keep the old key readable for one release</span></div></div>
+          <span class="pbtn"><svg class="i"><use href="#list"/></svg></span></div>
+        <div class="rows" style="padding:6px 0 10px"><div class="row foot">Top of the list: “Earlier prompts appear as history loads. Update the Agent Host to list the whole session.”</div></div>
+      </div>
+      <div class="state">
+        <div class="tag"><b>Past the limit.</b> The index stops at the newest 2,000 prompts, so the count is open-ended (“+”); the transcript still scrolls to anything older.</div>
+        <div class="pbar"><span class="track"><i style="top:15px;height:4px"></i></span>
+          <div class="ptext"><div class="h">1,999/2,000+</div><div class="x"><span class="tt">Run them 50 times on the device sim and tell me the failure rate</span></div></div>
+          <span class="pbtn"><svg class="i"><use href="#list"/></svg></span></div>
+        <div class="rows" style="padding:8px 0 10px">
+          <div class="row foot">2,000 prompts listed. Older ones aren't: scroll the conversation up to read them.</div>
+          <div class="row"><span class="n">1</span><div class="b"><div class="e">Start with the flaky upload tests; they fail one run in five</div><div class="m">Oct 2</div></div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 3. iPhone ============ -->
+  <div class="sec">
+    <div class="sec-h">3 · iPhone<span class="r">same bar under the navigation bar; the list is a sheet</span></div>
+    <div class="boards">
+      <div class="board">
+        <div class="lbl"><b>Reading prompt 5's turn.</b> The bar shows prompt 4: the next tap goes there.</div>
+        <div class="dev phone">
+          <div class="status"><span>9:41</span><span></span></div>
+          <div class="nav"><span class="back"><svg class="i"><use href="#back"/></svg></span>
+            <div class="ttl"><div class="t">Fix flaky upload resume</div><div class="s"><span class="dot g"></span>Claude · Working</div></div>
+            <span class="more"><svg class="i"><use href="#dots"/></svg></span></div>
+          <div class="pbar"><span class="track"><i style="top:8px;height:3px"></i></span>
+            <div class="ptext"><div class="h">4/7</div><div class="x"><span class="tt">Make the retry wait for the network instead of a fixed backoff</span></div></div>
+            <span class="pbtn"><svg class="i"><use href="#list"/></svg></span></div>
+          <div class="tx" style="top:122px;bottom:0;padding:10px 16px 90px">
+            <div class="msg">…so the resume path now reads the token before it opens the channel. All three upload tests pass locally.</div>
+            <div class="quiet"><svg class="i"><use href="#wrench"/></svg>3 tool calls · Bash<svg class="i chev"><use href="#chev"/></svg></div>
+            <div class="ub" style="max-width:82%">Run them 50 times on the device sim and tell me the failure rate</div>
+            <div class="quiet"><svg class="i"><use href="#wrench"/></svg>Bash · for i in $(seq 50)…<svg class="i chev"><use href="#chev"/></svg></div>
+            <div class="msg">50 of 50 passed. The one failure we saw before came from the fixed 2 s backoff racing the reconnect.</div>
+            <div class="ub" style="max-width:82%"><div class="att"><svg class="i"><use href="#photo"/></svg>Screenshot 2026-11-24.png</div>This is what the device shows after the reinstall</div>
+            <div class="msg">The token is gone because the keychain item is device-only…</div>
+          </div>
+          <span class="latest on" style="bottom:84px;right:14px" role="button" aria-label="Return to Latest"><svg class="i"><use href="#down"/></svg></span>
+          <div class="composer" style="height:84px;padding-bottom:16px"><span class="plus">+</span><span class="field">Prompt claude…</span></div>
+        </div>
+      </div>
+      <div class="board">
+        <div class="lbl"><b>The list as a sheet</b>, opened at half height on the bar's prompt; drag up for the rest. Tapping a row closes it and jumps; its chevron expands the prompt instead.</div>
+        <div class="dev phone">
+          <div class="status"><span>9:41</span><span></span></div>
+          <div class="nav"><span class="back"><svg class="i"><use href="#back"/></svg></span>
+            <div class="ttl"><div class="t">Fix flaky upload resume</div><div class="s"><span class="dot g"></span>Claude · Working</div></div>
+            <span class="more"><svg class="i"><use href="#dots"/></svg></span></div>
+          <div class="scrim"></div>
+          <div class="sheet" style="height:470px"><div class="grab"></div>
+            <div class="pop static" style="position:relative;top:auto;right:auto;width:auto;max-height:none;border:0;box-shadow:none;background:none;flex:1">
+              <div class="ph" style="font-size:15px">Prompts<em>7</em></div>
+              <div class="filter"><svg class="i"><use href="#search"/></svg>Filter prompts</div>
+              <div class="rows" data-static-rows="4" data-open="1"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 4. Android ============ -->
+  <div class="sec">
+    <div class="sec-h">4 · Android<span class="r">same bar under the top app bar; the list is a modal bottom sheet</span></div>
+    <div class="boards">
+      <div class="board">
+        <div class="lbl"><b>Codex, idle.</b> One-line 40 dp bar; TalkBack reads “Prompt 6 of 6, Summarize what changed…”, with actions for the previous prompt and the list.</div>
+        <div class="dev android">
+          <div class="status"><span>9:41</span><span>▾ ▴ ▮</span></div>
+          <div class="appbar"><span class="ic"><svg class="i"><use href="#aback"/></svg></span>
+            <div><div class="t">Ask Codex QA questions</div><div class="s"><span class="dot"></span>Codex · Ready</div></div>
+            <span class="ic" style="margin-left:auto"><svg class="i"><use href="#term"/></svg></span><span class="ic"><svg class="i"><use href="#vdots"/></svg></span></div>
+          <div class="pbar"><span class="track seg"><b></b><b></b><b></b><b class="on"></b></span>
+            <div class="ptext"><div class="h">6/6</div><div class="x"><span class="tt">Summarize what changed in the release notes since 0.4.1</span></div></div>
+            <span class="pbtn" style="width:48px;height:48px"><svg class="i"><use href="#list"/></svg></span></div>
+          <div class="tx" style="top:128px;bottom:0;padding:10px 16px 90px;font-family:var(--roboto)">
+            <div class="ub" style="max-width:82%">Summarize what changed in the release notes since 0.4.1</div>
+            <div class="quiet"><svg class="i"><use href="#wrench"/></svg>2 tool calls · Read CHANGELOG.md<svg class="i chev"><use href="#chev"/></svg></div>
+            <div class="msg">Since 0.4.1: the diff view, document and HTML commenting, the native redesign on both platforms, and …</div>
+          </div>
+          <div class="composer" style="height:84px;padding-bottom:16px"><span class="plus">+</span><span class="field">Prompt codex…</span></div>
+        </div>
+      </div>
+      <div class="board">
+        <div class="lbl"><b>The list as a bottom sheet.</b> Segments in the track for up to 5 prompts; a proportional thumb above that.</div>
+        <div class="dev android">
+          <div class="status"><span>9:41</span><span></span></div>
+          <div class="appbar"><span class="ic"><svg class="i"><use href="#aback"/></svg></span>
+            <div><div class="t">Ask Codex QA questions</div><div class="s"><span class="dot"></span>Codex · Ready</div></div></div>
+          <div class="scrim"></div>
+          <div class="sheet" style="height:440px;font-family:var(--roboto)"><div class="grab"></div>
+            <div class="pop static" style="position:relative;top:auto;right:auto;width:auto;max-height:none;border:0;box-shadow:none;background:none;flex:1">
+              <div class="ph" style="font-size:16px;font-weight:500">Prompts<em>6</em></div>
+              <div class="filter" style="height:40px;border-radius:20px">Filter prompts</div>
+              <div class="rows" data-static-rows="6" data-codex></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 5. long prompts ============ -->
+  <div class="sec">
+    <div class="sec-h">5 · Long prompts<span class="r">the bar stays one line; rows expand on request</span></div>
+    <div class="states">
+      <div class="state">
+        <div class="tag"><b>A pasted log in the bar.</b> Code fences drop and line breaks fold into spaces, so the bar reads as one sentence and ends in an ellipsis. VoiceOver reads the folded text.</div>
+        <div class="pbar"><span class="track"><i style="top:3px;height:3px"></i></span>
+          <div class="ptext"><div class="h">2/7</div><div class="x"><span class="tt">Add a test that kills the upload mid-chunk and resumes from the token. This is the log from the last failure: 09:12:44 upload chunk 14/40 sent (3.1 MB) 09:12:44 connection reset by peer…</span></div></div>
+          <span class="pbtn"><svg class="i"><use href="#list"/></svg></span></div>
+        <div class="rows" style="padding:4px 0 8px" data-static-rows="2"></div>
+      </div>
+      <div class="state">
+        <div class="tag"><b>Expanded.</b> The chevron (44 pt target) opens the prompt as its bubble in the transcript shows it, line breaks and all; “Show less” closes a tall one from its end. Tapping the text still jumps. Rows close again when the list closes.</div>
+        <div class="rows" style="padding:4px 0 8px" data-static-rows="2" data-open="1"></div>
+      </div>
+      <div class="state">
+        <div class="tag"><b>Not loaded yet.</b> A row from the host's index carries 200 characters. Expanding it asks the host for the whole prompt, up to 16 KB, and shows a spinner meanwhile.</div>
+        <div class="rows" style="padding:4px 0 8px">
+          <div class="row open"><span class="n">37</span><div class="b"><div class="e" style="display:flex;gap:8px;align-items:center;color:var(--fg-dim)"><span class="spin"></span>Loading the whole prompt</div><div class="m">Nov 18</div></div><span class="xp on"><svg class="i"><use href="#chevdown"/></svg></span></div>
+        </div>
+      </div>
+      <div class="state">
+        <div class="tag"><b>Past 16 KB.</b> The expanded row ends where the transcript's copy ends, with “…”. If the host can't send it, the row says so and a tap on it jumps to the prompt instead.</div>
+        <div class="rows" style="padding:4px 0 8px">
+          <div class="row foot">“Couldn't load the whole prompt. Tap to read it in the transcript.”</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 6. what counts ============ -->
+  <div class="sec">
+    <div class="sec-h">6 · What counts as a prompt<span class="r">the same rule the transcript uses for your bubbles, in shared Core</span></div>
+    <div class="rules">
+      <div><h3 class="in">Listed</h3><ul>
+        <li>Prompts typed in the terminal or sent from Agent Center, including pasted text <em>(folded to one line in the bar)</em></li>
+        <li>Messages queued while the agent works <em>(Claude's mid-turn messages, Codex's queued input)</em></li>
+        <li>Images and files sent with a prompt <em>(glyph and file name, then the text)</em></li>
+        <li>Slash commands you typed <em>(as typed, in monospace)</em></li>
+      </ul></div>
+      <div><h3 class="out">Left out</h3><ul>
+        <li>Tool results, which Claude records with the user role</li>
+        <li>Injected content: hook output, system reminders, AGENTS.md and environment context</li>
+        <li>A compacted conversation's summary, and “Request interrupted by user”</li>
+        <li>Prompts a subagent receives from the main agent</li>
+      </ul></div>
+    </div>
+    <p class="cap">VoiceOver and TalkBack read the bar as “Prompt 7 of 7: Make the retry…” with actions <b>Previous prompt</b>, <b>Next prompt</b> and <b>All prompts</b>.
+      Rows in the list are at least 44 pt (48 dp). The bar is one line at every text size: it grows with Dynamic Type and font scale, but its prompt never wraps. Long-press a row to copy the prompt.</p>
+  </div>
+</div>
+
+<script>
+(() => {
+  const prompts = [
+    {t:'Start with the flaky upload tests; they fail one run in five', age:'1 h', reply:'Reproduced: <b>UploadResumeTests</b> fails 9 of 50 runs. The failures all follow a reconnect.', tools:'4 tool calls · Bash'},
+    {t:'Add a test that kills the upload mid-chunk and resumes from the token.\n\nThis is the log from the last failure:\n\n```\n09:12:44 upload chunk 14/40 sent (3.1 MB)\n09:12:44 connection reset by peer\n09:12:46 resume token missing; restarting at byte 0\n```\n\nIt should resume at chunk 15, not restart. Keep the test under two seconds and don’t touch the network: fake the reset in the transport.', age:'52 min', reply:'Added <code>testKillMidChunkResumes</code>. It fails today: the resumed upload restarts at byte 0.', tools:'Edit · UploadResumeTests.swift'},
+    {t:'Why does the resume token survive a host restart but not a reinstall?', age:'40 min', reply:'The token lives in a device-only keychain item, so a reinstall drops it while a host restart doesn’t.', tools:'3 tool calls · Read'},
+    {t:'Make the retry wait for the network instead of a fixed backoff', age:'18 min', reply:'The retry now waits on <code>NWPathMonitor</code> with a 30 s ceiling.', tools:'2 tool calls · Edit'},
+    {t:'Run them 50 times on the device sim and tell me the failure rate', age:'9 min', reply:'50 of 50 passed. The earlier failure came from the fixed 2 s backoff racing the reconnect.', tools:'Bash · for i in $(seq 50)…'},
+    {t:'This is what the device shows after the reinstall', att:'Screenshot 2026-11-24.png', age:'5 min', reply:'The token is gone because the keychain item is device-only. Moving it to a synced item would keep it.', tools:'Read · Screenshot 2026-11-24.png'},
+    {t:'Keep the token device-only, but show “Resume unavailable” instead of restarting silently', age:'2 min', reply:'Working on it: adding the banner and a test for the missing-token path…', tools:'2 tool calls · Edit', live:true},
+  ];
+  const esc = (s) => s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+  // The bar and collapsed rows: code fences dropped, line breaks folded into spaces.
+  const oneLine = (s) => s.replace(/```[\w-]*/g, ' ').replace(/\s+/g, ' ').trim();
+  const att = (p) => p.att ? `<svg class="i"><use href="#photo"/></svg>${esc(p.att)} · ` : '';
+  const chevron = '<svg class="i"><use href="#chevdown"/></svg>';
+
+  // One list row: two lines of the folded prompt; the chevron opens the prompt as written.
+  function rowHTML(p, i, cur, number) {
+    const full = p.raw ? p.t : att(p) + esc(p.t);
+    const short = p.raw ? p.t : att(p) + esc(oneLine(p.t));
+    return `<div class="row${i === cur ? ' cur' : ''}" data-i="${i}"><span class="n">${number ?? i + 1}</span>` +
+      `<div class="b"><div class="e" data-short="${encodeURIComponent(short)}" data-full="${encodeURIComponent(full)}">${short}</div>` +
+      `<div class="m">${p.age}${p.live ? ' · working' : ''}</div></div>` +
+      `<span class="xp" role="button" aria-label="Show the whole prompt" tabindex="0">${chevron}</span></div>`;
+  }
+  // Show the chevron only where there is more to read than two lines.
+  function decorate(container) {
+    container.querySelectorAll('.row').forEach((row) => {
+      const e = row.querySelector('.e'), xp = row.querySelector('.xp');
+      if (!e || !xp || row.classList.contains('open')) return;
+      const more = e.scrollHeight > e.clientHeight + 2 ||
+        (e.dataset.full && decodeURIComponent(e.dataset.full) !== decodeURIComponent(e.dataset.short));
+      xp.classList.toggle('on', !!more);
+    });
+  }
+  function toggle(row) {
+    const e = row.querySelector('.e'), open = !row.classList.contains('open');
+    row.classList.toggle('open', open);
+    row.querySelector('.xp').setAttribute('aria-label', open ? 'Show less' : 'Show the whole prompt');
+    if (e.dataset.full) e.innerHTML = decodeURIComponent(open ? e.dataset.full : e.dataset.short);
+    row.querySelector('.less')?.remove();
+    if (open && e.scrollHeight > 140) {
+      e.insertAdjacentHTML('afterend', '<span class="less" role="button" tabindex="0">Show less</span>');
+    }
+  }
+  document.addEventListener('click', (ev) => {
+    const control = ev.target.closest('.xp.on, .less');
+    if (!control) return;
+    ev.stopPropagation();
+    toggle(control.closest('.row'));
+  }, true);
+
+  // ---- interactive iPad frame ----
+  const pad = document.getElementById('padA');
+  const tx = pad.querySelector('[data-tx]'), bar = pad.querySelector('[data-bar]');
+  const head = pad.querySelector('[data-h]'), line = pad.querySelector('[data-x]');
+  const thumb = pad.querySelector('[data-track] i'), latestBtn = pad.querySelector('[data-latest]');
+  const pop = pad.querySelector('[data-pop]'), rows = pad.querySelector('[data-rows]');
+  let html = '';
+  prompts.forEach((p, i) => {
+    html += `<div class="ub" data-p="${i}">${p.att ? `<div class="att"><svg class="i"><use href="#photo"/></svg>${esc(p.att)}</div>` : ''}${esc(p.t)}</div>`;
+    html += `<div class="quiet"><svg class="i"><use href="#wrench"/></svg>${esc(p.tools)}<svg class="i chev"><use href="#chev"/></svg></div>`;
+    html += `<div class="msg">${p.reply}</div>`;
+    if (!p.live) html += `<div class="msg" style="color:var(--fg-muted)">${'Checked the change against the other upload paths and the Android client. '.repeat(3)}</div>`;
+    if (i === 2) html += `<div class="sys">Nov 24</div>`;
+  });
+  tx.innerHTML = html;
+  const bubbles = [...tx.querySelectorAll('.ub')];
+  let shown = prompts.length - 1;
+  const n = prompts.length;
+  function render() {
+    const p = prompts[shown];
+    head.textContent = `${shown + 1}/${n}`;
+    bar.setAttribute('aria-label', `Prompt ${shown + 1} of ${n}: ${oneLine(p.t)}`);
+    line.innerHTML = `${att(p)}<span class="tt">${esc(oneLine(p.t))}</span>`;
+    const h = Math.max(4, 18 / n);
+    thumb.style.height = h + 'px';
+    thumb.style.top = (shown / Math.max(1, n - 1)) * (18 - h) + 'px';
+    rows.querySelectorAll('.row').forEach((r) => r.classList.toggle('cur', +r.dataset.i === shown));
+  }
+  // At the bottom: the latest prompt. Scrolled up: the newest prompt whose
+  // bubble starts above the top of the screen (above prompt 1: wrap to the
+  // latest). After a tap the bar holds the next step until you scroll by hand.
+  let held = false;
+  const atBottom = () => tx.scrollTop + tx.clientHeight >= tx.scrollHeight - 24;
+  function follow() {
+    latestBtn.classList.toggle('on', !atBottom());
+    if (held) { render(); return; }
+    if (atBottom()) { shown = n - 1; render(); return; }
+    const top = tx.scrollTop + 4;
+    let k = -1;
+    bubbles.forEach((b, i) => { if (b.offsetTop < top) k = i; });
+    shown = k >= 0 ? k : n - 1;
+    render();
+  }
+  function jump(i) {
+    const b = bubbles[i];
+    tx.style.scrollBehavior = 'auto';
+    tx.scrollTop = b.offsetTop - 8;
+    tx.style.scrollBehavior = '';
+    b.classList.add('flash'); setTimeout(() => b.classList.remove('flash'), 1100);
+    held = true; shown = (i - 1 + n) % n; render();
+  }
+  ['wheel', 'touchstart', 'keydown'].forEach((ev) => tx.addEventListener(ev, () => { held = false; }, {passive: true}));
+  bar.addEventListener('click', (e) => {
+    if (e.target.closest('[data-listbtn]')) {
+      pop.classList.toggle('on');
+      if (pop.classList.contains('on')) { decorate(rows); scrollListToCurrent(); }
+      return;
+    }
+    jump(shown);
+  });
+  latestBtn.addEventListener('click', () => { held = false; tx.scrollTop = tx.scrollHeight; });
+  tx.addEventListener('scroll', () => { clearTimeout(tx._t); tx._t = setTimeout(follow, 60); });
+  rows.innerHTML = prompts.map((p, i) => rowHTML(p, i, -1)).join('');
+  rows.addEventListener('click', (e) => { const r = e.target.closest('.row'); if (!r) return; pop.classList.remove('on'); jump(+r.dataset.i); });
+  function scrollListToCurrent() { const r = rows.querySelector('.row.cur'); if (r) rows.scrollTop = r.offsetTop - 60; }
+  document.addEventListener('click', (e) => { if (!pad.contains(e.target)) pop.classList.remove('on'); });
+  tx.style.scrollBehavior = 'auto'; tx.scrollTop = tx.scrollHeight; tx.style.scrollBehavior = '';
+  follow();
+
+  // ---- static lists in the other frames ----
+  const codex = [
+    'Ask Codex QA questions about the pairing flow', 'Which tests cover a declined camera permission?', 'Run the pairing lane on the emulator',
+    '<code>/review android/feature-pairing</code>', 'Fix the two findings and rerun the lane', 'Summarize what changed in the release notes since 0.4.1'];
+  document.querySelectorAll('[data-static-rows]').forEach((el) => {
+    const cur = +el.dataset.staticRows - 1;
+    const list = el.hasAttribute('data-codex') ? codex.map((t, i) => ({t, age: (6 - i) * 7 + ' min', raw: true})) : prompts;
+    el.innerHTML = list.map((p, i) => rowHTML(p, i, cur)).join('');
+    if (el.hasAttribute('data-open')) toggle(el.querySelector(`.row[data-i="${el.dataset.open}"]`));
+  });
+  requestAnimationFrame(() => document.querySelectorAll('.rows').forEach(decorate));
+})();
+</script>
+<!-- inline answers (same block in every mock page): pick an option, add a note.
+     Served by docs/mockups/answers-server.py the answers save to answers.json
+     beside this page; opened from disk they stay in this browser. -->
+<style>
+  .oq li span.o .opt{cursor:pointer;border-radius:4px;padding:1px 3px;margin:0 -3px;transition:background .12s,color .12s}
+  .oq li span.o .opt:hover{background:rgba(255,159,10,.10);color:#d5d5dc}
+  .oq li span.o .opt.on{background:rgba(255,159,10,.16);color:var(--fg);box-shadow:inset 0 0 0 1px rgba(255,159,10,.6)}
+  .oq li span.o .opt.on b::before{content:"✓ ";color:var(--amber)}
+  .oq .ans{margin-top:7px}
+  .oq .ans textarea{display:block;width:100%;min-height:38px;resize:vertical;box-sizing:border-box;background:rgba(0,0,0,.35);
+    border:1px solid var(--border-strong);border-radius:6px;color:var(--fg);font:11px/1.55 var(--mono);padding:6px 8px}
+  .oq .ans textarea::placeholder{color:var(--fg-dim)}
+  .oq .ans textarea:focus{outline:none;border-color:rgba(255,159,10,.7)}
+  .oq .oqbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,159,10,.2);
+    font:10.5px/1.5 var(--mono);color:var(--fg-dim)}
+  .oq .oqbar button{font:10.5px var(--mono);color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);
+    border-radius:6px;padding:5px 10px;cursor:pointer}
+  .oq .oqbar button:hover{color:var(--fg);border-color:rgba(255,255,255,.3)}
+  .oq .oqbar button.send{color:var(--amber);border-color:rgba(255,159,10,.6)}
+  .oq .oqbar .st{flex:1;min-width:200px}
+  .oq .oqbar .st.ok{color:var(--green)}
+</style>
+<script>
+(() => {
+  const box = document.querySelector('.oq');
+  if (!box) return;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  const page = (/\.html?$/.test(last) ? parts[parts.length - 2] : last) || 'mock';
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  const storeKey = 'mock-answers:' + page;
+  const items = [...box.querySelectorAll('ol > li')];
+  let state = { page, title: document.title, submitted: false, answers: [] };
+
+  const textOf = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const questionOf = (li) => {
+    const copy = li.cloneNode(true);
+    copy.querySelectorAll('.qn, span.o, .ans').forEach((el) => el.remove());
+    return textOf(copy);
+  };
+
+  // Split each "drawn: … or: …" line into options you can pick.
+  const options = items.map((li, i) => {
+    const o = li.querySelector('span.o');
+    if (!o) return [];
+    const nodes = [...o.childNodes];
+    o.textContent = '';
+    const opts = [];
+    let current = null;
+    let ors = 0;
+    for (const node of nodes) {
+      const label = node.nodeType === 1 && node.tagName === 'B' ? textOf(node).replace(/:$/, '').toLowerCase() : '';
+      if (label === 'drawn' || label === 'or') {
+        current = document.createElement('span');
+        current.className = 'opt';
+        current.dataset.key = label === 'drawn' ? 'drawn' : 'or ' + (++ors);
+        current.title = 'pick this answer (click again to clear)';
+        o.appendChild(current);
+        opts.push(current);
+      }
+      (current || o).appendChild(node);
+    }
+    opts.forEach((opt) => opt.addEventListener('click', () => {
+      const a = answer(i);
+      a.choice = a.choice === opt.dataset.key ? null : opt.dataset.key;
+      render();
+      save();
+    }));
+    return opts;
+  });
+
+  const notes = items.map((li, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ans';
+    const area = document.createElement('textarea');
+    area.rows = 2;
+    area.placeholder = 'your answer, or a note on the option you picked…';
+    area.addEventListener('input', () => { answer(i).note = area.value; save(); });
+    wrap.appendChild(area);
+    li.appendChild(wrap);
+    return area;
+  });
+
+  const bar = document.createElement('div');
+  bar.className = 'oqbar';
+  bar.innerHTML = '<span class="st"></span>' +
+    '<button type="button" class="copy">copy as text</button>' +
+    '<button type="button" class="send">' + (served ? 'done — send to Claude' : 'done — copy for Claude') + '</button>';
+  box.appendChild(bar);
+  const status = bar.querySelector('.st');
+
+  function answer(i) {
+    let a = state.answers.find((x) => x.n === i + 1);
+    if (!a) { a = { n: i + 1, question: questionOf(items[i]), choice: null, choiceText: '', note: '' }; state.answers.push(a); }
+    return a;
+  }
+  function refreshTexts() {
+    state.answers.forEach((a) => {
+      const li = items[a.n - 1];
+      if (!li) return;
+      a.question = questionOf(li);
+      const opt = options[a.n - 1].find((x) => x.dataset.key === a.choice);
+      a.choiceText = opt ? textOf(opt).replace(/^(drawn|or)\s*:?\s*/i, '') : '';
+    });
+    state.answers.sort((x, y) => x.n - y.n);
+  }
+  function render() {
+    options.forEach((opts, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      opts.forEach((opt) => opt.classList.toggle('on', !!a && a.choice === opt.dataset.key));
+    });
+    notes.forEach((area, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      if (document.activeElement !== area) area.value = a ? a.note : '';
+    });
+  }
+  function markdown() {
+    refreshTexts();
+    const lines = ['# ' + document.title + ' — answers', ''];
+    items.forEach((li, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      lines.push((i + 1) + '. ' + questionOf(li));
+      if (a && a.choice) lines.push('   - pick: ' + a.choice + ' — ' + a.choiceText);
+      if (a && a.note.trim()) lines.push('   - note: ' + a.note.trim().replace(/\n/g, '\n     '));
+      if (!a || (!a.choice && !a.note.trim())) lines.push('   - (no answer)');
+    });
+    return lines.join('\n') + '\n';
+  }
+  function setStatus(text, ok) { status.textContent = text; status.classList.toggle('ok', !!ok); }
+  function clock() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  let timer = null;
+  function save(immediate) {
+    refreshTexts();
+    state.updated = new Date().toISOString();
+    try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {}
+    if (!served) { setStatus('saved in this browser · ' + clock() + ' — use "copy" to hand them over'); return Promise.resolve(); }
+    clearTimeout(timer);
+    const post = () => fetch('/answers/' + page, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mock-Answers': '1' }, body: JSON.stringify(state)
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      setStatus((state.submitted ? 'sent to Claude' : 'saved to docs/mockups/' + page + '/answers.json') + ' · ' + clock(), true);
+    }).catch(() => setStatus('could not reach the answers server — kept in this browser'));
+    if (immediate) return post();
+    setStatus('saving…');
+    timer = setTimeout(post, 400);
+    return Promise.resolve();
+  }
+  function copy() {
+    const text = markdown();
+    return navigator.clipboard.writeText(text).then(() => true, () => {
+      const area = document.createElement('textarea');
+      area.value = text; document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove(); return ok;
+    });
+  }
+
+  bar.querySelector('.copy').addEventListener('click', () => copy().then((ok) =>
+    setStatus(ok ? 'copied as text · ' + clock() : 'copy failed', ok)));
+  bar.querySelector('.send').addEventListener('click', () => {
+    state.submitted = true;
+    state.submittedAt = new Date().toISOString();
+    if (served) save(true);
+    else copy().then((ok) => setStatus(ok ? 'copied — paste it to Claude' : 'copy failed', ok));
+  });
+
+  const local = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } };
+  const apply = (saved) => { if (saved && Array.isArray(saved.answers)) state = Object.assign(state, saved, { page }); render(); };
+  if (served) {
+    fetch('/answers/' + page, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : local()))
+      .catch(local)
+      .then((saved) => { apply(saved); setStatus((saved && saved.answers ? 'answers loaded · ' : '') + 'click a “drawn” or “or” to pick it, add a note if you like · saves as you type', true); });
+  } else {
+    apply(local());
+    setStatus('click a “drawn” or “or” to pick it, add a note if you like · opened from disk, so answers stay in this browser');
+  }
+})();
+</script>
+</body>
+</html>

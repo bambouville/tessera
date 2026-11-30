@@ -1,0 +1,77 @@
+[
+  {
+    "expectedReason": "input",
+    "event": {
+      "threadID": {
+        "hostID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        "providerID": {
+          "rawValue": "codex"
+        },
+        "providerSessionID": "provider-session"
+      },
+      "routeToken": {
+        "rawValue": "11111111-2222-3333-4444-555555555555"
+      },
+      "attention": "needsYou",
+      "deliveryGeneration": 4,
+      "attentionEpoch": 2,
+      "reason": "input"
+    }
+  },
+  {
+    "expectedReason": "finished",
+    "event": {
+      "threadID": {
+        "hostID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        "providerID": {
+          "rawValue": "codex"
+        },
+        "providerSessionID": "provider-session"
+      },
+      "routeToken": {
+        "rawValue": "11111111-2222-3333-4444-555555555555"
+      },
+      "attention": "unreadCompletion",
+      "deliveryGeneration": 4,
+      "attentionEpoch": 2,
+      "reason": "finished"
+    }
+  },
+  {
+    "expectedReason": "failed",
+    "event": {
+      "threadID": {
+        "hostID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        "providerID": {
+          "rawValue": "codex"
+        },
+        "providerSessionID": "provider-session"
+      },
+      "routeToken": {
+        "rawValue": "11111111-2222-3333-4444-555555555555"
+      },
+      "attention": "unreadCompletion",
+      "deliveryGeneration": 4,
+      "attentionEpoch": 2,
+      "reason": "failed"
+    }
+  },
+  {
+    "expectedReason": "finished",
+    "event": {
+      "threadID": {
+        "hostID": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        "providerID": {
+          "rawValue": "codex"
+        },
+        "providerSessionID": "provider-session"
+      },
+      "routeToken": {
+        "rawValue": "11111111-2222-3333-4444-555555555555"
+      },
+      "attention": "unreadCompletion",
+      "deliveryGeneration": 4,
+      "attentionEpoch": 2
+    }
+  }
+]

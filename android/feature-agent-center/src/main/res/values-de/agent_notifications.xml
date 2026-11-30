@@ -4,6 +4,19 @@
     <string name="agent_notification_channel_description">Anfragen und Abschlüsse im Agent-Center</string>
     <string name="agent_notification_needs_input">Agent braucht Eingabe</string>
     <string name="agent_notification_finished">Agent fertig</string>
+    <string name="agent_notification_failed">Agent fehlgeschlagen</string>
     <string name="agent_notification_body">Öffne Tessera, um nachzusehen.</string>
     <string name="agent_notification_review">Ansehen</string>
+    <string name="agent_notification_input_session_host">%1$s-Sitzung „%2$s“ auf %3$s braucht Aufmerksamkeit</string>
+    <string name="agent_notification_input_session">%1$s-Sitzung „%2$s“ braucht Aufmerksamkeit</string>
+    <string name="agent_notification_input_host">%1$s-Sitzung auf %2$s braucht Aufmerksamkeit</string>
+    <string name="agent_notification_input_agent">%1$s-Sitzung braucht Aufmerksamkeit</string>
+    <string name="agent_notification_finished_session_host">%1$s-Sitzung „%2$s“ auf %3$s ist gerade fertig geworden</string>
+    <string name="agent_notification_finished_session">%1$s-Sitzung „%2$s“ ist gerade fertig geworden</string>
+    <string name="agent_notification_finished_host">%1$s-Sitzung auf %2$s ist gerade fertig geworden</string>
+    <string name="agent_notification_finished_agent">%1$s-Sitzung ist gerade fertig geworden</string>
+    <string name="agent_notification_failed_session_host">%1$s-Sitzung „%2$s“ auf %3$s ist fehlgeschlagen</string>
+    <string name="agent_notification_failed_session">%1$s-Sitzung „%2$s“ ist fehlgeschlagen</string>
+    <string name="agent_notification_failed_host">%1$s-Sitzung auf %2$s ist fehlgeschlagen</string>
+    <string name="agent_notification_failed_agent">%1$s-Sitzung ist fehlgeschlagen</string>
 </resources>

@@ -2,6 +2,133 @@ import XCTest
 @testable import TesseraAgentCore
 
 final class AgentComposerEvidenceTests: XCTestCase {
+    func testClaudeDiffSidebarLeavesTheFullWidthComposerAvailable() throws {
+        let fixture = AgentPromptScreenFixtures.claudeIdleDiffSidebar
+        let cursorRow = try XCTUnwrap(fixture.cursorRow)
+        let request = try XCTUnwrap(AgentPromptObservationRequest(
+            providerID: .claude, visibleText: fixture.text, currentCursorLine: fixture.cursorLine))
+        XCTAssertNil(AgentPromptGrammar.observe(request))
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: fixture.text,
+            cursorRow: cursorRow, cursorColumn: 2, cursorVisible: true, requireEmpty: true,
+            queueWhenWorking: false), .readyReturn)
+        XCTAssertEqual(AgentComposerEvidence.presence(provider: "claude", visibleText: fixture.text,
+            cursorLine: fixture.cursorLine, text: "hello", cursorRow: cursorRow), .absent)
+
+        var rows = fixture.text.components(separatedBy: "\n")
+        let draftRow = "❯ hello"
+        rows[cursorRow] = draftRow
+        let capture = rows.joined(separator: "\n")
+        XCTAssertTrue(AgentComposerEvidence.matches(provider: "claude", visibleText: capture,
+            cursorLine: draftRow, text: "hello", cursorRow: cursorRow))
+        XCTAssertEqual(AgentComposerEvidence.submissionKey(provider: "claude", visibleText: capture,
+            cursorLine: draftRow, text: "hello", queueWhenWorking: false, cursorRow: cursorRow), .return)
+
+        // Reverse video can also appear in the sidebar above the composer.
+        rows[cursorRow - 2] = String(repeating: " ", count: 91) + "│ \u{1b}[7m+ sidebar text\u{1b}[0m"
+        rows[cursorRow] = draftRow + "\u{1b}[7m \u{1b}[0m"
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: rows.joined(separator: "\n"),
+            cursorRow: cursorRow, cursorColumn: 7, cursorVisible: false, requireEmpty: false,
+            queueWhenWorking: false, text: "hello"), .readyReturn)
+    }
+
+    /// A tall draft of table rows can fill the pane with its upper rule
+    /// scrolled off. The rows then look like a sidebar above the lower rule,
+    /// but a cursor on a cut row means they are the composer itself.
+    func testClaudeDiffSidebarIgnoresACroppedComposerOfDividerRows() throws {
+        let column = 40
+        let cell = "│ synthetic cell"
+        let first = "❯ ".padding(toLength: column, withPad: " ", startingAt: 0) + cell
+        let more = Array(repeating: String(repeating: " ", count: column) + cell, count: 9)
+        let rows = [first] + more + [String(repeating: "─", count: 64), "⏵⏵ accept edits on (shift+tab to cycle)"]
+        XCTAssertNotNil(ClaudeDiffSidebar(rows: rows))
+        XCTAssertNil(ClaudeDiffSidebar.forComposer(rows: rows, cursorRow: 0))
+        let text = rows.joined(separator: "\n")
+        XCTAssertNotEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: text,
+            cursorRow: 0, cursorColumn: 2, cursorVisible: true, requireEmpty: true,
+            queueWhenWorking: false), .readyReturn)
+
+        let hello = "❯ hello".padding(toLength: column, withPad: " ", startingAt: 0) + cell
+        let typed = ([hello] + more + Array(rows.suffix(2))).joined(separator: "\n")
+        XCTAssertNotEqual(AgentComposerEvidence.presence(provider: "claude", visibleText: typed,
+            cursorLine: hello, text: "hello", cursorRow: 0), .present)
+    }
+
+    /// The same cropped draft with the cursor on a bare prompt row: only a
+    /// fully visible composer, between two rules, may use the sidebar cut.
+    func testClaudeDiffSidebarNeedsBothComposerRulesAroundTheCursor() throws {
+        let column = 40
+        let cell = String(repeating: " ", count: column) + "│ synthetic cell"
+        let tail = [String(repeating: "─", count: 64), "⏵⏵ accept edits on (shift+tab to cycle)"]
+        let rows = ["❯"] + Array(repeating: cell, count: 9) + tail
+        XCTAssertNil(ClaudeDiffSidebar.forComposer(rows: rows, cursorRow: 0))
+        XCTAssertNotEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: rows.joined(separator: "\n"),
+            cursorRow: 0, cursorColumn: 2, cursorVisible: true, requireEmpty: true,
+            queueWhenWorking: false), .readyReturn)
+        let typed = ["❯ hello"] + Array(repeating: cell, count: 9) + tail
+        XCTAssertNotEqual(AgentComposerEvidence.presence(provider: "claude", visibleText: typed.joined(separator: "\n"),
+            cursorLine: "hello", text: "hello", cursorRow: 0), .present)
+    }
+
+    /// A rule pasted into a draft is indented under the prompt marker, so it
+    /// never stands in for Claude's upper composer rule.
+    func testClaudeDiffSidebarIgnoresAnIndentedRuleInADraft() throws {
+        let column = 40
+        let cell = "  " + String(repeating: " ", count: column - 2) + "│ synthetic cell"
+        let rows = ["❯ alpha".padding(toLength: column, withPad: " ", startingAt: 0) + "│ synthetic cell"]
+            + Array(repeating: cell, count: 9)
+            + ["  " + String(repeating: "─", count: column), "  omega", String(repeating: "─", count: 64),
+               "⏵⏵ accept edits on (shift+tab to cycle)"]
+        XCTAssertNotNil(ClaudeDiffSidebar(rows: rows))
+        XCTAssertNil(ClaudeDiffSidebar.forComposer(rows: rows, cursorRow: 11))
+        XCTAssertNil(ClaudeDiffSidebar.forComposer(rows: rows, cursorRow: 11, cursorLine: "omega"))
+    }
+
+    func testClaudeDiffSidebarKeepsALiteralDividerInTheComposer() throws {
+        let column = 40
+        let width = 64
+        let transcriptRow = "界" + String(repeating: " ", count: column - 2) + "│ synthetic sidebar text"
+        let transcript = Array(repeating: transcriptRow, count: 12)
+        let rule = String(repeating: "─", count: width)
+        let draft = "❯ ".padding(toLength: column, withPad: " ", startingAt: 0) + "│existing draft"
+        let cursorRow = transcript.count + 1
+        var rows = transcript + [rule, draft, rule, "⏵⏵ accept edits on (shift+tab to cycle)"]
+        let text = rows.joined(separator: "\n")
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: text,
+            cursorRow: cursorRow, cursorColumn: 2, cursorVisible: true, requireEmpty: true,
+            queueWhenWorking: false), .occupied)
+
+        let cells = rows.map { row in
+            let content = row.flatMap { glyph -> [TerminalScreenEvidence.Cell] in
+                if glyph == "界" {
+                    return [.init(text: "界", width: 2, style: 0), .init(text: "", width: 0, style: 0)]
+                }
+                return [.init(text: String(glyph), width: 1, style: 0)]
+            }
+            return content + Array(repeating: TerminalScreenEvidence.Cell(text: " ", width: 1, style: 0),
+                                   count: width - content.count)
+        }
+        let screen = TerminalScreenEvidence(columns: width, cells: cells,
+            wrappedRows: Array(repeating: false, count: rows.count), cursorRow: cursorRow, cursorColumn: 2,
+            cursorVisible: true, isAlternate: false)
+        let nativeRows = try XCTUnwrap(screen.plainText).components(separatedBy: "\n")
+        let sidebar = try XCTUnwrap(ClaudeDiffSidebar(rows: nativeRows, screen: screen))
+        XCTAssertEqual(sidebar.leftColumns(at: 0), column)
+        XCTAssertEqual(sidebar.removing(from: nativeRows)[0], "界")
+        XCTAssertTrue(sidebar.rowLimits.dropFirst(cursorRow - 1).allSatisfy { $0 == nil })
+        XCTAssertNil(sidebar.leftColumns(at: cursorRow))
+        let styled = sidebar.removing(from: try XCTUnwrap(screen.styledRows))
+        XCTAssertEqual(styled[0].count, column - 1)
+        XCTAssertEqual(styled[cursorRow].count, width)
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: text,
+            cursorRow: cursorRow, cursorColumn: 2, cursorVisible: true, requireEmpty: true,
+            queueWhenWorking: false, screen: screen), .occupied)
+
+        let longerDraft = "❯ hello".padding(toLength: column, withPad: " ", startingAt: 0) + "│extra"
+        rows[cursorRow] = longerDraft
+        XCTAssertNotEqual(AgentComposerEvidence.presence(provider: "claude", visibleText: rows.joined(separator: "\n"),
+            cursorLine: longerDraft, text: "hello", cursorRow: cursorRow), .present)
+    }
+
     /// Claude Code 2.1.302 paints a reverse-video software cursor and hides
     /// the hardware cursor, including in Max + Ultracode mode.
     func testClaudeSoftwareCursorKeepsDimSuggestionAndTypedDraftProofDistinct() {
@@ -45,6 +172,92 @@ final class AgentComposerEvidenceTests: XCTestCase {
                         cursorLine: "❯ hello draft ", text: "hello draft", cursorRow: 1), .unavailable)
                 }
             }
+        }
+    }
+
+    /// Captured with tmux 3.6a `capture-pane -p -e -N` after pasting Agent
+    /// Center's `!` send (one bracketed paste) into Claude Code 2.1.325 and
+    /// Codex CLI 0.169.0, in 110- and 49-column panes. Both switch to a shell
+    /// mode: the prompt glyph becomes `!` and the draft holds only the
+    /// command. Return then ran it in both, and both left shell mode. Before
+    /// this, no prompt glyph was found and Return was never sent.
+    func testLiveShellModeComposerEarnsReturnOnlyForItsOwnBangCommand() {
+        let command = "echo TESSERA_BANG_RAN"
+        let claudeWide = "                                                                                          \u{1b}[38;5;246m◐ medium · /effort\u{1b}[39m\u{a}\u{1b}[38;5;211m──────────────────────────────────────────────────────────────────────────────────────────────────────────────\u{a}!\u{a0}\u{1b}[39mecho TESSERA_BANG_RAN\u{1b}[7m \u{1b}[0m   \u{a}\u{1b}[38;5;211m──────────────────────────────────────────────────────────────────────────────────────────────────────────────\u{a}\u{1b}[39m  \u{1b}[38;5;211m! for shell mode\u{1b}[39m"
+        let claudePhone = "                             \u{1b}[38;5;246m◐ medium · /effort\u{1b}[39m\u{a}\u{1b}[38;5;211m─────────────────────────────────────────────────\u{a}!\u{a0}\u{1b}[39mecho TESSERA_BANG_RAN\u{1b}[7m \u{a}\u{1b}[0m\u{1b}[38;5;211m─────────────────────────────────────────────────\u{a}\u{1b}[39m  \u{1b}[38;5;211m! for shell mode\u{1b}[39m"
+        let codexWide = "\u{a}\u{1b}[1m\u{1b}[38;5;9m!\u{1b}[0m echo TESSERA_BANG_RAN\u{a}\u{a}  \u{1b}[38;5;223mGPT-6-Sol default\u{1b}[39m · \u{1b}[38;5;151m/private/tmp/tbang-1/codex-work\u{1b}[39m\u{a}                                                                                                   \u{1b}[38;5;9mShell mode\u{1b}[39m"
+        // The phone wraps Codex's status line; the footer stays recognizable.
+        let codexPhone = "\u{a}\u{1b}[1m\u{1b}[38;5;9m!\u{1b}[0m echo TESSERA_BANG_RAN\u{a}\u{a}  \u{1b}[38;5;223mGPT-6-Sol default\u{1b}[39m · \u{1b}[38;5;151m/private/tmp/tbang-1/codex-\u{a}\u{1b}[39m  \u{1b}[38;5;151mwork\u{1b}[39m\u{a}                                      \u{1b}[38;5;9mShell mode\u{1b}[39m"
+        // Claude paints its own caret and hides the terminal's cursor.
+        let screens = [("claude", claudeWide, 2, false), ("claude", claudePhone, 2, false), ("codex", codexWide, 1, true), ("codex", codexPhone, 1, true)]
+        for (provider, screen, row, visible) in screens {
+            func safety(_ value: String = screen, column: Int? = 23, text: String? = "!" + command, empty: Bool = false,
+                        queue: Bool = false) -> AgentComposerEvidence.Safety {
+                AgentComposerEvidence.safety(provider: provider, visibleText: value, cursorRow: row, cursorColumn: column,
+                    cursorVisible: visible, requireEmpty: empty, queueWhenWorking: queue, text: text)
+            }
+            XCTAssertEqual(safety(), .readyReturn, provider)
+            XCTAssertEqual(safety(text: "  !" + command + " "), .readyReturn, provider)
+            // A shorter, longer or differently spaced command, another one,
+            // or the same words as prose never earn Return in shell mode.
+            for other in ["!echo TESSERA_BANG", "!echo TESSERA_BANG_RAN; rm x", "!echo  TESSERA_BANG_RAN", "!ls", command] {
+                XCTAssertEqual(safety(text: other), .unavailable, "\(provider) \(other)")
+            }
+            // Empty checks and Tab-to-queue keep the normal composer.
+            XCTAssertEqual(safety(text: nil, empty: true), .unavailable, provider)
+            XCTAssertEqual(safety(queue: true), .unavailable, provider)
+            // Without the mode's own footer the row may be an echoed command.
+            let footerless = screen.replacingOccurrences(of: "! for shell mode", with: "? for shortcuts")
+                .replacingOccurrences(of: "Shell mode", with: "")
+            XCTAssertEqual(safety(footerless), .unavailable, provider)
+        }
+        // Claude's painted caret must sit right after the command.
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: claudeWide, cursorRow: 2, cursorColumn: 22,
+            cursorVisible: false, requireEmpty: false, queueWhenWorking: false, text: "!" + command), .blocked)
+        // Without its top rule the `!` row is not Claude's input box.
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: claudeWide.replacingOccurrences(of: "\u{1b}[38;5;211m─", with: "\u{1b}[38;5;211mx"),
+            cursorRow: 2, cursorColumn: 23, cursorVisible: false, requireEmpty: false, queueWhenWorking: false, text: "!" + command), .unavailable)
+
+        // After Return both TUIs show an empty composer in their normal mode.
+        let claudeAfter = "                             \u{1b}[38;5;246m◐ medium · /effort\u{1b}[39m\u{a}\u{1b}[38;5;244m─────────────────────────────────────────────────\u{a}\u{1b}[39m❯\u{a0}\u{1b}[7m \u{1b}[0m\u{a}\u{1b}[38;5;244m─────────────────────────────────────────────────\u{a}\u{1b}[39m  \u{1b}[38;5;246m⏸ manual mode on · ? for shortcuts · ← for a…\u{1b}[39m"
+        let codexAfter = "\u{a}\u{1b}[1m›\u{1b}[0m \u{1b}[2mAsk Codex to do anything\u{1b}[0m\u{a}\u{a}  \u{1b}[38;5;223mGPT-6-Sol default\u{1b}[39m · \u{1b}[38;5;151m/private/tmp/tbang-1/codex-\u{a}\u{1b}[39m  \u{1b}[38;5;151mwork\u{1b}[39m\u{a}  \u{1b}[1m←\u{1b}[0m for agents · \u{1b}[1m?\u{1b}[0m for shortcuts"
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "claude", visibleText: claudeAfter, cursorRow: 2, cursorColumn: 2,
+            cursorVisible: false, requireEmpty: true, queueWhenWorking: false), .readyReturn)
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "codex", visibleText: codexAfter, cursorRow: 1, cursorColumn: 2,
+            cursorVisible: true, requireEmpty: true, queueWhenWorking: false), .readyReturn)
+
+        // A command wrapped over rows compares without the spaces a wrap ate.
+        let claudeWrapped = "────\n!\u{a0}echo one two\nthree four\n────\n  ctx:6%  main\n  ! for shell mode"
+        let codexWrapped = "! echo one two\n  three four\n\n  GPT-6-Sol default · ~/repo\n                 Shell mode"
+        for (provider, screen, row) in [("claude", claudeWrapped, 2), ("codex", codexWrapped, 1)] {
+            func wrapped(_ text: String) -> AgentComposerEvidence.Safety {
+                AgentComposerEvidence.safety(provider: provider, visibleText: screen, cursorRow: row, cursorColumn: 10,
+                    cursorVisible: true, requireEmpty: false, queueWhenWorking: false, text: text)
+            }
+            XCTAssertEqual(wrapped("!echo one two three four"), .readyReturn, provider)
+            XCTAssertEqual(wrapped("!echo one two three"), .unavailable, provider)
+            // Only the wrap may eat a space: one inside a row is the command's.
+            for other in ["!echo onetwo three four", "!echo one two threefour", "!echo one two three  four", "!echoone two three four"] {
+                XCTAssertEqual(wrapped(other), .unavailable, "\(provider) \(other)")
+            }
+            // A wrap mid-word, with no space at the boundary, still matches.
+            XCTAssertEqual(wrapped("!echo one twothree four"), .readyReturn, provider)
+        }
+        // The cursor must be on the command's last row.
+        XCTAssertEqual(AgentComposerEvidence.safety(provider: "codex", visibleText: codexWrapped, cursorRow: 0, cursorColumn: 14,
+            cursorVisible: true, requireEmpty: false, queueWhenWorking: false, text: "!echo one two three four"), .unavailable)
+        // Codex: only blank rows may separate the command from its footer,
+        // which is the mode's row under an optional status line.
+        func codexHolds(_ screen: String) -> AgentComposerEvidence.Safety {
+            AgentComposerEvidence.safety(provider: "codex", visibleText: screen, cursorRow: 0, cursorColumn: 9,
+                cursorVisible: true, requireEmpty: false, queueWhenWorking: false, text: "!echo hi")
+        }
+        for more in ["\n\n  rm -rf x\n\n  GPT-6-Sol default · ~/repo", "\n\n  rm -rf x\n  GPT-6-Sol default · ~/repo",
+                     "\n  rm -rf x\n\n  GPT-6-Sol default · ~/repo", "\n\n  rm -rf x"] {
+            XCTAssertEqual(codexHolds("! echo hi" + more + "\n                 Shell mode"), .unavailable, more)
+        }
+        for footer in ["", "\n  GPT-6-Sol default · ~/a/very/long/\n  path/that/wraps/over/\n  three/rows"] {
+            XCTAssertEqual(codexHolds("! echo hi\n" + footer + "\n                 Shell mode"), .readyReturn, footer)
         }
     }
 

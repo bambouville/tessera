@@ -510,6 +510,7 @@ size_t KimiHistoryIndex::bytes() const { return impl_->bytes(); }
 const std::string& KimiHistoryIndex::generation() const { return impl_->generation; }
 
 void KimiHistoryIndex::refresh(JsonlReader& reader, const std::function<bool()>& cancelled, size_t budget) {
+    JsonlContinuation::IndexTimer timer;
     UseMetadata metadataMode(reader);
     auto validation = reader.validatePrefix(impl_->validation, impl_->boundary);
     const auto header = reader.firstRecord();
@@ -589,6 +590,7 @@ std::vector<KimiHistoryIndex::Materialized> KimiHistoryIndex::materialize(
     if (state.lazy) {
         // A window still being replayed holds only part of its request.
         if (state.materializing || first < state.windowFirst || first + count > state.windowFirst + state.window.size()) {
+            JsonlContinuation::IndexTimer timer;
             if (!state.materializing || state.requestedFirst != first || state.requestedCount != count) {
                 // Continue an adjacent older request at the existing replay
                 // checkpoint instead of reconstructing the newest prefix again.
@@ -648,6 +650,7 @@ KimiHistoryIndex& KimiHistoryCache::get(const std::string& path) {
     auto& item = indexes_[path]; transientPins_.insert(path); item.touched = ++clock_; return item.index;
 }
 size_t KimiHistoryCache::budgetFor(const std::string& path) {
+    if (sharedBudget_) sharedBudget_->reclaimFor(indexes_, path);
     const auto family = sharedBudget_ ? sharedBudget_->allowance(this, HistoryMetadataBudget::totalLimit) : HistoryMetadataBudget::totalLimit;
     auto others = [&] { const auto found = indexes_.find(path); return usedBytes() - (found == indexes_.end() ? 0 : found->second.index.bytes()); };
     while (others() + HistoryMetadataBudget::indexLimit > family) {

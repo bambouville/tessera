@@ -119,6 +119,7 @@ class ArtifactsFilesReconnectTest {
         openableEntry: Boolean = true,
         hosts: ArtifactsLiveHosts? = null,
         rules: List<PortForwardRule> = emptyList(),
+        viewer: SharedArtifactsViewer = SharedArtifactsViewer.Markdown,
     ): Fixture {
         val live = hosts ?: ArtifactsLiveHosts(
             findFiles = { id -> files.takeIf { id == "h" } }, findContext = { null }, findForwarding = { emptyList() },
@@ -127,7 +128,7 @@ class ArtifactsFilesReconnectTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val forcedStages = mutableListOf<Boolean>()
         val loader = ArtifactContentLoader(temporary.newFolder(), live::files, key = { it.id.repeat(64) },
-            viewer = { SharedArtifactsViewer.Markdown }, evictions = { _, _, _ -> emptyList() }, ioDispatcher = dispatcher,
+            viewer = { viewer }, evictions = { _, _, _ -> emptyList() }, ioDispatcher = dispatcher,
             stageCachedImages = { _, _, _, _, _, _, force ->
                 forcedStages += force
                 RemoteMarkdownImages.StagingResult(emptyMap(), true)
@@ -161,6 +162,58 @@ class ArtifactsFilesReconnectTest {
             })
         store.updateHosts(tabs.map { SharedArtifactsQuickOpenHost(it.hostId, it.hostLabel) }.distinct())
         return Fixture(store, forcedStages)
+    }
+
+    @Test fun restoredOfflineHtmlKeepsAStablePageAndExplicitFilesRefreshReplacesIt() = runTest {
+        val files = Files()
+        val html = tab().copy(target = SharedArtifactsTarget.File("/work/index.html"), kind = SharedArtifactsKind.Pages)
+        val (store) = fixture(files, listOf(html), viewer = SharedArtifactsViewer.Html)
+        runCurrent()
+        val offline = store.content("a") as ArtifactContent.ServedPage
+        assertTrue(offline.interceptor.isCachedCopy)
+        assertSame(offline, store.content("a"))
+        assertEquals(SharedArtifactsCacheState.Cached, store.presentation("a").state)
+        assertEquals(ArtifactFilesReconnect.Available, store.filesReconnect("a"))
+        assertEquals(0, files.opens)
+        assertEquals(0, files.reads)
+        val reader = store.browserReading
+        val offlinePage = reader.page("a", "h", offline.url, offline.interceptor, 0)
+        offlinePage.restoreYNativePx = 1200; offlinePage.restorePending = true
+        reader.show("a")
+        store.connectFiles("a")
+        await { (store.content("a") as? ArtifactContent.ServedPage)?.interceptor?.isCachedCopy == false }
+        val live = store.content("a") as ArtifactContent.ServedPage
+        assertEquals(offline.url, live.url)
+        assertTrue(offline.interceptor !== live.interceptor)
+        assertTrue(offlinePage.discarded)
+        val livePage = reader.page("a", "h", live.url, live.interceptor, 0)
+        assertEquals(1200, livePage.restoreYNativePx)
+        reader.remove("a")
+        assertEquals(1, files.opens)
+        assertEquals(1, files.reads)
+        assertNull(store.filesReconnect("a"))
+    }
+
+    @Test fun aVisibleOfflineLoadKeepsTheRestoredPageAndASiblingAddressReopensAtTheRoot() = runTest {
+        val files = Files()
+        // A fetch time unlike any load token: the visible load's document differs only by its token.
+        val restoredTab = tab().copy(target = SharedArtifactsTarget.File("/work/index.html"), kind = SharedArtifactsKind.Pages)
+        val html = restoredTab.copy(cache = restoredTab.cache!!.copy(fetchedAt = 500))
+        val (store) = fixture(files, listOf(html), viewer = SharedArtifactsViewer.Html)
+        runCurrent()
+        val offline = store.content("a") as ArtifactContent.ServedPage
+        // Showing the tab loads it again offline with a new reload token. The
+        // same file must keep the same page, or its WebView would load twice.
+        store.noteVisible("a")
+        runCurrent()
+        assertSame(offline.interceptor, (store.content("a") as ArtifactContent.ServedPage).interceptor)
+        // A cached copy serves only its root: a committed sibling address
+        // must not be restored into an error page.
+        val sibling = offline.url.substringBeforeLast('/') + "/chapter2.html"
+        val page = store.browserReading.page("a", "h", offline.url, offline.interceptor, 0, committedUrl = sibling)
+        assertEquals(offline.url, page.state.value.url)
+        store.browserReading.remove("a")
+        assertEquals(0, files.opens)
     }
 
     @Test fun reconnectIsOfferedOnlyForAFileOrUnforwardedPageWithoutALiveChannelAndWithAnOpenableEntry() = runTest {
@@ -472,6 +525,22 @@ class ArtifactsFilesReconnectTest {
         advanceTimeBy(3_001)
         runCurrent()
         assertEquals(0, files.opens)
+    }
+
+    @Test fun aSessionComingUpWhileItsFileTabIsOnScreenOpensFilesOnceByItself() = runTest {
+        // App relaunch with session restore: the tab is visible before its session connects.
+        val files = Files().apply { openable = false }
+        val (store) = fixture(files)
+        store.noteVisible("a")
+        store.setForeground(true)
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(0, files.opens)
+        files.openable = true
+        await { files.opens == 1 && files.reads > 0 }
+        advanceTimeBy(3_001)
+        runCurrent()
+        assertEquals(1, files.opens)
     }
 
     @Test fun theForegroundSweepPublishesOpenabilityChangesWithoutOpeningOrMutatingTabs() = runTest {

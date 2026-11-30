@@ -20,14 +20,26 @@ struct ArtifactQuickOpenView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
+            if let host = store.quickOpenHosts.first(where: { $0.id == entry.request.currentHostID }) {
+                Text("On \(host.label)").font(.footnote).foregroundStyle(.secondary).padding(.horizontal)
+            }
             field
             ArtifactAddressSuggestionList(store: store, entry: entry) { suggestion in
                 entry.submit(suggestion, store: store, onOpened: opened, onKeep: { dismiss() })
             }
         }
-        .background(T.presentationBg)
-        .presentationBackground(T.presentationBg)
+        .modifier(ArtifactQuickOpenBackground())
+        .modifier(NativeSheetActions(title: Text(title), onCancel: { dismiss() }) {
+            Button(action: submit) {
+                if entry.isOpening { ProgressView() } else { Text("Open") }
+            }
+            .modifier(NativeButtonStyle(prominent: true))
+            .disabled(!entry.canSubmit || entry.isOpening)
+            .accessibilityIdentifier("artifacts-quick-open-submit")
+        })
+        .presentationDetents([.large])
+        .stackBoundary()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("artifacts-quick-open")
         .onAppear { entry.updateSuggestions(store) }
         .onChange(of: entry.input) { _, _ in entry.updateSuggestions(store) }
@@ -36,31 +48,8 @@ struct ArtifactQuickOpenView: View {
     }
 
     private var title: LocalizedStringKey {
-        if case .navigate = entry.request.placement { return "edit address" }
-        return "new tab"
-    }
-
-    private var header: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(Typography.sheetTitle)
-                    .foregroundStyle(T.fg)
-                if let host = store.quickOpenHosts.first(where: { $0.id == entry.request.currentHostID }) {
-                    Text("on \(host.label)")
-                        .font(Typography.tesseraMono(size: 10))
-                        .foregroundStyle(T.fgDim)
-                }
-            }
-            Spacer()
-            Button("cancel") { dismiss() }
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgMuted)
-                .frame(minWidth: 60, minHeight: 44)
-                .keyboardShortcut(.cancelAction)
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
+        if case .navigate = entry.request.placement { return "Edit Address" }
+        return "New Tab"
     }
 
     private var field: some View {
@@ -70,7 +59,7 @@ struct ArtifactQuickOpenView: View {
                 .foregroundStyle(T.fgDim)
             ArtifactAddressField(
                 text: Binding(get: { entry.input }, set: { entry.input = $0 }),
-                placeholder: String(localized: "host:path or a port"),
+                placeholder: String(localized: "Host:path or a port"),
                 focusToken: entry.request.id,
                 selectsAll: !entry.carriesDraft,
                 onSubmit: submit,
@@ -79,11 +68,6 @@ struct ArtifactQuickOpenView: View {
                 identifier: "artifacts-quick-open-input"
             )
             .frame(minHeight: 44)
-            if entry.isOpening {
-                ProgressView().controlSize(.small).frame(width: 44, height: 44)
-            } else {
-                ArtifactChromeButton(symbol: "arrow.turn.down.left", label: "open", enabled: entry.canSubmit, action: submit)
-            }
         }
         .padding(.leading, 12)
         .frame(minHeight: 44)
@@ -100,5 +84,29 @@ struct ArtifactQuickOpenView: View {
     private func opened(_ id: String) {
         onOpened(id)
         dismiss()
+    }
+}
+
+/// Let the system own the sheet's Liquid Glass rim, rather than nesting
+/// another glass card inside it or covering it with a canvas.
+private struct ArtifactQuickOpenBackground: ViewModifier {
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
+    @Environment(\.designTokens) private var T
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if reduceTransparency {
+            content.presentationBackground(T.opaquePanelBg)
+        } else {
+            switch (appearance?.chromeMaterial ?? .highestSupported).resolved {
+            case .liquidGlass:
+                content
+            case .frosted:
+                content.presentationBackground(.regularMaterial)
+            case .solid:
+                content.presentationBackground(T.opaquePanelBg)
+            }
+        }
     }
 }

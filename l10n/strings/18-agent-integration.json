@@ -55,7 +55,7 @@
     "zh-Hans": "无法验证智能体集成",
     "zh-Hant": "無法驗證智慧體整合"
   },
-  "Check now": {
+  "Check Now": {
     "de": "Jetzt prüfen",
     "es": "Comprobar ahora",
     "fr": "Vérifier maintenant",
@@ -71,7 +71,7 @@
     "zh-Hans": "集成检查已暂停",
     "zh-Hant": "整合檢查已暫停"
   },
-  "Install integration": {
+  "Install Integration": {
     "de": "Integration installieren",
     "es": "Instalar integración",
     "fr": "Installer l'intégration",
@@ -79,7 +79,7 @@
     "zh-Hans": "安装集成",
     "zh-Hant": "安裝整合"
   },
-  "Update integration": {
+  "Update Integration": {
     "de": "Integration aktualisieren",
     "es": "Actualizar integración",
     "fr": "Mettre à jour l'intégration",
@@ -87,7 +87,7 @@
     "zh-Hans": "更新集成",
     "zh-Hant": "更新整合"
   },
-  "Enable in this shell": {
+  "Enable in This Shell": {
     "de": "In dieser Shell aktivieren",
     "es": "Activar en este shell",
     "fr": "Activer dans ce shell",
@@ -95,7 +95,7 @@
     "zh-Hans": "在此 shell 中启用",
     "zh-Hant": "在此 shell 中啟用"
   },
-  "Update and enable": {
+  "Update and Enable": {
     "de": "Aktualisieren und aktivieren",
     "es": "Actualizar y activar",
     "fr": "Mettre à jour et activer",
@@ -199,42 +199,42 @@
     "zh-Hans": "在不更改主机的情况下重试检查。",
     "zh-Hant": "在不變更主機的情況下重試檢查。"
   },
-  "Plain mosh needs a secondary SSH check; your key may ask to unlock.": {
-    "de": "Reines mosh braucht eine zusätzliche SSH-Prüfung; dein Key fragt eventuell nach dem Entsperren.",
+  "Plain Mosh needs a secondary SSH check; your key may ask to unlock.": {
+    "de": "Reines Mosh braucht eine zusätzliche SSH-Prüfung; dein Key fragt eventuell nach dem Entsperren.",
     "es": "Mosh sin tmux necesita una comprobación SSH adicional; puede que tu clave pida desbloquearse.",
-    "fr": "Le mosh simple nécessite une vérification SSH supplémentaire ; votre clé peut demander à être déverrouillée.",
-    "ja": "素の mosh には追加の SSH チェックが必要です。キーのロック解除を求められる場合があります。",
-    "zh-Hans": "纯 mosh 需要一次额外的 SSH 检查；你的密钥可能会要求解锁。",
-    "zh-Hant": "純 mosh 需要一次額外的 SSH 檢查；你的金鑰可能會要求解鎖。"
+    "fr": "Le Mosh simple nécessite une vérification SSH supplémentaire ; votre clé peut demander à être déverrouillée.",
+    "ja": "素の Mosh には追加の SSH チェックが必要です。キーのロック解除を求められる場合があります。",
+    "zh-Hans": "纯 Mosh 需要一次额外的 SSH 检查；你的密钥可能会要求解锁。",
+    "zh-Hant": "純 Mosh 需要一次額外的 SSH 檢查；你的金鑰可能會要求解鎖。"
   },
-  "input requested": {
+  "Input requested": {
     "de": "Eingabe angefordert",
-    "es": "entrada solicitada",
-    "fr": "saisie demandée",
+    "es": "Entrada solicitada",
+    "fr": "Saisie demandée",
     "ja": "入力を求めています",
     "zh-Hans": "请求输入",
     "zh-Hant": "請求輸入"
   },
-  "message %@…": {
+  "Message %@…": {
     "de": "Nachricht an %@…",
-    "es": "mensaje a %@…",
-    "fr": "message à %@…",
+    "es": "Mensaje a %@…",
+    "fr": "Message à %@…",
     "ja": "%@ にメッセージ…",
     "zh-Hans": "给 %@ 发消息…",
     "zh-Hant": "傳訊息給 %@…"
   },
-  "prompt %@…": {
+  "Prompt %@…": {
     "de": "%@ etwas fragen…",
-    "es": "preguntar a %@…",
-    "fr": "demander à %@…",
+    "es": "Preguntar a %@…",
+    "fr": "Demander à %@…",
     "ja": "%@ にプロンプト…",
     "zh-Hans": "向 %@ 提问…",
     "zh-Hant": "向 %@ 提問…"
   },
-  "warnings": {
+  "Warnings": {
     "de": "Warnungen",
-    "es": "avisos",
-    "fr": "avertissements",
+    "es": "Avisos",
+    "fr": "Avertissements",
     "ja": "警告",
     "zh-Hans": "警告",
     "zh-Hant": "警告"
@@ -255,50 +255,18 @@
     "zh-Hans": "此主机的智能体中心集成来自较新版本的 Tessera。请更新此应用，以保持智能体状态准确。",
     "zh-Hant": "此主機的智慧體中心整合來自較新版本的 Tessera。請更新此 App，以維持智慧體狀態正確。"
   },
-  "answer above, or type to redirect": {
-    "de": "oben antworten oder zum Umlenken tippen",
-    "es": "responde arriba o escribe para redirigir",
-    "fr": "répondez ci-dessus ou écrivez pour rediriger",
+  "Answer above, or type to redirect": {
+    "de": "Oben antworten oder zum Umlenken tippen",
+    "es": "Responde arriba o escribe para redirigir",
+    "fr": "Répondez ci-dessus ou écrivez pour rediriger",
     "ja": "上で回答するか、入力して指示を変更",
     "zh-Hans": "在上方回答，或输入新指示",
     "zh-Hant": "在上方回答，或輸入新指示"
   },
-  "answer above": {
-    "de": "oben antworten",
-    "es": "responde arriba",
-    "fr": "répondez ci-dessus",
-    "ja": "上で回答",
-    "zh-Hans": "在上方回答",
-    "zh-Hant": "在上方回答"
-  },
-  "answer beside": {
-    "de": "daneben antworten",
-    "es": "responde al lado",
-    "fr": "répondez à côté",
-    "ja": "横で回答",
-    "zh-Hans": "在旁边回答",
-    "zh-Hant": "在旁邊回答"
-  },
-  "fold answers": {
-    "de": "Antworten einklappen",
-    "es": "plegar respuestas",
-    "fr": "replier les réponses",
-    "ja": "回答を折りたたむ",
-    "zh-Hans": "折叠回答",
-    "zh-Hant": "摺疊回答"
-  },
-  "show answers": {
-    "de": "Antworten zeigen",
-    "es": "mostrar respuestas",
-    "fr": "afficher les réponses",
-    "ja": "回答を表示",
-    "zh-Hans": "显示回答",
-    "zh-Hant": "顯示回答"
-  },
-  "search agent threads": {
+  "Search Agent Threads": {
     "de": "Agent-Threads durchsuchen",
-    "es": "buscar en los hilos de agentes",
-    "fr": "rechercher dans les fils des agents",
+    "es": "Buscar en los hilos de agentes",
+    "fr": "Rechercher dans les fils des agents",
     "ja": "エージェントのスレッドを検索",
     "zh-Hans": "搜索智能体对话",
     "zh-Hant": "搜尋智慧體對話"

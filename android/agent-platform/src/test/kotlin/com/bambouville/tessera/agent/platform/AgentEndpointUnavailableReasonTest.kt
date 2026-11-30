@@ -40,7 +40,10 @@ class AgentEndpointUnavailableReasonTest {
             if (reason.reason.contains('_')) {
                 assertFalse("${reason.name} shows its code", shown.contains('_'))
             } else {
-                assertEquals(reason.name, reason.reason, shown)
+                // Shown as reported, in Material sentence case; tmux keeps its own spelling.
+                val sentence = if (reason.reason.startsWith("tmux")) reason.reason
+                    else reason.reason.replaceFirstChar { it.uppercaseChar() }
+                assertEquals(reason.name, sentence, shown)
             }
         }
     }

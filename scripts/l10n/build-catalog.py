@@ -165,5 +165,53 @@ def main():
             print(f"  {k}")
 
 
+def refresh_plurals(keys):
+    """Refresh existing catalog keys from plural shards without build extraction."""
+    catalog = json.loads(CATALOG.read_text(encoding="utf-8"))
+    updated = 0
+    plurals = load("plurals")
+    for key in keys:
+        if key not in plurals or key not in catalog["strings"]:
+            sys.exit(f"refresh-plurals: {key!r} needs a plural shard and existing catalog key")
+        translations = plurals[key]
+        entry = catalog["strings"][key]
+        for lang, forms in translations.items():
+            value = {"variations": {"plural": {cat: unit(text) for cat, text in forms.items()}}}
+            localizations = entry.setdefault("localizations", {})
+            if localizations.get(lang) != value:
+                localizations[lang] = value
+                updated += 1
+    CATALOG.write_text(json.dumps(catalog, indent=2, ensure_ascii=False, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"refreshed {updated} plural localizations; build extraction still required")
+
+
+def append_strings(path):
+    """Append a reviewed simple-string batch before build extraction is available.
+
+    Existing entries are preserved; the next extracted rebuild remains the
+    authority. Mark new entries manual rather than inventing extraction proof.
+    """
+    path = Path(path).resolve()
+    if not path.is_relative_to((L10N / "strings").resolve()):
+        sys.exit("append-strings: expected a batch under l10n/strings")
+    batch = json.loads(path.read_text())
+    load("strings")  # Preserve the normal duplicate-key guard.
+    catalog = json.loads(CATALOG.read_text())
+    for key, translations in batch.items():
+        if key in catalog["strings"]:
+            sys.exit(f"append-strings: refusing to replace existing key {key!r}")
+        catalog["strings"][key] = {
+            "extractionState": "manual",
+            "localizations": {lang: unit(value) for lang, value in translations.items()},
+        }
+    CATALOG.write_text(json.dumps(catalog, indent=2, ensure_ascii=False, sort_keys=True) + "\n")
+    print(f"appended {len(batch)} simple strings; build extraction still required")
+
+
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) == 3 and sys.argv[1] == "--append-strings":
+        append_strings(sys.argv[2])
+    elif len(sys.argv) > 2 and sys.argv[1] == "--refresh-plurals":
+        refresh_plurals(sys.argv[2:])
+    else:
+        main()

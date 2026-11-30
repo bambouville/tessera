@@ -11,13 +11,13 @@ final class AgentOutgoingHistoryReceiptTests: XCTestCase {
     }
 
     private func fixture(provider: AgentProviderID = .claude, transport: AgentTransportKind = .sshTmux,
-                         windowed: Bool = true) async throws -> Fixture {
-        let id = AgentThreadID(hostID: UUID(), providerID: provider, providerSessionID: "history-receipt")!
-        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+                         windowed: Bool = true, core: AgentCenterRuntime = AgentCenterRuntime(), host: UUID = UUID(),
+                         session: String = "history-receipt", liveSessionID: UUID = UUID(), paneID: String = "%1") async throws -> Fixture {
+        let id = AgentThreadID(hostID: host, providerID: provider, providerSessionID: session)!
+        let binding = AgentTerminalBinding(liveSessionID: liveSessionID, carrierGeneration: 1,
             incarnation: AgentIncarnationToken("history-receipt")!, transport: transport,
-            tmuxSession: "fixture", windowID: "@1", paneID: "%1", agentPID: 42,
+            tmuxSession: "fixture", windowID: "@1", paneID: paneID, agentPID: 42,
             capabilities: [.observe, .send, .tmux])
-        let core = AgentCenterRuntime()
         await core.register(.init(id: id, providerName: "Claude", availability: .init(content: true, status: true,
             actions: true, spawn: false, fork: false, search: true)), binding: binding)
         let result = Fixture(core: core, id: id, binding: binding)
@@ -83,6 +83,349 @@ final class AgentOutgoingHistoryReceiptTests: XCTestCase {
 
     private func statuses(_ fixture: Fixture) async -> [AgentOutgoingMessage.Status] {
         await fixture.core.snapshot(for: fixture.id)?.outgoingMessages?.map(\.status) ?? []
+    }
+
+    func testWindowReleaseWaitsForReceiptAndPreservesItsPhysicalClaim() async throws {
+        let fixture = try await fixture()
+        try await send(fixture)
+        await fixture.core.releaseIngestionWindow(for: fixture.id)
+        let pending = await fixture.core.ingestionWindowSnapshot(for: fixture.id)
+        XCTAssertEqual(pending?.retainsOutgoing, true)
+
+        let receipt = record(20, "same", offset: 150)
+        try await accept(fixture, page(.head, 2, "receipt", from: "boot", records: [receipt]))
+        let settled = await fixture.core.ingestionWindowSnapshot(for: fixture.id)
+        XCTAssertEqual(settled?.retainsOutgoing, false)
+        let displayed = await fixture.core.snapshot(for: fixture.id)
+        XCTAssertEqual(displayed?.ingestionWindow?.retainsOutgoing, false)
+        await fixture.core.releaseIngestionWindow(for: fixture.id)
+        let released = await fixture.core.ingestionWindowSnapshot(for: fixture.id)
+        XCTAssertNil(released)
+
+        // The second arm sees no offset above its frontier of 100.
+        try await accept(fixture, page(.bootstrap, 1, "reopened", epoch: "after",
+            records: [record(30, "later activity", role: "assistant", offset: 80, physical: nil)]))
+        try await send(fixture)
+        try await accept(fixture, page(.before, 2, "replay", from: "reopened-before", epoch: "after", records: [receipt]))
+        let replay = await statuses(fixture)
+        XCTAssertEqual(replay, [.observed, .awaitingReceipt])
+        try await accept(fixture, page(.head, 3, "next", from: "reopened", epoch: "after",
+            records: [record(31, "same", offset: 450)]))
+        let both = await statuses(fixture)
+        XCTAssertEqual(both, [.observed, .observed])
+    }
+
+    func testInconclusiveClaudeImageRetainsItsExactReceiptAcrossHeadReplacement() async throws {
+        for acknowledged in [true, false] {
+            let fixture = try await fixture()
+            let lease = try await send(fixture, text: "\"/tmp/a.png\" Caption.", result: nil)
+            try await fixture.core.markOutgoingWillSubmit(lease)
+            let receipt = try XCTUnwrap(AgentProjectionRecord(sequence: 20, recordID: "image-receipt", record: .object([
+                "type": .string("message"), "provider": .string("claude"), "role": .string("user"), "blocks": .array([
+                    .object(["type": .string("text"), "text": .string("Caption.[Image #1]")]),
+                    .object(["type": .string("attachment"), "name": .string("Image"), "mediaType": .string("image")])
+                ])]), receiptSourceIdentity: "jsonl:1:2", receiptSourceOffset: 150))
+            try await accept(fixture, page(.head, 2, "receipt", from: "boot", records: [receipt]))
+            try await resume(fixture)
+            let replacement = await fixture.core.snapshot(for: fixture.id)
+            XCTAssertFalse(replacement?.messages.contains(where: { $0.recordID == receipt.recordID }) ?? true)
+            XCTAssertEqual(replacement?.outgoingMessages?.map(\.status), [.sending])
+            await fixture.core.releaseLease(lease, result: acknowledged ? .submissionAcknowledged : .failed)
+            let settled = await statuses(fixture)
+            XCTAssertEqual(settled, [acknowledged ? .observed : .unconfirmed])
+        }
+    }
+
+    func testInconclusiveClaudeImageCannotClaimTheNextIdenticalDispatchReceipt() async throws {
+        let fixture = try await fixture()
+        let text = "\"/tmp/a.png\" Caption."
+        let first = try await send(fixture, text: text, result: nil)
+        try await fixture.core.markOutgoingWillSubmit(first)
+        await fixture.core.releaseLease(first, result: .submissionAcknowledged)
+        let second = try await send(fixture, text: text, end: 300, result: nil)
+        try await fixture.core.markOutgoingWillSubmit(second)
+        let receipt = try XCTUnwrap(AgentProjectionRecord(sequence: 20, recordID: "second-image", record: .object([
+            "type": .string("message"), "role": .string("user"), "blocks": .array([
+                .object(["type": .string("text"), "text": .string("Caption.[Image #2]")]),
+                .object(["type": .string("attachment"), "name": .string("Image"), "mediaType": .string("image")])
+            ])]), receiptSourceIdentity: "jsonl:1:2", receiptSourceOffset: 300))
+        try await accept(fixture, page(.head, 2, "receipt", from: "boot", records: [receipt]))
+        let whileChecking = await statuses(fixture)
+        XCTAssertEqual(whileChecking, [.unconfirmed, .sending])
+        await fixture.core.releaseLease(second, result: .submissionAcknowledged)
+        let settled = await statuses(fixture)
+        XCTAssertEqual(settled, [.unconfirmed, .observed])
+    }
+
+    func testInlineImageCannotClaimARecordSeenBeforeItsSubmissionPhase() async throws {
+        for unavailable in [false, true] {
+            let fixture = try await fixture()
+            let lease = try await send(fixture, text: "\"/tmp/a.png\" Caption.", unavailable: unavailable, result: nil)
+            let receipt = try XCTUnwrap(AgentProjectionRecord(sequence: 20, recordID: "pre-key-image", record: .object([
+                "type": .string("message"), "role": .string("user"), "blocks": .array([
+                    .object(["type": .string("text"), "text": .string("Caption.[Image #1]")]),
+                    .object(["type": .string("attachment"), "name": .string("Image"), "mediaType": .string("image")])
+                ])]), receiptSourceIdentity: "jsonl:1:2", receiptSourceOffset: 150))
+            try await accept(fixture, page(.head, 2, "pre-key", from: "boot", records: [receipt]))
+            try await fixture.core.markOutgoingWillSubmit(lease)
+            await fixture.core.releaseLease(lease, result: .submissionAcknowledged)
+            let settled = await statuses(fixture)
+            XCTAssertEqual(settled, [.unconfirmed])
+        }
+    }
+
+    func testSupersededInlineImageCandidateDoesNotSurviveAChangedPhysicalSource() async throws {
+        let fixture = try await fixture()
+        let lease = try await send(fixture, text: "\"/tmp/a.png\" Caption.", result: nil)
+        try await fixture.core.markOutgoingWillSubmit(lease)
+        let candidate = try XCTUnwrap(AgentProjectionRecord(sequence: 20, recordID: "revised-image", record: .object([
+            "type": .string("message"), "role": .string("user"), "blocks": .array([
+                .object(["type": .string("text"), "text": .string("Caption.[Image #1]")]),
+                .object(["type": .string("attachment"), "name": .string("Image"), "mediaType": .string("image")])
+            ])]), sourceOffset: 150, revision: 1, receiptSourceIdentity: "jsonl:1:2", receiptSourceOffset: 150))
+        let revised = record(20, "different body", offset: 150, physical: "jsonl:2:4", id: candidate.recordID, revision: 2)
+        await fixture.core.setIngestionViewportAnchor("r-10", for: fixture.id)
+        try await accept(fixture, page(.head, 2, "candidate", from: "boot", records: [candidate]))
+        let current = await fixture.core.ingestionWindowSnapshot(for: fixture.id)
+        try await accept(fixture, page(.after, 3, "revised", from: current?.after, records: [revised]))
+        try await resume(fixture)
+        await fixture.core.releaseLease(lease, result: .submissionAcknowledged)
+        let settled = await statuses(fixture)
+        XCTAssertEqual(settled, [.unconfirmed])
+    }
+
+    func testUnavailableFrontierKeepsAnExactLiveHeadReceiptAcrossReplacement() async throws {
+        for fromLiveHead in [true, false] {
+            let fixture = try await fixture()
+            let lease = try await send(fixture, text: "\"/tmp/a.png\" Caption.", unavailable: true, result: nil)
+            try await fixture.core.markOutgoingWillSubmit(lease)
+            let receipt = try XCTUnwrap(AgentProjectionRecord(sequence: 20, recordID: "image-receipt", record: .object([
+                "type": .string("message"), "role": .string("user"), "blocks": .array([
+                    .object(["type": .string("text"), "text": .string("Caption.[Image #1]")]),
+                    .object(["type": .string("attachment"), "name": .string("Image"), "mediaType": .string("image")])
+                ])])))
+            if fromLiveHead {
+                try await accept(fixture, page(.head, 2, "receipt", from: "boot", records: [receipt]))
+                try await resume(fixture)
+            } else {
+                try await resume(fixture)
+                try await accept(fixture, page(.before, 2, "older", from: "resume-after-before", epoch: "after", records: [receipt]))
+            }
+            await fixture.core.releaseLease(lease, result: .submissionAcknowledged)
+            let settled = await statuses(fixture)
+            XCTAssertEqual(settled, [fromLiveHead ? .observed : .unconfirmed])
+        }
+    }
+
+    func testInconclusiveClaudeImageKeepsItsWarningAfterReaderProtectionExpires() async throws {
+        let clock = AgentReceiptTestClock()
+        let core = AgentCenterRuntime(outgoingReceiptPresentationNow: { clock.now },
+            outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+        let fixture = try await fixture(core: core)
+        let lease = try await send(fixture, text: "\"/tmp/a.png\" Caption.", result: .submissionAcknowledged)
+        await core.releaseIngestionWindow(for: fixture.id)
+        let before = await core.snapshot(for: fixture.id)
+        XCTAssertEqual(before?.outgoingMessages?.map(\.status), [.unconfirmed])
+        XCTAssertEqual(before?.ingestionWindow?.retainsOutgoing, true)
+
+        clock.advance(by: AgentCenterRuntime.outgoingReceiptPresentationWindow)
+        let expired = await core.awaitOutgoingReceiptPresentationExpiry(lease)
+        XCTAssertTrue(expired)
+        let published = await core.outgoingReceiptPresentationExpirySnapshot(lease)
+        XCTAssertEqual(published?.snapshot?.ingestionWindow?.retainsOutgoing, false)
+        XCTAssertEqual(published?.snapshot?.outgoingMessages?.map(\.status), [.unconfirmed])
+        await core.releaseIngestionWindow(for: fixture.id)
+        let released = await core.ingestionWindowSnapshot(for: fixture.id)
+        XCTAssertNil(released)
+    }
+
+    func testFourUnverifiedPhysicalSendsLeaveRoomForAFifthReader() async throws {
+        let core = AgentCenterRuntime()
+        let host = UUID()
+        var readers: [Fixture] = []
+        for index in 0..<4 {
+            let reader = try await fixture(core: core, host: host, session: "unverified-\(index)")
+            let lease = try await send(reader, result: nil)
+            try await core.markOutgoingWillSubmit(lease)
+            await core.releaseIngestionWindow(for: reader.id)
+            let active = await core.ingestionWindowSnapshot(for: reader.id)
+            XCTAssertEqual(active?.retainsOutgoing, true)
+
+            await core.releaseLease(lease, result: .failed)
+            let completed = await core.snapshot(for: reader.id)
+            XCTAssertEqual(completed?.ingestionWindow?.retainsOutgoing, false)
+            readers.append(reader)
+        }
+        let oldest = readers[0]
+        await core.releaseIngestionWindow(for: oldest.id)
+        let released = await core.ingestionWindowSnapshot(for: oldest.id)
+        XCTAssertNil(released)
+        let fifth = try await fixture(core: core, host: host, session: "fifth")
+        for reader in Array(readers.dropFirst()) + [fifth] {
+            let window = await core.ingestionWindowSnapshot(for: reader.id)
+            XCTAssertNotNil(window)
+        }
+        for reader in readers {
+            let retained = await statuses(reader)
+            XCTAssertEqual(retained, [.unconfirmed])
+        }
+    }
+
+    func testFourExpiredAcknowledgedCommandsLeaveRoomForAFifthReader() async throws {
+        let clock = AgentReceiptTestClock()
+        let core = AgentCenterRuntime(outgoingReceiptPresentationNow: { clock.now },
+            outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) })
+        let host = UUID(), carrier = UUID()
+        func reader(_ index: Int) async throws -> Fixture {
+            try await fixture(core: core, host: host, session: "command-\(index)", liveSessionID: carrier, paneID: "%\(index)")
+        }
+        let command = try XCTUnwrap(AgentProjectionRecord(sequence: 20, recordID: "compact",
+            record: .object(["type": .string("message"), "role": .string("system"),
+                "text": .string("<command-name>/compact</command-name>")]),
+            sourceOffset: 150, revision: 1, receiptSourceIdentity: "jsonl:1:2", receiptSourceOffset: 150))
+        var sends: [(Fixture, AgentActionLease)] = []
+        for index in 1...4 {
+            let thread = try await reader(index)
+            let lease = try await send(thread, text: "/compact", result: nil)
+            try await core.markOutgoingWillSubmit(lease)
+            await core.releaseLease(lease, result: .verified)
+            try await accept(thread, page(.head, 2, "command", from: "boot", records: [command]))
+            let before = await core.snapshot(for: thread.id)
+            XCTAssertEqual(before?.messages.last?.slashCommandLine, "/compact")
+            XCTAssertEqual(before?.outgoingMessages?.map(\.status), [.awaitingReceipt])
+            XCTAssertEqual(before?.ingestionWindow?.retainsOutgoing, true)
+            sends.append((thread, lease))
+        }
+
+        clock.advance(by: AgentCenterRuntime.outgoingReceiptPresentationWindow)
+        for (_, lease) in sends {
+            let expired = await core.awaitOutgoingReceiptPresentationExpiry(lease)
+            XCTAssertTrue(expired)
+            let published = await core.outgoingReceiptPresentationExpirySnapshot(lease)
+            XCTAssertEqual(published?.snapshot?.outgoingMessages, [])
+            XCTAssertEqual(published?.snapshot?.ingestionWindow?.retainsOutgoing, false)
+        }
+
+        let oldest = sends[0].0
+        await core.releaseIngestionWindow(for: oldest.id)
+        let released = await core.ingestionWindowSnapshot(for: oldest.id)
+        XCTAssertNil(released)
+        let fifth = try await reader(5)
+        for thread in sends.dropFirst().map({ $0.0 }) + [fifth] {
+            let window = await core.ingestionWindowSnapshot(for: thread.id)
+            XCTAssertNotNil(window)
+        }
+    }
+
+    func testReceiptBoundToAPreviousReaderEpochDoesNotPinItsReplacement() async throws {
+        for legacy in [false, true] {
+            let fixture = try await fixture()
+            try await send(fixture, unavailable: !legacy, result: legacy ? .failed : .verified, legacy: legacy)
+            let original = await fixture.core.ingestionWindowSnapshot(for: fixture.id)
+            XCTAssertEqual(original?.retainsOutgoing, true)
+            try await resume(fixture)
+            let replaced = await fixture.core.ingestionWindowSnapshot(for: fixture.id)
+            XCTAssertEqual(replaced?.retainsOutgoing, false)
+            await fixture.core.releaseIngestionWindow(for: fixture.id)
+            let released = await fixture.core.ingestionWindowSnapshot(for: fixture.id)
+            XCTAssertNil(released)
+            let kept = await statuses(fixture)
+            XCTAssertEqual(kept, [legacy ? .unconfirmed : .sentUnconfirmed])
+        }
+    }
+
+    func testGlobalEvictionContinuesPastARetainedReceipt() async throws {
+        let fixture = try await fixture()
+        try await send(fixture)
+
+        // Each bootstrap retains about 390 KiB of records, messages and replay data.
+        let text = String(repeating: "x", count: 12_000)
+        let records = (1...8).map { record(UInt64($0), text, role: "assistant", offset: UInt64($0)) }
+        let bootstrap = try page(.bootstrap, 1, "boot", records: records)
+        var windows: [AgentThreadID] = []
+        for index in 0..<4 {
+            let id = AgentThreadID(hostID: fixture.id.hostID, providerID: .claude, providerSessionID: "window-\(index)")!
+            await fixture.core.register(.init(id: id, providerName: "Claude", availability: .init(content: true,
+                status: true, actions: false, spawn: false, fork: false, search: false)))
+            let applied = await fixture.core.apply(page: bootstrap, to: id)
+            XCTAssertTrue(applied.accepted)
+            windows.append(id)
+        }
+        await fixture.core.select(threadID: windows[0])
+        await fixture.core.configure(budget: .init(perThreadBytes: 1 << 20, globalBytes: 1 << 20))
+        let evicted = await fixture.core.takeIngestionEvictions()
+        XCTAssertEqual(evicted, [fixture.id, windows[1], windows[2]])
+        for id in windows {
+            let snapshot = await fixture.core.snapshot(for: id)
+            XCTAssertEqual(snapshot?.messages.count, evicted.contains(id) ? 0 : records.count)
+        }
+
+        // A background bootstrap needs room while the oldest window is on screen.
+        let reopened = await fixture.core.apply(page: bootstrap, to: windows[1])
+        XCTAssertTrue(reopened.accepted)
+        let nextEvictions = await fixture.core.takeIngestionEvictions()
+        XCTAssertEqual(nextEvictions, [windows[3]])
+        let selected = await fixture.core.snapshot(for: windows[0])
+        XCTAssertEqual(selected?.messages.count, records.count)
+
+        let pending = await statuses(fixture)
+        XCTAssertEqual(pending, [.sentUnconfirmed])
+        try await accept(fixture, page(.bootstrap, 1, "receipt", records: [record(20, "same", offset: 150)]))
+        let settled = await statuses(fixture)
+        XCTAssertEqual(settled, [.observed])
+    }
+
+    func testKnownOrderShiftTranslatesClaimedReceiptFenceForANewSend() async throws {
+        let fixture = try await fixture(provider: .codex)
+        try await send(fixture, text: "first", unavailable: true)
+        try await accept(fixture, page(.head, 2, "first-receipt", from: "boot", records: [
+            record(10, "anchor", role: "assistant", offset: 50), record(500, "first", offset: 500, physical: nil)]))
+        let first = await statuses(fixture)
+        XCTAssertEqual(first, [.observed])
+        let rebased = [record(1, "first", offset: 500, physical: nil, id: "r-500"),
+            record(2, "new head", role: "assistant", offset: 600, physical: nil, id: "r-600")]
+        try await accept(fixture, page(.bootstrap, 1, "rebased", records: rebased))
+        try await send(fixture, text: "second", unavailable: true)
+        try await accept(fixture, page(.head, 2, "second-receipt", from: "rebased", records:
+            rebased + [record(3, "second", offset: 700, physical: nil, id: "r-700")]))
+        let second = await statuses(fixture)
+        XCTAssertEqual(second, [.observed, .observed], "the old coordinate space cannot fence a new send's receipt")
+    }
+
+    func testUnknownOrderSpaceDoesNotFenceANewSendOrSettleAPreviousSend() async throws {
+        let fixture = try await fixture(provider: .codex)
+        try await send(fixture, text: "first", unavailable: true)
+        try await accept(fixture, page(.head, 2, "first-receipt", from: "boot", records: [
+            record(10, "anchor", role: "assistant", offset: 50), record(500, "first", offset: 500, physical: nil)]))
+        let first = await statuses(fixture)
+        XCTAssertEqual(first, [.observed])
+        try await send(fixture, text: "pending", unavailable: true)
+        let rebased = [record(1, "pending", offset: 1, physical: nil, id: "unrelated-past"),
+            record(2, "new head", role: "assistant", offset: 2, physical: nil, id: "unrelated-head")]
+        try await accept(fixture, page(.bootstrap, 1, "no-overlap", records: rebased))
+        let pending = await statuses(fixture)
+        XCTAssertEqual(pending, [.observed, .sentUnconfirmed], "pre-rebase dispatch protection remains")
+        try await send(fixture, text: "second", unavailable: true)
+        try await accept(fixture, page(.head, 2, "new-receipt", from: "no-overlap", records:
+            rebased + [record(3, "second", offset: 3, physical: nil, id: "new-receipt")]))
+        let second = await statuses(fixture)
+        XCTAssertEqual(second, [.observed, .sentUnconfirmed, .observed], "an incomparable global fence cannot strand a new send")
+    }
+
+    func testBacktickedPathsSettleAsOrdinaryPrompts() async throws {
+        for provider in [AgentProviderID.claude, .codex] {
+            let fixture = try await fixture(provider: provider)
+            let prompt = "`/tmp/example`"
+            try await send(fixture, text: prompt)
+            try await accept(fixture, page(.head, 2, "receipt", from: "boot", records: [
+                record(10, "anchor", role: "assistant", offset: 50),
+                record(20, prompt, offset: 150),
+            ]))
+            let snapshot = await fixture.core.snapshotWithPrompts(for: fixture.id)
+            XCTAssertEqual(snapshot?.thread.outgoingMessages?.map(\.status), [.observed])
+            XCTAssertEqual(snapshot?.prompts.first?.line, prompt)
+            XCTAssertEqual(snapshot?.prompts.first?.isCommand, false)
+        }
     }
 
     func testBackgroundResumeSettlesAReceiptInAnOlderCanonicalPage() async throws {

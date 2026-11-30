@@ -60,6 +60,13 @@ public interface TerminalViewClient {
 
     boolean onLongPress(MotionEvent event);
 
+    /** Resolve once at selection start, using scrollback-relative terminal cells. */
+    @Nullable
+    default com.bambouville.tessera.terminal.TerminalLinkDetector.Link linkAt(int row, int column) { return null; }
+
+    default void onOpenLink(String link) { }
+    default void onOpenLinkInBrowser(String link) { }
+
 
 
     boolean readControlKey();

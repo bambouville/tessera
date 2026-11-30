@@ -20,6 +20,17 @@ import XCTest
 @MainActor
 final class SystemPresentationTests: XCTestCase {
     private var window: UIWindow?
+    /// A view a test pushed (the key detail on iPhone) can render again after
+    /// its window is torn down, during a later test. A released container
+    /// destroys the models that view still reads: a fatal error that ended
+    /// the run, not a failure. So containers outlive their tests.
+    private static var retainedContainers: [ModelContainer] = []
+
+    private func makeModelContainer() throws -> ModelContainer {
+        let container = try TesseraModelContainer.make(inMemory: true)
+        Self.retainedContainers.append(container)
+        return container
+    }
 
     // MARK: - The shared presenter
 
@@ -259,12 +270,12 @@ final class SystemPresentationTests: XCTestCase {
     /// The reported Mac bug: the chosen key file never reached the modal.
     func testKeyImportShowsTheChosenFile() throws {
         let key = try scratchFile("id_presentation_test", contents: "not parsed until import\n")
-        let container = try TesseraModelContainer.make(inMemory: true)
+        let container = try makeModelContainer()
         try host(
             ImportKeyModal(initialProtection: false, onClose: {}, onImported: { _ in })
                 .modelContainer(container)
         )
-        try activate("choose file…")
+        try activate("Choose File…")
         let picker = try presented(UIDocumentPickerViewController.self)
         try dismissPresented()
         picker.delegate?.documentPicker?(picker, didPickDocumentsAt: [key])
@@ -347,14 +358,14 @@ final class SystemPresentationTests: XCTestCase {
 
     func testDiagnosticsExportOpensTheShareSheet() throws {
         try host(DiagnosticsSettingsView(onUploadLog: {}))
-        try activate("export log")
+        try activate("Export Log")
         let sheet = try presented(UIActivityViewController.self)
         assertAnchoredInTestWindow(sheet)
         try finishSharing(sheet)
     }
 
     func testPublicKeyShareOpensTheShareSheet() throws {
-        let container = try TesseraModelContainer.make(inMemory: true)
+        let container = try makeModelContainer()
         let key = StoredKey(
             id: UUID(),
             name: "presentation test key",
@@ -365,16 +376,31 @@ final class SystemPresentationTests: XCTestCase {
         container.mainContext.insert(key)
         try container.mainContext.save()
         try host(
-            KeysPageView()
+            NavigationStack { KeysPageView() }
                 .modelContainer(container)
                 .environment(AppearancePreferences())
                 .environment(ConnectionActivityStore.shared)
         )
-        if UIDevice.current.userInterfaceIdiom == .phone {
-            // Phones open a key from the list; larger layouts select one.
-            try activate(matching: "the key row") { $0.contains(key.name) }
+        // Both size classes now push key details from the grouped list.
+        try activate(matching: "the key row") { $0.contains(key.name) }
+        settleOnScreen()
+        func scrollViews(in view: UIView) -> [UIScrollView] {
+            ((view as? UIScrollView).map { [$0] } ?? [])
+                + view.subviews.flatMap { scrollViews(in: $0) }
         }
-        try activate("share public key")
+        for _ in 0..<8 {
+            if let window, Self.accessibilityElement(in: window, matching: { $0 == "Share Public Key" }, depth: 0) != nil { break }
+            guard let window,
+                  let scroll = scrollViews(in: window).filter({ $0.window != nil && $0.contentSize.height > $0.bounds.height })
+                    .max(by: { $0.bounds.height < $1.bounds.height }) else { break }
+            let bottom = max(-scroll.adjustedContentInset.top,
+                scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom)
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x,
+                y: min(bottom, scroll.contentOffset.y + scroll.bounds.height * 0.6)), animated: false)
+            scroll.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        }
+        try activate("Share Public Key")
         let sheet = try presented(UIActivityViewController.self)
         assertAnchoredInTestWindow(sheet)
         try finishSharing(sheet)
@@ -398,7 +424,7 @@ final class SystemPresentationTests: XCTestCase {
         guard case let .ready(cached) = store.shareableFile(for: tab.id) else { return XCTFail("the fixture's copy is whole") }
         let box = ArtifactShareProbeBox()
         try host(ArtifactShareProbe(store: store, tab: tab, box: box))
-        try activate("share file")
+        try activate("Share File")
         // A first share sheet in a process can take long to present on a
         // loaded host; wait as long as the other share tests' worst case.
         let sheet = try presented(UIActivityViewController.self, timeout: 60)

@@ -1,0 +1,18 @@
+{
+  "Copy Link": {
+    "fr": "Copier le lien",
+    "de": "Link kopieren",
+    "es": "Copiar enlace",
+    "ja": "リンクをコピー",
+    "zh-Hans": "复制链接",
+    "zh-Hant": "複製連結"
+  },
+  "Open %@": {
+    "fr": "Ouvrir %@",
+    "de": "%@ öffnen",
+    "es": "Abrir %@",
+    "ja": "%@ を開く",
+    "zh-Hans": "打开 %@",
+    "zh-Hant": "開啟 %@"
+  }
+}

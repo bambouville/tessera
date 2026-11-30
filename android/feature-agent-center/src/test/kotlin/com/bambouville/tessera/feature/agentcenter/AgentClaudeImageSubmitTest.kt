@@ -27,6 +27,18 @@ import sun.misc.Unsafe
  * there is no presenter clock/delay injection and no copied submission loop here.
  */
 class AgentClaudeImageSubmitTest {
+    @Test fun textThenAttachedImageSendsOneReturnWithCustomStatusLine() = runBlocking {
+        val rendered = "Inspect the pixel\n[Image #1]"
+        val footer = "─".repeat(56) + "\n  Fixture status\n  ⏸ manual mode on"
+        val rig = Rig(listOf(rendered), listOf(rendered, ""), footer = footer)
+        try {
+            rig.send("Inspect the pixel", attachmentPath = "/tmp/shot.png")
+            rig.assertOutcome("success")
+            rig.assertWrites("\u001b[200~Inspect the pixel\n\u001b[201~\u001b[200~\"/tmp/shot.png\"\u001b[201~", returnSent = true)
+            assertEquals(listOf(rendered, ""), rig.endpoint.afterReturn.toList())
+        } finally { rig.close() }
+    }
+
     @Test fun imageWaitsForMarkersThenForRecognizedEmptyComposer() = runBlocking {
         val rig = Rig(listOf(IMAGE_DRAFT, MARKERS), listOf(MARKERS, null, ""))
         try {
@@ -57,6 +69,22 @@ class AgentClaudeImageSubmitTest {
             assertEquals(List(40) { MARKERS }, rig.endpoint.afterReturn.toList())
             assertNull(rig.presenter.state.value.sendAnywayNotice)
         } finally { rig.close() }
+    }
+
+    @Test fun onlyAnUnprovenDepartureWindowReportsTheKeyAcknowledgment() = runBlocking {
+        for ((frames, result) in listOf(
+            listOf(null) to "submissionAcknowledged",
+            listOf(MARKERS, null) to "verificationFailed",
+        )) {
+            val rig = Rig(listOf(MARKERS), frames)
+            try {
+                rig.send(IMAGE_DRAFT)
+                rig.assertOutcome(result)
+                rig.assertWrites(IMAGE_INSERTION, returnSent = true)
+                assertEquals(List(40) { frames.getOrElse(it) { frames.last() } }, rig.endpoint.afterReturn.toList())
+                assertNull(rig.presenter.state.value.sendAnywayNotice)
+            } finally { rig.close() }
+        }
     }
 
     @Test fun unchangedLiteralDraftFallsBackOnlyAfterFortyAttemptsWithoutDeparturePolling() = runBlocking {
@@ -109,14 +137,14 @@ class AgentClaudeImageSubmitTest {
         }
     }
 
-    private class Rig(beforeReturn: List<String?>, afterReturn: List<String?>) {
+    private class Rig(beforeReturn: List<String?>, afterReturn: List<String?>, footer: String = "────\n? for shortcuts") {
         private val dispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
         private val scope = CoroutineScope(SupervisorJob() + dispatcher)
         private val registry = LiveAgentSessionRegistry()
         private val coordinator = AndroidAgentSessionCoordinator(registry)
         private val integration = AgentSessionIntegrationCoordinator(coordinator.directory, scope, coordinator)
         private val runtime = coordinator.runtime()
-        val endpoint = Endpoint(beforeReturn, afterReturn)
+        val endpoint = Endpoint(beforeReturn, afterReturn, footer)
         private val registration = registry.register(endpoint)
         val logs = CopyOnWriteArrayList<Pair<String, Map<String, String>>>()
         private val verificationModes = CopyOnWriteArrayList<String>()
@@ -136,7 +164,7 @@ class AgentClaudeImageSubmitTest {
             } }
         }
 
-        suspend fun send(text: String) {
+        suspend fun send(text: String, attachmentPath: String? = null) {
             withContext(dispatcher) {
                 val transcript = Base64.getUrlEncoder().withoutPadding()
                     .encodeToString("/fixture/claude-image-submit".encodeToByteArray())
@@ -151,8 +179,9 @@ class AgentClaudeImageSubmitTest {
                     canonicalAgentThreadKey(endpoint.binding.value.hostID, "claude", "claude-image-submit"))
                 presenter.select(detail.row.key)
                 presenter.setDraft(detail.row.key, text)
+                if (attachmentPath != null) presenter.appendDraft(detail.row.key, quoteAgentAttachmentPath(attachmentPath))
                 // Public normal-send entry point; never invoke Send anyway.
-                assertTrue(presenter.requestAction(detail, "send", text))
+                assertTrue(presenter.requestAction(detail, "send", presenter.state.value.drafts.getValue(detail.row.key)))
             }
             await { it.sendingThreads.isEmpty() && logs.any { entry -> entry.first == "agent_action_finished" } }
             assertEquals(listOf("required"), verificationModes.toList())
@@ -189,7 +218,7 @@ class AgentClaudeImageSubmitTest {
         private fun field(name: String) = AgentCenterPresenter::class.java.getDeclaredField(name).also { it.isAccessible = true }
     }
 
-    private class Endpoint(private val before: List<String?>, private val after: List<String?>) : AgentSessionEndpoint {
+    private class Endpoint(private val before: List<String?>, private val after: List<String?>, private val footer: String) : AgentSessionEndpoint {
         override val key = AgentSessionKey(UUID.randomUUID().toString(), 1)
         override val binding = MutableStateFlow(AgentEndpointBinding(key, UUID.randomUUID().toString(),
             AgentEndpointTransport.MOSH_TMUX, tmuxSession = "fixture", windowID = "@1", paneID = "%75"))
@@ -223,9 +252,11 @@ class AgentClaudeImageSubmitTest {
         // null is a coherent capture during a redraw with no recognizable
         // composer. It must not be confused with an empty Claude prompt.
         private fun screen(body: String?): AgentTerminalObservation {
-            val lines = body?.split('\n')?.mapIndexed { index, line -> if (index == 0) "❯ $line" else "  $line" }
-                ?: listOf("redrawing")
-            return AgentTerminalObservation(binding.value, (lines.joinToString("\n") + "\n────\n? for shortcuts").encodeToByteArray(),
+            val lines = body?.let {
+                val draft = it.split('\n').mapIndexed { index, line -> if (index == 0) "❯ $line" else "  $line" }
+                listOf(footer.substringBefore('\n')) + draft
+            } ?: listOf("redrawing")
+            return AgentTerminalObservation(binding.value, (lines.joinToString("\n") + "\n$footer").encodeToByteArray(),
                 truncated = false, authoritative = true, currentCursorLine = lines.last(), cursorRow = lines.lastIndex,
                 cursorColumn = lines.last().length, cursorVisible = true)
         }

@@ -1,0 +1,60 @@
+{
+  "%lld comments": {
+    "en": {
+      "one": "%lld comment",
+      "other": "%lld comments"
+    },
+    "fr": {
+      "one": "%lld commentaire",
+      "other": "%lld commentaires",
+      "many": "%lld commentaires"
+    },
+    "de": {
+      "one": "%lld Kommentar",
+      "other": "%lld Kommentare"
+    },
+    "es": {
+      "one": "%lld comentario",
+      "other": "%lld comentarios",
+      "many": "%lld comentarios"
+    },
+    "ja": {
+      "other": "コメント %lld 件"
+    },
+    "zh-Hans": {
+      "other": "%lld 条评论"
+    },
+    "zh-Hant": {
+      "other": "%lld 則評論"
+    }
+  },
+  "%lld unsent comments": {
+    "en": {
+      "one": "%lld unsent comment",
+      "other": "%lld unsent comments"
+    },
+    "fr": {
+      "one": "%lld commentaire non envoyé",
+      "other": "%lld commentaires non envoyés",
+      "many": "%lld commentaires non envoyés"
+    },
+    "de": {
+      "one": "%lld ungesendeter Kommentar",
+      "other": "%lld ungesendete Kommentare"
+    },
+    "es": {
+      "one": "%lld comentario sin enviar",
+      "other": "%lld comentarios sin enviar",
+      "many": "%lld comentarios sin enviar"
+    },
+    "ja": {
+      "other": "未送信のコメント %lld 件"
+    },
+    "zh-Hans": {
+      "other": "%lld 条未发送评论"
+    },
+    "zh-Hant": {
+      "other": "%lld 則未傳送評論"
+    }
+  }
+}

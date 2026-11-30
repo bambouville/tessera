@@ -32,9 +32,9 @@ struct BootstrapCredentialChecklistItem: Identifiable, Equatable, Sendable {
 
     var actionLabel: LocalizedStringResource {
         switch authenticationHint {
-        case .publicKey: return "authorize this device"
-        case .password: return "password on first connect"
-        case .none: return "credential on first connect"
+        case .publicKey: return "Authorize This Device"
+        case .password: return "Password on First Connect"
+        case .none: return "Credential on First Connect"
         }
     }
 

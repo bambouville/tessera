@@ -5,8 +5,15 @@ public enum AgentProcessSnapshotCommand {
     public static let outputLineLimit = 64
     public static let outputColumnLimit = 1_000
     public static let maximumExpectedOutputBytes = outputLineLimit * (outputColumnLimit + 1)
+    /// The app gives up on a snapshot after 6 s
+    /// (`AgentReadRecoveryPolicy.processProofTimeoutMilliseconds`); the probe
+    /// ends itself a little later.
+    public static let hostDeadlineSeconds = 8
 
-    public static func makeCommand(rootPID: Int?, expectedPID: Int? = nil) -> String {
+    /// The probe ends itself at `deadlineSeconds` (`AgentHostDeadline`).
+    public static func makeCommand(rootPID: Int?, expectedPID: Int? = nil,
+                                   deadlineSeconds: Int = hostDeadlineSeconds) -> String {
+        let watchdog = AgentHostDeadline.watchdog(seconds: deadlineSeconds)
         let rootAssignment: String
         if let rootPID, rootPID > 0 {
             rootAssignment = "r=\(rootPID); "
@@ -26,7 +33,7 @@ public enum AgentProcessSnapshotCommand {
         }
 
         let expected = expectedPID.flatMap { $0 > 1 ? $0 : nil } ?? 0
-        return rootAssignment
+        return watchdog + rootAssignment
         + "u=$(id -un 2>/dev/null || whoami 2>/dev/null || printf ''); "
         + "{ "
         + "if [ -n \"$u\" ]; then "
@@ -51,7 +58,7 @@ public enum AgentProcessSnapshotCommand {
         + "END { expected=\(expected); for (pid in line) if (pid != expected && attached(tty[pid]) && root != \"\" && inside(pid)) print line[pid]; "
         + "if (expected in line && attached(tty[expected]) && root != \"\" && inside(expected)) print line[expected] }"
         + "' "
-        + "| tail -n \(outputLineLimit) | cut -c 1-\(outputColumnLimit); exit 0"
+        + "| tail -n \(outputLineLimit) | cut -c 1-\(outputColumnLimit); \(AgentHostDeadline.stop); exit 0"
     }
 
 }

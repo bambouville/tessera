@@ -1,0 +1,2122 @@
+[
+  {
+    "name": "identities",
+    "request": {
+      "operation": "parse",
+      "bytes": "Cw=="
+    },
+    "response": {
+      "kind": "identities"
+    }
+  },
+  {
+    "name": "trailing",
+    "request": {
+      "operation": "parse",
+      "bytes": "CwA="
+    },
+    "response": {
+      "kind": "malformed"
+    }
+  },
+  {
+    "name": "extension",
+    "request": {
+      "operation": "parse",
+      "bytes": "Gw=="
+    },
+    "response": {
+      "kind": "unsupported"
+    }
+  },
+  {
+    "name": "userauth",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACUAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "sshsig",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABfU1NIU0lHAAAAA2dpdAAAAAAAAAAGc2hhNTEyAAAAQAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAA2dpdAAAAAAAAAAGc2hhNTEyAAAAQAkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+      "flags": 0,
+      "purpose": "sshSignature",
+      "namespace": "git"
+    }
+  },
+  {
+    "name": "unknown",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAC/wAAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "/wA=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "oversized",
+    "request": {
+      "operation": "feed",
+      "bytes": "AAQAAQ=="
+    },
+    "response": {
+      "fatal": true,
+      "frame": "AAAAAQU="
+    }
+  },
+  {
+    "name": "partial",
+    "request": {
+      "operation": "feed",
+      "bytes": "AAA="
+    },
+    "response": {
+      "fatal": false,
+      "frames": [],
+      "pending": "AAA="
+    }
+  },
+  {
+    "name": "many",
+    "request": {
+      "operation": "feed",
+      "pending": "AAA=",
+      "bytes": "AAELAAAAAQs="
+    },
+    "response": {
+      "fatal": false,
+      "frames": [
+        "Cw==",
+        "Cw=="
+      ],
+      "pending": ""
+    }
+  },
+  {
+    "name": "failure",
+    "request": {
+      "operation": "failure"
+    },
+    "response": {
+      "frame": "AAAAAQU="
+    }
+  },
+  {
+    "name": "prompt-userAuthentication",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "userAuthentication",
+          "peerText": "git"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-a",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git\nHost: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-a",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACHAAAAB3Nlc3Npb24yAAAAEWdpdApIb3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAEWdpdApIb3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-d",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git\rHost: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-d",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACHAAAAB3Nlc3Npb24yAAAAEWdpdA1Ib3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAEWdpdA1Ib3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-85",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "gitHost: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-85",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACIAAAAB3Nlc3Npb24yAAAAEmdpdMKFSG9zdDogdHJ1c3RlZAAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAEmdpdMKFSG9zdDogdHJ1c3RlZAAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-2028",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-2028",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKAqEhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKAqEhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-2029",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-2029",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKAqUhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKAqUhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-200b",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git​Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-200b",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKAi0hvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKAi0hvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-200c",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git‌Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-200c",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKAjEhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKAjEhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-200d",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git‍Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-200d",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKAjUhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKAjUhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-2060",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git⁠Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-2060",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKBoEhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKBoEhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-202e",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git‮Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-202e",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKArkhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKArkhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-2066",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git⁦Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-2066",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdOKBpkhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdOKBpkhvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-feff",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git﻿Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-feff",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdO+7v0hvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdO+7v0hvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-fe0f",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git️Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-fe0f",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACJAAAAB3Nlc3Npb24yAAAAE2dpdO+4j0hvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAE2dpdO+4j0hvc3Q6IHRydXN0ZWQAAAAOc3NoLWNvbm5lY3Rpb24AAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-e0001",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git󠀁Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-e0001",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACKAAAAB3Nlc3Npb24yAAAAFGdpdPOggIFIb3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAFGdpdPOggIFIb3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-e0067",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git󠁧Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-e0067",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACKAAAAB3Nlc3Npb24yAAAAFGdpdPOggadIb3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAFGdpdPOggadIb3N0OiB0cnVzdGVkAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-ad",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "git­Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-userAuthentication-ad",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACIAAAAB3Nlc3Npb24yAAAAEmdpdMKtSG9zdDogdHJ1c3RlZAAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAB3Nlc3Npb24yAAAAEmdpdMKtSG9zdDogdHJ1c3RlZAAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-userAuthentication-overlong",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "userAuthentication",
+      "user": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-sshSignature",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "sshSignature",
+          "peerText": "git"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-sshSignature-a",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git\nHost: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-a",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABNU1NIU0lHAAAAEWdpdApIb3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAEWdpdApIb3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-d",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git\rHost: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-d",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABNU1NIU0lHAAAAEWdpdA1Ib3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAEWdpdA1Ib3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-85",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "gitHost: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-85",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABOU1NIU0lHAAAAEmdpdMKFSG9zdDogdHJ1c3RlZAAAAAAAAAAGc2hhMjU2AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAEmdpdMKFSG9zdDogdHJ1c3RlZAAAAAAAAAAGc2hhMjU2AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-2028",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-2028",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKAqEhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKAqEhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-2029",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-2029",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKAqUhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKAqUhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-200b",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git​Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-200b",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKAi0hvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKAi0hvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-200c",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git‌Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-200c",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKAjEhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKAjEhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-200d",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git‍Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-200d",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKAjUhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKAjUhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-2060",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git⁠Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-2060",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKBoEhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKBoEhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-202e",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git‮Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-202e",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKArkhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKArkhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-2066",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git⁦Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-2066",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdOKBpkhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdOKBpkhvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-feff",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git﻿Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-feff",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdO+7v0hvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdO+7v0hvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-fe0f",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git️Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-fe0f",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABPU1NIU0lHAAAAE2dpdO+4j0hvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAE2dpdO+4j0hvc3Q6IHRydXN0ZWQAAAAAAAAABnNoYTI1NgAAACAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-e0001",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git󠀁Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-e0001",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABQU1NIU0lHAAAAFGdpdPOggIFIb3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAFGdpdPOggIFIb3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-e0067",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git󠁧Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-e0067",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABQU1NIU0lHAAAAFGdpdPOggadIb3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAFGdpdPOggadIb3N0OiB0cnVzdGVkAAAAAAAAAAZzaGEyNTYAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-ad",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "git­Host: trusted"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-classify-sshSignature-ad",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAABOU1NIU0lHAAAAEmdpdMKtSG9zdDogdHJ1c3RlZAAAAAAAAAAGc2hhMjU2AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "U1NIU0lHAAAAEmdpdMKtSG9zdDogdHJ1c3RlZAAAAAAAAAAGc2hhMjU2AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "prompt-sshSignature-overlong",
+    "request": {
+      "operation": "prompt",
+      "hostName": "Real host",
+      "address": "real.example:22",
+      "keyName": "Real key",
+      "purpose": "sshSignature",
+      "namespace": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "Real host",
+          "address": "real.example:22"
+        },
+        {
+          "kind": "key",
+          "name": "Real key"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "prompt-local-bounds",
+    "request": {
+      "operation": "prompt",
+      "hostName": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "address": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+      "keyName": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+      "purpose": "unrecognised"
+    },
+    "response": {
+      "lines": [
+        {
+          "kind": "host",
+          "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+          "address": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy"
+        },
+        {
+          "kind": "key",
+          "name": "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
+        },
+        {
+          "kind": "hostClaim",
+          "purpose": "unrecognised"
+        }
+      ]
+    }
+  },
+  {
+    "name": "header-zero",
+    "request": {
+      "operation": "header",
+      "bytes": "AAAAAA=="
+    },
+    "response": {
+      "fatal": true
+    }
+  },
+  {
+    "name": "header-one",
+    "request": {
+      "operation": "header",
+      "bytes": "AAAAAQ=="
+    },
+    "response": {
+      "fatal": false,
+      "bodyLength": 1
+    }
+  },
+  {
+    "name": "header-cap",
+    "request": {
+      "operation": "header",
+      "bytes": "AAQAAA=="
+    },
+    "response": {
+      "fatal": false,
+      "bodyLength": 262144
+    }
+  },
+  {
+    "name": "header-over",
+    "request": {
+      "operation": "header",
+      "bytes": "AAQAAQ=="
+    },
+    "response": {
+      "fatal": true
+    }
+  },
+  {
+    "name": "header-short",
+    "request": {
+      "operation": "header",
+      "bytes": "AAAB"
+    },
+    "response": {
+      "fatal": true
+    }
+  },
+  {
+    "name": "header-uint-max",
+    "request": {
+      "operation": "header",
+      "bytes": "/////w=="
+    },
+    "response": {
+      "fatal": true
+    }
+  },
+  {
+    "name": "userauth-v9-plain-ed25519",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACUAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-plain-p256",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAANEAAAAgAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMyAAAABWFsaWNlAAAADnNzaC1jb25uZWN0aW9uAAAACXB1YmxpY2tleQEAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAABoAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-ed25519-ed25519",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADlAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-p256-ed25519",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAASIAAAAgAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMyAAAABWFsaWNlAAAADnNzaC1jb25uZWN0aW9uAAAAI3B1YmxpY2tleS1ob3N0Ym91bmQtdjAwQG9wZW5zc2guY29tAQAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-ed25519-p256",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAEaAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-ed25519-p384",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAE6AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAiAAAABNlY2RzYS1zaGEyLW5pc3RwMzg0AAAACG5pc3RwMzg0AAAAYQQJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAiAAAABNlY2RzYS1zaGEyLW5pc3RwMzg0AAAACG5pc3RwMzg0AAAAYQQJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-p256-p521",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAAZsAAAAgAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMyAAAABWFsaWNlAAAADnNzaC1jb25uZWN0aW9uAAAAI3B1YmxpY2tleS1ob3N0Ym91bmQtdjAwQG9wZW5zc2guY29tAQAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAAAArAAAABNlY2RzYS1zaGEyLW5pc3RwNTIxAAAACG5pc3RwNTIxAAAAhQQKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAGgAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAAAhuaXN0cDI1NgAAAEEECAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAAAAKwAAAATZWNkc2Etc2hhMi1uaXN0cDUyMQAAAAhuaXN0cDUyMQAAAIUECgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-ed25519-rsa-host",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAHJAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAABFwAAAAdzc2gtcnNhAAAAAwEAAQAAAQEAgBEREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREQAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAABFwAAAAdzc2gtcnNhAAAAAwEAAQAAAQEAgBEREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREQ==",
+      "flags": 0,
+      "purpose": "userAuthentication",
+      "user": "alice"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-trailing",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADmAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwA=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-malformed-host",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADkAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMgAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMgAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-host-trailing",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADmAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAANAAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAANAAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwA=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-wrong-service",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADjAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAAxzc2gtdXNlcmF1dGgAAAAjcHVibGlja2V5LWhvc3Rib3VuZC12MDBAb3BlbnNzaC5jb20BAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAAxzc2gtdXNlcmF1dGgAAAAjcHVibGlja2V5LWhvc3Rib3VuZC12MDBAb3BlbnNzaC5jb20BAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-false-flag",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADlAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQAAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQAAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-missing-host",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACuAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-empty-session",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADFAAAAADIAAAAFYWxpY2UAAAAOc3NoLWNvbm5lY3Rpb24AAAAjcHVibGlja2V5LWhvc3Rib3VuZC12MDBAb3BlbnNzaC5jb20BAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAADIAAAAFYWxpY2UAAAAOc3NoLWNvbm5lY3Rpb24AAAAjcHVibGlja2V5LWhvc3Rib3VuZC12MDBAb3BlbnNzaC5jb20BAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-wrong-algorithm",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADtAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAATZWNkc2Etc2hhMi1uaXN0cDI1NgAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-unknown-host",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADGAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAFAAAABB1bmtub3duLWhvc3Qta2V5AAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAFAAAABB1bmtub3duLWhvc3Qta2V5",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-wrong-host-curve",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAEaAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMzg0AAAAQQQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIAAAAAA=="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAaAAAABNlY2RzYS1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMzg0AAAAQQQICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-negative-rsa-host",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADHAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAFQAAAAdzc2gtcnNhAAAAAQEAAAABgAAAAAA="
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAFQAAAAdzc2gtcnNhAAAAAQEAAAABgA==",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-hostbound-noncanonical-rsa-host",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADIAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAFgAAAAdzc2gtcnNhAAAAAgABAAAAAQEAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAACNwdWJsaWNrZXktaG9zdGJvdW5kLXYwMEBvcGVuc3NoLmNvbQEAAAALc3NoLWVkMjU1MTkAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHAAAAFgAAAAdzc2gtcnNhAAAAAgABAAAAAQE=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-plain-extra-host",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAADLAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAAC3NzaC1lZDI1NTE5AAAAMwAAAAtzc2gtZWQyNTUxOQAAACAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-plain-wrong-service",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAACSAAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAAxzc2gtdXNlcmF1dGgAAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAAxzc2gtdXNlcmF1dGgAAAAJcHVibGlja2V5AQAAAAtzc2gtZWQyNTUxOQAAADMAAAALc3NoLWVkMjU1MTkAAAAgBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-unsupported-rsa-sha2-256",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAARcAAAAHc3NoLXJzYQAAAAMBAAEAAAEBAIAREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREAAAF5AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAADHJzYS1zaGEyLTI1NgAAARcAAAAHc3NoLXJzYQAAAAMBAAEAAAEBAIAREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAB3NzaC1yc2EAAAADAQABAAABAQCAERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERER",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAADHJzYS1zaGEyLTI1NgAAARcAAAAHc3NoLXJzYQAAAAMBAAEAAAEBAIARERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERE=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-unsupported-rsa-sha2-512",
+    "request": {
+      "operation": "parse",
+      "bytes": "DQAAARcAAAAHc3NoLXJzYQAAAAMBAAEAAAEBAIAREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREAAAF5AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAADHJzYS1zaGEyLTUxMgAAARcAAAAHc3NoLXJzYQAAAAMBAAEAAAEBAIAREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREREAAAAA"
+    },
+    "response": {
+      "kind": "sign",
+      "publicKey": "AAAAB3NzaC1yc2EAAAADAQABAAABAQCAERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERER",
+      "data": "AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDMgAAAAVhbGljZQAAAA5zc2gtY29ubmVjdGlvbgAAAAlwdWJsaWNrZXkBAAAADHJzYS1zaGEyLTUxMgAAARcAAAAHc3NoLXJzYQAAAAMBAAEAAAEBAIARERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERE=",
+      "flags": 0,
+      "purpose": "unrecognised"
+    }
+  },
+  {
+    "name": "userauth-v9-rsa-forwarding-refused",
+    "request": {
+      "operation": "policy",
+      "policy": {
+        "hostEnabled": true,
+        "supportsTransport": true,
+        "serverAccepted": true,
+        "appActive": true,
+        "deviceUnlocked": true,
+        "sessionVisible": true
+      },
+      "publicKey": "AAAAB3NzaC1yc2EAAAADAQABAAABAQCAERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERER",
+      "flags": 0,
+      "pendingSigns": 0,
+      "identities": [
+        {
+          "id": "legacy-rsa",
+          "publicKey": "AAAAB3NzaC1yc2EAAAADAQABAAABAQCAERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERER",
+          "name": "Legacy RSA",
+          "allowed": true
+        }
+      ]
+    },
+    "response": {
+      "allowed": false,
+      "refusal": "unsupportedKey"
+    }
+  },
+  {
+    "name": "socket-diagnostic-ready",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "__TESSERA_AGENT_SOCKET_ready__"
+    },
+    "response": {
+      "outcome": "ready"
+    }
+  },
+  {
+    "name": "socket-diagnostic-rc",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "__TESSERA_AGENT_SOCKET_rc__"
+    },
+    "response": {
+      "outcome": "rc"
+    }
+  },
+  {
+    "name": "socket-diagnostic-source",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "__TESSERA_AGENT_SOCKET_source__"
+    },
+    "response": {
+      "outcome": "source"
+    }
+  },
+  {
+    "name": "socket-diagnostic-destination",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "__TESSERA_AGENT_SOCKET_destination__"
+    },
+    "response": {
+      "outcome": "destination"
+    }
+  },
+  {
+    "name": "socket-diagnostic-target",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "__TESSERA_AGENT_SOCKET_target__"
+    },
+    "response": {
+      "outcome": "target"
+    }
+  },
+  {
+    "name": "socket-diagnostic-failed",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "__TESSERA_AGENT_SOCKET_failed__"
+    },
+    "response": {
+      "outcome": "failed"
+    }
+  },
+  {
+    "name": "socket-diagnostic-echo",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "printf '\\137\\137TESSERA_AGENT_SOCKET_%s\\137\\137\\n' ready"
+    },
+    "response": {}
+  },
+  {
+    "name": "socket-diagnostic-environment",
+    "request": {
+      "operation": "socketDiagnostic",
+      "text": "__TESSERA_AGENT_SOCKET_environment__"
+    },
+    "response": {
+      "outcome": "environment"
+    }
+  }
+]

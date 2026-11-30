@@ -53,7 +53,7 @@ class AgentDetectedConversationInstrumentedTest {
                     "details=${presenter.state.value.projectedDetails.values.map { "${it.row.providerSessionID}:live=${it.live.size}:window=${it.window}" }} " +
                     "reads=${presenter.state.value.ingestionReadStatuses} operations=${endpoint.operations} logs=$logs")
             try {
-                withContext(Dispatchers.Main) { presenter.setEnabled(true) }
+                withContext(Dispatchers.Main) { presenter.openSurface(); presenter.setEnabled(true) }
                 val old = endpoint.session
                 endpoint.lifecycleFrames.emit(frame(old, 95076, "SessionStart"))
                 step("first row") { presenter.state.first { it.threads.singleOrNull()?.providerSessionID == old } }
@@ -69,7 +69,10 @@ class AgentDetectedConversationInstrumentedTest {
                 endpoint.lifecycleFrames.emit(frame(endpoint.session, 2, "SessionStart"))
                 val kept = step("successor only") { presenter.state.first { it.threads.map { row -> row.providerSessionID } == listOf(endpoint.session) } }
                 assertFalse(kept.projectedDetails.containsKey(canonicalAgentThreadKey(endpoint.binding.value.hostID, "claude", old)))
-                assertTrue(logs.any { it.first == "agent_route_retired" && it.second["pane"] == "%75" && it.second["pid"] == "95076" })
+                // Retirement arrives as its own runtime event, not ordered
+                // against the snapshot that already dropped the row.
+                step("orphan route retired") { while (logs.none { it.first == "agent_route_retired" &&
+                    it.second["pane"] == "%75" && it.second["pid"] == "95076" }) delay(10) }
                 val successor = canonicalAgentThreadKey(endpoint.binding.value.hostID, "claude", endpoint.session)
                 withContext(Dispatchers.Main) {
                     presenter.setOpenDetail(successor); presenter.select(successor); presenter.setCardVisible(successor, true)
@@ -95,7 +98,7 @@ class AgentDetectedConversationInstrumentedTest {
         val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
             AndroidAgentCenterViewPreferences(context), scope, integration)
         try {
-            withContext(Dispatchers.Main) { presenter.setEnabled(true) }
+            withContext(Dispatchers.Main) { presenter.openSurface(); presenter.setEnabled(true) }
             endpoint.lifecycleFrames.emit(AgentLifecycleFrame(endpoint.binding.value, JSONObject()
                 .put("version", 9).put("provider", "claude").put("event", "SessionStart").put("state", "idle")
                 .put("timestampNs", "1").put("sessionId", endpoint.session).put("agentPid", 102)
@@ -135,7 +138,7 @@ class AgentDetectedConversationInstrumentedTest {
             val presenter = AgentCenterPresenter(coordinator, AndroidAgentMetadataRepository(context),
                 AndroidAgentCenterViewPreferences(context), scope, integration)
             try {
-                withContext(Dispatchers.Main) { presenter.setEnabled(true) }
+                withContext(Dispatchers.Main) { presenter.openSurface(); presenter.setEnabled(true) }
                 endpoint.lifecycleFrames.emit(AgentLifecycleFrame(endpoint.binding.value, JSONObject()
                     .put("version", 9).put("provider", "codex").put("event", "SessionStart").put("state", "idle")
                     .put("timestampNs", "1").put("sessionId", endpoint.session).put("agentPid", 102)
@@ -215,6 +218,7 @@ class AgentDetectedConversationInstrumentedTest {
                     // Initial default preferences can disable before DataStore
                     // supplies the saved enabled value; reactivation must not
                     // retain the disabled empty-state over populated rows.
+                    presenter.openSurface()
                     presenter.setEnabled(true)
                     presenter.setEnabled(false)
                     assertEquals("Agent Center is disabled", presenter.state.value.unavailableReason)
@@ -239,7 +243,12 @@ class AgentDetectedConversationInstrumentedTest {
                 compose.onNodeWithText("Detected $provider reply").assertIsDisplayed()
                 compose.waitUntil(10_000) { presenter.state.value.threads.any { it.title == "Detected $provider title" } }
                 compose.waitUntil(5_000) { presenter.state.value.detail?.row?.title == "Detected $provider title" }
-                compose.onNodeWithText("Detected $provider title").assertIsDisplayed()
+                // A wide detail pane names its title and status as one element
+                // ("title, status"); a phone keeps the sub-page header's title text.
+                val titled = androidx.compose.ui.test.hasContentDescription("Detected $provider title", substring = true) and
+                    (androidx.compose.ui.test.hasTestTag("agent-title-status") or androidx.compose.ui.test.hasTestTag("agent-thread-title"))
+                if (compose.onAllNodes(titled).fetchSemanticsNodes().isNotEmpty()) compose.onNode(titled).assertIsDisplayed()
+                else compose.onNodeWithText("Detected $provider title").assertIsDisplayed()
                 assertTrue("context PID must survive owner storage", 102 in endpoint.contexts)
                 assertTrue("production resolve was reached", "resolve" in endpoint.operations)
                 assertTrue("production page was ACKed", "window.ack" in endpoint.operations)
@@ -346,7 +355,7 @@ class AgentDetectedConversationInstrumentedTest {
                     "selected=${state.selectedThreadKey} detail=${state.detail?.row?.providerSessionID?.take(8)} diagnostics=$logs")
             }
             try {
-                withContext(Dispatchers.Main) { presenter.setEnabled(true) }
+                withContext(Dispatchers.Main) { presenter.openSurface(); presenter.setEnabled(true) }
                 endpoint.lifecycleFrames.emit(frame("UserPromptSubmit", "working", before, 1))
                 val old = awaitState("first conversation") { it.threads.isNotEmpty() }.threads.single()
                 withContext(Dispatchers.Main) { presenter.setOpenDetail(old.key); presenter.select(old.key) }
@@ -514,7 +523,7 @@ class AgentDetectedConversationInstrumentedTest {
                     }
                     "window.ack" -> {
                         committedVersion = request.getLong("windowVersion")
-                        emit(envelope("window.acked", id))
+                        emit(envelope("window.acked", id).put("windowVersion", committedVersion).put("liveCursor", "detected_live"))
                     }
                     "receipt.frontier" -> {
                         if (exitDuringReceipt) { exitDuringReceipt = false; processActive = false }

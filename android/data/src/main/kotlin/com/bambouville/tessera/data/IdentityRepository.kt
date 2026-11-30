@@ -20,6 +20,7 @@ interface IdentityRepository {
         id: String? = null,
     ): SavedIdentity
     suspend fun delete(id: String): Boolean
+    suspend fun setAgentForwarding(id: String, allowed: Boolean) { error("identity forwarding update unavailable") }
 }
 
 class AndroidIdentityRepository private constructor(
@@ -60,10 +61,12 @@ class AndroidIdentityRepository private constructor(
             credentialKind = credentialKind,
             credentialReference = credentialReference,
             createdAtEpochMilliseconds = id?.let { dao.get(it)?.createdAtEpochMilliseconds } ?: clock(),
+            agentForwarding = false,
         )
-        dao.upsert(entity)
-        return entity.toSavedIdentity()
+        return dao.savePreservingAgentForwarding(entity).toSavedIdentity()
     }
+
+    override suspend fun setAgentForwarding(id: String, allowed: Boolean) = dao.setAgentForwarding(id, allowed)
 
     override suspend fun delete(id: String): Boolean = dao.delete(id) > 0
 }

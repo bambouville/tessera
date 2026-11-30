@@ -1,0 +1,34 @@
+{
+  "A New Look": {
+    "fr": "Une nouvelle apparence",
+    "de": "Neues Aussehen",
+    "es": "Un nuevo aspecto",
+    "ja": "新しいデザイン",
+    "zh-Hans": "全新外观",
+    "zh-Hant": "全新外觀"
+  },
+  "Tessera now uses the system font, lists, menus and sheets, with glass bars over your work.": {
+    "fr": "Tessera utilise désormais la police, les listes, les menus et les feuilles du système, avec des barres en verre au-dessus de votre travail.",
+    "de": "Tessera nutzt jetzt die Systemschrift, Listen, Menüs und Sheets, mit Glasleisten über deiner Arbeit.",
+    "es": "Tessera ahora usa la fuente, las listas, los menús y las hojas del sistema, con barras de cristal sobre tu trabajo.",
+    "ja": "システムフォント、リスト、メニュー、シートを採用し、作業画面の上にガラスのバーを重ねます。",
+    "zh-Hans": "Tessera 现在使用系统字体、列表、菜单和表单，玻璃质感的栏浮于内容之上。",
+    "zh-Hant": "Tessera 現在使用系統字體、列表、選單和表單，玻璃質感的列浮於內容之上。"
+  },
+  "Prompt Bar": {
+    "fr": "Barre des prompts",
+    "de": "Prompt-Leiste",
+    "es": "Barra de prompts",
+    "ja": "プロンプトバー",
+    "zh-Hans": "提示词栏",
+    "zh-Hant": "提示詞列"
+  },
+  "A thread shows your latest prompt in one line. Tap it to jump back through earlier prompts, or open the full list.": {
+    "fr": "Un fil affiche votre dernier prompt sur une ligne. Touchez-le pour remonter aux prompts précédents, ou ouvrez la liste complète.",
+    "de": "Ein Thread zeigt deinen letzten Prompt in einer Zeile. Tippe darauf, um zu früheren Prompts zurückzuspringen, oder öffne die ganze Liste.",
+    "es": "Un hilo muestra tu último prompt en una línea. Tócalo para volver a prompts anteriores o abre la lista completa.",
+    "ja": "スレッドの最新のプロンプトを 1 行で表示します。タップすると以前のプロンプトに戻れます。すべてを一覧で開くこともできます。",
+    "zh-Hans": "对话会在一行中显示你最新的提示词。轻点即可跳回更早的提示词，也可以打开完整列表。",
+    "zh-Hant": "對話串會在一行中顯示你最新的提示詞。點一下即可跳回更早的提示詞，也可以開啟完整列表。"
+  }
+}

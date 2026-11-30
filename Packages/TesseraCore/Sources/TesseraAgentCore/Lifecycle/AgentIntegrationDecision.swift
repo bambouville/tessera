@@ -53,6 +53,53 @@ public enum AgentIntegrationForegroundClassifier {
         unsupportedShells.contains(normalizedExecutableName(executable))
     }
 
+    /// Every shell name, supported or not, for the discovery program.
+    static var shellNames: [String] { (supportedShells.union(unsupportedShells)).sorted() }
+
+    /// Whether a shell started with these arguments (argv[0] excluded) is
+    /// reading commands from its terminal, as a prompt does. A script operand
+    /// or a `-c` command makes it that program instead: tmux reports `bash`
+    /// for any script bash runs (macOS names a `#!/bin/bash` script `bash`;
+    /// Linux tmux reads argv[0]), so a pane busy with a script read as an idle
+    /// shell, warned "inactive here", and its Enable action would have typed
+    /// into the script. Options that take a value (`-o vi`, `-oautocd`,
+    /// `--rcfile file`, zsh's `--emulate sh`) are skipped with it. Under `-s`
+    /// the words after the options are positional parameters for commands
+    /// read from the terminal, though a `-c` still makes a command. The
+    /// discovery program applies the same rule on the host
+    /// (`makeProcessDiscoveryCommand`, `atprompt`); a Core test holds the two
+    /// to one table.
+    public static func isInteractiveShellInvocation(arguments: [String]) -> Bool {
+        var readsStandardInput = false
+        var index = arguments.startIndex
+        while index < arguments.endIndex {
+            let token = arguments[index]
+            index += 1
+            // `--` and `-` end the options: what follows is a script, or
+            // positional parameters under `-s`.
+            if token == "--" || token == "-" { return readsStandardInput || index == arguments.endIndex }
+            if token.hasPrefix("--") {
+                let name = token.split(separator: "=", maxSplits: 1).first.map(String.init) ?? token
+                if name == "--command" || name == "--commands" { return false }
+                if !token.contains("="), ["--rcfile", "--init-file", "--emulate"].contains(name) { index += 1 }
+                continue
+            }
+            if token.hasPrefix("-") || token.hasPrefix("+") {
+                let letters = token.dropFirst()
+                if letters.first == "o" || letters.first == "O" {
+                    if letters.count == 1 { index += 1 }
+                    continue
+                }
+                guard token.hasPrefix("-") else { continue }
+                if letters.contains("c") { return false }
+                if letters.contains("s") { readsStandardInput = true }
+                continue
+            }
+            return readsStandardInput
+        }
+        return true
+    }
+
     public static func classify(executables: [String]) -> AgentIntegrationForegroundClassification {
         let names = executables.map(normalizedExecutableName)
         let descriptors = executables.compactMap { AgentProcessDescriptor(executableName: $0) }

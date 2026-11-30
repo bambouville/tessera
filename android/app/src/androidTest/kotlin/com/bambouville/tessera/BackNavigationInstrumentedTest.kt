@@ -1,5 +1,6 @@
 package com.bambouville.tessera
 
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -9,6 +10,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import org.junit.Assume.assumeTrue
+import com.bambouville.tessera.feature.agentcenter.AgentBackNavigationEndpoint
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +21,8 @@ import com.bambouville.tessera.data.AndroidSessionRestoreRepository
 import com.bambouville.tessera.data.HostDraft
 import com.bambouville.tessera.data.SessionRestoreRecord
 import com.bambouville.tessera.data.TransportKinds
+import kotlinx.coroutines.flow.MutableStateFlow
+import com.bambouville.tessera.feature.agentcenter.AgentCenterPresenter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -146,14 +151,40 @@ class BackNavigationInstrumentedTest {
     @Test
     fun backLeavesASettingsSectionForTheSettingsList() {
         compose.onNodeWithTag("root-settings").performClick()
-        waitForText("appearance")
-        compose.onNodeWithText("appearance").performClick()
-        waitForText("color theme")
+        waitForText("Appearance")
+        compose.onNodeWithText("Appearance").performClick()
+        waitForText("Terminal font")
 
         pressBack()
 
-        waitForText("sync & continuity")
-        compose.onNodeWithText("sync & continuity").assertIsDisplayed()
+        waitForText("Sync & continuity")
+        compose.onNodeWithText("Sync & continuity").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun agentsSettingsShowsAgentControlsAndReturnsToTheSettingsList() = withAgentCenterEnabled {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val summary = context.getString(R.string.app_settings_agents_summary)
+        val agentCenter = context.getString(R.string.app_agent_center)
+        val notifications = context.getString(R.string.app_agent_notifications)
+
+        compose.onNodeWithTag("root-settings").performClick()
+        waitForText(summary)
+        compose.onNodeWithText("Experimental").assertDoesNotExist()
+        compose.onNodeWithText(summary).performScrollTo().performClick()
+
+        waitForText(agentCenter)
+        compose.onNodeWithText(agentCenter).assertIsDisplayed()
+        compose.onNodeWithText(notifications).assertIsDisplayed()
+        for (id in listOf(R.string.app_agent_notify_input, R.string.app_agent_notify_finished, R.string.app_agent_notify_failed, R.string.app_agent_notify_details)) {
+            compose.onNodeWithText(context.getString(id)).performScrollTo().assertIsDisplayed().assertIsNotEnabled()
+        }
+
+        pressBack()
+
+        waitForText(summary)
+        compose.onNodeWithText(summary).assertIsDisplayed()
+        compose.onNodeWithText(agentCenter).assertDoesNotExist()
     }
 
     @Test
@@ -162,14 +193,14 @@ class BackNavigationInstrumentedTest {
         // landing, so the section page's own handler is not composed over them.
         // Each carries the shared sub-page header, and that is what answers.
         compose.onNodeWithTag("root-settings").performClick()
-        waitForText("diagnostics")
-        compose.onNodeWithText("diagnostics").performScrollTo().performClick()
-        waitForText("debug log")
+        waitForText("Diagnostics")
+        compose.onNodeWithText("Diagnostics").performScrollTo().performClick()
+        waitForText("Debug log")
 
         pressBack()
 
-        waitForText("sync & continuity")
-        compose.onNodeWithText("sync & continuity").assertIsDisplayed()
+        waitForText("Sync & continuity")
+        compose.onNodeWithText("Sync & continuity").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -177,20 +208,20 @@ class BackNavigationInstrumentedTest {
         waitForTag("root-sessions")
         compose.onNodeWithTag("root-sessions").performClick()
         compose.onNodeWithTag("root-settings").performClick()
-        waitForText("keys")
-        compose.onNodeWithText("keys").performScrollTo().performClick()
+        waitForText("Keys")
+        compose.onNodeWithText("Keys").performScrollTo().performClick()
         waitForTag("identity-name")
 
         pressBack()
 
-        waitForText("sync & continuity")
+        waitForText("Sync & continuity")
         compose.onNodeWithTag("root-settings").assertIsSelected()
         assertTrue(compose.onAllNodesWithTag("identity-name").fetchSemanticsNodes().isEmpty())
 
         pressBack()
 
         compose.onNodeWithTag("root-sessions").assertIsSelected()
-        assertTrue(compose.onAllNodesWithText("sync & continuity").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Sync & continuity").fetchSemanticsNodes().isEmpty())
         assertEquals(Lifecycle.State.RESUMED, compose.activityRule.scenario.state)
     }
 
@@ -199,20 +230,174 @@ class BackNavigationInstrumentedTest {
         waitForTag("root-artifacts")
         compose.onNodeWithTag("root-artifacts").performClick()
         compose.onNodeWithTag("root-settings").performClick()
-        waitForText("known hosts")
-        compose.onNodeWithText("known hosts").performScrollTo().performClick()
+        waitForText("Known hosts")
+        compose.onNodeWithText("Known hosts").performScrollTo().performClick()
         compose.onNodeWithTag("root-settings").assertIsSelected()
 
         pressBack()
 
-        waitForText("sync & continuity")
+        waitForText("Sync & continuity")
         compose.onNodeWithTag("root-settings").assertIsSelected()
 
         pressBack()
 
         compose.onNodeWithTag("root-artifacts").assertIsSelected()
-        assertTrue(compose.onAllNodesWithText("sync & continuity").fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodesWithText("Sync & continuity").fetchSemanticsNodes().isEmpty())
         assertEquals(Lifecycle.State.RESUMED, compose.activityRule.scenario.state)
+    }
+
+    @Test
+    fun backLeavesAgentsRootForHosts() = withAgentCenterEnabled {
+        compose.onNodeWithTag("root-sessions").performClick()
+        compose.onNodeWithTag("root-agents").performClick()
+        compose.onNodeWithTag("agent-search").assertIsDisplayed()
+
+        pressBack()
+
+        compose.onNodeWithTag("root-hosts").assertIsSelected()
+        assertEquals(Lifecycle.State.RESUMED, compose.activityRule.scenario.state)
+    }
+
+    @Test
+    fun backPopsAgentsThreadThenLeavesTheListForHosts() = popAgentsThreadThenLeaveTheList {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+    }
+
+    /** The reported case: a predictive back swipe from the screen edge under gesture navigation. */
+    @Test
+    fun edgeSwipePopsAgentsThreadThenLeavesTheListForHosts() = withGestureNavigation {
+        popAgentsThreadThenLeaveTheList {
+            val metrics = compose.activity.resources.displayMetrics
+            val y = metrics.heightPixels / 2
+            shell("input touchscreen swipe 2 $y ${metrics.widthPixels * 3 / 5} $y 300")
+        }
+    }
+
+    private fun popAgentsThreadThenLeaveTheList(systemBack: () -> Unit) {
+        assumeTrue("Run on a phone below the 760dp split threshold", screenWidthDp() < 760)
+        withAgentCenterEnabled {
+            withAgentThread { endpoint ->
+                compose.onNodeWithTag("agent-search").assertDoesNotExist()
+                compose.onNodeWithTag("agent-thread-detail").assertIsDisplayed()
+
+                // System back reaches the app's OnBackInvokedCallback on the main thread
+                // after the injected input has finished; wait for the list, not for idle.
+                systemBack()
+                waitForTag("agent-search")
+
+                compose.onNodeWithTag("root-agents").assertIsSelected()
+                compose.onNodeWithTag("agent-search").assertIsDisplayed()
+                compose.onNodeWithTag("agent-thread-${endpoint.threadKey}").assertIsDisplayed()
+                compose.onNodeWithTag("agent-thread-detail").assertDoesNotExist()
+                assertEquals(Lifecycle.State.RESUMED, compose.activityRule.scenario.state)
+
+                systemBack()
+                compose.waitUntil(timeoutMillis = 5_000) {
+                    runCatching { compose.onNodeWithTag("root-hosts").assertIsSelected() }.isSuccess
+                }
+
+                compose.onNodeWithTag("root-hosts").assertIsSelected()
+                assertEquals(Lifecycle.State.RESUMED, compose.activityRule.scenario.state)
+            }
+        }
+    }
+
+    private fun shell(command: String): String =
+        android.os.ParcelFileDescriptor.AutoCloseInputStream(InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand(command)).use { it.readBytes().decodeToString() }
+
+    /**
+     * Switching navigation modes relaunches every Activity and settles asynchronously,
+     * which leaks into later tests; the gate sets gesture navigation before the run.
+     */
+    private fun withGestureNavigation(test: () -> Unit) {
+        assumeTrue("Run on an emulator set to gesture navigation",
+            shell("settings get secure navigation_mode").trim() == "2")
+        test()
+    }
+
+    @Test
+    fun backLeavesAgentsSplitForHosts() {
+        assumeTrue("Run on a landscape tablet at least 760dp wide", screenWidthDp() >= 760)
+        withAgentCenterEnabled {
+            withAgentThread { endpoint ->
+                compose.onNodeWithTag("agent-search").assertIsDisplayed()
+                compose.onNodeWithTag("agent-thread-${endpoint.threadKey}").assertIsDisplayed()
+                compose.onNodeWithTag("agent-thread-detail").assertIsDisplayed()
+
+                pressBack()
+
+                compose.onNodeWithTag("root-hosts").assertIsSelected()
+                assertEquals(Lifecycle.State.RESUMED, compose.activityRule.scenario.state)
+            }
+        }
+    }
+
+    private fun screenWidthDp() = compose.activity.resources.configuration.screenWidthDp
+
+    private fun withAgentCenterEnabled(test: () -> Unit) {
+        val preferences = AndroidAppPreferences(compose.activity.applicationContext)
+        val original = runBlocking { preferences.values.first() }
+        val runtime = agentRuntime()
+        val originalDiscovery = runtime.presenter.hasDiscoveredAgent.value
+        val originalTrigger = compose.runOnIdle { runtime.notificationPermissionRequest.pendingTrigger }
+        try {
+            runBlocking {
+                // Keep an OS notification permission prompt out of a back-navigation test.
+                preferences.updateAgentCenterNotificationsEnabled(false)
+                preferences.updateAgentCenterEnabled(true)
+            }
+            waitForTag("root-agents")
+            test()
+        } finally {
+            compose.onNodeWithTag("root-hosts").performClick()
+            compose.waitForIdle()
+            // Synthetic discovery must not leave a pending permission request
+            // that fires when notification preferences are restored below.
+            @Suppress("UNCHECKED_CAST")
+            val discovered = AgentCenterPresenter::class.java.getDeclaredField("mutableHasDiscoveredAgent").also {
+                it.isAccessible = true
+            }.get(runtime.presenter) as MutableStateFlow<Boolean>
+            compose.runOnIdle { discovered.value = originalDiscovery }
+            compose.waitForIdle()
+            compose.runOnIdle { runtime.notificationPermissionRequest.pendingTrigger = originalTrigger }
+            runBlocking {
+                preferences.updateAgentCenterEnabled(original.agentCenterEnabled)
+                preferences.updateAgentCenterNotificationsEnabled(original.agentCenterNotificationsEnabled)
+            }
+        }
+    }
+
+    private fun agentRuntime(): AgentSessionViewModel {
+        lateinit var runtime: AgentSessionViewModel
+        compose.activityRule.scenario.onActivity { activity ->
+            runtime = MainActivity::class.java.getDeclaredMethod("getAgentRuntime").also { it.isAccessible = true }
+                .invoke(activity) as AgentSessionViewModel
+        }
+        return runtime
+    }
+
+    private fun withAgentThread(test: (AgentBackNavigationEndpoint) -> Unit) {
+        // Same retained production runtime as MainActivity. Only the registered
+        // endpoint is synthetic; no socket, terminal input or provider process exists.
+        val runtime = agentRuntime()
+        val endpoint = AgentBackNavigationEndpoint()
+        val registration = runtime.sessions.register(endpoint)
+        try {
+            runBlocking { endpoint.publish() }
+            compose.onNodeWithTag("root-agents").performClick()
+            val rowTag = "agent-thread-${endpoint.threadKey}"
+            waitForTag(rowTag)
+            compose.onNodeWithTag(rowTag).performClick()
+            waitForTag("agent-thread-detail")
+            test(endpoint)
+        } finally {
+            compose.onNodeWithTag("root-hosts").performClick()
+            registration.close()
+            compose.waitUntil(timeoutMillis = 15_000) {
+                runtime.presenter.state.value.threads.none { it.key == endpoint.threadKey }
+            }
+        }
     }
 
     /**

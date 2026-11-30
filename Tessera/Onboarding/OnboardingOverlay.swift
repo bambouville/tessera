@@ -19,6 +19,7 @@ struct OnboardingOverlay: View {
     let geometry: GeometryProxy
     let compact: Bool
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(AppearancePreferences.self) private var appearance
 
     /// Padding around a spotlight target (matches the mockup's `pad = 7`).
@@ -26,7 +27,7 @@ struct OnboardingOverlay: View {
     private let spotlightStrokeWidth: CGFloat = 1.5
     private let spotlightEdgeInset: CGFloat = 2
     // Wide enough that the footer (page dots + skip + back + next) stays on a
-    // single line for the shorter release tour — a narrower callout wrapped "skip tour"
+    // single line for the walkthrough — a narrower callout wrapped "skip tour"
     // and "back" onto two lines once the dot row grew.
     @State private var calloutSize: CGSize = CGSize(width: 360, height: 188)
     /// Laptop pose: centred cards sit above the fold, and callouts off the
@@ -94,7 +95,6 @@ struct OnboardingOverlay: View {
             dimBackdrop(opacity: 0.76)
             WhatsNewCard(
                 isPhone: compact,
-                onShowMe: { controller.startWhatsNewTour(isPhone: compact) },
                 onDone: { controller.dismissWhatsNew() }
             )
             .frame(width: centeredCardWidth)
@@ -113,8 +113,8 @@ struct OnboardingOverlay: View {
                 TesseraLogo(size: 52, color: tokens.fg)
                     .padding(.bottom, 18)
 
-                Text("welcome to Tessera")
-                    .font(Typography.tesseraMono(size: 22, weight: .semibold))
+                Text("Welcome to Tessera")
+                    .font(Typography.ui(size: 22, weight: .semibold))
                     .foregroundStyle(tokens.fg)
                     .padding(.bottom, 10)
 
@@ -130,12 +130,12 @@ struct OnboardingOverlay: View {
 
                 HStack(spacing: 10) {
                     Btn(style: .primary, action: { controller.startTour() }) {
-                        Text("take the tour")
+                        Text("Take the Tour")
                             .lineLimit(1)
                     }
 
                     Btn(style: .default, action: { controller.skip() }) {
-                        Text("skip")
+                        Text("Skip")
                             .lineLimit(1)
                     }
                 }
@@ -239,15 +239,15 @@ struct OnboardingOverlay: View {
         let isLast = index == controller.steps.count - 1
 
         return VStack(alignment: .leading, spacing: 0) {
-            Text("STEP \(index + 1) OF \(controller.steps.count)")
-                .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+            Text("Step \(index + 1) of \(controller.steps.count)")
+                .font(Typography.ui(size: 10.5, weight: .medium).monospacedDigit())
                 .tracking(0.5)
                 .foregroundStyle(tokens.accent)
                 .lineLimit(1)
                 .padding(.bottom, 8)
 
             Text(step.title)
-                .font(Typography.tesseraMono(size: 15, weight: .medium))
+                .font(Typography.ui(size: 15, weight: .medium))
                 .foregroundStyle(tokens.fg)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -301,9 +301,9 @@ struct OnboardingOverlay: View {
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     if index > 0 {
-                        calloutButton("back", filled: false) { controller.back() }
+                        calloutButton("Back", filled: false) { controller.back() }
                     }
-                    calloutButton(isLast ? "done" : "next", filled: true) {
+                    calloutButton(isLast ? "Done" : "Next", filled: true) {
                         controller.next()
                     }
                 }
@@ -314,9 +314,9 @@ struct OnboardingOverlay: View {
                 Spacer(minLength: 8)
                 skipButton
                 if index > 0 {
-                    calloutButton("back", filled: false) { controller.back() }
+                    calloutButton("Back", filled: false) { controller.back() }
                 }
-                calloutButton(isLast ? "done" : "next", filled: true) {
+                calloutButton(isLast ? "Done" : "Next", filled: true) {
                     controller.next()
                 }
             }
@@ -325,8 +325,8 @@ struct OnboardingOverlay: View {
 
     private var skipButton: some View {
         Button(action: { controller.skip() }) {
-            Text("skip tour ✕")
-                .font(Typography.tesseraMono(size: 12))
+            Text("Skip Tour ✕")
+                .font(Typography.ui(size: 12))
                 .foregroundStyle(tokens.fgDim)
                 .lineLimit(1)
                 .fixedSize()
@@ -349,7 +349,7 @@ struct OnboardingOverlay: View {
     private func calloutButton(_ title: LocalizedStringKey, filled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(Typography.tesseraMono(size: 12, weight: filled ? .semibold : .regular))
+                .font(Typography.ui(size: 12, weight: filled ? .semibold : .regular))
                 .foregroundStyle(filled ? primaryButtonFg : tokens.fgMuted)
                 .lineLimit(1)
                 .fixedSize()
@@ -399,12 +399,16 @@ struct OnboardingOverlay: View {
     // MARK: - Shared chrome
 
     private var cardBackground: some View {
-        RoundedRectangle(cornerRadius: 13, style: .continuous)
-            .fill(tokens.panelBg)
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(tokens.borderStrong, lineWidth: 1)
-            )
+        Color.clear
+            .floatingGlass(appearance.chromeMaterial, tint: tokens.sidebarBg,
+                           solidFill: tokens.opaquePanelBg,
+                           in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay {
+                if reduceTransparency || appearance.chromeMaterial.resolved != .liquidGlass {
+                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                        .strokeBorder(tokens.borderStrong, lineWidth: 1)
+                }
+            }
             .shadow(color: Color.black.opacity(0.5), radius: 24, y: 14)
     }
 
@@ -513,20 +517,20 @@ private struct KeySecurityIllustration: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                keyCard(systemName: "key.horizontal", title: "Ed25519", detail: "recoverable")
-                keyCard(systemName: "lock.shield", title: "P-256 Enclave", detail: "device-bound")
+                keyCard(systemName: "key.horizontal", title: "Ed25519", detail: "Recoverable")
+                keyCard(systemName: "lock.shield", title: "P-256 Enclave", detail: "Device-bound")
             }
 
             HStack(spacing: 7) {
                 Image(systemName: "faceid")
                     .foregroundStyle(tokens.accent)
-                Text("biometrics or passcode")
+                Text("Biometrics or Passcode")
                     .foregroundStyle(tokens.fg)
                 Spacer(minLength: 4)
-                Text("optional")
+                Text("Optional")
                     .foregroundStyle(tokens.fgDim)
             }
-            .font(Typography.tesseraMono(size: 10))
+            .font(Typography.ui(size: 10))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
             .padding(.horizontal, 10)
@@ -556,7 +560,7 @@ private struct KeySecurityIllustration: View {
             .minimumScaleFactor(0.75)
             Spacer(minLength: 0)
         }
-        .font(Typography.tesseraMono(size: 10))
+        .font(Typography.ui(size: 10))
         .padding(.horizontal, 9)
         .frame(maxWidth: .infinity, minHeight: 48)
         .background(tokens.inputBg)
@@ -585,7 +589,7 @@ private struct MockTerminalIllustration: View {
                 }
                 Spacer(minLength: 0)
                 Text(verbatim: "+")
-                    .font(Typography.tesseraMono(size: 14))
+                    .font(Typography.ui(size: 14))
                     .foregroundStyle(tokens.fgDim)
             }
             .padding(.horizontal, 9)
@@ -636,7 +640,7 @@ private struct MockTerminalIllustration: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, item in
                 Text(item.0)
-                    .font(Typography.tesseraMono(size: 11.5))
+                    .font(Typography.code(size: 11.5))
                     .foregroundStyle(item.1)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -644,7 +648,7 @@ private struct MockTerminalIllustration: View {
             if showCursor {
                 HStack(spacing: 0) {
                     Text(verbatim: "$ ")
-                        .font(Typography.tesseraMono(size: 11.5))
+                        .font(Typography.code(size: 11.5))
                         .foregroundStyle(tokens.fgMuted)
                     Rectangle()
                         .fill(tokens.accent)
@@ -662,7 +666,7 @@ private struct MockTerminalIllustration: View {
     private func tab(_ title: String, active: Bool, bell: Bool) -> some View {
         HStack(spacing: 6) {
             Text(title)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(active ? tokens.accent : tokens.fgMuted)
             if bell {
                 Circle().fill(tokens.accent).frame(width: 5, height: 5)
@@ -685,13 +689,13 @@ private struct AgentCenterIllustration: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
-                Text("agent center · 3")
-                    .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+                Text("Agent Center · 3")
+                    .font(Typography.ui(size: 10.5, weight: .medium).monospacedDigit())
                     .foregroundStyle(tokens.fgMuted)
                     .lineLimit(1)
                 Spacer(minLength: 8)
-                Text("all sessions")
-                    .font(Typography.tesseraMono(size: 9.5))
+                Text("All Sessions")
+                    .font(Typography.ui(size: 9.5))
                     .foregroundStyle(tokens.fgDim)
                     .lineLimit(1)
             }
@@ -734,7 +738,7 @@ private struct AgentCenterIllustration: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(provider)
-                    .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+                    .font(Typography.ui(size: 10.5, weight: .medium))
                     .foregroundStyle(tokens.fg)
                     .lineLimit(1)
                 Text(task)
@@ -747,11 +751,11 @@ private struct AgentCenterIllustration: View {
 
             VStack(alignment: .trailing, spacing: 2) {
                 Text(status)
-                    .font(Typography.tesseraMono(size: 9.5, weight: .medium))
+                    .font(Typography.ui(size: 9.5, weight: .medium))
                     .foregroundStyle(color)
                     .lineLimit(1)
                 Text(location)
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.ui(size: 9))
                     .foregroundStyle(tokens.fgDim)
                     .lineLimit(1)
             }
@@ -783,13 +787,13 @@ private struct SwipePadGestureIllustration: View {
                 .foregroundStyle(tokens.green)
                 .offset(x: 56)
 
-            petal(symbol: "checkmark.shield", label: "always", color: tokens.amber)
+            petal(symbol: "checkmark.shield", label: "Always", color: tokens.amber)
                 .offset(y: -63)
-            petal(symbol: "xmark", label: "deny", color: tokens.red)
+            petal(symbol: "xmark", label: "Deny", color: tokens.red)
                 .offset(x: -78)
-            petal(symbol: "checkmark", label: "approve", color: tokens.green, active: true)
+            petal(symbol: "checkmark", label: "Approve", color: tokens.green, active: true)
                 .offset(x: 78)
-            petal(symbol: "ellipsis", label: "more", color: tokens.fgMuted)
+            petal(symbol: "ellipsis", label: "More", color: tokens.fgMuted)
                 .offset(y: 63)
 
             VStack(spacing: 3) {
@@ -802,8 +806,8 @@ private struct SwipePadGestureIllustration: View {
                             .font(.system(size: 18, weight: .regular))
                             .foregroundStyle(tokens.accent)
                     )
-                Text("start")
-                    .font(Typography.tesseraMono(size: 9, weight: .medium))
+                Text("Start")
+                    .font(Typography.ui(size: 9, weight: .medium))
                     .foregroundStyle(tokens.accent)
                     .lineLimit(1)
             }
@@ -837,7 +841,7 @@ private struct SwipePadGestureIllustration: View {
                         .foregroundStyle(color)
                 )
             Text(label)
-                .font(Typography.tesseraMono(size: 9, weight: .semibold))
+                .font(Typography.ui(size: 9, weight: .semibold))
                 .foregroundStyle(color)
                 .lineLimit(1)
         }
@@ -856,20 +860,20 @@ private struct ShortcutsIllustration: View {
     private var rows: [(chord: String, label: LocalizedStringResource)] {
         let n = appearance.modifierNotation
         return [
-            (Chord.cmd("n").rendered(n), "new host"),
-            (Chord.cmd("f").rendered(n), "find in scrollback"),
-            (Chord.cmd("t").rendered(n), "new tmux window"),
-            (Chord.cmdShift("w").rendered(n), "close window"),
+            (Chord.cmd("n").rendered(n), "New Host"),
+            (Chord.cmd("f").rendered(n), "Find in Scrollback"),
+            (Chord.cmd("t").rendered(n), "New tmux Window"),
+            (Chord.cmdShift("w").rendered(n), "Close Window"),
             (ChordRange(modifiers: [.command], from: "1", to: "9")
-                .rendered(n, compact: true), "switch window"),
+                .rendered(n, compact: true), "Switch Window"),
             (ChordPair(first: Chord.cmdShift("["), second: Chord.cmdShift("]"))
-                .rendered(n), "prev / next window"),
-            (Chord.cmd("d").rendered(n), "split pane"),
-            (Chord.cmdShift("e").rendered(n), "files panel"),
-            (Chord.cmdShift("a").rendered(n), "agent center"),
-            (Chord.cmdShift("b").rendered(n), "artifacts"),
-            (Chord.cmd("k").rendered(n), "session switcher"),
-            (Chord([.command], .character(",")).rendered(n), "settings")
+                .rendered(n), "Prev / Next Window"),
+            (Chord.cmd("d").rendered(n), "Split Pane"),
+            (Chord.cmdShift("e").rendered(n), "Files Panel"),
+            (Chord.cmdShift("a").rendered(n), "Agent Center"),
+            (Chord.cmdShift("b").rendered(n), "Artifacts"),
+            (Chord.cmd("k").rendered(n), "Session Switcher"),
+            (Chord([.command], .character(",")).rendered(n), "Settings")
         ]
     }
 
@@ -884,7 +888,7 @@ private struct ShortcutsIllustration: View {
                 ForEach(rows, id: \.chord) { chord, label in
                     HStack(spacing: 9) {
                         Text(verbatim: chord)
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(tokens.fg)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
@@ -915,7 +919,7 @@ private struct ShortcutsIllustration: View {
                 Image(systemName: "gearshape")
                     .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(tokens.fgDim)
-                Text("full list in Settings → Keyboard")
+                Text("Full list in Settings → Keyboard")
                     .font(Typography.tesseraSans(size: 11.5))
                     .foregroundStyle(tokens.fgDim)
             }
@@ -952,8 +956,8 @@ private struct PhoneControlsIllustration: View {
             HStack(spacing: 7) {
                 Image(systemName: "keyboard")
                     .foregroundStyle(tokens.accent)
-                Text("software keyboard accessory")
-                    .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+                Text("Software Keyboard Accessory")
+                    .font(Typography.ui(size: 10.5, weight: .medium))
                     .foregroundStyle(tokens.fg)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
@@ -962,7 +966,7 @@ private struct PhoneControlsIllustration: View {
             LazyVGrid(columns: columns, spacing: 6) {
                 ForEach(keys, id: \.self) { key in
                     Text(key)
-                        .font(Typography.tesseraMono(size: 11, weight: .medium))
+                        .font(Typography.ui(size: 11, weight: .medium))
                         .foregroundStyle(key == "ctrl" ? tokens.accent : tokens.fgMuted)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, minHeight: 34)
@@ -976,8 +980,8 @@ private struct PhoneControlsIllustration: View {
             }
 
             HStack(spacing: 12) {
-                legend(dot: tokens.accent, text: "tap once · next key")
-                legend(dot: tokens.amber, text: "tap twice · locked")
+                legend(dot: tokens.accent, text: "Tap once · next key")
+                legend(dot: tokens.amber, text: "Tap twice · locked")
             }
         }
         .padding(12)
@@ -993,7 +997,7 @@ private struct PhoneControlsIllustration: View {
         HStack(spacing: 5) {
             Circle().fill(dot).frame(width: 6, height: 6)
             Text(text)
-                .font(Typography.tesseraMono(size: 8.5))
+                .font(Typography.ui(size: 8.5))
                 .foregroundStyle(tokens.fgDim)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -1045,7 +1049,7 @@ private struct FilesPanelIllustration: View {
             termLine("  ✓ built in 1.2s", tokens.green.opacity(0.8))
             HStack(spacing: 0) {
                 Text(verbatim: "$ ")
-                    .font(Typography.tesseraMono(size: 9.5))
+                    .font(Typography.code(size: 9.5))
                     .foregroundStyle(tokens.fgMuted)
                 Rectangle()
                     .fill(tokens.accent)
@@ -1058,7 +1062,7 @@ private struct FilesPanelIllustration: View {
 
     private func termLine(_ text: String, _ color: Color) -> some View {
         Text(verbatim: text)
-            .font(Typography.tesseraMono(size: 9.5))
+            .font(Typography.code(size: 9.5))
             .foregroundStyle(color)
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1070,7 +1074,7 @@ private struct FilesPanelIllustration: View {
             HStack(spacing: 7) {
                 glyph("folder", size: 12, tokens.fgMuted)
                 Text("Files")
-                    .font(Typography.tesseraMono(size: 12, weight: .semibold))
+                    .font(Typography.ui(size: 12, weight: .semibold))
                     .foregroundStyle(tokens.fg)
                 Spacer(minLength: 6)
                 HStack(spacing: 5) {
@@ -1080,7 +1084,7 @@ private struct FilesPanelIllustration: View {
                     Text(verbatim: "· sftp")
                         .foregroundStyle(tokens.fgDim)
                 }
-                .font(Typography.tesseraMono(size: 9))
+                .font(Typography.ui(size: 9))
             }
             .padding(.horizontal, 10)
             .padding(.top, 9)
@@ -1126,7 +1130,7 @@ private struct FilesPanelIllustration: View {
             + Text(verbatim: "projects ").foregroundColor(tokens.fgMuted)
             + Text(verbatim: "/ ").foregroundColor(tokens.fgFaint)
             + Text(verbatim: "dashboard").foregroundColor(tokens.fg))
-            .font(Typography.tesseraMono(size: 10))
+            .font(Typography.code(size: 10))
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -1150,7 +1154,7 @@ private struct FilesPanelIllustration: View {
             glyph(glyphName, size: 11, tokens.fgMuted)
 
             Text(verbatim: name)
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.code(size: 10))
                 .foregroundStyle(tokens.fg)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1162,12 +1166,12 @@ private struct FilesPanelIllustration: View {
                     ProgressBar(fraction: progress, tokens: tokens)
                         .frame(width: 44, height: 3)
                     Text(verbatim: "\(Int(progress * 100))%")
-                        .font(Typography.tesseraMono(size: 9))
+                        .font(Typography.ui(size: 9).monospacedDigit())
                         .foregroundStyle(tokens.accent)
                 }
             } else if let meta {
                 Text(verbatim: meta)
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.ui(size: 9).monospacedDigit())
                     .foregroundStyle(tokens.fgDim)
             }
         }
@@ -1222,7 +1226,7 @@ private struct ShareInOutIllustration: View {
     private var compactBody: some View {
         VStack(alignment: .leading, spacing: 9) {
             compactLane(
-                directionLabel: "OUT",
+                directionLabel: "Out",
                 directionGlyph: "arrow.up",
                 fileGlyph: "doc",
                 fileName: "server.log",
@@ -1230,11 +1234,12 @@ private struct ShareInOutIllustration: View {
             )
             Rectangle().fill(tokens.border).frame(height: 1)
             compactLane(
-                directionLabel: "IN",
+                directionLabel: "In",
                 directionGlyph: "arrow.down",
                 fileGlyph: "photo",
                 fileName: "photo.heic",
-                destination: "qi@perch · ~/projects"
+                destination: "qi@perch · ~/projects",
+                codeDestination: true
             )
         }
         .padding(12)
@@ -1252,7 +1257,8 @@ private struct ShareInOutIllustration: View {
         directionGlyph: String,
         fileGlyph: String,
         fileName: String,
-        destination: String
+        destination: String,
+        codeDestination: Bool = false
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
@@ -1263,7 +1269,7 @@ private struct ShareInOutIllustration: View {
             HStack(spacing: 7) {
                 glyph("arrow.turn.down.right", size: 12, tokens.fgDim)
                 Text(verbatim: destination)
-                    .font(Typography.tesseraMono(size: 9.5))
+                    .font(codeDestination ? Typography.code(size: 9.5) : Typography.ui(size: 9.5))
                     .foregroundStyle(tokens.fgMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
@@ -1276,7 +1282,7 @@ private struct ShareInOutIllustration: View {
         VStack(alignment: .leading, spacing: 0) {
             // OUT — remote file to apps
             HStack(spacing: 9) {
-                direction("OUT", arrow: "arrow.up")
+                direction("Out", arrow: "arrow.up")
                 chip(glyphName: "doc", name: "server.log", size: "18 MB")
                 glyph("arrow.right", size: 15, tokens.fgDim)
                 HStack(spacing: 6) {
@@ -1293,7 +1299,7 @@ private struct ShareInOutIllustration: View {
 
             // IN — a shared photo landing on the host
             HStack(spacing: 9) {
-                direction("IN", arrow: "arrow.down")
+                direction("In", arrow: "arrow.down")
                 chip(glyphName: "photo", name: "photo.heic", size: nil)
                 glyph("arrow.right", size: 15, tokens.fgDim)
                 hostChip
@@ -1314,7 +1320,7 @@ private struct ShareInOutIllustration: View {
         HStack(spacing: 5) {
             glyph(arrow, size: 12, tokens.accent)
             Text(label)
-                .font(Typography.tesseraMono(size: 9, weight: .semibold))
+                .font(Typography.ui(size: 9, weight: .semibold))
                 .tracking(0.4)
                 .foregroundStyle(tokens.accent)
         }
@@ -1325,11 +1331,11 @@ private struct ShareInOutIllustration: View {
         HStack(spacing: 6) {
             glyph(glyphName, size: 12, tokens.fgMuted)
             Text(verbatim: name)
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.code(size: 10))
                 .foregroundStyle(tokens.fg)
             if let size {
                 Text(verbatim: size)
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.ui(size: 9).monospacedDigit())
                     .foregroundStyle(tokens.fgDim)
             }
         }
@@ -1363,7 +1369,7 @@ private struct ShareInOutIllustration: View {
             glyph("folder", size: 12, tokens.accent)
             (Text(verbatim: "qi@perch ").foregroundColor(tokens.fg)
                 + Text(verbatim: "~/projects").foregroundColor(tokens.fgDim))
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.code(size: 10))
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
@@ -1400,7 +1406,7 @@ private struct AgentImagePasteIllustration: View {
             // source pill
             HStack(spacing: 8) {
                 glyph("photo", size: 14, tokens.accent)
-                Text(compact ? "share a screenshot" : "share or drop a screenshot")
+                Text(compact ? "Share a Screenshot" : "Share or Drop a Screenshot")
                     .font(Typography.tesseraSans(size: 11.5))
                     .foregroundStyle(tokens.fg)
                     .lineLimit(1)
@@ -1417,8 +1423,8 @@ private struct AgentImagePasteIllustration: View {
             // connector
             VStack(spacing: 3) {
                 glyph("arrow.down", size: 15, tokens.fgDim)
-                Text(compact ? "upload · type path" : "uploads to ~/.cache/tessera/ · types the path")
-                    .font(Typography.tesseraMono(size: 9))
+                Text(compact ? "Upload · Type Path" : "Uploads to ~/.cache/tessera/ · types the path")
+                    .font(Typography.ui(size: 9))
                     .foregroundStyle(tokens.fgDim)
                     .lineLimit(1)
             }
@@ -1430,7 +1436,7 @@ private struct AgentImagePasteIllustration: View {
                 Text(verbatim: "› ")
                     .foregroundStyle(tokens.fgDim)
                 if !compact {
-                    Text("compare against this layout ")
+                    Text("Compare Against This Layout ")
                         .foregroundStyle(tokens.fg)
                 }
                 Text(verbatim: "[Image #1]")
@@ -1446,7 +1452,7 @@ private struct AgentImagePasteIllustration: View {
                     .padding(.leading, 2)
                 Spacer(minLength: 0)
             }
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.code(size: 11))
             .lineLimit(1)
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
@@ -1465,7 +1471,7 @@ private struct AgentImagePasteIllustration: View {
                 Text(compact
                     ? "Claude Code & Codex attach the image"
                     : "Claude Code & Codex read the path and attach the image")
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.ui(size: 9))
                     .foregroundStyle(tokens.fgDim)
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)

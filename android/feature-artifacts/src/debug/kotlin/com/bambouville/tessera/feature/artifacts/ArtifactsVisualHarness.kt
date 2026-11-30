@@ -41,9 +41,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 enum class ArtifactsHarnessScene(val slug: String, internal val tabId: String? = null) {
-    Overview("overview"), Empty("empty"), Live("live", "plan"), Cached("cached", "cached"),
+    Overview("overview"), Empty("empty"), Live("live", "plan"), Links("links", "links-guide"), Cached("cached", "cached"),
     Stale("stale", "stale"), Offline("offline", "offline"), Diff("diff", "diff"),
-    Served("served", "served"), Forwarded("forwarded", "forwarded"), Unseen("unseen", "unseen"),
+    CachedHtml("cached-html", "cached-html"), Served("served", "served"), Forwarded("forwarded", "forwarded"), Unseen("unseen", "unseen"),
     Image("image", "image"), Pdf("pdf", "pdf"), Loading("loading", "loading"),
     Missing("missing", "missing"), TooLarge("too-large", "large"), Failed("failed", "failed"),
     NoForwarding("no-forwarding", "mosh"), QuickOpen("quick-open"),
@@ -68,6 +68,22 @@ internal class ArtifactHarnessStore private constructor(
     private val contents: MutableMap<String, ArtifactContent>,
     private val presentations: MutableMap<String, SharedArtifactsCachePresentation>,
 ) : ArtifactsUiStore {
+    private val documentModels = mutableMapOf<String, DocumentReviewController>()
+    override val documentReviewEnabled: Boolean get() = documentModels.isNotEmpty()
+    override suspend fun documentReviewController(tabId: String, pageURL: String?) = documentModels[tabId]
+    fun seedDocumentReview(review: DocumentReviewController, content: ArtifactContent, title: String, mode: Boolean) {
+        val identity = review.state.value.device.document
+        val tab = state.value.tabs.first { it.id == "plan" }.copy(hostId = "fixture", hostLabel = "docs-box",
+            title = title, target = identity.path?.let { SharedArtifactsTarget.File(it.text) } ?: SharedArtifactsTarget.Page("http", 5173, "/settings"),
+            origin = "terminalLink", pinned = false)
+        contents[tab.id] = content
+        liveHosts += "fixture"
+        documentModels[tab.id] = review
+        mutableState.value = state.value.copy(selectedId = tab.id, tabs = state.value.tabs.map { if (it.id == tab.id) tab else it })
+        reading.setCommentMode(tab.id, mode)
+        route.show(tab.id)
+    }
+    override val reading = ArtifactBrowserReadingStore()
     private val mutableState = MutableStateFlow(initialState)
     private val mutableRevision = MutableStateFlow(0L)
     override val state: StateFlow<SharedArtifactsState> = mutableState.asStateFlow()
@@ -84,11 +100,11 @@ internal class ArtifactHarnessStore private constructor(
     private var openedTabs = 0
     /** Every quick-open call, with where it was told to go. */
     val placements = mutableListOf<Pair<String, ArtifactOpenPlacement>>()
-    override val quickOpenHosts = listOf(
+    override val quickOpenHosts get() = listOf(
         SharedArtifactsQuickOpenHost("api", "api-01", "/srv/tessera"),
         SharedArtifactsQuickOpenHost("build", "build-box", "/srv/build"),
         SharedArtifactsQuickOpenHost("archive", "archive", "/srv/archive"),
-    )
+    ) + if (documentModels.isNotEmpty()) listOf(SharedArtifactsQuickOpenHost("fixture", "docs-box", "/fixture")) else emptyList()
 
     override fun overview(query: String): SharedArtifactsOverview {
         val matching = state.value.tabs.filter { tab ->
@@ -106,7 +122,7 @@ internal class ArtifactHarnessStore private constructor(
         ?: SharedArtifactsCachePresentation(SharedArtifactsCacheState.None, null, false)
     /** Only the mosh page's host is connected in a terminal and not over Files. */
     override fun filesReconnect(tabId: String): ArtifactFilesReconnect? =
-        ArtifactFilesReconnect.Available.takeIf { tabId == "mosh-files" }
+        ArtifactFilesReconnect.Available.takeIf { tabId == "mosh-files" || tabId == "cached-html" }
     override fun connectFiles(tabId: String) { if (filesReconnect(tabId) != null) fileConnections += tabId }
     override fun isLive(hostId: String) = hostId in liveHosts
     override fun select(tabId: String) {
@@ -116,11 +132,13 @@ internal class ArtifactHarnessStore private constructor(
         })
     }
     override fun close(tabId: String) {
+        reading.remove(tabId)
         state.value.tabs.firstOrNull { it.id == tabId }?.let(closedTabs::push)
         mutableState.value = state.value.copy(tabs = state.value.tabs.filterNot { it.id == tabId },
             selectedId = state.value.selectedId.takeUnless { it == tabId })
     }
     override fun closeAll(hostId: String) {
+        state.value.tabs.filter { it.hostId == hostId }.forEach { reading.remove(it.id) }
         state.value.tabs.filter { it.hostId == hostId }.forEach(closedTabs::push)
         val remaining = state.value.tabs.filterNot { it.hostId == hostId }
         mutableState.value = state.value.copy(tabs = remaining, selectedId = state.value.selectedId.takeIf { id -> remaining.any { it.id == id } })
@@ -195,6 +213,17 @@ internal class ArtifactHarnessStore private constructor(
             else -> SharedArtifactsKind.Files
         }
         val title = if (target is SharedArtifactsTarget.Page) "localhost:${target.port}" else target.path.substringAfterLast('/')
+        if (placement == ArtifactOpenPlacement.Automatic) {
+            val reduction = com.bambouville.tessera.core.bridge.SharedArtifacts.reduce(state.value,
+                com.bambouville.tessera.core.bridge.SharedArtifactsAction.Open(
+                    com.bambouville.tessera.core.bridge.SharedArtifactsOpenRequest("opened-${++openedTabs}", hostId, label, target, title, "quickOpen"),
+                    System.currentTimeMillis()))
+            val selected = reduction.focusedTabId ?: return ArtifactQuickOpenOutcome.Failed("no tab opened")
+            if (reduction.navigatedPath != null || selected !in contents) contents[selected] = opened
+            mutableState.value = reduction.state
+            mutableRevision.value++
+            return ArtifactQuickOpenOutcome.Opened(selected)
+        }
         val now = System.currentTimeMillis()
         val navigated = (placement as? ArtifactOpenPlacement.Navigate)?.tabId?.let { id -> state.value.tabs.firstOrNull { it.id == id } }
             ?.takeIf { artifactNavigatesInPlace(it, hostId, toChange = false) }
@@ -229,6 +258,21 @@ internal class ArtifactHarnessStore private constructor(
     override fun share(tabId: String): ArtifactShare? {
         val tab = state.value.tabs.firstOrNull { it.id == tabId } ?: return null
         return artifactShare(tab, content(tabId), null)
+    }
+
+    override suspend fun openDocumentLink(request: com.bambouville.tessera.design.ArtifactOpenRequest, from: SharedArtifactTab): Boolean {
+        val current = state.value.tabs.firstOrNull { it.id == from.id && it.target == from.target } ?: return false
+        val file = request as? com.bambouville.tessera.design.ArtifactOpenRequest.File ?: return false
+        if (current.target !is SharedArtifactsTarget.File || current.hostId != file.hostId) return false
+        val seeded = state.value.tabs.firstOrNull { it.hostId == file.hostId && it.target == SharedArtifactsTarget.File(file.path) }
+            ?: return false
+        val content = contents[seeded.id] ?: return false
+        val reduction = com.bambouville.tessera.core.bridge.SharedArtifacts.reduce(state.value,
+            com.bambouville.tessera.core.bridge.SharedArtifactsAction.Navigate(current.id, seeded.target, file.path.substringAfterLast('/'), System.currentTimeMillis()))
+        contents[current.id] = content
+        mutableState.value = reduction.state
+        mutableRevision.value++
+        return reduction.focusedTabId == current.id
     }
 
     internal fun replacePresentation(tabId: String, presentation: SharedArtifactsCachePresentation) {
@@ -284,6 +328,15 @@ internal class ArtifactHarnessStore private constructor(
                     host != "archive" && cacheState != SharedArtifactsCacheState.Offline && kind != SharedArtifactsKind.Changes)
             }
             val doc = ArtifactContent.Document(markdown, "PLAN.md", 0, emptyMap())
+            if (scene == ArtifactsHarnessScene.Links) {
+                for ((id, name, source) in listOf(
+                    Triple("links-guide", "guide.md", "# Guide\n\n[setup](setup.md)\n\n[anchor](#phase-2)\n\n## Phase 2\n\nShip it.\n"),
+                    Triple("links-setup", "setup.md", "# Setup\n\nInstall the dependencies.\n"),
+                )) {
+                    val file = File(directory, name).apply { writeText(source) }
+                    add(id, "api", "api-01", SharedArtifactsKind.Docs, name, SharedArtifactsTarget.File("/srv/tessera/$name"), ArtifactContent.Document(file, name, 0, emptyMap()))
+                }
+            }
             add("plan", "api", "api-01", SharedArtifactsKind.Docs, "release plan", SharedArtifactsTarget.File("/srv/tessera/PLAN.md"), doc)
             add("cached", "archive", "archive", SharedArtifactsKind.Docs, "saved release notes", SharedArtifactsTarget.File("/srv/archive/release.md"), doc.copy(displayName = "release.md"), SharedArtifactsCacheState.Cached)
             add("stale", "build", "build-box", SharedArtifactsKind.Files, "config.kt", SharedArtifactsTarget.File("/srv/build/config.kt"), ArtifactContent.Document(text, "config.kt", 0, emptyMap()), SharedArtifactsCacheState.Stale)
@@ -301,6 +354,16 @@ internal class ArtifactHarnessStore private constructor(
             }
             val interceptor = ArtifactSftpInterceptor("served", "/srv/site/index.html", reader)
             add("served", "build", "build-box", SharedArtifactsKind.Pages, "site preview", SharedArtifactsTarget.File("/srv/site/index.html"), ArtifactContent.ServedPage(interceptor.pageUrl, interceptor))
+            if (scene == ArtifactsHarnessScene.CachedHtml) {
+                val saved = File(directory, "cached.html").apply {
+                    writeText("<!doctype html><meta name='viewport' content='width=device-width'><title>cached report</title><h1 id='cached-heading'>cached page rendered</h1><p id='script'></p><script>document.getElementById('script').textContent='inline script ran'</script>")
+                }
+                val cached = ArtifactSftpInterceptor("cached-html", "/srv/site/cached.html",
+                    com.bambouville.tessera.feature.artifacts.viewers.ArtifactCachedPageReader("/srv/site/cached.html", saved))
+                add("cached-html", "build", "build-box", SharedArtifactsKind.Pages, "cached report", SharedArtifactsTarget.File("/srv/site/cached.html"),
+                    ArtifactContent.ServedPage(cached.pageUrl, cached), SharedArtifactsCacheState.Cached)
+                presentations["cached-html"] = SharedArtifactsCachePresentation(SharedArtifactsCacheState.Cached, now, false)
+            }
             // A data URL exercises forwarded-page chrome without a listener.
             add("forwarded", "api", "api-01", SharedArtifactsKind.Pages, "dev server", SharedArtifactsTarget.Page("http", 5173, "/"),
                 ArtifactContent.ForwardedPage("data:text/html;charset=utf-8,${Uri.encode(HARNESS_PAGE.replace("detail.html", "#preview"))}", "preview", true))
@@ -335,3 +398,14 @@ private val HARNESS_DETAIL = """
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'"></head>
     <body><h1>preview details</h1><p>back returns to the preview before the overview</p></body></html>
 """.trimIndent()
+
+/** The shell instrumentation owns this above its conditional root section. */
+class ArtifactReadingShellFixture private constructor(private val store: ArtifactHarnessStore) {
+    @Composable fun Content(modifier: Modifier = Modifier) { ArtifactsBrowser(store, modifier) }
+    fun webView(): android.webkit.WebView? = store.reading.retainedPage("served")?.view?.value
+    fun release() { store.reading.hide(); store.reading.trim() }
+
+    companion object {
+        fun create(context: Context) = ArtifactReadingShellFixture(ArtifactHarnessStore.create(context, ArtifactsHarnessScene.Served))
+    }
+}

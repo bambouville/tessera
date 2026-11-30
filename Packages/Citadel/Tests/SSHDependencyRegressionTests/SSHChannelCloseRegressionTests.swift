@@ -1,5 +1,8 @@
+@testable import Citadel
 import Crypto
 import Foundation
+import Logging
+import NIOConcurrencyHelpers
 import NIOCore
 import NIOEmbedded
 import NIOSSH
@@ -10,6 +13,70 @@ import XCTest
 /// simulator, fork internals, or timing sleeps. Keep this test unchanged across
 /// dependency migrations so it proves behavior, not just presence of a patch.
 final class SSHChannelCloseRegressionTests: XCTestCase {
+    func testExitSignalIsDeliveredWhileWaitingForPeerChannelClose() throws {
+        let pair = try InMemorySSH()
+        defer { pair.finish() }
+        let exit = NIOLockedValueBox<TTYRemoteExit?>(nil)
+        let handler = ExecCommandHandler(logger: Logger(label: "test.exit-signal")) { _, output in
+            if case .exit(let termination) = output { exit.withLockedValue { $0 = termination } }
+        }
+        let opening = pair.loop.makePromise(of: Channel.self)
+        pair.clientHandler.createChannel(opening, channelType: .session) { channel, _ in
+            channel.pipeline.addHandler(handler)
+        }
+        try pair.pump()
+        let client = try opening.futureResult.wait()
+        let server = try XCTUnwrap(pair.serverChild)
+
+        let closing = client.close()
+        XCTAssertNil(exit.withLockedValue { $0 })
+        let sent = server.triggerUserOutboundEvent(SSHChannelRequestEvent.ExitSignal(
+            signalName: "KILL", errorMessage: "", language: "", dumpedCore: false
+        ))
+        try pair.pump()
+        try sent.wait()
+        try closing.wait()
+        XCTAssertEqual(exit.withLockedValue { $0 }, .signal)
+    }
+
+    func testCancellingUploadSendsEOFBeforeChildClose() throws {
+        let pair = try InMemorySSH()
+        defer { pair.finish() }
+        let opening = pair.loop.makePromise(of: Channel.self)
+        pair.clientHandler.createChannel(opening, channelType: .session, nil)
+        try pair.pump()
+        let child = try opening.futureResult.wait()
+        let server = try XCTUnwrap(pair.serverChild)
+        let recorder = OutputRecorder()
+        try server.setOption(ChannelOptions.allowRemoteHalfClosure, value: true).wait()
+        try server.pipeline.syncOperations.addHandler(recorder)
+        TTYStdinWriter(channel: child).cancelCommandWithOpenInput()
+        try pair.pump()
+        XCTAssertEqual(recorder.termination, ["eof", "close"])
+        XCTAssertTrue(pair.client.isActive)
+    }
+
+    func testLateSessionOpenAfterTimeoutReleasesOnlyItsChild() throws {
+        let loop = EmbeddedEventLoop()
+        let timely = EmbeddedChannel(loop: loop), late = EmbeddedChannel(loop: loop)
+        defer {
+            _ = try? timely.finish(acceptAlreadyClosed: true)
+            _ = try? late.finish(acceptAlreadyClosed: true)
+        }
+        let address = try SocketAddress(unixDomainSocketPath: "/embedded-channel")
+        try timely.connect(to: address).wait()
+        try late.connect(to: address).wait()
+        let opening = loop.makePromise(of: Channel.self)
+        let timedOut = SSHClient.waitForSessionChannel(opening.futureResult)
+        let connected = try SSHClient.waitForSessionChannel(loop.makeSucceededFuture(timely as Channel)).wait()
+        loop.advanceTime(by: .seconds(16))
+        XCTAssertThrowsError(try timedOut.wait())
+        opening.succeed(late)
+        loop.run()
+        XCTAssertFalse(late.isActive)
+        XCTAssertTrue(connected.isActive)
+    }
+
     func testBufferedStdoutDrainsAfterLocalCloseWithoutWindowAdjust() throws {
         try checkBufferedOutput(type: .channel, closeBeforeRead: true)
     }
@@ -102,6 +169,17 @@ private final class OutputRecorder: ChannelInboundHandler {
     var hash = SHA256()
     var types: Set<SSHChannelData.DataType> = []
     var errors: [Error] = []
+    var termination: [String] = []
+
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if event as? ChannelEvent == .inputClosed { termination.append("eof") }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        termination.append("close")
+        context.fireChannelInactive()
+    }
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         let output = unwrapInboundIn(data)

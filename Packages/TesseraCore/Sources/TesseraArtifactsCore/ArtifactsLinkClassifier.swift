@@ -265,3 +265,61 @@ private extension Character {
     var isASCIIWholeNumber: Bool { self >= "0" && self <= "9" }
     var isASCIIHexDigit: Bool { isASCIIWholeNumber || (self >= "a" && self <= "f") || (self >= "A" && self <= "F") }
 }
+
+
+/// Canonical browser destination, also used verbatim by SSH direct-tcpip.
+public struct ArtifactsWebDestination: Codable, Equatable, Sendable {
+    public let scheme: String
+    public let host: String
+    public let port: UInt16
+    public let path: String
+}
+
+/// Device-first browsing policy shared by the Apple and Android shells.
+public enum ArtifactsWebPolicy {
+    /// Destination detection shares the classifier's browser host normalization,
+    /// including refused URLs and unbracketed IPv6. No DNS lookup is performed.
+    public static func isLoopback(_ url: String) -> Bool {
+        switch ArtifactsLinkClassifier.classify(url) {
+        case .remoteLoopback, .refused: return true
+        case .external, .unsupported: return false
+        }
+    }
+
+    public static func destination(_ url: String) -> ArtifactsWebDestination? {
+        guard TerminalLinkDetector.validate(url) != nil, let parsed = ArtifactsHTTPURL.parse(url) else { return nil }
+        return .init(scheme: parsed.scheme, host: parsed.host, port: parsed.port, path: parsed.path)
+    }
+
+    public static func valid(_ url: String) -> Bool {
+        TerminalLinkDetector.validate(url) != nil && ArtifactsHTTPURL.parse(url) != nil
+    }
+
+    public static func isPrivate(_ url: String) -> Bool {
+        guard valid(url), let parsed = ArtifactsHTTPURL.parse(url),
+              case .external = ArtifactsLinkClassifier.classify(url) else { return false }
+        return privateHost(parsed.host)
+    }
+
+    public static func canLoadThroughHost(_ url: String, networkFailure: Bool, liveConnection: Bool) -> Bool {
+        networkFailure && liveConnection && isPrivate(url) && ArtifactsSOCKS.endpoint(url: url) != nil
+    }
+
+    private static func privateHost(_ host: String) -> Bool {
+        if let words = ArtifactsHTTPURL.ipv6Words(host) {
+            if words[0] & 0xfe00 == 0xfc00 { return true }
+            if words.prefix(5).allSatisfy({ $0 == 0 }), words[5] == 0xffff || words[5] == 0 {
+                return privateHost("\(words[6] >> 8).\(words[6] & 255).\(words[7] >> 8).\(words[7] & 255)")
+            }
+            return false
+        }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        let octets = labels.compactMap { UInt8($0) }
+        if labels.count == 4, octets.count == 4 {
+            return octets[0] == 10 || (octets[0] == 172 && (16...31).contains(octets[1]))
+                || (octets[0] == 192 && octets[1] == 168)
+                || (octets[0] == 100 && (64...127).contains(octets[1]))
+        }
+        return !host.contains(".") || ["ts.net", "internal", "local", "lan", "home.arpa"].contains { host.hasSuffix("." + $0) }
+    }
+}

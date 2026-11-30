@@ -32,12 +32,11 @@ class OnboardingController internal constructor(
         private set
     internal var preferences by mutableStateOf<AppPreferences?>(null)
         private set
-    private var automaticPresentationDecided = false
-    private var movesOnly by mutableStateOf(false)
+    internal var automaticPresentationDecided by mutableStateOf(false)
+        private set
 
     internal val steps: List<OnboardingStep>
-        get() = if (movesOnly) whatsNewSteps(preferences?.agentCenterEnabled == true)
-        else onboardingSteps(preferences?.agentCenterEnabled == true)
+        get() = onboardingSteps(preferences?.agentCenterEnabled == true)
 
     internal fun updatePreferences(value: AppPreferences) {
         preferences = value
@@ -56,7 +55,6 @@ class OnboardingController internal constructor(
 
     fun replayWalkthrough() {
         automaticPresentationDecided = true
-        movesOnly = false
         stepIndex = 0
         phase = OnboardingPhase.Touring
     }
@@ -64,13 +62,6 @@ class OnboardingController internal constructor(
     fun showWhatsNew() {
         automaticPresentationDecided = true
         phase = OnboardingPhase.WhatsNew
-    }
-
-    internal fun showMoves() {
-        recordSeen()
-        movesOnly = true
-        stepIndex = 0
-        phase = OnboardingPhase.Touring
     }
 
     internal fun next() {

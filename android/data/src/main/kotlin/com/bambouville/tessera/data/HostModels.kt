@@ -1,5 +1,6 @@
 package com.bambouville.tessera.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -35,6 +36,7 @@ data class HostEntity(
     val notes: String? = null,
     val envVars: String? = null,
     val startupSnippet: String? = null,
+    @ColumnInfo(defaultValue = "0") val agentForwarding: Boolean = false,
 )
 
 @Entity(tableName = "identities")
@@ -44,6 +46,7 @@ data class IdentityEntity(
     val credentialKind: String,
     val credentialReference: String,
     val createdAtEpochMilliseconds: Long,
+    @ColumnInfo(defaultValue = "0") val agentForwarding: Boolean = false,
 )
 
 @Entity(
@@ -181,6 +184,7 @@ data class SavedHost(
     val notes: String? = null,
     val envVars: String? = null,
     val startupSnippet: String? = null,
+    val agentForwarding: Boolean = false,
 )
 
 object TmuxModes {
@@ -200,6 +204,7 @@ data class SavedIdentity(
     val credentialKind: String,
     /** Opaque Android Keystore alias or another capability reference; never secret key bytes. */
     val credentialReference: String,
+    val agentForwarding: Boolean = false,
 )
 
 data class SavedKnownHost(
@@ -231,6 +236,8 @@ data class HostDraft(
     val notes: String? = null,
     val envVars: String? = null,
     val startupSnippet: String? = null,
+    /** Null preserves existing local permission; imports cannot opt a device in. */
+    val agentForwarding: Boolean? = null,
 )
 
 internal fun HostEntity.toSavedHost() = SavedHost(
@@ -248,6 +255,7 @@ internal fun HostEntity.toSavedHost() = SavedHost(
     notes = notes,
     envVars = envVars,
     startupSnippet = startupSnippet,
+    agentForwarding = agentForwarding,
 )
 
 internal fun IdentityEntity.toSavedIdentity() = SavedIdentity(
@@ -255,6 +263,7 @@ internal fun IdentityEntity.toSavedIdentity() = SavedIdentity(
     displayName = displayName,
     credentialKind = credentialKind,
     credentialReference = credentialReference,
+    agentForwarding = agentForwarding,
 )
 
 internal fun KnownHostEntity.toSavedKnownHost() = SavedKnownHost(

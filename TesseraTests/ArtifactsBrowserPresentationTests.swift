@@ -48,21 +48,21 @@ struct ArtifactsBrowserPresentationTests {
         let plain = tab()
         #expect(ArtifactsBrowserPresentation.badge(presentation(plain, live: true), now: now) == nil)
         let offline = try #require(ArtifactsBrowserPresentation.badge(presentation(plain, live: false), now: now))
-        #expect(offline.text == "offline")
+        #expect(offline.text == "Offline")
         #expect(offline.symbol == "bolt.slash")
 
         var cached = plain
         cached.cache = .init(fetchedAt: 9_700_000, size: 42)
         let live = try #require(ArtifactsBrowserPresentation.badge(presentation(cached, live: true), now: now))
-        #expect(live.text == "live")
+        #expect(live.text == "Live")
         #expect(live.accessibilityLabel != live.text)
         let saved = try #require(ArtifactsBrowserPresentation.badge(presentation(cached, live: false), now: now))
-        #expect(saved.text.hasPrefix("cached "))
+        #expect(saved.text.hasPrefix("Cached "))
         #expect(saved.symbol == "clock")
 
         cached.cache?.isStale = true
         let stale = try #require(ArtifactsBrowserPresentation.badge(presentation(cached, live: false), now: now))
-        #expect(stale.text == "stale")
+        #expect(stale.text == "Stale")
         #expect(stale.symbol != offline.symbol)
         #expect(stale.accessibilityLabel != stale.text)
     }
@@ -98,9 +98,11 @@ struct ArtifactsBrowserPresentationTests {
         var file = tab()
         file.origin = "files"
         file.sessionHint = "A3642CC6-13F5-4C74-8DAE-A8FE079F0AE6"
-        #expect(ArtifactsBrowserPresentation.openedFrom(file) == "opened from Files")
+        #expect(ArtifactsBrowserPresentation.openedFrom(file) == "Opened from Files")
         file.sessionHint = nil
-        #expect(ArtifactsBrowserPresentation.openedFrom(file) == "opened from Files")
+        #expect(ArtifactsBrowserPresentation.openedFrom(file) == "Opened from Files")
+        file.origin = "terminalLink"
+        #expect(ArtifactsBrowserPresentation.openedFrom(file) == "Opened from terminal link")
         file.origin = "aFutureSource"
         #expect(ArtifactsBrowserPresentation.openedFrom(file) == nil)
     }
@@ -113,9 +115,9 @@ struct ArtifactsBrowserPresentationTests {
         ]
         let grouped = ArtifactsBrowserPresentation.groupedSuggestions(values)
         #expect(grouped.map(\.title) == ["host", "forward", "first tab", "second tab", "port", "recent"])
-        #expect(ArtifactsBrowserPresentation.suggestionHeading(grouped[1].kind) == "active tunnels")
-        #expect(ArtifactsBrowserPresentation.suggestionHeading(grouped[2].kind) == "open tabs")
-        #expect(ArtifactsBrowserPresentation.suggestionHeading(grouped[4].kind) == "listening ports")
+        #expect(ArtifactsBrowserPresentation.suggestionHeading(grouped[1].kind) == "Active Tunnels")
+        #expect(ArtifactsBrowserPresentation.suggestionHeading(grouped[2].kind) == "Open Tabs")
+        #expect(ArtifactsBrowserPresentation.suggestionHeading(grouped[4].kind) == "Listening Ports")
     }
 
     @Test @MainActor func quickOpenRendersAndKeyboardReadsReuseOneSearchPerInput() {

@@ -87,7 +87,7 @@
     <string name="session_integration_missing_title">尚未安裝智慧體整合</string>
     <string name="session_integration_install_message_agent_relaunch">立即安裝 Tessera 的輔助程式。如果此智慧體尚未載入生命週期掛鉤，請重新啟動它以啟用狀態回報。</string>
     <string name="session_integration_install_message_agent_center">安裝 Tessera 的 Agent Center 輔助程式。安裝完成後，OpenCode 或 Pi 清單會自動重新整理。</string>
-    <string name="session_integration_install_message_plain_mosh">在此主機上安裝 Tessera 的 Agent Center 輔助程式。純 mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。</string>
+    <string name="session_integration_install_message_plain_mosh">在此主機上安裝 Tessera 的 Agent Center 輔助程式。純 Mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。</string>
     <string name="session_integration_install_message_apply">安裝 Tessera 的本機掛鉤檔案和 PATH 墊片，並在此載入，使後續智慧體能回報準確狀態。</string>
     <string name="session_integration_install_message_return_to_shell">安裝 Tessera 的本機掛鉤檔案。之後回到 bash 或 zsh 提示字元即可為此終端機啟用。</string>
     <string name="session_integration_install_and_enable">安裝並啟用</string>
@@ -95,7 +95,7 @@
     <string name="session_integration_outdated_title">智慧體整合需要更新</string>
     <string name="session_integration_update_message_agent_relaunch">立即更新 Tessera 的輔助程式，不會中斷此智慧體。現有掛鉤將在下次事件中使用新指令稿。如果生命週期狀態仍無法使用，請重新啟動智慧體以載入其掛鉤。</string>
     <string name="session_integration_update_message_agent_center">更新 Tessera 的 Agent Center 輔助程式。安裝完成後，OpenCode 或 Pi 清單會自動重新整理。</string>
-    <string name="session_integration_update_message_plain_mosh">更新此主機上 Tessera 的 Agent Center 輔助程式。純 mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。</string>
+    <string name="session_integration_update_message_plain_mosh">更新此主機上 Tessera 的 Agent Center 輔助程式。純 Mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。</string>
     <string name="session_integration_update_message_apply">更新 Tessera 的本機掛鉤檔案和 PATH 墊片，並在此載入，使後續智慧體能回報準確狀態。</string>
     <string name="session_integration_update_message_return_to_shell">更新 Tessera 的本機掛鉤檔案。之後回到 bash 或 zsh 提示字元即可為此終端機啟用。</string>
     <string name="session_integration_update_and_enable">更新並啟用</string>
@@ -182,11 +182,32 @@
     <string name="session_mosh_preconnect_overflow">Mosh 在就緒前產生了過多終端機輸出</string>
     <string name="session_mosh_transport_failed">原生 Mosh 傳輸失敗</string>
     <string name="session_mosh_ended_before_ready">Mosh 在終端機就緒之前就已結束</string>
-    <string name="session_mosh_cleanup_unverified">無法驗證遠端 mosh-server 的清理</string>
+    <string name="session_mosh_cleanup_unverified">無法驗證遠端 Mosh-server 的清理</string>
     <string name="session_tmux_control_writer_unavailable">tmux 控制的寫入通道無法使用</string>
     <string name="session_forwarding_side_channel_unavailable">轉發側通道無法使用：%1$s</string>
     <string name="session_forwarding_side_channel_host_key_not_trusted">轉發側通道無法使用：未信任伺服器的主機金鑰</string>
     <string name="session_forwarding_side_channel_keystore_key_invalidated">轉發側通道無法使用：Android Keystore 金鑰已失效；請產生並選擇一個替代金鑰</string>
     <string name="session_host_key_not_trusted">未信任伺服器的主機金鑰</string>
     <string name="session_keystore_key_invalidated">Android Keystore 金鑰已失效；請產生並選擇一個替代金鑰</string>
+    <string name="pane_thread_this_pane">此窗格</string>
+    <string name="pane_thread_open">開啟對話</string>
+    <string name="pane_thread_idle">閒置</string>
+    <string name="pane_thread_needs_you">需要你處理</string>
+    <string name="pane_thread_state_label">%1$s，%2$s</string>
+    <string name="pane_thread_attention_label">%1$s; %2$s</string>
+    <plurals name="pane_thread_waiting_count">
+        <item quantity="other">%1$d 個等待中</item>
+    </plurals>
+
+    <string name="pane_thread_shortcut_hint">%1$s 開啟其對話</string>
+
+    <string name="session_bar_more">更多</string>
+    <string name="session_bar_new_window">新增視窗</string>
+    <string name="session_bar_find">在終端機中尋找</string>
+    <string name="session_bar_tunnels">通道</string>
+    <string name="session_bar_continue">在其他裝置上繼續</string>
+    <string name="session_bar_disconnect">中斷連線</string>
+    <plurals name="session_bar_serving">
+        <item quantity="other">%1$d 個正在服務</item>
+    </plurals>
 </resources>

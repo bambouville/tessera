@@ -908,7 +908,7 @@ final class SwipePadPetalLayoutTests: XCTestCase {
         XCTAssertEqual(byDirection[.left]?.label, "interrupt")
         XCTAssertEqual(byDirection[.left]?.action, .macro("esc"))
         XCTAssertEqual(byDirection[.left]?.tint, .negative)
-        XCTAssertEqual(byDirection[.up]?.label, "switch mode")
+        XCTAssertEqual(byDirection[.up]?.label, "Switch Mode")
         XCTAssertEqual(byDirection[.up]?.action, .macro("shift-tab"))
         XCTAssertEqual(byDirection[.up]?.tint, .neutral)
     }
@@ -918,7 +918,7 @@ final class SwipePadPetalLayoutTests: XCTestCase {
 
         XCTAssertEqual(petals.count, 1)
         XCTAssertEqual(petals.first?.direction, .up)
-        XCTAssertEqual(petals.first?.label, "switch mode")
+        XCTAssertEqual(petals.first?.label, "Switch Mode")
         XCTAssertEqual(petals.first?.action, .macro("shift-tab"))
         XCTAssertEqual(petals.first?.tint, .neutral)
         XCTAssertEqual(MacroEncoder.encode("shift-tab"), [0x1B, 0x5B, 0x5A])
@@ -930,7 +930,7 @@ final class SwipePadPetalLayoutTests: XCTestCase {
         XCTAssertEqual(petals, SwipePadPetalLayout.idlePetals())
         XCTAssertEqual(petals.count, 1)
         XCTAssertEqual(petals.first?.direction, .up)
-        XCTAssertEqual(petals.first?.label, "switch mode")
+        XCTAssertEqual(petals.first?.label, "Switch Mode")
         XCTAssertEqual(petals.first?.action, .macro("shift-tab"))
         XCTAssertEqual(petals.first?.tint, .neutral)
     }

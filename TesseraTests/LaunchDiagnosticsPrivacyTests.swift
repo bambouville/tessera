@@ -1,4 +1,5 @@
 import XCTest
+import TesseraCore
 @testable import TmuxControl
 @testable import Tessera
 
@@ -62,6 +63,29 @@ final class LaunchDiagnosticsPrivacyTests: XCTestCase {
         XCTAssertEqual(failed.diagnosticName, "failed")
         XCTAssertFalse(failed.diagnosticName.contains("prod-db.internal"))
         XCTAssertFalse(failed.diagnosticName.contains("10.0.0.5"))
+    }
+
+    /// Every agent probe on one SSH connection failed as `error=<redacted>`
+    /// (2026-11-24, iPad to a Mac), so a refused channel couldn't be told
+    /// from a timeout. The error's kind survives the sanitizer, in words; its
+    /// text, which can carry hosts and server messages, never does.
+    func testProbeFailureNamesItsErrorKindWithoutItsText() {
+        XCTAssertEqual(DiagnosticLogStore.sshErrorKind(of: AgentProjectionError.channelUnavailable),
+                       "AgentProjectionError.channel-unavailable")
+        XCTAssertEqual(DiagnosticLogStore.sshErrorKind(of: FileBridgeError.network("ssh to 192.0.2.7 failed")),
+                       "FileBridgeError.network")
+        // 22 letters: the log would take the bare case name for a key.
+        XCTAssertEqual(DiagnosticLogStore.sshErrorKind(of: AppleAgentPlatformError.boundedPayloadExceeded),
+                       "AppleAgentPlatformError.bounded-payload-exceeded")
+        // iOS boxes a CocoaError as NSError; its domain and code are the kind.
+        let cocoa = DiagnosticLogStore.sshErrorKind(of: CocoaError(.fileReadNoSuchFile))
+        XCTAssertTrue(["CocoaError.nscocoa-error-domain#260", "NSError.nscocoa-error-domain#260"].contains(cocoa), cocoa)
+        for kind in [DiagnosticLogStore.sshErrorKind(of: AppleAgentPlatformError.boundedPayloadExceeded),
+                     "NIOSSHError.channel-setup-rejected#1", "NIOSSHError.excessive-version-length"] {
+            let line = "plain-ssh detect failed errorKind=\(kind) error='Reason: 1 open failed on 192.0.2.7'"
+            XCTAssertEqual(DiagnosticLogStore.sanitizedMessageForTesting(line),
+                           "plain-ssh detect failed errorKind=\(kind) error=<redacted>")
+        }
     }
 
     // MARK: - Session-name correlation token
@@ -156,3 +180,66 @@ final class LaunchDiagnosticsPrivacyTests: XCTestCase {
         #endif
     }
 }
+
+#if DEBUG
+final class FixtureConnectConfigurationTests: XCTestCase {
+    private func encoded(_ json: String) -> String { Data(json.utf8).base64EncodedString() }
+
+    func testSingleObjectDefaultsAndMissingOptionalFields() throws {
+        let values = FixtureConnectConfiguration.decode(encoded(#"{"name":"Fixture SSH","mode":"ssh","address":"fixture.invalid","user":"tester"}"#))
+        let value = try XCTUnwrap(values.first)
+        XCTAssertEqual(values.count, 1)
+        XCTAssertEqual(value.resolvedPort, 22)
+        XCTAssertNil(value.password)
+        XCTAssertNil(value.privateKeyPEM)
+        XCTAssertNil(value.hostKeySHA256)
+        XCTAssertNil(value.tmuxSessionName)
+        XCTAssertNil(value.startDirectory)
+        XCTAssertNil(value.connect)
+        XCTAssertEqual(value.mode.transport, .ssh)
+        XCTAssertFalse(value.mode.usesTmux)
+        XCTAssertTrue(FixtureConnectConfiguration.shouldConnect(value, at: 0, in: values))
+    }
+
+    func testArrayModesAndExplicitSelection() throws {
+        let values = FixtureConnectConfiguration.decode(encoded(#"[{"name":"A","mode":"ssh-tmux","address":"fixture.invalid","port":2222,"user":"tester","connect":false},{"name":"B","mode":"mosh-tmux","address":"fixture.invalid","user":"tester","connect":true,"tmuxSessionName":"fixture","startDirectory":"/tmp/fixture","password":"placeholder"},{"name":"C","mode":"mosh","address":"fixture.invalid","user":"tester"}]"#))
+        XCTAssertEqual(values.count, 3)
+        guard values.count == 3 else { return }
+        XCTAssertEqual(values[0].resolvedPort, 2222)
+        XCTAssertTrue(values[0].mode.usesTmux)
+        XCTAssertEqual(values[1].mode.transport, .mosh)
+        XCTAssertEqual(values[1].tmuxSessionName, "fixture")
+        XCTAssertEqual(values[1].startDirectory, "/tmp/fixture")
+        XCTAssertEqual(values[1].password, "placeholder")
+        XCTAssertFalse(values[2].mode.usesTmux)
+        XCTAssertEqual(values.enumerated().map {
+            FixtureConnectConfiguration.shouldConnect($0.element, at: $0.offset, in: values)
+        }, [false, true, false])
+    }
+
+    func testArrayWithoutFlagsConnectsOnlyFirst() {
+        let values = FixtureConnectConfiguration.decode(encoded(#"[{"name":"A","mode":"ssh","address":"fixture.invalid","user":"tester"},{"name":"B","mode":"mosh","address":"fixture.invalid","user":"tester"}]"#))
+        XCTAssertEqual(values.count, 2)
+        XCTAssertEqual(values.enumerated().map {
+            FixtureConnectConfiguration.shouldConnect($0.element, at: $0.offset, in: values)
+        }, [true, false])
+    }
+
+    func testBadBase64AndInvalidConfigurationAreIgnored() {
+        XCTAssertTrue(FixtureConnectConfiguration.decode(nil).isEmpty)
+        XCTAssertTrue(FixtureConnectConfiguration.decode("not base64!%").isEmpty)
+        let valid = encoded(#"{"name":"Fixture","mode":"ssh","address":"fixture.invalid","user":"tester"}"#)
+        XCTAssertTrue(FixtureConnectConfiguration.decode(String(valid.prefix(8)) + "%" + String(valid.dropFirst(8))).isEmpty)
+        XCTAssertTrue(FixtureConnectConfiguration.decode(encoded("{}")).isEmpty)
+        XCTAssertTrue(FixtureConnectConfiguration.decode(encoded(#"{"name":"Bad","mode":"invalid","address":"fixture.invalid","user":"tester"}"#)).isEmpty)
+        XCTAssertTrue(FixtureConnectConfiguration.decode(encoded(#"{"name":"Bad","mode":"ssh","address":"fixture.invalid","user":"tester","hostKeySHA256":"SHA256:bad"}"#)).isEmpty)
+    }
+
+    func testFingerprintsAcceptOpenSSHUnpaddedAndPaddedBase64() {
+        let raw = String(repeating: "A", count: 43)
+        XCTAssertEqual(FixtureConnectConfiguration.normalizedFingerprint("SHA256:" + raw), raw)
+        XCTAssertEqual(FixtureConnectConfiguration.normalizedFingerprint("SHA256:" + raw + "="), raw)
+        XCTAssertNil(FixtureConnectConfiguration.normalizedFingerprint(raw))
+    }
+}
+#endif

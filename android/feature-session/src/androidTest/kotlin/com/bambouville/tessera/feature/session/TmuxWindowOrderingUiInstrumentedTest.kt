@@ -59,7 +59,7 @@ class TmuxWindowOrderingUiInstrumentedTest {
         }
         compose.waitUntil(5_000) { compose.activity.hasWindowFocus() }
         val node = compose.onNodeWithText("1:inactive")
-        val labels = listOf("Split Right", "Split Left", "Split Down", "Split Up")
+        val labels = listOf("Split right", "Split left", "Split down", "Split up")
         labels.forEach { label ->
             val actions = node.fetchSemanticsNode().config[SemanticsActions.CustomActions]
             compose.runOnIdle { assertTrue(actions.single { it.label == label }.action()) }
@@ -68,7 +68,7 @@ class TmuxWindowOrderingUiInstrumentedTest {
         node.performTouchInput { longClick(durationMillis = 850) }
         labels.forEach { compose.onNodeWithText(it).assertIsDisplayed() }
         capture("tablet-inactive-split-menu")
-        compose.onNodeWithText("Split Left").performClick()
+        compose.onNodeWithText("Split left").performClick()
         compose.runOnIdle { assertEquals(Triple(7, false, true), calls.last()); allowed = false }
         assertTrue(node.fetchSemanticsNode().config[SemanticsActions.CustomActions].none { it.label in labels })
     }
@@ -228,9 +228,12 @@ class TmuxWindowOrderingUiInstrumentedTest {
             down(source.center)
             advanceEventTime(320)
             moveTo(Offset(source.center.x, source.center.y + 25f), delayMillis = 32)
-            // The IME clips the second row on landscape tablets. Its visible
-            // bottom crosses the full row midpoint while remaining touchable.
-            moveTo(Offset(target.center.x, target.bottom - 2f), delayMillis = 180)
+            // The IME clips the second row on landscape tablets, by more than
+            // half since the switcher gained its footer, so its visible bottom
+            // no longer reaches the row's middle. The move swaps once the
+            // dragged row's centre passes that middle (rows share one height),
+            // which a finger does by dragging on over the footer.
+            moveTo(Offset(target.center.x, target.top + source.height / 2f + 6f), delayMillis = 180)
             up()
         }
         compose.waitUntil(5_000) { commits == 1 }

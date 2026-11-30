@@ -1,0 +1,74 @@
+{
+  "Shell Command": {
+    "de": "Shell-Befehl",
+    "es": "Comando shell",
+    "fr": "Commande shell",
+    "ja": "shell コマンド",
+    "zh-Hans": "shell 命令",
+    "zh-Hant": "shell 命令"
+  },
+  "Running command…": {
+    "de": "Befehl läuft…",
+    "es": "Ejecutando comando…",
+    "fr": "Commande en cours…",
+    "ja": "コマンドを実行中…",
+    "zh-Hans": "正在运行命令…",
+    "zh-Hant": "正在執行命令…"
+  },
+  "Exit %d": {
+    "de": "Exit-Code %d",
+    "es": "Salida %d",
+    "fr": "Code de sortie %d",
+    "ja": "終了コード %d",
+    "zh-Hans": "退出码 %d",
+    "zh-Hant": "結束代碼 %d"
+  },
+  "Sending…": {
+    "de": "Wird gesendet…",
+    "es": "Enviando…",
+    "fr": "Envoi…",
+    "ja": "送信中…",
+    "zh-Hans": "正在发送…",
+    "zh-Hant": "正在傳送…"
+  },
+  "Queueing…": {
+    "de": "Wird eingereiht…",
+    "es": "Poniendo en cola…",
+    "fr": "Mise en file…",
+    "ja": "キューに追加中…",
+    "zh-Hans": "正在加入队列…",
+    "zh-Hant": "正在加入佇列…"
+  },
+  "Sent · waiting for transcript…": {
+    "de": "Gesendet · warte auf Transkript…",
+    "es": "Enviado · esperando la transcripción…",
+    "fr": "Envoyé · en attente de la transcription…",
+    "ja": "送信済み · トランスクリプトを待機中…",
+    "zh-Hans": "已发送 · 等待会话记录…",
+    "zh-Hant": "已傳送 · 等待對話記錄…"
+  },
+  "Sent · matching transcript observed": {
+    "de": "Gesendet · passendes Transkript erkannt",
+    "es": "Enviado · transcripción coincidente detectada",
+    "fr": "Envoyé · transcription correspondante observée",
+    "ja": "送信済み · 一致するトランスクリプトを確認",
+    "zh-Hans": "已发送 · 已在会话记录中确认",
+    "zh-Hant": "已傳送 · 已在對話記錄中確認"
+  },
+  "Sent · transcript receipt unavailable": {
+    "de": "Gesendet · Transkriptbestätigung nicht verfügbar",
+    "es": "Enviado · confirmación de la transcripción no disponible",
+    "fr": "Envoyé · confirmation de la transcription indisponible",
+    "ja": "送信済み · トランスクリプトでの受信確認を取得できません",
+    "zh-Hans": "已发送 · 无法获取会话记录回执",
+    "zh-Hant": "已傳送 · 無法取得對話記錄回條"
+  },
+  "Receipt unconfirmed · check terminal before retrying": {
+    "de": "Empfang unbestätigt · prüfe vor dem erneuten Versuch das Terminal",
+    "es": "Recepción sin confirmar · revisa el terminal antes de reintentar",
+    "fr": "Réception non confirmée · vérifiez le terminal avant de réessayer",
+    "ja": "受信未確認 · 再試行する前にターミナルを確認してください",
+    "zh-Hans": "回执未确认 · 重试前请检查终端",
+    "zh-Hant": "回條未確認 · 重試前請檢查終端機"
+  }
+}

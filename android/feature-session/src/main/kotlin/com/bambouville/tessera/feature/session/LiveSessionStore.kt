@@ -1,5 +1,11 @@
 package com.bambouville.tessera.feature.session
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -160,6 +166,80 @@ class LiveSessionStore private constructor() {
 
     private class Entry(val key: ControllerKey, val controller: SshSessionController)
 
+    private var reconnectLocked = false
+    private var agentCenterReconnectSessions = emptySet<String>()
+    private var networkGeneration = 0L
+    private var defaultNetwork: Network? = null
+    private var stopNetworkObservation: (() -> Unit)? = null
+    private var reconnectHealthyObserver: ((String) -> Unit)? = null
+
+    /** Process-owned observer. The exact tab's health edge ends its outage demand. */
+    fun observeReconnectHealth(observer: (String) -> Unit) {
+        reconnectHealthyObserver = observer
+    }
+
+    /** Main-thread default-route hints, owned by the same process store as the transports. */
+    fun observeReconnectNetwork(context: Context) {
+        if (stopNetworkObservation != null) return
+        val manager = context.applicationContext.getSystemService(ConnectivityManager::class.java) ?: return
+        defaultNetwork = manager.activeNetwork
+        var validated: Boolean? = defaultNetwork?.let {
+            manager.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        }
+        // An initial validated report for a newly available route is part of
+        // that arrival. A later loss and regain of validation is a new hint.
+        var signalledArrival = false
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (network == defaultNetwork) return
+                defaultNetwork = network
+                validated = null
+                signalledArrival = true
+                publishNetworkChange(wake = true)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (network != defaultNetwork) return
+                val next = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (next && validated != true && !signalledArrival) publishNetworkChange(wake = true)
+                signalledArrival = false
+                validated = next
+            }
+
+            override fun onLost(network: Network) {
+                if (network != defaultNetwork) return
+                defaultNetwork = null
+                validated = null
+                signalledArrival = false
+                publishNetworkChange(wake = false)
+            }
+        }
+        manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+        stopNetworkObservation = { manager.unregisterNetworkCallback(callback) }
+        publishNetworkChange(wake = false)
+    }
+
+    private fun publishNetworkChange(wake: Boolean) {
+        if (wake) networkGeneration += 1
+        controllers.values.toList().forEach {
+            it.controller.setReconnectNetwork(networkGeneration, defaultNetwork != null)
+        }
+    }
+
+    /** Called at the lock edge, ahead of any recomposition or foreground wake. */
+    fun setReconnectLocked(locked: Boolean) {
+        reconnectLocked = locked
+        controllers.values.toList().forEach { it.controller.setReconnectLocked(locked) }
+    }
+
+    fun setAgentCenterReconnectDemand(sessionIds: Set<String>) {
+        agentCenterReconnectSessions = sessionIds
+        controllers.values.toList().forEach { it.controller.setAgentCenterReconnectDemand(agentCenterNeeds(it.key)) }
+    }
+
+    private fun agentCenterNeeds(key: ControllerKey): Boolean =
+        agentCenterReconnectSessions.any { it.equals(key.sessionId, ignoreCase = true) }
+
     internal fun controller(
         key: ControllerKey,
         create: () -> SshSessionController,
@@ -177,6 +257,14 @@ class LiveSessionStore private constructor() {
         }
         return create().also { created ->
             controllers[key.hostId] = Entry(key, created)
+            created.setReconnectLocked(reconnectLocked)
+            created.setReconnectNetwork(networkGeneration, defaultNetwork != null)
+            created.setAgentCenterReconnectDemand(agentCenterNeeds(key))
+            created.onReconnectHealthy = {
+                if (controllers[key.hostId]?.controller === created) {
+                    reconnectHealthyObserver?.invoke(key.sessionId)
+                }
+            }
             when {
                 carriedShow != null -> created.shown(carriedShow.source, carriedShow.stepAtMillis)
                 // A controller starts hidden (never sized before its first
@@ -398,7 +486,10 @@ class LiveSessionStore private constructor() {
             previous?.let {
                 // Controllers are main-thread objects and a test runs on the
                 // instrumentation thread.
-                runBlocking(Dispatchers.Main) { it.closeAll() }
+                runBlocking(Dispatchers.Main) {
+                    it.stopNetworkObservation?.invoke()
+                    it.closeAll()
+                }
                 runBlocking { it.scope.coroutineContext.job.cancelAndJoin() }
             }
         }

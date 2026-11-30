@@ -14,11 +14,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.mutableStateMapOf
+import com.bambouville.tessera.feature.artifacts.LocalArtifactReadingPlace
+import com.bambouville.tessera.feature.artifacts.rememberArtifactScrollState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +61,9 @@ import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
 import java.util.Locale
 
+internal val LocalArtifactImagesBeforeMeasure = staticCompositionLocalOf<(suspend () -> Unit)?> { null }
+internal val LocalArtifactImagesBeforeDecode = staticCompositionLocalOf<(suspend () -> Unit)?> { null }
+
 /**
  * Displays only local cache contents. [stagedImages] is the destination-to-file
  * map produced by the files module's RemoteMarkdownImages.stage; missing images
@@ -73,6 +79,11 @@ fun ArtifactDocumentView(
     /** Every Markdown link, as written; without it only web and mail links are tappable. */
     onLink: ((String) -> Unit)? = null,
 ) {
+    val documentReview = LocalDocumentReview.current
+    if (documentReview != null) {
+        DocumentReviewDocumentView(file, displayName, reloadToken, stagedImages, documentReview, modifier, onLink)
+        return
+    }
     if (artifactExportMime(displayName) == "application/pdf") {
         ArtifactPdfView(file, displayName, modifier, reloadToken)
         return
@@ -80,74 +91,104 @@ fun ArtifactDocumentView(
     val tokens = LocalTesseraTokens.current
     // A reload preserves the scroll position; switching documents resets it.
     key(file.absolutePath, displayName) {
-        val preview by produceState<Result<ArtifactDocumentContent>?>(null, reloadToken) {
-            value = withContext(Dispatchers.IO) {
-                try { Result.success(loadArtifactDocument(file, displayName)) }
-                catch (cancelled: CancellationException) { throw cancelled }
-                catch (failure: Exception) { Result.failure(failure) }
+        val scroll = rememberArtifactScrollState()
+        // Pixels and text from another source generation must never measure
+        // against this generation's not-yet-known image geometry.
+        key(reloadToken, stagedImages) {
+            val place = LocalArtifactReadingPlace.current
+            val ratios = remember(file.absolutePath, reloadToken, place) {
+                place?.imageRatios(file.absolutePath, reloadToken) ?: mutableStateMapOf()
             }
-        }
-        val bitmaps by produceState<Map<File, ImageBitmap>>(emptyMap(), stagedImages, reloadToken) {
-            value = withContext(Dispatchers.IO) {
-                val decoded = mutableMapOf<File, ImageBitmap>()
-                var remainingPixels = 16 * 1024 * 1024L
-                // The stager already bounds and thumbnails these. Recheck the
-                // decode budget here because this is also a public input seam.
-                for (image in stagedImages.values.distinct().take(32)) {
-                    currentCoroutineContext().ensureActive()
-                    val bitmap = decodeArtifactImage(image, 2048, remainingPixels) ?: continue
-                    remainingPixels -= bitmap.width.toLong() * bitmap.height
-                    decoded[image] = bitmap
-                }
-                decoded
-            }
-        }
-        val scroll = rememberScrollState()
-        Box(modifier.fillMaxSize().background(tokens.bg).imePadding()) {
-            val result = preview
-            val content = result?.getOrNull()
-            when (content) {
-                is ArtifactDocumentContent.Text -> SelectionContainer {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        if (content.markdown && content.source.isNotEmpty()) {
-                            TesseraMarkdownText(content.source, Modifier.fillMaxWidth(), onLink = onLink, imageContent = { destination, alt ->
-                                val bitmap = bitmaps[stagedImages[destination]]
-                                if (bitmap == null) Text(stringResource(R.string.artifacts_image_placeholder, alt), style = TesseraType.body, color = tokens.fgDim)
-                                else Image(
-                                    bitmap,
-                                    contentDescription = alt,
-                                    modifier = Modifier.fillMaxWidth().aspectRatio(bitmap.width.toFloat() / bitmap.height),
-                                    contentScale = ContentScale.Fit,
-                                )
-                            })
-                        } else {
-                            Text(content.source.ifEmpty { stringResource(R.string.artifacts_empty_file) }, style = TesseraType.code, color = tokens.fg)
-                        }
-                        // Keep this outside Markdown so an open code fence or
-                        // the shared parser's own cap cannot hide the notice.
-                        if (content.limited) Text(stringResource(R.string.artifacts_preview_limited), style = TesseraType.code, color = tokens.fgMuted)
+            val images = remember(stagedImages) { stagedImages.values.distinct().take(32) }
+            val beforeMeasure = LocalArtifactImagesBeforeMeasure.current
+            val preview by produceState<Result<ArtifactDocumentContent>?>(null, stagedImages, reloadToken) {
+                try {
+                    val known = ratios.toMap()
+                    val (content, dimensions) = withContext(Dispatchers.IO) {
+                        val loaded = loadArtifactDocument(file, displayName)
+                        beforeMeasure?.invoke()
+                        val measured = images.mapNotNull { image ->
+                            currentCoroutineContext().ensureActive()
+                            val ratio = known[image.absolutePath] ?: artifactImageRatio(image)
+                            ratio?.let { image.absolutePath to it }
+                        }.toMap()
+                        loaded to measured
                     }
+                    // Mount the scroller only after geometry exists, including
+                    // when Activity saved state supplies an offset to a fresh holder.
+                    ratios.keys.retainAll(images.map { it.absolutePath }.toSet())
+                    ratios.putAll(dimensions)
+                    value = Result.success(content)
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { value = Result.failure(failure) }
+            }
+            val beforeDecode = LocalArtifactImagesBeforeDecode.current
+            val bitmaps by produceState<Map<File, ImageBitmap>>(emptyMap(), stagedImages, reloadToken) {
+                value = withContext(Dispatchers.IO) {
+                    beforeDecode?.invoke()
+                    val decoded = mutableMapOf<File, ImageBitmap>()
+                    var remainingPixels = 16 * 1024 * 1024L
+                    // The stager already bounds and thumbnails these. Recheck the
+                    // decode budget here because this is also a public input seam.
+                    for (image in images) {
+                        currentCoroutineContext().ensureActive()
+                        val bitmap = decodeArtifactImage(image, 2048, remainingPixels) ?: continue
+                        remainingPixels -= bitmap.width.toLong() * bitmap.height
+                        decoded[image] = bitmap
+                    }
+                    decoded
                 }
-                is ArtifactDocumentContent.Image -> Image(
-                    bitmap = content.bitmap,
-                    contentDescription = displayName,
-                    modifier = Modifier.fillMaxSize().padding(16.dp),
-                    contentScale = ContentScale.Fit,
-                )
-                ArtifactDocumentContent.Other -> ArtifactOpenWith(file, displayName)
-                null -> Text(
-                    if (result == null) stringResource(R.string.artifacts_loading)
-                    else stringResource(
-                        R.string.artifacts_preview_failed,
-                        artifactMessageText(artifactFailureMessage(result.exceptionOrNull(), R.string.artifacts_file_unavailable)),
-                    ),
-                    Modifier.align(Alignment.Center).padding(24.dp),
-                    style = TesseraType.bodySmall,
-                    color = tokens.fgMuted,
-                )
+            }
+            Box(modifier.fillMaxSize().background(tokens.bg).imePadding()) {
+                val result = preview
+                val content = result?.getOrNull()
+                when (content) {
+                    is ArtifactDocumentContent.Text -> SelectionContainer {
+                        Column(
+                            Modifier.fillMaxSize().verticalScroll(scroll).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            if (content.markdown && content.source.isNotEmpty()) {
+                                TesseraMarkdownText(content.source, Modifier.fillMaxWidth(), onLink = onLink, imageContent = { destination, alt ->
+                                    val image = stagedImages[destination]
+                                    val bitmap = bitmaps[image]
+                                    val ratio = image?.absolutePath?.let { ratios[it] }
+                                    val bounds = Modifier.fillMaxWidth().then(if (ratio != null) Modifier.aspectRatio(ratio) else Modifier)
+                                    if (bitmap == null) Box(bounds, contentAlignment = Alignment.Center) {
+                                        Text(stringResource(R.string.artifacts_image_placeholder, alt), style = TesseraType.body, color = tokens.fgDim)
+                                    } else Image(
+                                        bitmap,
+                                        contentDescription = alt,
+                                        modifier = if (ratio != null) bounds else Modifier.fillMaxWidth().aspectRatio(bitmap.width.toFloat() / bitmap.height),
+                                        contentScale = ContentScale.Fit,
+                                    )
+                                })
+                            } else {
+                                Text(content.source.ifEmpty { stringResource(R.string.artifacts_empty_file) }, style = if (content.source.isEmpty()) TesseraType.bodySmall else TesseraType.code, color = tokens.fg)
+                            }
+                            // Keep this outside Markdown so an open code fence or
+                            // the shared parser's own cap cannot hide the notice.
+                            if (content.limited) Text(stringResource(R.string.artifacts_preview_limited), style = TesseraType.bodySmall, color = tokens.fgMuted)
+                        }
+                    }
+                    is ArtifactDocumentContent.Image -> Image(
+                        bitmap = content.bitmap,
+                        contentDescription = displayName,
+                        modifier = Modifier.fillMaxSize().padding(16.dp),
+                        contentScale = ContentScale.Fit,
+                    )
+                    ArtifactDocumentContent.Other -> ArtifactOpenWith(file, displayName)
+                    null -> Text(
+                        if (result == null) stringResource(R.string.artifacts_loading)
+                        else stringResource(
+                            R.string.artifacts_preview_failed,
+                            artifactMessageText(artifactFailureMessage(result.exceptionOrNull(), R.string.artifacts_file_unavailable)),
+                        ),
+                        Modifier.align(Alignment.Center).padding(24.dp),
+                        style = TesseraType.bodySmall,
+                        color = tokens.fgMuted,
+                    )
+                }
             }
         }
     }
@@ -328,3 +369,9 @@ private val TEXT_EXTENSIONS = setOf(
 private val TEXT_BASENAMES = setOf(
     "license", "readme", "makefile", "dockerfile", ".bashrc", ".bash_profile", ".bash_logout", ".profile", ".zshrc", ".zprofile", ".gitconfig", ".editorconfig",
 )
+
+private fun artifactImageRatio(file: File): Float? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    return if (bounds.outWidth > 0 && bounds.outHeight > 0) bounds.outWidth.toFloat() / bounds.outHeight else null
+}

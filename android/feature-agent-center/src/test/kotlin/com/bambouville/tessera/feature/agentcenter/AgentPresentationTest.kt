@@ -22,6 +22,99 @@ import org.json.JSONObject
 import java.util.TimeZone
 
 class AgentPresentationTest {
+    @Test fun shellCommandRuleAndPendingStatusMatchSharedCore() {
+        for (provider in listOf("claude", "codex")) {
+            for (draft in listOf("!ls", "! ls", " \t\n!ls", "\u0085!ls")) {
+                assertNotNull(agentShellCommand(provider, draft))
+                assertEquals(R.string.agent_center_running_command, agentOutgoingStatusResource("awaitingReceipt", provider, draft))
+                assertEquals(R.string.agent_center_outgoing_sending, agentOutgoingStatusResource("sending", provider, draft))
+                assertEquals(R.string.agent_center_outgoing_queueing, agentOutgoingStatusResource("queueing", provider, draft))
+            }
+            assertEquals("", agentShellCommand(provider, "!"))
+            assertEquals(" ls", agentShellCommand(provider, "! ls"))
+            assertNull(agentShellCommand(provider, "hello !ls"))
+            assertNull(agentShellCommand(provider, "\u001C!ls"))
+            for (prefix in listOf("\t", "\r\n", "\u00A0", "\u1680", "\u2007", "\u202F", "\u3000")) {
+                assertEquals("ls", agentShellCommand(provider, prefix + "!ls"))
+            }
+            assertNull(agentShellCommand(provider, "ls"))
+        }
+        for (provider in listOf("pi", "kimi", "opencode")) {
+            assertNull(agentShellCommand(provider, "!ls"))
+            assertEquals(R.string.agent_center_outgoing_awaiting_receipt, agentOutgoingStatusResource("awaitingReceipt", provider, "!ls"))
+        }
+    }
+
+    @Test fun attentionReasonsAndLegacyDefaultReachNotificationPresentation() {
+        for (reason in listOf("input", "finished", "failed", null)) {
+            val thread = SharedAgentValue.ObjectValue(mapOf(
+                "summary" to SharedAgentValue.ObjectValue(mapOf(
+                    "id" to SharedAgentValue.ObjectValue(mapOf(
+                        "hostID" to SharedAgentValue.StringValue("host"),
+                        "providerID" to SharedAgentValue.StringValue("claude"),
+                        "providerSessionID" to SharedAgentValue.StringValue("session"))),
+                    "attention" to SharedAgentValue.StringValue("unreadCompletion")))
+            ) + if (reason == null) emptyMap() else mapOf("attentionReason" to SharedAgentValue.StringValue(reason)))
+            val detail = requireNotNull(AgentPresentation.detail(SharedAgentSnapshot(1, SharedAgentSnapshotKind.Thread,
+                SharedAgentValue.ObjectValue(mapOf("thread" to thread)))))
+            assertEquals(reason ?: "finished", detail.attentionReason)
+        }
+    }
+
+    @Test fun windowRecordPositionsAreIgnoredWithoutChangingAndroidPresentation() {
+        fun detail(positions: SharedAgentValue.ObjectValue?) = AgentPresentation.detail(SharedAgentSnapshot(
+            1, SharedAgentSnapshotKind.Thread, SharedAgentValue.ObjectValue(mapOf(
+                "thread" to SharedAgentValue.ObjectValue(mapOf(
+                    "summary" to SharedAgentValue.ObjectValue(mapOf("id" to SharedAgentValue.ObjectValue(mapOf(
+                        "hostID" to SharedAgentValue.StringValue("host-a"),
+                        "providerID" to SharedAgentValue.StringValue("claude"),
+                        "providerSessionID" to SharedAgentValue.StringValue("session-a"),
+                    )))),
+                    "ingestionWindow" to SharedAgentValue.ObjectValue(mapOf(
+                        "version" to SharedAgentValue.NumberValue("3"),
+                        "atLiveHead" to SharedAgentValue.BooleanValue(true),
+                        "after" to SharedAgentValue.StringValue("after"),
+                    ) + (positions?.let { mapOf("positions" to it) } ?: emptyMap())),
+                )),
+            )),
+        ))
+        val positions = SharedAgentValue.ObjectValue(mapOf(
+            "records" to SharedAgentValue.ArrayValue(listOf(SharedAgentValue.ObjectValue(mapOf(
+                "id" to SharedAgentValue.StringValue("record"),
+                "position" to SharedAgentValue.StringValue("18446744073709551614"),
+            )))),
+            "oldest" to SharedAgentValue.StringValue("0"),
+            "newest" to SharedAgentValue.StringValue("18446744073709551615"),
+        ))
+        val legacy = requireNotNull(detail(null))
+        val withPositions = requireNotNull(detail(positions))
+        assertEquals(legacy, withPositions)
+        assertEquals(3L, withPositions.window?.version)
+        assertTrue(withPositions.window?.atLiveHead == true)
+    }
+
+    @Test fun changeListEditsCarryTheABIEditTimeAndLegacyEditsRemainUnknown() {
+        val timed = SharedAgentValue.ObjectValue(mapOf(
+            "id" to SharedAgentValue.StringValue("edit"),
+            "path" to SharedAgentValue.StringValue("/a"),
+            "diff" to SharedAgentValue.StringValue("+new"),
+            "editedAt" to SharedAgentValue.NumberValue("721692800.125"),
+        ))
+        val legacy = SharedAgentValue.ObjectValue(timed.fields - "editedAt")
+        val thread = SharedAgentValue.ObjectValue(mapOf(
+            "summary" to SharedAgentValue.ObjectValue(mapOf("id" to SharedAgentValue.ObjectValue(mapOf(
+                "hostID" to SharedAgentValue.StringValue("host-a"),
+                "providerID" to SharedAgentValue.StringValue("claude"),
+                "providerSessionID" to SharedAgentValue.StringValue("session-a"),
+            )))),
+            "changes" to SharedAgentValue.ObjectValue(mapOf("edits" to SharedAgentValue.ArrayValue(listOf(timed, legacy)))),
+        ))
+        val detail = requireNotNull(AgentPresentation.detail(SharedAgentSnapshot(1, SharedAgentSnapshotKind.Thread,
+            SharedAgentValue.ObjectValue(mapOf("thread" to thread)))))
+        assertEquals(1_700_000_000_125L, detail.changes[0].displayTimeMillis)
+        assertNull(detail.changes[1].displayTimeMillis)
+    }
+
     @Test fun artifactChangesRequireStructuredPathDiffAndHostIdentity() {
         val edit = AgentBlock("src/App.kt", "+ preview", "edit", path = "src/App.kt", diff = "+ complete")
         assertEquals(
@@ -579,6 +672,16 @@ class AgentPresentationTest {
             )))),
             wrapped("unknown", named("type" to SharedAgentValue.StringValue("bridge-session"))),
             unlabeled("compactSummary", SharedAgentValue.StringValue("Summary of the compacted conversation.")),
+            wrapped("shellCommand", named("command" to SharedAgentValue.StringValue("ls"), "output" to SharedAgentValue.StringValue("OUT"),
+                "exitCode" to SharedAgentValue.NumberValue("7"), "outputTruncated" to SharedAgentValue.BooleanValue(true))),
+            wrapped("shellCommand", named("command" to SharedAgentValue.StringValue("pwd"), "outputTruncated" to SharedAgentValue.BooleanValue(false))),
+            // Shared Core's card for an answered dialog (Codex request_user_input, Claude AskUserQuestion).
+            unlabeled("answeredQuestions", SharedAgentValue.ArrayValue(listOf(
+                named("header" to SharedAgentValue.StringValue("Scope"), "question" to SharedAgentValue.StringValue("Which tests should run?"),
+                    "answer" to SharedAgentValue.StringValue("Unit")),
+                named("question" to SharedAgentValue.StringValue("Where?"), "note" to SharedAgentValue.StringValue("ask me later")),
+                named("header" to SharedAgentValue.StringValue("Malformed")),
+            ))),
         )
         val thread = SharedAgentValue.ObjectValue(mapOf(
             "summary" to summary,
@@ -615,6 +718,23 @@ class AgentPresentationTest {
         assertEquals("unsupported event", rendered[16].title)
         assertEquals("context compacted", rendered[17].title)
         assertEquals("Summary of the compacted conversation.", rendered[17].body)
+        assertEquals("shellCommand", rendered[18].kind)
+        assertEquals("shell command", rendered[18].title)
+        assertEquals("ls", rendered[18].command)
+        assertEquals("OUT", rendered[18].output)
+        assertEquals(7, rendered[18].exitCode)
+        assertTrue(rendered[18].outputTruncated)
+        assertEquals("ls\nOUT", rendered[18].body)
+        assertEquals("pwd", rendered[19].command)
+        assertNull(rendered[19].output)
+        assertNull(rendered[19].exitCode)
+        assertFalse(rendered[19].outputTruncated)
+        assertEquals("answeredQuestions", rendered[20].kind)
+        assertEquals(listOf(
+            AgentAnsweredQuestion("Scope", "Which tests should run?", "Unit", null),
+            AgentAnsweredQuestion(null, "Where?", null, "ask me later"),
+        ), rendered[20].answers)
+        assertEquals("Which tests should run?\nUnit\n\nWhere?\nask me later", rendered[20].body)
         assertTrue(rendered.none { it.body.contains("_0:") || it.body.contains("type:") })
     }
 
@@ -725,7 +845,7 @@ class AgentPresentationTest {
     }
 
     @Test fun oneAttentionEntryIsOneDeliveryHoweverOftenTheGenerationMoves() {
-        fun finished(generation: Long, epoch: Long) = SharedAgentSnapshot(1, SharedAgentSnapshotKind.Thread, SharedAgentValue.ObjectValue(mapOf(
+        fun finished(generation: Long, epoch: Long, completion: String = "c1:18d2c0189ee74548:2a") = SharedAgentSnapshot(1, SharedAgentSnapshotKind.Thread, SharedAgentValue.ObjectValue(mapOf(
             "thread" to SharedAgentValue.ObjectValue(mapOf(
                 "summary" to SharedAgentValue.ObjectValue(mapOf(
                     "id" to SharedAgentValue.ObjectValue(mapOf(
@@ -738,7 +858,7 @@ class AgentPresentationTest {
                 )),
                 "deliveryGeneration" to SharedAgentValue.NumberValue(generation.toString()),
                 "attentionEpoch" to SharedAgentValue.NumberValue(epoch.toString()),
-                "unreadCompletionKey" to SharedAgentValue.StringValue("c1:18d2c0189ee74548:2a"),
+                "unreadCompletionKey" to SharedAgentValue.StringValue(completion),
             )),
         )))
 
@@ -748,8 +868,8 @@ class AgentPresentationTest {
         assertEquals("c1:18d2c0189ee74548:2a", frames.first().unreadCompletionKey)
         assertEquals(null, frames.first().acknowledgedCompletionKey)
         assertEquals(1, frames.mapNotNull { it.attentionDeliveryKey() }.toSet().size)
-        // A later finish is a new alert.
-        val next = requireNotNull(AgentPresentation.detail(finished(12, 2)))
+        // A later finish (its own completion) is a new alert.
+        val next = requireNotNull(AgentPresentation.detail(finished(12, 2, "c1:18d2c0189ee74548:31")))
         assertTrue(next.attentionDeliveryKey() !in frames.map { it.attentionDeliveryKey() })
     }
 }

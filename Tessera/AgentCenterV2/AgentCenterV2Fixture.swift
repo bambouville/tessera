@@ -2,6 +2,7 @@
 import Foundation
 import SwiftUI
 import TesseraCore
+import TmuxControlCore
 
 /// Connection-free visual fixture. It deliberately uses the public shared
 /// snapshot/domain types rather than recreating a v1 card state model.
@@ -45,6 +46,12 @@ enum AgentCenterV2Fixture {
         /// laptop pose and the answers on rows. `LaptopState` picks the
         /// thread that is open.
         case laptop
+        /// The prompt bar: a Claude thread of 37 prompts whose newest 7 are
+        /// loaded, a simulated host scan of all of them, and a fake seek for
+        /// older ones. `TESSERA_AGENT_PROMPTS_FIXTURE_SCAN` = `complete`
+        /// (default), `none` (an older host: loaded history only) or `capped`
+        /// (past the host's 2,000-prompt limit).
+        case prompts
 
         static var requested: Self {
             Self(rawValue: ProcessInfo.processInfo.environment[
@@ -64,6 +71,15 @@ enum AgentCenterV2Fixture {
             ] ?? "") ?? .system
         }
 
+        /// DEBUG fixtures must override app tokens as well as UIKit's scheme.
+        /// System fixtures inherit the app's resolved appearance unchanged.
+        func tokens(inheriting tokens: DesignTokens, preferences: AppearancePreferences? = nil) -> DesignTokens {
+            guard self != .system else { return tokens }
+            return DesignTokens.make(mode: self == .dark ? .dark : .light,
+                accent: preferences?.accent ?? .blue,
+                customColor: preferences.map { Color(rgbInt: $0.customAccentRGB) })
+        }
+
         var colorScheme: ColorScheme? {
             switch self {
             case .system: nil
@@ -76,6 +92,7 @@ enum AgentCenterV2Fixture {
     enum FixtureDynamicType: String {
         case standard
         case accessibility3
+        case accessibility5
 
         static var requested: Self {
             Self(rawValue: ProcessInfo.processInfo.environment[
@@ -87,6 +104,7 @@ enum AgentCenterV2Fixture {
             switch self {
             case .standard: .large
             case .accessibility3: .accessibility3
+            case .accessibility5: .accessibility5
             }
         }
     }
@@ -314,9 +332,36 @@ enum AgentCenterV2Fixture {
             candidates: [candidate],
             unavailableHostIDs: [UUID(uuidString: "A11CE000-0000-4000-8000-000000000003")!]
         ))
+        let copyTargetFixture = ProcessInfo.processInfo.environment["TESSERA_COPY_TARGET_EDGE_FIXTURE"]
+        let copyTargetMessages: [AgentMessage]?
+        if scene == .prompt,
+            copyTargetFixture == "1" || copyTargetFixture == "spacing" {
+            var messages: [AgentMessage] = [
+                .init(recordID: "copy-prompt", role: .user, displayTime: .now.addingTimeInterval(-300),
+                      blocks: [.text("Can the work begin?")]),
+                // The first line wraps near the trailing gutter, directly below the prompt's glyph.
+                .init(recordID: "copy-timed", role: .assistant, displayTime: .now.addingTimeInterval(-210),
+                      blocks: [.text(String(repeating: "The plan is set. ", count: 14) + "Work can begin.")]),
+                .init(recordID: "copy-untimed", role: .assistant, displayTime: nil,
+                      blocks: [.text("This reply has prose only.")]),
+                .init(recordID: "copy-next", role: .assistant, displayTime: nil,
+                      blocks: [.text("Here is the next row.")]),
+            ]
+            if copyTargetFixture == "spacing" {
+                messages += [
+                    .init(recordID: "copy-tool", role: .tool, displayTime: nil,
+                          blocks: [.toolCall(name: "Read", preview: "")]),
+                    .init(recordID: "copy-no-glyph", role: .system, displayTime: nil,
+                          blocks: [.systemEvent("Spacing marker.")]),
+                ]
+            }
+            copyTargetMessages = messages
+        } else {
+            copyTargetMessages = nil
+        }
         model.apply(thread: .init(
             summary: waiting,
-            messages: [
+            messages: copyTargetMessages ?? [
                 .init(recordID: "u1", role: .user, displayTime: .now.addingTimeInterval(-300), blocks: [.text("Investigate the files panel flicker and make a plan.")]),
                 .init(recordID: "a1", role: .assistant, displayTime: .now.addingTimeInterval(-210), blocks: [
                     .text("I found a context-menu backdrop transition that needs an opaque backstop."),
@@ -348,7 +393,8 @@ enum AgentCenterV2Fixture {
             markdownSummary.status = .idle
             markdownSummary.attention = .none
             model.apply(thread: .init(summary: markdownSummary, messages: [
-                .init(recordID: "markdown-1", role: .assistant, displayTime: .now, blocks: [.text(AgentMarkdownDocument.verificationSample)])
+                .init(recordID: "markdown-1", role: .assistant, displayTime: .now, blocks: [.text(AgentMarkdownDocument.verificationSample
+                    + "\n\n> Notes in [plan](~/notes/plan.md#L4-L9) stay muted in quotes.\n\nFull results: [test report](/home/dev/repo/qa/results.md) and [docs](https://example.com/docs).")])
             ], cursor: nil, hasMore: false, binding: binding))
             model.select(claude)
         }
@@ -435,6 +481,23 @@ enum AgentCenterV2Fixture {
                 model.apply(thread: fixture.thread)
                 model.select(fixture.thread.summary.id)
             }
+            // The same thread later, as live updates reach a thread on screen:
+            // comma-separated snapshots, one every LATER_SECONDS.
+            if let later = ProcessInfo.processInfo.environment["TESSERA_AGENT_TRANSCRIPT_FIXTURE_LATER_B64"],
+               later.utf8.count <= 262_144 {
+                let updates = later.split(separator: ",").prefix(8).compactMap { encoded in
+                    Data(base64Encoded: String(encoded)).flatMap { try? JSONDecoder().decode(Fixture.self, from: $0) }
+                }
+                let delay = ProcessInfo.processInfo.environment["TESSERA_AGENT_TRANSCRIPT_FIXTURE_LATER_SECONDS"]
+                    .flatMap(Double.init).map { min(max($0, 0), 30) } ?? 2
+                Task { @MainActor [weak model] in
+                    for update in updates {
+                        try? await Task.sleep(for: .seconds(delay))
+                        model?.apply(list: .init(threads: [update.thread.summary]))
+                        model?.apply(thread: update.thread)
+                    }
+                }
+            }
         }
         model.launchTargets = [
             .init(id: binding.liveSessionID, title: "ubuntu-prod", detail: "dev · 4 windows", providerIDs: [.claude, .codex], recentDirectories: ["~/tessera", "~/api-gateway"], windows: [.init(id: "2", title: "dev", paneIDs: ["%10", "%11"])]),
@@ -476,16 +539,22 @@ enum AgentCenterV2Fixture {
             model.apply(thread: .init(summary: summary, messages: [
                 .init(recordID: "compact-reply", role: .assistant, displayTime: nil, blocks: [.text("Ready for the next instruction.")])
             ], cursor: nil, hasMore: false, binding: binding, outgoingMessages: [
-                .init(id: UUID(), text: "Please check the next result.", status: .awaitingReceipt)
+                // `TESSERA_AGENT_CENTER_V2_HARNESS_OUTGOING_TEXT` shows another
+                // pending send, e.g. a `!` shell command.
+                .init(id: UUID(), text: ProcessInfo.processInfo.environment["TESSERA_AGENT_CENTER_V2_HARNESS_OUTGOING_TEXT"]
+                      ?? "Please check the next result.", status: .awaitingReceipt)
             ]))
             model.select(codex)
             model.pendingNarrowThreadNavigation = codex
         }
         if scene == .history || scene == .shortHistory {
             model.apply(list: .init(threads: [working]))
-            let first = scene == .shortHistory ? 88 : 60
+            // The chrome matrix needs a stable first row as well as middle
+            // underlap. Other history probes keep their delayed paging fixture.
+            let chromeCapture = scene == .history && ProcessInfo.processInfo.environment["TESSERA_AGENT_THREAD_CHROME_CAPTURE"] == "1"
+            let first = chromeCapture ? 0 : scene == .shortHistory ? 88 : 60
             model.apply(thread: .init(summary: working,
-                messages: historyMessages(first..<(scene == .history ? 180 : 90)), cursor: String(first), hasMore: true, binding: binding))
+                messages: historyMessages(first..<(scene == .history ? 180 : 90)), cursor: String(first), hasMore: !chromeCapture, binding: binding))
             model.select(codex)
             model.pendingNarrowThreadNavigation = codex
         }
@@ -509,6 +578,23 @@ enum AgentCenterV2Fixture {
                 }
             }
         }
+        // Host-free thread-bar cases: resolved zero/one/several worktrees and
+        // an interruptible composer, independent of a user's Git repositories.
+        if let rawCount = ProcessInfo.processInfo.environment["TESSERA_AGENT_THREAD_BAR_CHANGES"], let count = Int(rawCount) {
+            let roots = ["/fixture/one", "/fixture/two"].prefix(max(0, min(2, count)))
+            let edits: [AgentBlock] = roots.map { .edit(path: "\($0)/file.swift", diff: "+ change") }
+            model.apply(list: .init(threads: [working]))
+            model.apply(thread: .init(summary: working, messages: [
+                .init(recordID: "thread-bar-reply", role: .assistant, displayTime: nil,
+                      blocks: [.text("Reviewing the changes.")] + edits)
+            ], cursor: nil, hasMore: false, binding: binding))
+            model.select(codex)
+            model.pendingNarrowThreadNavigation = codex
+        }
+        if scene == .prompts {
+            preparePromptsScene(model, host: host, binding: binding, availability: availability)
+            return model
+        }
         var historyAttempts = 0
         model.onAction = { [weak model] action in
             if case .requestOlderPage(let threadID) = action,
@@ -531,6 +617,14 @@ enum AgentCenterV2Fixture {
                         messages: historyMessages(next..<first) + current.messages,
                         cursor: String(next), hasMore: next > 0, binding: current.binding))
                 }
+            }
+            if case .interrupt = action,
+               ProcessInfo.processInfo.environment["TESSERA_AGENT_THREAD_BAR_CHANGES"] != nil {
+                model?.reportUnavailable("fixture: interrupted")
+            }
+            if case .openTerminal = action,
+               ProcessInfo.processInfo.environment["TESSERA_AGENT_THREAD_BAR_CHANGES"] != nil {
+                model?.reportUnavailable("fixture: open terminal")
             }
             if case .answer(_, let token, let goal) = action {
                 // The fixture records each answer instead of writing to a terminal.
@@ -567,10 +661,188 @@ enum AgentCenterV2Fixture {
         return model
     }
 
+    // MARK: Prompt bar scene
+
+    private static let promptsFixtureLatest = [
+        "Start with the flaky upload tests; they fail one run in five",
+        "Add a test that kills the upload mid-chunk and resumes from the token.\n\nThis is the log from the last failure:\n\n```\n09:12:44 upload chunk 14/40 sent (3.1 MB)\n09:12:44 connection reset by peer\n09:12:46 resume token missing; restarting at byte 0\n```\n\nIt should resume at chunk 15, not restart. Keep the test under two seconds and don't touch the network: fake the reset in the transport.",
+        "Why does the resume token survive a host restart but not a reinstall?",
+        "`/review uploads`",
+        "Run them 50 times on the device sim and tell me the failure rate",
+        "This is what the device shows after the reinstall",
+        "Keep the token device-only, but show “Resume unavailable” instead of restarting silently",
+    ]
+
+    private static func promptsFixtureMessages(_ prompts: ClosedRange<Int>) -> [AgentMessage] {
+        let count = 37
+        return prompts.flatMap { number -> [AgentMessage] in
+            let time = Date.now.addingTimeInterval(Double(number - count) * 420 - 60)
+            let latest = number > count - promptsFixtureLatest.count ? promptsFixtureLatest[number - (count - promptsFixtureLatest.count) - 1] : nil
+            var blocks: [AgentBlock] = [.text(latest ?? "Older prompt \(number): check the upload path against case \(number) and report what changed")]
+            if number == count - 1 { blocks.insert(.attachment(name: "Screenshot 2026-11-24.png", mediaType: "image/png"), at: 0) }
+            let reply = String(repeating: "Checked the change against the other upload paths and the Android client. ", count: number % 3 + 2)
+            return [
+                .init(recordID: "prompt-\(number)", role: .user, displayTime: time, blocks: blocks),
+                .init(recordID: "reply-\(number)", role: .assistant, displayTime: time.addingTimeInterval(30), blocks: [
+                    .toolCall(name: "Bash", preview: "swift test --filter UploadResumeTests"),
+                    .text("Reply to prompt \(number). " + reply),
+                ]),
+            ]
+        }
+    }
+
+    private static func preparePromptsScene(_ model: AgentCenterV2PresentationModel, host: UUID, binding: AgentTerminalBinding,
+                                            availability: AgentAvailability) {
+        let id = AgentThreadID(hostID: host, providerID: .claude, providerSessionID: "prompts-thread-visual")!
+        let summary = AgentThreadSummary(
+            id: id, title: "Fix flaky upload resume", providerName: "claude", model: "opus", projectBasename: "uploads", branch: "fix/resume",
+            hostDisplayLabel: "ubuntu-prod", permissionMode: .defaultMode, status: .idle, attention: .none, lastActivitySequence: 74,
+            lastActivity: .now, preview: "Adding the banner", cost: .init(totalCost: 0.9, durationSeconds: 600), context: .init(percentUsed: 31),
+            availability: availability)
+        let latest = 31...37
+        func show(_ prompts: ClosedRange<Int>) {
+            model.apply(thread: .init(summary: summary, messages: promptsFixtureMessages(prompts), cursor: prompts.lowerBound > 1 ? "older" : nil,
+                                      hasMore: prompts.lowerBound > 1, binding: binding))
+        }
+        func land(_ result: AgentSearchResult, in model: AgentCenterV2PresentationModel, onLand: (() -> Void)? = nil) {
+        let number = Int(result.recordID.dropFirst("prompt-".count)) ?? 37
+        let loaded = model.threadSnapshots[id]?.messages.contains { $0.recordID == result.recordID } == true
+        if !loaded {
+            // A seek: the page around the prompt replaces the window.
+            show(max(1, number - 2)...min(37, number + 2))
+        }
+        _ = model.beginSearchLanding(result, onPromptLand: onLand)
+        }
+        model.apply(list: .init(threads: [summary]))
+        show(latest)
+        model.select(id)
+        model.pendingNarrowThreadNavigation = id
+        let mode = ProcessInfo.processInfo.environment["TESSERA_AGENT_PROMPTS_FIXTURE_SCAN"] ?? "complete"
+        model.onAction = { [weak model] action in
+            guard let model else { return }
+            switch action {
+            case .scanPrompts(let threadID) where threadID == id && mode != "none":
+                // The host's scan, newest first, in two replies. `capped`
+                // puts 1,993 more prompts before prompt 1, past the limit.
+                let early = mode == "capped" ? 1_993 : 0
+                var all = (1...37).reversed().map { number -> AgentUserPrompt in
+                    let message = promptsFixtureMessages(number...number)[0]
+                    let entry = AgentUserPromptIndex.entry(for: message)!
+                    return .init(recordID: entry.recordID, sequence: UInt64((early + number) * 2), sourceOffset: UInt64((early + number) * 4096),
+                                 seekToken: "fixture:\(number)", displayTime: entry.displayTime, line: entry.line,
+                                 text: entry.longer ? AgentUserPromptIndex.fullText(of: message) : nil, longer: entry.longer,
+                                 attachments: entry.attachments, isCommand: entry.isCommand)
+                }
+                let first = all.last?.displayTime ?? Date()
+                all += (0..<early).reversed().map { k in
+                    AgentUserPrompt(recordID: "prompt-early-\(k)", sequence: UInt64((k + 1) * 2), sourceOffset: UInt64((k + 1) * 4096),
+                                    seekToken: "fixture:early-\(k)", displayTime: first.addingTimeInterval(Double(k - early) * 600),
+                                    line: "Earlier prompt \(k + 1): check upload case \(k + 1)")
+                }
+                // A first scan shows its first reply at once; a scan again
+                // replaces the list when it ends, as the coordinator's does.
+                model.scanningPromptThreads.insert(id)
+                let rescan = model.promptIndexes[id]?.hasScan == true
+                var index = AgentUserPromptIndex()
+                index.beginScan()
+                index.appendScan(Array(all.prefix(20)), finished: false)
+                if !rescan { model.setPromptIndex(index, for: id) }
+                Task { @MainActor [weak model] in
+                    try? await Task.sleep(for: .seconds(1))
+                    index.appendScan(Array(all.dropFirst(20)), finished: true)
+                    model?.setPromptIndex(index, for: id)
+                    model?.scanningPromptThreads.remove(id)
+                }
+            case .openSearchResult(let result) where result.threadID == id:
+                land(result, in: model)
+            case .openPromptResult(let result, let onLand) where result.threadID == id:
+                land(result, in: model, onLand: onLand)
+            case .returnToLatest(let threadID) where threadID == id:
+                show(latest)
+            default: break
+            }
+        }
+    }
+
     private static func historyMessages(_ range: Range<Int>) -> [AgentMessage] {
         range.map { index in
             .init(recordID: "history-\(index)", role: .assistant, displayTime: nil,
                   blocks: [.text("History message \(index)\nA stable reading position while earlier messages arrive.")])
+        }
+    }
+}
+
+/// A synthetic user row's physical top, sampled independently of the keeper
+/// and the scroll-position binding. Publish once, after a single gesture.
+@MainActor
+struct AgentIngestionHeldProbe: UIViewRepresentable {
+    static let mode = ProcessInfo.processInfo.environment["TESSERA_AGENT_WINDOW_FIXTURE_HELD"]
+    /// Any harness scene: the held lane's repro and the stutter bench's baseline.
+    static let usesLegacyAnchor = ProcessInfo.processInfo.environment["TESSERA_AGENT_CENTER_V2_HARNESS"] == "1"
+        && ProcessInfo.processInfo.environment["TESSERA_AGENT_WINDOW_LEGACY_ANCHOR"] == "1"
+    static var markerIndex: Int?
+    static var displayRowID: String? { markerIndex.map { "fixture-record-\($0)#0" } }
+    static var onTouch: (() -> Void)?
+    static var prepends = 0
+    static var headReads = 0
+    /// Older reveals that gave up waiting for the anchor keeper to settle.
+    static var revealWaitTimeouts = 0
+    @Observable final class Measurement { var result = "pending" }
+    static let measurement = Measurement()
+
+    func makeUIView(context: Context) -> Marker { Marker() }
+    func updateUIView(_ view: Marker, context: Context) {}
+
+    final class Marker: UIView {
+        private var link: CADisplayLink?
+        private weak var enclosingScroll: UIScrollView?
+        private var idleY: CGFloat?
+        private var startY: CGFloat?
+        private var samples = 0
+        private var headReadsWhileTracking = 0
+        private var peak: CGFloat = 0
+        /// Signed travel from the touch-down position: with the drag
+        /// (down, positive) and against it, where an over-correction shows.
+        private var low: CGFloat = 0
+        private var high: CGFloat = 0
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            link?.invalidate(); link = nil
+            guard window != nil else {
+                if startY != nil, measurement.result == "pending" { measurement.result = "removed" }
+                return
+            }
+            var parent = superview
+            while let view = parent, !(view is UIScrollView) { parent = view.superview }
+            enclosingScroll = parent as? UIScrollView
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        @objc private func tick() {
+            guard let scroll = enclosingScroll, let window else { return }
+            let y = convert(.zero, to: window).y
+            // Contact only: the simulator lifts a synthesized hold with its
+            // last drag velocity, and the coast that follows is a fling.
+            if scroll.isTracking {
+                if startY == nil {
+                    startY = idleY ?? y
+                    onTouch?()
+                }
+                samples += 1
+                headReadsWhileTracking = headReads
+                let travel = y - (startY ?? y)
+                peak = max(peak, abs(travel))
+                low = min(low, travel); high = max(high, travel)
+                if AgentScrollTrace.enabled {
+                    NSLog("TESSERA_V2_TRACE held t=%.4f y=%.1f peak=%.1f", CACurrentMediaTime(), y, peak)
+                }
+            } else if startY != nil {
+                measurement.result = "\(samples),\(peak),\(prepends),\(headReadsWhileTracking),\(low),\(high),\(revealWaitTimeouts)"
+                link?.invalidate(); link = nil
+            } else { idleY = y }
         }
     }
 }
@@ -582,7 +854,11 @@ private final class AgentIngestionWindowFixture {
     private weak var model: AgentCenterV2PresentationModel?
     private let runtime = AgentCenterRuntime()
     private let thread: AgentThreadID
-    private var count = AgentIngestionWindowFixture.transcript.map { max(1, $0.records.count - 60) }
+    /// A transcript fixture starts this many records short of its end and
+    /// grows into them like a live thread (`..._HEAD_HOLDBACK`, default 60).
+    private var count = AgentIngestionWindowFixture.transcript.map {
+        max(1, $0.records.count - (Int(ProcessInfo.processInfo.environment["TESSERA_AGENT_WINDOW_FIXTURE_HEAD_HOLDBACK"] ?? "") ?? 60))
+    }
         ?? Int(ProcessInfo.processInfo.environment["TESSERA_AGENT_WINDOW_FIXTURE_RECORDS"] ?? "").map { min(20_000, max(200, $0)) } ?? 1_200
     private var busy = false
     private var pendingLatest = false
@@ -603,6 +879,26 @@ private final class AgentIngestionWindowFixture {
         thread = AgentThreadID(hostID: UUID(uuidString: "A11CE000-0000-4000-8000-000000000001")!,
             providerID: initiallyDetached ? .pi : Self.transcript?.provider ?? .claude, providerSessionID: "bounded-window-fixture")!
         preparingDetached = initiallyDetached
+        if ["static", "grow", "hold"].contains(AgentIngestionHeldProbe.mode ?? "") {
+            AgentIngestionHeldProbe.markerIndex = count - 4
+            NSLog("TESSERA_WINDOW_FIXTURE heldMode=%@ legacy=%d", AgentIngestionHeldProbe.mode ?? "",
+                  AgentIngestionHeldProbe.usesLegacyAnchor ? 1 : 0)
+            AgentIngestionHeldProbe.onTouch = { [weak self] in self?.growUnderTouch() }
+        }
+    }
+
+    private func growUnderTouch() {
+        guard AgentIngestionHeldProbe.mode != "static", updates == nil else { return }
+        updates = Task {
+            for increment in [2, 1] {
+                do {
+                    try await Task.sleep(for: .milliseconds(500))
+                    while busy { try await Task.sleep(for: .milliseconds(20)) }
+                } catch { return }
+                count += increment
+                await load(.head)
+            }
+        }
     }
 
     func advanceChat() {
@@ -622,10 +918,11 @@ private final class AgentIngestionWindowFixture {
         let candidate = AgentSourceCandidateID(hostID: thread.hostID, providerID: thread.providerID, sourceIdentity: "window-fixture")!
         let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
             incarnation: AgentIncarnationToken("window-fixture")!, transport: .ssh, capabilities: [.observe])
-        await runtime.registerCandidate(candidate, fallback: .init(status: .idle, location: "Synthetic host",
+        let status: TesseraCore.AgentStatus = AgentIngestionHeldProbe.markerIndex == nil ? .idle : .working
+        await runtime.registerCandidate(candidate, fallback: .init(status: status, location: "Synthetic host",
             integrationAvailable: true, liveTail: "", prompt: nil, binding: binding))
         await runtime.promoteCandidate(candidate, to: .init(id: thread, title: "Bounded history · 1,200 records",
-            titleProvenance: .native, providerName: initiallyDetached ? "Pi" : "Claude", hostDisplayLabel: "Synthetic host", status: .idle,
+            titleProvenance: .native, providerName: initiallyDetached ? "Pi" : "Claude", hostDisplayLabel: "Synthetic host", status: status,
             availability: .init(content: true, status: true, actions: false, spawn: false, fork: false, search: false)))
         if !initiallyDetached { model?.apply(list: await runtime.listSnapshot()) }
         if chatFollow { try? await Task.sleep(for: .seconds(1)) }
@@ -680,6 +977,8 @@ private final class AgentIngestionWindowFixture {
             }
         case .requestNewerPage, .retainBridgedRows: Task { await load(.after) }
         case .returnToLatest: Task { await load(.bootstrap) }
+        case .viewportCoverage: break
+        case .scanPrompts: break
         case .viewportAnchor(_, let record): Task { await runtime.setIngestionViewportAnchor(record, for: thread) }
         case .newestRecordVisible where chatFollow && !grewTail:
             grewTail = true
@@ -688,16 +987,21 @@ private final class AgentIngestionWindowFixture {
                 AgentCenterV2Fixture.chatFollowStage = 1
                 await load(.head)
             }
-        case .detailVisibility(_, let visible):
-            if chatFollow { break }
+        case .detailVisibility(_, let visible, _):
+            if chatFollow || AgentIngestionHeldProbe.markerIndex != nil { break }
             updates?.cancel(); updates = nil
             if visible {
+                // A busy live thread re-reads its newest page several times a
+                // second (`..._HEAD_MS`, `..._HEAD_STEP`; default 2000 ms, 3).
+                let environment = ProcessInfo.processInfo.environment
+                let interval = max(50, Int(environment["TESSERA_AGENT_WINDOW_FIXTURE_HEAD_MS"] ?? "") ?? 2000)
+                let step = max(0, Int(environment["TESSERA_AGENT_WINDOW_FIXTURE_HEAD_STEP"] ?? "") ?? 3)
                 updates = Task { [weak self] in
                     while !Task.isCancelled {
-                        do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                        do { try await Task.sleep(for: .milliseconds(interval)) } catch { return }
                         guard let self, self.model != nil else { return }
                         if !self.busy {
-                            self.count = min(self.count + 3, Self.transcript?.records.count ?? .max); await self.load(.head)
+                            self.count = min(self.count + step, Self.transcript?.records.count ?? .max); await self.load(.head)
                             await self.exerciseRevisionSplit()
                             if Self.splitsHead { await self.exerciseHeadSplit() }
                         }
@@ -789,7 +1093,10 @@ private final class AgentIngestionWindowFixture {
         }
         busy = true
         if lane != .head { model.loadingTranscriptThreads.insert(thread) }
-        defer { finishRead(); model.loadingTranscriptThreads.remove(thread) }
+        defer {
+            finishRead()
+            if model.loadingTranscriptThreads.contains(thread) { model.loadingTranscriptThreads.remove(thread) }
+        }
         do {
             // A slow newer read leaves the split's bridge on screen long
             // enough to observe (see exerciseHeadSplit).
@@ -807,6 +1114,17 @@ private final class AgentIngestionWindowFixture {
             guard start < end else { return }
             let records: [AgentProjectionRecord] = (start..<end).map { index in
                 if let transcript = Self.transcript { return transcript.records[index] }
+                if let marker = AgentIngestionHeldProbe.markerIndex, index >= marker {
+                    let offset = index - marker
+                    let tool = (2...5).contains(offset)
+                    let text = offset == 0 ? "Held reader marker" : "Fixture assistant reply \(offset)"
+                    let block: AgentJSONValue = tool
+                        ? .object(["type": .string("tool_call"), "name": .string("Read"), "preview": .string("fixture \(offset)")])
+                        : .object(["type": .string("text"), "text": .string(text)])
+                    return .init(sequence: UInt64(index), recordID: "fixture-record-\(index)",
+                        record: .object(["type": .string("message"), "role": .string(offset == 0 ? "user" : tool ? "tool" : "assistant"),
+                                         "blocks": .array([block])]), revision: 1)!
+                }
                 let tail = chatFollow && index == count - 1
                 // Whitespace-only prose projects to no message at all.
                 let hidden = Self.sparse > 0 && index % Self.sparse != 0
@@ -849,6 +1167,7 @@ private final class AgentIngestionWindowFixture {
             let result = await runtime.apply(page: page, to: thread)
             if result == .capacityExceeded, history, limit > 1 { limit /= 2; continue }
             guard result.accepted else { throw AgentIngestionError.capacityExceeded }
+            if AgentIngestionHeldProbe.markerIndex != nil, lane == .head { AgentIngestionHeldProbe.headReads += 1 }
             retainedSegments[transaction.segmentID!] = try transaction.segment(source: "fixture-source", records: records)
             if let committed = await runtime.ingestionWindowSnapshot(for: thread) {
                 let ids = Set(committed.viewportSegmentIDs + (committed.headSegmentID.map { [$0] } ?? []))
@@ -1018,14 +1337,41 @@ struct AgentCenterV2FixtureView: View {
     @StateObject private var fixture = AgentCenterV2FixtureOwner()
     private var model: AgentCenterV2PresentationModel { fixture.model }
     @State private var keyboardFrame = CGRect.zero
+    @State private var shellSessions: [LiveSession] = []
+    @State private var shellSelection: SidebarItem? = .agents
+    @State private var shellCoordinator = AgentCenterV2Coordinator()
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var attachments: AgentComposerAttachments?
     @State private var keyboardShown = false
     /// The typing states take the keyboard as up until it first goes down.
     @State private var keyboardTakenAsUp = [.typing, .answering, .searching].contains(AgentCenterV2Fixture.LaptopState.requested)
-    @Environment(\.designTokens) private var T
+    @Environment(\.designTokens) private var inheritedTokens
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
+    private var T: DesignTokens { AgentCenterV2Fixture.Appearance.requested.tokens(inheriting: inheritedTokens, preferences: appearance) }
+
+    /// Optional host-free title fixture. Reports go through the real OSC monitor;
+    /// routing itself is covered by the coordinator's verified-binding tests.
+    private var titleStatusFixture: AgentThreadTitleStatus? {
+        let env = ProcessInfo.processInfo.environment
+        guard env["TESSERA_AGENT_THREAD_TITLE_OSC"] != nil || env["TESSERA_AGENT_THREAD_TITLE_FALLBACK"] != nil else { return nil }
+        var monitor = ProgramStatusMonitor(answersQueries: false)
+        monitor.isEnabled = true
+        if let report = env["TESSERA_AGENT_THREAD_TITLE_OSC"] {
+            _ = monitor.feed(Array("\u{1b}]7501;\(report)\u{7}".utf8)[...], terminal: .raw)
+        }
+        if env["TESSERA_AGENT_THREAD_TITLE_HISTORICAL"] == "1" { monitor.markAllHistorical() }
+        return AgentThreadTitleStatus.resolve(program: AgentThreadTitleStatus.currentEntry(monitor.snapshot().terminal(.raw)),
+            enabled: env["TESSERA_AGENT_THREAD_TITLE_ENABLED"] != "0",
+            status: TesseraCore.AgentStatus(rawValue: env["TESSERA_AGENT_THREAD_TITLE_FALLBACK"] ?? "idle") ?? .idle,
+            attention: env["TESSERA_AGENT_THREAD_TITLE_ATTENTION"] == "needsYou" ? .needsYou : .none)
+    }
 
     private var isCompact: Bool { AgentCenterV2Fixture.Scene.requested == .compact }
     private var isLaptop: Bool { AgentCenterV2Fixture.laptopFoldRequested }
+    private var shellSidebar: Bool {
+        ProcessInfo.processInfo.environment["TESSERA_AGENT_CENTER_V2_HARNESS_SHELL_SIDEBAR"] == "1"
+            && UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular
+    }
 
     private var fixtureState: String {
         let focus: String
@@ -1038,7 +1384,7 @@ struct AgentCenterV2FixtureView: View {
         case .action: focus = "action"
         }
         let window = model.selectedThread?.ingestionWindow
-        return "scene=\(AgentCenterV2Fixture.Scene.requested.rawValue);appearance=\(AgentCenterV2Fixture.Appearance.requested.rawValue);dynamicType=\(AgentCenterV2Fixture.FixtureDynamicType.requested.rawValue);focus=\(focus);cursor=\(model.selectedThread?.cursor ?? "none");historyLoading=\(!model.loadingTranscriptThreads.isEmpty);windowSegments=\(window?.viewportSegmentIDs.count ?? 0);atLiveHead=\(window?.atLiveHead ?? true);windowVersion=\(window?.version ?? 0);revisionSplits=\(AgentCenterV2Fixture.ingestionRevisionSplits);sourceEnd=\(AgentCenterV2Fixture.ingestionSourceEnd);bridged=\(window?.bridgesToHead == true);tail=\(model.selectedThread?.messages.last?.recordID ?? "none");messages=\(model.selectedThread?.messages.count ?? 0);rejected=\(AgentCenterV2Fixture.rejectedPages);selected=\(model.selectedThreadID?.providerSessionID ?? "none")"
+        return "scene=\(AgentCenterV2Fixture.Scene.requested.rawValue);held=\(AgentIngestionHeldProbe.measurement.result);appearance=\(AgentCenterV2Fixture.Appearance.requested.rawValue);dynamicType=\(AgentCenterV2Fixture.FixtureDynamicType.requested.rawValue);focus=\(focus);cursor=\(model.selectedThread?.cursor ?? "none");historyLoading=\(!model.loadingTranscriptThreads.isEmpty);windowSegments=\(window?.viewportSegmentIDs.count ?? 0);atLiveHead=\(window?.atLiveHead ?? true);windowVersion=\(window?.version ?? 0);revisionSplits=\(AgentCenterV2Fixture.ingestionRevisionSplits);sourceEnd=\(AgentCenterV2Fixture.ingestionSourceEnd);bridged=\(window?.bridgesToHead == true);tail=\(model.selectedThread?.messages.last?.recordID ?? "none");messages=\(model.selectedThread?.messages.count ?? 0);rejected=\(AgentCenterV2Fixture.rejectedPages);selected=\(model.selectedThreadID?.providerSessionID ?? "none")"
     }
 
     private func exerciseDiscovery() async {
@@ -1084,18 +1430,47 @@ struct AgentCenterV2FixtureView: View {
             directory: "/home/mock/tessera", bridge: Self.selectionBridge)
     }
 
+    private var threadBarEntries: [String: ChangesetFolderEntry]? {
+        guard let raw = ProcessInfo.processInfo.environment["TESSERA_AGENT_THREAD_BAR_CHANGES"], let count = Int(raw) else { return nil }
+        var entries: [String: ChangesetFolderEntry] = [:]
+        for root in ["/fixture/one", "/fixture/two"].prefix(max(0, min(2, count))) {
+            var repository = ChangesetReviewHarness.make(scene: "unified").snapshot!.probe.repository
+            repository.worktree = .init(root)
+            repository.branch = "main"
+            entries[root] = .init(repository: repository, count: 2)
+        }
+        return entries
+    }
+
+    @State private var selectionAction = StableOpenArtifactAction()
+    private static var selectionOpens = 0
+
     private var selectionOpener: OpenArtifactAction? {
+        if ProcessInfo.processInfo.environment["TESSERA_AGENT_THREAD_BAR_CHANGES"] != nil {
+            return selectionAction.update { [model] request in
+                if case .changes(let directory, _, _) = request.target {
+                    // An info row closes its sheet first, and an alert presented
+                    // during that dismissal is dropped; report once it has gone.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(700))
+                        model.reportUnavailable("fixture: review \(directory.text)")
+                    }
+                }
+            }
+        }
         guard AgentCenterV2Fixture.Scene.requested == .selection else { return nil }
         let model = model
-        return OpenArtifactAction { request in
+        return selectionAction.update { [model] request in
             NSLog("TESSERA_AGENT_SELECTION open target=%@ origin=%@ session=%@", String(describing: request.target),
                   request.origin.rawValue, request.sessionID?.uuidString ?? "none")
-            model.reportUnavailable("fixture: open \(request.target) in Artifacts")
+            // Numbered, so a second open of the same link shows as #2.
+            Self.selectionOpens += 1
+            model.reportUnavailable("fixture: open #\(Self.selectionOpens) \(request.target) in Artifacts")
         }
     }
 
     var body: some View {
-        AgentCenterV2RootView(model: model) {
+        AgentCenterV2RootView(model: model, includesNavigationSidebar: !shellSidebar) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Tessera").font(Typography.sheetTitle)
                 Text("sessions").font(Typography.kicker).foregroundStyle(T.fgDim)
@@ -1104,9 +1479,32 @@ struct AgentCenterV2FixtureView: View {
                 Spacer()
                 Label("agents", systemImage: "sparkles").foregroundStyle(T.accent)
             }
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.ui(size: 11))
             .padding(16)
             .background(T.sidebarBg)
+        }
+        .modifier(SidebarUnderlay(width: shellSidebar ? SessionSidebar.width : 0,
+                                 glass: appearance?.chromeMaterial.resolved == .liquidGlass))
+        .overlay(alignment: .leading) {
+            if shellSidebar {
+                SessionSidebar(activeSessions: $shellSessions, selectedItem: $shellSelection,
+                               onDisconnectSession: { _ in })
+                    .environment(shellCoordinator)
+            }
+        }
+        .ignoresSafeArea(.container, edges: shellSidebar ? .horizontal : [])
+        .background {
+            GeometryReader { shell in
+                AgentCenterV2HarnessAccessibilityMarker(identifier: "agent-center-v2-shell-container-insets",
+                    value: "top=\(shell.safeAreaInsets.top);bottom=\(shell.safeAreaInsets.bottom)")
+            }
+            .ignoresSafeArea(.keyboard)
+        }
+        .background {
+            GeometryReader { shell in
+                AgentCenterV2HarnessAccessibilityMarker(identifier: "agent-center-v2-shell-insets",
+                    value: "top=\(shell.safeAreaInsets.top);bottom=\(shell.safeAreaInsets.bottom)")
+            }
         }
         .modifier(AgentLaptopHarnessDisplay(
             isEnabled: isLaptop,
@@ -1117,8 +1515,10 @@ struct AgentCenterV2FixtureView: View {
         .ignoresSafeArea(.keyboard, edges: isLaptop ? .bottom : [])
         .preferredColorScheme(AgentCenterV2Fixture.Appearance.requested.colorScheme)
         .dynamicTypeSize(AgentCenterV2Fixture.FixtureDynamicType.requested.size)
+        .environment(\.agentThreadTitleStatusFixture, titleStatusFixture)
         .environment(\.agentTranscriptSelectionFixture, selectionFixture)
         .environment(\.openArtifact, selectionOpener)
+        .environment(\.changesetFixtureEntries, threadBarEntries)
         .task { await exerciseDiscovery() }
         .task {
             // The laptop harness's typing states: the composer or the search
@@ -1196,6 +1596,8 @@ struct AgentCenterV2FixtureView: View {
                 value: fixtureState
             )
         }
+        .overlay(alignment: .topLeading) { AgentCenterV2TokenSchemeMarker() }
+        .environment(\.designTokens, T)
     }
 }
 
@@ -1237,6 +1639,16 @@ private struct AgentLaptopHarnessDisplay: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Read the environment delivered to the fixture, rather than echoing its request.
+private struct AgentCenterV2TokenSchemeMarker: View {
+    @Environment(\.designTokens) private var tokens
+
+    var body: some View {
+        AgentCenterV2HarnessAccessibilityMarker(identifier: "agent-center-v2-token-scheme",
+            value: tokens.isLight ? "light" : "dark")
     }
 }
 

@@ -163,6 +163,11 @@ public final class TerminalBuffer {
         return mActiveTranscriptRows + mScreenRows;
     }
 
+    public boolean getLineContinuesDroppedRow(int row) {
+        TerminalRow line = mLines[externalToInternalRow(row)];
+        return line != null && line.mContinuesDroppedRow;
+    }
+
     /**
      * Convert a row value from the public external coordinate system to our internal private coordinate system.
      *
@@ -204,17 +209,15 @@ public final class TerminalBuffer {
     }
 
     /**
-     * Resize the screen which this transcript backs. Currently, this only works if the number of columns does not
-     * change or the rows expand (that is, it only works when shrinking the number of rows).
+     * Resize the screen which this transcript backs. Reflow characters only when the number of columns changes.
      *
      * @param newColumns The number of columns the screen should have.
      * @param newRows    The number of rows the screen should have.
      * @param cursor     An int[2] containing the (column, row) cursor location.
      */
     public void resize(int newColumns, int newRows, int newTotalRows, int[] cursor, long currentStyle, boolean altScreen) {
-        // newRows > mTotalRows should not normally happen since mTotalRows is TRANSCRIPT_ROWS (10000):
-        if (newColumns == mColumns && newRows <= mTotalRows) {
-            // Fast resize where just the rows changed.
+        if (newColumns == mColumns) {
+            boolean capacityChanged = newTotalRows != mTotalRows;
             int shiftDownOfTopRow = mScreenRows - newRows;
             if (shiftDownOfTopRow > 0 && shiftDownOfTopRow < mScreenRows) {
                 // Shrinking. Check if we can skip blank rows at bottom below cursor.
@@ -223,22 +226,42 @@ public final class TerminalBuffer {
                     int r = externalToInternalRow(i);
                     if (mLines[r] == null || mLines[r].isBlank()) {
                         if (--shiftDownOfTopRow == 0) break;
+                    } else if (capacityChanged) {
+                        // A blank above a surviving row is part of the retained ring.
+                        break;
                     }
                 }
             } else if (shiftDownOfTopRow < 0) {
                 // Negative shift down = expanding. Only move screen up if there is transcript to show:
                 int actualShift = Math.max(shiftDownOfTopRow, -mActiveTranscriptRows);
-                if (shiftDownOfTopRow != actualShift) {
+                if (!capacityChanged) {
                     // The new lines revealed by the resizing are not all from the transcript. Blank the below ones.
                     for (int i = 0; i < actualShift - shiftDownOfTopRow; i++)
                         allocateFullLineIfNecessary((mScreenFirstRow + mScreenRows + i) % mTotalRows).clear(currentStyle);
-                    shiftDownOfTopRow = actualShift;
                 }
+                shiftDownOfTopRow = actualShift;
             }
-            mScreenFirstRow += shiftDownOfTopRow;
-            mScreenFirstRow = (mScreenFirstRow < 0) ? (mScreenFirstRow + mTotalRows) : (mScreenFirstRow % mTotalRows);
+            int transcriptRows = altScreen ? 0
+                : Math.min(newTotalRows - newRows, mActiveTranscriptRows + shiftDownOfTopRow);
+            if (!capacityChanged) {
+                mScreenFirstRow = externalToInternalRow(shiftDownOfTopRow);
+            } else {
+                // Keep whole rows, including styles and wrap flags, before changing the ring's modulus.
+                TerminalRow[] resized = new TerminalRow[newTotalRows];
+                int firstRetained = shiftDownOfTopRow - transcriptRows;
+                int end = Math.min(mScreenRows, shiftDownOfTopRow + newRows);
+                for (int row = firstRetained; row < end; row++)
+                    resized[row - firstRetained] = mLines[externalToInternalRow(row)];
+                if (firstRetained > -mActiveTranscriptRows && resized[0] != null && getLineWrap(firstRetained - 1))
+                    resized[0].mContinuesDroppedRow = true;
+                for (int row = transcriptRows; row < transcriptRows + newRows; row++) {
+                    if (resized[row] == null) resized[row] = new TerminalRow(mColumns, currentStyle);
+                }
+                mLines = resized;
+                mScreenFirstRow = transcriptRows;
+            }
             mTotalRows = newTotalRows;
-            mActiveTranscriptRows = altScreen ? 0 : Math.max(0, mActiveTranscriptRows + shiftDownOfTopRow);
+            mActiveTranscriptRows = transcriptRows;
             cursor[1] -= shiftDownOfTopRow;
             mScreenRows = newRows;
         } else {
@@ -283,10 +306,10 @@ public final class TerminalBuffer {
 
                 TerminalRow oldLine = oldLines[internalOldRow];
                 boolean cursorAtThisRow = externalOldRow == oldCursorRow;
-                boolean continuesLine = previousLineWraps;
+                boolean continuesLine = previousLineWraps && oldLine != null && !oldLine.mContinuesDroppedRow;
                 previousLineWraps = oldLine != null && oldLine.mLineWrap;
                 // The cursor may only be on a non-null line, which we should not skip:
-                if (oldLine == null || (!(!newCursorPlaced && cursorAtThisRow)) && oldLine.isBlank()) {
+                if (oldLine == null || (!(!newCursorPlaced && cursorAtThisRow)) && oldLine.isBlank() && !oldLine.mContinuesDroppedRow) {
                     skippedLinesContinueLine = (skippedBlankLines == 0 || skippedLinesContinueLine) && continuesLine;
                     skippedBlankLines++;
                     continue;
@@ -322,6 +345,21 @@ public final class TerminalBuffer {
                         currentOutputExternalColumn = 0;
                     }
                     skippedBlankLines = 0;
+                }
+
+                // A dropped-prefix row begins its own remaining logical line,
+                // even if an unrelated fixed row above happened to wrap.
+                if (oldLine.mContinuesDroppedRow) {
+                    if (currentOutputExternalColumn > 0) {
+                        if (currentOutputExternalRow == mScreenRows - 1) {
+                            if (newCursorPlaced) newCursorRow--;
+                            scrollDownOneLine(0, mScreenRows, currentStyle);
+                        } else {
+                            currentOutputExternalRow++;
+                        }
+                        currentOutputExternalColumn = 0;
+                    }
+                    allocateFullLineIfNecessary(externalToInternalRow(currentOutputExternalRow)).mContinuesDroppedRow = true;
                 }
 
                 int lastNonSpaceIndex = 0;
@@ -438,6 +476,11 @@ public final class TerminalBuffer {
         if (topMargin > bottomMargin - 1 || topMargin < 0 || bottomMargin > mScreenRows)
             throw new IllegalArgumentException("topMargin=" + topMargin + ", bottomMargin=" + bottomMargin + ", mScreenRows=" + mScreenRows);
 
+        boolean full = mActiveTranscriptRows == mTotalRows - mScreenRows;
+        boolean evictedWrap = full && (mTotalRows > mScreenRows || topMargin == 0)
+            && getLineWrap(-mActiveTranscriptRows);
+        boolean discardedRegionWrap = topMargin > 0 && getLineWrap(topMargin);
+
         // Copy the fixed topMargin lines one line down so that they remain on screen in same position:
         blockCopyLinesDown(mScreenFirstRow, topMargin);
         // Copy the fixed mScreenRows-bottomMargin lines one line down so that they remain on screen in same
@@ -448,6 +491,10 @@ public final class TerminalBuffer {
         mScreenFirstRow = (mScreenFirstRow + 1) % mTotalRows;
         // Note that the history has grown if not already full:
         if (mActiveTranscriptRows < mTotalRows - mScreenRows) mActiveTranscriptRows++;
+
+        if (evictedWrap) allocateFullLineIfNecessary(externalToInternalRow(-mActiveTranscriptRows)).mContinuesDroppedRow = true;
+        if (discardedRegionWrap && bottomMargin - topMargin > 1)
+            allocateFullLineIfNecessary(externalToInternalRow(topMargin)).mContinuesDroppedRow = true;
 
         // Blank the newly revealed line above the bottom margin:
         int blankRow = externalToInternalRow(bottomMargin - 1);
@@ -475,13 +522,18 @@ public final class TerminalBuffer {
         if (sx < 0 || sx + w > mColumns || sy < 0 || sy + h > mScreenRows || dx < 0 || dx + w > mColumns || dy < 0 || dy + h > mScreenRows)
             throw new IllegalArgumentException();
         boolean copyingUp = sy > dy;
+        boolean wholeRows = sx == 0 && dx == 0 && w == mColumns;
+        boolean discardedWrap = wholeRows && copyingUp && getLineWrap(sy - 1);
         for (int y = 0; y < h; y++) {
             int y2 = copyingUp ? y : (h - (y + 1));
             TerminalRow sourceRow = allocateFullLineIfNecessary(externalToInternalRow(sy + y2));
             TerminalRow destinationRow = allocateFullLineIfNecessary(externalToInternalRow(dy + y2));
             destinationRow.copyInterval(sourceRow, sx, sx + w, dx);
             // A whole row moves with whether it continues on the next.
-            if (sx == 0 && dx == 0 && w == mColumns) destinationRow.mLineWrap = sourceRow.mLineWrap;
+            if (wholeRows) {
+                destinationRow.mLineWrap = sourceRow.mLineWrap;
+                destinationRow.mContinuesDroppedRow = sourceRow.mContinuesDroppedRow || (discardedWrap && y2 == 0);
+            }
         }
     }
 
@@ -499,7 +551,10 @@ public final class TerminalBuffer {
             for (int x = 0; x < w; x++)
                 setChar(sx + x, sy + y, val, style);
             // A row filled whole no longer continues on the next.
-            if (sx == 0 && w == mColumns) clearLineWrap(sy + y);
+            if (sx == 0 && w == mColumns) {
+                clearLineWrap(sy + y);
+                mLines[externalToInternalRow(sy + y)].mContinuesDroppedRow = false;
+            }
         }
     }
 
@@ -544,6 +599,8 @@ public final class TerminalBuffer {
     }
 
     public void clearTranscript() {
+        if (mActiveTranscriptRows > 0 && getLineWrap(-1))
+            allocateFullLineIfNecessary(externalToInternalRow(0)).mContinuesDroppedRow = true;
         if (mScreenFirstRow < mActiveTranscriptRows) {
             Arrays.fill(mLines, mTotalRows + mScreenFirstRow - mActiveTranscriptRows, mTotalRows, null);
             Arrays.fill(mLines, 0, mScreenFirstRow, null);

@@ -8,7 +8,7 @@ struct OpenInArtifactsIllustration: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
-                caption("terminal selection")
+                caption("Terminal selection")
                 HStack(spacing: 0) {
                     selectionItem("Copy", highlighted: false)
                     selectionItem("Open in Artifacts", highlighted: true)
@@ -28,7 +28,7 @@ struct OpenInArtifactsIllustration: View {
                     Image(systemName: "ellipsis")
                         .foregroundStyle(T.fgMuted)
                 }
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.code(size: 11))
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
 
@@ -54,7 +54,7 @@ struct OpenInArtifactsIllustration: View {
 
     private func caption(_ title: LocalizedStringKey) -> some View {
         Text(title)
-            .font(Typography.tesseraMono(size: 10))
+            .font(Typography.ui(size: 10))
             .foregroundStyle(T.fgDim)
     }
 

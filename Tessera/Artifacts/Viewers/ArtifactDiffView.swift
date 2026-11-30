@@ -140,6 +140,9 @@ struct ArtifactDiffView: View {
     let diff: String
     @Environment(\.designTokens) private var T
     @State private var parsed: ArtifactParsedDiff?
+    @State private var headerHeight: CGFloat = 44
+    @Environment(\.artifactBrowserChromeTopInset) private var browserChromeInset
+    @Environment(\.artifactReadingPlace) private var readingPlace
 
     init(path: String, diff: String) {
         self.path = path
@@ -148,27 +151,9 @@ struct ArtifactDiffView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "pencil.line").foregroundStyle(T.fgMuted)
-                Text(verbatim: path)
-                    .foregroundStyle(T.fgMuted)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: 4)
-                if let parsed {
-                    // The same semantic colors as AgentChangesView and the
-                    // agent thread row's authoritative edit totals.
-                    Text(verbatim: "+\(parsed.addedLineCount)").foregroundStyle(T.green)
-                    Text(verbatim: "−\(parsed.removedLineCount)").foregroundStyle(T.red)
-                }
-            }
-            .font(Typography.tesseraMono(size: 11))
-            .padding(12)
-            .background(T.inputBg)
-            .overlay(alignment: .bottom) { Rectangle().fill(T.border).frame(height: 1) }
             if let parsed {
                 if parsed.lines.isEmpty {
-                    ContentUnavailableView("no changes", systemImage: "doc.text")
+                    ContentUnavailableView("No changes", systemImage: "doc.text")
                 } else {
                     GeometryReader { geometry in
                         ScrollView([.horizontal, .vertical]) {
@@ -182,7 +167,10 @@ struct ArtifactDiffView: View {
                             // itself; a short diff starts at the top instead.
                             .frame(minWidth: geometry.size.width, minHeight: geometry.size.height,
                                    alignment: .topLeading)
+                            .preventHiddenStatusBarScrollToTop()
                         }
+                        .contentMargins(.top, browserChromeInset + headerHeight, for: .scrollContent)
+                        .artifactReadingScroll(readingPlace)
                         .textSelection(.enabled)
                     }
                 }
@@ -190,6 +178,14 @@ struct ArtifactDiffView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .overlay(alignment: .top) {
+            diffHeader
+                .background { GeometryReader { g in
+                    Color.clear.preference(key: ArtifactDiffHeaderHeight.self, value: g.size.height)
+                } }
+                .padding(.horizontal, 8).padding(.top, browserChromeInset)
+        }
+        .onPreferenceChange(ArtifactDiffHeaderHeight.self) { headerHeight = $0 }
         .background(T.panelBg)
         .task(id: diff) {
             parsed = nil
@@ -199,6 +195,27 @@ struct ArtifactDiffView: View {
             guard !Task.isCancelled else { return }
             parsed = result
         }
+    }
+
+    private var diffHeader: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "pencil.line").foregroundStyle(T.fgMuted)
+            Text(verbatim: path)
+                .font(Typography.code(size: 11))
+                .foregroundStyle(T.fgMuted)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if let parsed {
+                // The same semantic colors as AgentChangesView and the
+                // agent thread row's authoritative edit totals.
+                Text(verbatim: "+\(parsed.addedLineCount)").foregroundStyle(T.green)
+                Text(verbatim: "−\(parsed.removedLineCount)").foregroundStyle(T.red)
+            }
+        }
+        .font(Typography.ui(size: 11).monospacedDigit())
+        .padding(12)
+        .artifactFloatingCapsule()
     }
 
     private func row(_ line: ArtifactDiffLine, digits: Int) -> some View {
@@ -214,7 +231,7 @@ struct ArtifactDiffView: View {
                 .padding(.trailing, 16)
             Spacer(minLength: 0)
         }
-        .font(Typography.tesseraMono(size: 11))
+        .font(Typography.code(size: 11))
         .padding(.vertical, 3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(lineBackground(line.kind))
@@ -253,4 +270,9 @@ struct ArtifactDiffView: View {
         default: return .clear
         }
     }
+}
+
+private struct ArtifactDiffHeaderHeight: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

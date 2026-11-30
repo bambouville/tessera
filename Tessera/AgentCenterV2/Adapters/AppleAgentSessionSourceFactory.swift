@@ -370,6 +370,7 @@ enum AgentSessionSourceFactory {
 
                 var names = record.command.isEmpty ? [] : [record.command]
                 var processIDs = Set<Int>()
+                var shellsOnlyRunPrograms = false
                 if (record.lifecycleEvent?.agentPID != nil
                     || shouldProbeDescendants(command: record.command)
                     || matchesSupportedShell([record.command])),
@@ -384,10 +385,12 @@ enum AgentSessionSourceFactory {
                     guard !Task.isCancelled else { return nil }
                     names.append(contentsOf: descendants.processNames)
                     processIDs.formUnion(descendants.processIDs)
+                    shellsOnlyRunPrograms = descendants.shellsOnlyRunPrograms
                 }
                 let foreground = currentIntegrationForeground(
                     currentCommand: record.command,
-                    processNames: names
+                    processNames: names,
+                    shellsOnlyRunPrograms: shellsOnlyRunPrograms
                 )
                 let providerClassification = AgentIntegrationForegroundClassifier.classify(
                     executables: names
@@ -478,7 +481,8 @@ enum AgentSessionSourceFactory {
             guard !Task.isCancelled else { return nil }
             let foreground = currentIntegrationForeground(
                 currentCommand: nil,
-                processNames: snapshot.processNames
+                processNames: snapshot.processNames,
+                shellsOnlyRunPrograms: snapshot.shellsOnlyRunPrograms
             )
             let providerClassification = AgentIntegrationForegroundClassifier.classify(
                 executables: snapshot.processNames
@@ -715,7 +719,16 @@ enum AgentSessionSourceFactory {
                     command: helper
                 )
             case .split(let windowID, let paneID, let axis):
-                let target = paneID.map { "%\($0)" } ?? "@\(windowID)"
+                let target: String
+                if tmux.controlPath == .inline {
+                    guard let sessionID = tmux.snapshot.sessionID else {
+                        _ = await control(tmux, "delete-buffer -b \(tmuxQuoted(bufferName))")
+                        throw AgentActionError.unavailable
+                    }
+                    target = "\(sessionID.description):@\(windowID)" + (paneID.map { ".%\($0)" } ?? "")
+                } else {
+                    target = paneID.map { "%\($0)" } ?? "@\(windowID)"
+                }
                 let flag = axis == .right ? "-h" : "-v"
                 placementCommand = "split-window -d -P -F '#{pane_id}' \(flag) -t \(tmuxQuoted(target)) \(tmuxQuoted(helper))"
             }
@@ -1348,9 +1361,13 @@ enum AgentSessionSourceFactory {
     /// stricter: tmux's current command (or the first scored raw-process
     /// candidate) must itself be the shell. A dormant shell ancestor behind
     /// vim must never authorize Tessera to type a source command into vim.
+    /// Nor may a shell that runs a script: macOS names a `#!/bin/bash`
+    /// script `bash`, so `shellsOnlyRunPrograms` (every foreground shell runs
+    /// a script or a `-c` command) makes it a program.
     static func currentIntegrationForeground(
         currentCommand: String?,
-        processNames: [String]
+        processNames: [String],
+        shellsOnlyRunPrograms: Bool = false
     ) -> AgentIntegrationForeground {
         let providerClassification = AgentIntegrationForegroundClassifier.classify(
             executables: processNames
@@ -1362,6 +1379,7 @@ enum AgentSessionSourceFactory {
         } else {
             primaryNames = Array(processNames.prefix(1))
         }
+        if shellsOnlyRunPrograms { return .other }
         if matchesSupportedShell(primaryNames) { return .shell }
         if matchesUnsupportedShell(primaryNames) { return .unsupportedShell }
         return .other

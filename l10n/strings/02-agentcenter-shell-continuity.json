@@ -1,4 +1,12 @@
 {
+  "New Host": {
+    "de": "Neuer Host",
+    "es": "Host nuevo",
+    "fr": "Nouvel hôte",
+    "ja": "新しいホスト",
+    "zh-Hans": "新建主机",
+    "zh-Hant": "新增主機"
+  },
   "Cancel": {
     "de": "Abbrechen",
     "es": "Cancelar",
@@ -23,74 +31,90 @@
     "zh-Hans": "在 %2$@ 上打开 %1$@",
     "zh-Hant": "在 %2$@ 上打開 %1$@"
   },
-  "agents": {
+  "Agents": {
     "de": "Agenten",
-    "es": "agentes",
-    "fr": "agents",
+    "es": "Agentes",
+    "fr": "Agents",
     "ja": "エージェント",
     "zh-Hans": "智能体",
     "zh-Hant": "智慧體"
   },
-  "all caught up": {
+  "agents": {
+    "de": "Agenten",
+    "es": "Agentes",
+    "fr": "Agents",
+    "ja": "エージェント",
+    "zh-Hans": "智能体",
+    "zh-Hant": "智慧體"
+  },
+  "All caught up": {
     "de": "Alles erledigt",
-    "es": "todo al día",
-    "fr": "tout est à jour",
+    "es": "Todo al día",
+    "fr": "Tout est à jour",
     "ja": "すべて対応済み",
     "zh-Hans": "全部已处理",
     "zh-Hant": "全部已處理"
   },
-  "finished": {
-    "de": "fertig",
-    "es": "terminado",
-    "fr": "terminé",
+  "Finished": {
+    "de": "Fertig",
+    "es": "Terminado",
+    "fr": "Terminé",
     "ja": "完了",
     "zh-Hans": "已完成",
     "zh-Hant": "已完成"
   },
-  "idle": {
-    "de": "untätig",
-    "es": "inactivo",
-    "fr": "inactif",
+  "Idle": {
+    "de": "Untätig",
+    "es": "Inactivo",
+    "fr": "Inactif",
     "ja": "待機中",
     "zh-Hans": "空闲",
     "zh-Hant": "閒置"
   },
-  "interrupt": {
+  "Interrupt": {
     "de": "Unterbrechen",
-    "es": "interrumpir",
-    "fr": "interrompre",
+    "es": "Interrumpir",
+    "fr": "Interrompre",
     "ja": "中断",
     "zh-Hans": "中断",
     "zh-Hant": "中斷"
   },
-  "needs input": {
+  "Needs input": {
     "de": "Braucht Eingabe",
-    "es": "necesita entrada",
-    "fr": "attend une saisie",
+    "es": "Necesita entrada",
+    "fr": "Attend une saisie",
     "ja": "入力待ち",
     "zh-Hans": "等待输入",
     "zh-Hant": "等待輸入"
   },
-  "status unavailable": {
+  "Needs Input": {
+    "de": "Braucht Eingabe",
+    "es": "Necesita entrada",
+    "fr": "Attend une saisie",
+    "ja": "入力待ち",
+    "zh-Hans": "等待输入",
+    "zh-Hant": "等待輸入"
+  },
+  "Status unavailable": {
     "de": "Status nicht verfügbar",
-    "es": "estado no disponible",
-    "fr": "état indisponible",
+    "es": "Estado no disponible",
+    "fr": "État indisponible",
     "ja": "ステータスを取得できません",
     "zh-Hans": "状态不可用",
     "zh-Hant": "狀態無法使用"
   },
-  "task": {
+  "Task": {
     "de": "Aufgabe",
-    "es": "tarea",
-    "fr": "tâche",
+    "es": "Tarea",
+    "fr": "Tâche",
     "ja": "タスク",
     "zh-Hans": "任务",
     "zh-Hant": "工作"
   },
-  "working": {
+  "Working": {
     "de": "Arbeitet",
-    "es": "trabajando",
-    "fr": "en cours",
+    "es": "Trabajando",
+    "fr": "En cours",
     "ja": "実行中",
     "zh-Hans": "工作中",
     "zh-Hant": "工作中"
@@ -111,14 +135,6 @@
     "zh-Hans": "断开 %@ 的连接？",
     "zh-Hant": "中斷 %@ 的連線？"
   },
-  "New Host": {
-    "de": "Neuer Host",
-    "es": "Host nuevo",
-    "fr": "Nouvel hôte",
-    "ja": "新しいホスト",
-    "zh-Hans": "新建主机",
-    "zh-Hant": "新增主機"
-  },
   "Open Settings": {
     "de": "Einstellungen öffnen",
     "es": "Abrir Ajustes",
@@ -135,162 +151,138 @@
     "zh-Hans": "打开切换器",
     "zh-Hant": "打開切換器"
   },
-  "Toggle Agent Center": {
-    "de": "Agent Center ein-/ausblenden",
-    "es": "Mostrar u ocultar el centro de agentes",
-    "fr": "Afficher ou masquer le centre d'agents",
-    "ja": "エージェントセンターの表示切り替え",
-    "zh-Hans": "显示或隐藏智能体中心",
-    "zh-Hant": "顯示或隱藏智慧體中心"
-  },
-  "active · %lld": {
+  "Active · %lld": {
     "de": "Aktiv · %lld",
-    "es": "activas · %lld",
-    "fr": "actives · %lld",
+    "es": "Activas · %lld",
+    "fr": "Actives · %lld",
     "ja": "アクティブ・%lld",
     "zh-Hans": "活动 · %lld",
     "zh-Hant": "進行中 · %lld"
   },
-  "add & connect": {
+  "Add & Connect": {
     "de": "Hinzufügen & verbinden",
-    "es": "añadir y conectar",
-    "fr": "ajouter et se connecter",
+    "es": "Añadir y conectar",
+    "fr": "Ajouter et se connecter",
     "ja": "追加して接続",
     "zh-Hans": "添加并连接",
     "zh-Hant": "加入並連線"
   },
-  "compact": {
-    "de": "Kompakt",
-    "es": "compacto",
-    "fr": "compact",
-    "ja": "コンパクト",
-    "zh-Hans": "紧凑",
-    "zh-Hant": "精簡"
-  },
-  "connect from Hosts; leaving a terminal keeps it running here": {
+  "Connect from Hosts; leaving a terminal keeps it running here": {
     "de": "Verbinde dich über „Hosts“; ein Terminal zu verlassen lässt es hier weiterlaufen",
-    "es": "conecta desde Hosts; salir de un terminal lo mantiene en marcha aquí",
-    "fr": "connectez-vous depuis Hôtes ; quitter un terminal le laisse tourner ici",
+    "es": "Conecta desde Hosts; salir de un terminal lo mantiene en marcha aquí",
+    "fr": "Connectez-vous depuis Hôtes ; quitter un terminal le laisse tourner ici",
     "ja": "「ホスト」から接続します。ターミナルを離れても、ここで実行され続けます",
     "zh-Hans": "从「主机」发起连接；离开终端后它会继续在此运行",
     "zh-Hant": "從「主機」發起連線；離開終端機後它會繼續在此執行"
   },
-  "couldn't save host": {
+  "Couldn't Save Host": {
     "de": "Host konnte nicht gesichert werden",
-    "es": "no se pudo guardar el host",
-    "fr": "impossible d'enregistrer l'hôte",
+    "es": "No se pudo guardar el host",
+    "fr": "Impossible d'enregistrer l'hôte",
     "ja": "ホストを保存できませんでした",
     "zh-Hans": "无法保存主机",
     "zh-Hant": "無法儲存主機"
   },
-  "disconnect %@": {
+  "Disconnect %@": {
     "de": "%@ trennen",
-    "es": "desconectar %@",
-    "fr": "déconnecter %@",
+    "es": "Desconectar %@",
+    "fr": "Déconnecter %@",
     "ja": "%@ を切断",
     "zh-Hans": "断开 %@ 的连接",
     "zh-Hant": "中斷 %@ 的連線"
   },
-  "hide sidebar": {
+  "Hide Sidebar": {
     "de": "Seitenleiste ausblenden",
-    "es": "ocultar la barra lateral",
-    "fr": "masquer la barre latérale",
+    "es": "Ocultar la barra lateral",
+    "fr": "Masquer la barre latérale",
     "ja": "サイドバーを非表示",
     "zh-Hans": "隐藏边栏",
     "zh-Hant": "隱藏側邊欄"
   },
-  "show sidebar": {
+  "Show Sidebar": {
     "de": "Seitenleiste einblenden",
-    "es": "mostrar la barra lateral",
-    "fr": "afficher la barre latérale",
+    "es": "Mostrar la barra lateral",
+    "fr": "Afficher la barre latérale",
     "ja": "サイドバーを表示",
     "zh-Hans": "显示边栏",
     "zh-Hant": "顯示側邊欄"
   },
-  "hosts": {
-    "de": "Hosts",
-    "es": "hosts",
-    "fr": "hôtes",
-    "ja": "ホスト",
-    "zh-Hans": "主机",
-    "zh-Hant": "主機"
-  },
-  "keys": {
+  "Keys": {
     "de": "Keys",
-    "es": "claves",
-    "fr": "clés",
+    "es": "Claves",
+    "fr": "Clés",
     "ja": "キー",
     "zh-Hans": "密钥",
     "zh-Hant": "金鑰"
   },
-  "sessions": {
+  "Sessions": {
     "de": "Sitzungen",
-    "es": "sesiones",
-    "fr": "sessions",
+    "es": "Sesiones",
+    "fr": "Sessions",
     "ja": "セッション",
     "zh-Hans": "会话",
     "zh-Hant": "工作階段"
   },
-  "settings": {
+  "sessions": {
+    "de": "Sitzungen",
+    "es": "Sesiones",
+    "fr": "Sessions",
+    "ja": "セッション",
+    "zh-Hans": "会话",
+    "zh-Hant": "工作階段"
+  },
+  "Settings": {
     "de": "Einstellungen",
-    "es": "ajustes",
-    "fr": "réglages",
+    "es": "Ajustes",
+    "fr": "Réglages",
     "ja": "設定",
     "zh-Hans": "设置",
     "zh-Hant": "設定"
   },
-  "no active sessions": {
+  "No active sessions": {
     "de": "Keine aktiven Sitzungen",
-    "es": "no hay sesiones activas",
-    "fr": "aucune session active",
+    "es": "No hay sesiones activas",
+    "fr": "Aucune session active",
     "ja": "アクティブなセッションはありません",
     "zh-Hans": "没有活动会话",
     "zh-Hant": "沒有進行中的工作階段"
   },
-  "not selected": {
+  "Not selected": {
     "de": "Nicht ausgewählt",
-    "es": "no seleccionado",
-    "fr": "non sélectionné",
+    "es": "No seleccionado",
+    "fr": "Non sélectionné",
     "ja": "未選択",
     "zh-Hans": "未选中",
     "zh-Hant": "未選取"
   },
-  "selected": {
+  "Selected": {
     "de": "Ausgewählt",
-    "es": "seleccionado",
-    "fr": "sélectionné",
+    "es": "Seleccionado",
+    "fr": "Sélectionné",
     "ja": "選択中",
     "zh-Hans": "已选中",
     "zh-Hant": "已選取"
   },
-  "ok": {
+  "Ok": {
     "de": "OK",
-    "es": "ok",
-    "fr": "ok",
+    "es": "Ok",
+    "fr": "Ok",
     "ja": "OK",
     "zh-Hans": "好",
     "zh-Hant": "好"
   },
-  "regular": {
-    "de": "Normal",
-    "es": "normal",
-    "fr": "normal",
-    "ja": "標準",
-    "zh-Hans": "常规",
-    "zh-Hant": "標準"
-  },
-  "save": {
+  "Save": {
     "de": "Sichern",
-    "es": "guardar",
-    "fr": "enregistrer",
+    "es": "Guardar",
+    "fr": "Enregistrer",
     "ja": "保存",
     "zh-Hans": "保存",
     "zh-Hant": "儲存"
   },
-  "upload failed": {
+  "Upload failed": {
     "de": "Upload fehlgeschlagen",
-    "es": "error al subir",
-    "fr": "échec de l'envoi",
+    "es": "Error al subir",
+    "fr": "Échec de l'envoi",
     "ja": "アップロードに失敗しました",
     "zh-Hans": "上传失败",
     "zh-Hant": "上傳失敗"
@@ -319,50 +311,50 @@
     "zh-Hans": "此会话正由另一台设备控制。",
     "zh-Hant": "此工作階段正由另一台裝置控制。"
   },
-  "attached · other device stays attached": {
+  "Attached · other device stays attached": {
     "de": "Verbunden · das andere Gerät bleibt verbunden",
-    "es": "conectado · el otro dispositivo sigue conectado",
-    "fr": "attaché · l'autre appareil reste attaché",
+    "es": "Conectado · el otro dispositivo sigue conectado",
+    "fr": "Attaché · l'autre appareil reste attaché",
     "ja": "アタッチ済み・他のデバイスもアタッチされたままです",
     "zh-Hans": "已接入 · 另一台设备保持接入",
     "zh-Hant": "已接入 · 另一台裝置保持接入"
   },
-  "continued on %@": {
+  "Continued on %@": {
     "de": "Fortgesetzt auf %@",
-    "es": "continuada en %@",
-    "fr": "poursuivie sur %@",
+    "es": "Continuada en %@",
+    "fr": "Poursuivie sur %@",
     "ja": "%@ で継続中",
     "zh-Hans": "已在 %@ 上继续",
     "zh-Hant": "已在 %@ 上繼續"
   },
-  "continuing from your other device": {
+  "Continuing from your other device": {
     "de": "Wird von deinem anderen Gerät fortgesetzt",
-    "es": "continuando desde tu otro dispositivo",
-    "fr": "reprise depuis votre autre appareil",
+    "es": "Continuando desde tu otro dispositivo",
+    "fr": "Reprise depuis votre autre appareil",
     "ja": "他のデバイスから継続しています",
     "zh-Hans": "正在从你的另一台设备继续",
     "zh-Hant": "正在從你的另一台裝置繼續"
   },
-  "could not continue": {
+  "Could not continue": {
     "de": "Fortsetzen nicht möglich",
-    "es": "no se pudo continuar",
-    "fr": "impossible de poursuivre",
+    "es": "No se pudo continuar",
+    "fr": "Impossible de poursuivre",
     "ja": "継続できませんでした",
     "zh-Hans": "无法继续",
     "zh-Hant": "無法繼續"
   },
-  "could not reconnect": {
+  "Could not reconnect": {
     "de": "Erneutes Verbinden nicht möglich",
-    "es": "no se pudo volver a conectar",
-    "fr": "impossible de se reconnecter",
+    "es": "No se pudo volver a conectar",
+    "fr": "Impossible de se reconnecter",
     "ja": "再接続できませんでした",
     "zh-Hans": "无法重新连接",
     "zh-Hant": "無法重新連線"
   },
-  "preparing to continue from your other device": {
+  "Preparing to continue from your other device": {
     "de": "Fortsetzen von deinem anderen Gerät wird vorbereitet",
-    "es": "preparando la continuación desde tu otro dispositivo",
-    "fr": "préparation de la reprise depuis votre autre appareil",
+    "es": "Preparando la continuación desde tu otro dispositivo",
+    "fr": "Préparation de la reprise depuis votre autre appareil",
     "ja": "他のデバイスからの継続を準備しています",
     "zh-Hans": "正在准备从你的另一台设备继续",
     "zh-Hant": "正在準備從你的另一台裝置繼續"

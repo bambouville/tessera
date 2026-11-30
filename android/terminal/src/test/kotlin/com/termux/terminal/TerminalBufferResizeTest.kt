@@ -93,4 +93,51 @@ class TerminalBufferResizeTest {
         assertEquals(-2, buffer.resizedCursorRow)
         assertEquals("r1", buffer.row(buffer.resizedCursorRow))
     }
+
+    @Test
+    fun anAlternateScreenHeightChangeKeepsStyledRowsInRingOrder() {
+        val buffer = TerminalBuffer(10, 5, 5)
+        val highlighted = TextStyle.encode(TextStyle.COLOR_INDEX_FOREGROUND, 4, 0)
+        buffer.scrollDownOneLine(0, 5, TextStyle.NORMAL)
+        buffer.setChar(0, 1, 'x'.code, TextStyle.NORMAL)
+        buffer.setLineWrap(1)
+        buffer.blockSet(0, 2, 10, 1, ' '.code, highlighted)
+        buffer.setChar(0, 2, 'S'.code, highlighted)
+        buffer.setChar(0, 3, 'w'.code, TextStyle.NORMAL)
+        buffer.setLineWrap(3)
+        buffer.setChar(0, 4, 'p'.code, TextStyle.NORMAL)
+        val cursor = intArrayOf(2, 4)
+
+        buffer.resize(10, 3, 3, cursor, TextStyle.NORMAL, true)
+        assertEquals("S", buffer.row(0))
+        assertEquals(highlighted, buffer.getStyleAt(0, 9))
+        assertTrue(buffer.getLineContinuesDroppedRow(0))
+        assertTrue(buffer.getLineWrap(1))
+        assertEquals("p", buffer.row(2))
+        assertArrayEquals(intArrayOf(2, 2), cursor)
+        assertEquals(0, buffer.activeTranscriptRows)
+
+        buffer.resize(10, 5, 5, cursor, TextStyle.NORMAL, true)
+        assertEquals(highlighted, buffer.getStyleAt(0, 9))
+        assertTrue(buffer.getLineContinuesDroppedRow(0))
+        assertTrue(buffer.getLineWrap(1))
+        assertEquals("", buffer.row(4))
+        assertEquals(TextStyle.NORMAL, buffer.getStyleAt(4, 9))
+        assertArrayEquals(intArrayOf(2, 2), cursor)
+        assertEquals(0, buffer.activeTranscriptRows)
+    }
+
+    @Test
+    fun shrinkingTheAlternateScreenKeepsContentBelowAnInteriorBlankRow() {
+        val buffer = TerminalBuffer(10, 5, 5)
+        buffer.setChar(0, 0, 'a'.code, TextStyle.NORMAL)
+        buffer.setChar(0, 4, 'z'.code, TextStyle.NORMAL)
+        val cursor = intArrayOf(1, 2)
+
+        buffer.resize(10, 4, 4, cursor, TextStyle.NORMAL, true)
+
+        assertEquals("", buffer.row(2))
+        assertEquals("z", buffer.row(3))
+        assertArrayEquals(intArrayOf(1, 1), cursor)
+    }
 }

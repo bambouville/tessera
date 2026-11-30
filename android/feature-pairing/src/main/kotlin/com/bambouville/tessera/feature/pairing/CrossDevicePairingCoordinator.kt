@@ -1258,6 +1258,11 @@ class CrossDevicePairingCoordinator private constructor(
             if (settings.has("bellNotificationEnabled")) {
                 appPreferences.updateBellNotificationEnabled(settings.getBoolean("bellNotificationEnabled"))
             }
+            // Absent stays as is: a missing key must not read as 0, which is "off".
+            if (settings.has("filesReaperDays")) {
+                settings.optInt("filesReaperDays", -1).takeIf { it in 0..365 }
+                    ?.let { appPreferences.updateFilesReaperDays(it) }
+            }
         }
         val now = System.currentTimeMillis()
         receipts.record(CrossDeviceReceipt(attemptId, "bootstrap-import", accepted, now))
@@ -1689,16 +1694,17 @@ class CrossDevicePairingCoordinator private constructor(
             ))),
             "hosts" to CanonicalCrossDeviceJson.JsonValue.Array(hostItems),
             "identities" to CanonicalCrossDeviceJson.JsonValue.Array(emptyList()), "jumpChains" to CanonicalCrossDeviceJson.JsonValue.Array(jumpLinks), "knownHosts" to CanonicalCrossDeviceJson.JsonValue.Array(knownHostItems),
-            "settings" to CanonicalCrossDeviceJson.JsonValue.Raw(CanonicalCrossDeviceJson.objectValue(mapOf(
+            "settings" to CanonicalCrossDeviceJson.JsonValue.Raw(CanonicalCrossDeviceJson.objectValue((mapOf(
                 "accessoryBarKeys" to CanonicalCrossDeviceJson.JsonValue.Array(listOf(CanonicalCrossDeviceJson.JsonValue.String("escape"))),
                 "bellNotificationEnabled" to CanonicalCrossDeviceJson.JsonValue.Boolean(preferences.bellNotificationEnabled),
                 "bellSoundEnabled" to CanonicalCrossDeviceJson.JsonValue.Boolean(preferences.bellSoundEnabled),
                 "bellVisualEnabled" to CanonicalCrossDeviceJson.JsonValue.Boolean(preferences.bellVisualEnabled),
                 "filesDefaultDestination" to CanonicalCrossDeviceJson.JsonValue.String("cwd"),
-                "filesReaperDays" to CanonicalCrossDeviceJson.JsonValue.Number(30),
+                "filesReaperDays" to CanonicalCrossDeviceJson.JsonValue.Number(preferences.filesReaperDays.toLong()),
                 "modifierBehavior" to CanonicalCrossDeviceJson.JsonValue.String("oneShot"),
                 "scrollbackLines" to CanonicalCrossDeviceJson.JsonValue.Number(preferences.scrollbackLines.toLong()),
-            ) + BootstrapAgentCenterSetting.exportFields(preferences.agentCenterEnabled, peerSupportsAgentCenterEnabled))),
+            ) + BootstrapAgentCenterSetting.exportFields(preferences.agentCenterEnabled, peerSupportsAgentCenterEnabled))
+                .filterKeys { it !in BootstrapAgentCenterSetting.neverSyncs })),
             "version" to CanonicalCrossDeviceJson.JsonValue.Number(2),
         ))
     }

@@ -381,6 +381,47 @@ final class ArtifactsBrowserChromeTests: XCTestCase {
         XCTAssertNil(focus.relay(in: nil))
     }
 
+    /// An anchor re-asserts its claim on every update, and every change to
+    /// the claims re-runs those updates. A re-assertion keeps its place, or
+    /// two claiming scopes on screen at once trade the keyboard forever (a
+    /// browser rebuilt beside another hung a unit-test run for hours).
+    func testReassertingAClaimKeepsItsPlaceAndOnlyATouchBringsItForward() throws {
+        let focus = ArtifactsKeyboardFocus.shared
+        focus.releaseAllForTesting()
+        defer { focus.releaseAllForTesting() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let first = UIView(), second = UIView(), replacement = UIView()
+        window.addSubview(first)
+        window.addSubview(second)
+        window.addSubview(replacement)
+        let firstRelay = ArtifactsShortcutRelay(), secondRelay = ArtifactsShortcutRelay()
+        let firstID = UUID(), secondID = UUID()
+        focus.claim(firstID, anchor: first, relay: firstRelay)
+        focus.claim(secondID, anchor: second, relay: secondRelay)
+        let writes = focus.writesForTesting
+        focus.claim(firstID, anchor: first, relay: firstRelay)
+        focus.claim(secondID, anchor: second, relay: secondRelay)
+        XCTAssertEqual(focus.writesForTesting, writes, "re-asserting held claims changes nothing")
+        XCTAssertTrue(focus.relay(in: window) === secondRelay, "the later claim keeps the keyboard")
+
+        focus.claim(firstID, anchor: replacement, relay: firstRelay)
+        XCTAssertEqual(focus.writesForTesting, writes, "a second anchor under a held id waits while the first is on screen")
+        first.removeFromSuperview()
+        focus.claim(firstID, anchor: replacement, relay: firstRelay)
+        XCTAssertGreaterThan(focus.writesForTesting, writes, "it takes over once the first anchor leaves")
+        XCTAssertTrue(focus.relay(in: window) === secondRelay, "taking over a claim keeps its place")
+        focus.release(firstID, anchor: first)
+        XCTAssertTrue(focus.holds(firstID), "the predecessor leaving keeps its replacement's claim")
+
+        focus.claim(firstID, anchor: replacement, relay: firstRelay, bringsForward: true)
+        XCTAssertTrue(focus.relay(in: window) === firstRelay, "a touch inside brings the claim forward")
+        let touched = focus.writesForTesting
+        focus.claim(firstID, anchor: replacement, relay: firstRelay, bringsForward: true)
+        XCTAssertEqual(focus.writesForTesting, touched, "touching the front claim again changes nothing")
+    }
+
     func testATouchInsideThePaneClaimsTheKeyboardAndATouchElsewhereGivesItBack() throws {
         let focus = ArtifactsKeyboardFocus.shared
         focus.releaseAllForTesting()
@@ -484,6 +525,80 @@ final class ArtifactsBrowserChromeTests: XCTestCase {
         focus.release(id)
         XCTAssertNil(command("t", .command))
         XCTAssertFalse(surface.canPerformAction(selector, withSender: newTab))
+    }
+
+    func testDefaultKeyboardScopesHaveIndependentClaimsDuringReplacement() throws {
+        let focus = ArtifactsKeyboardFocus.shared
+        focus.releaseAllForTesting()
+        defer { focus.releaseAllForTesting() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let first = ArtifactsShortcutRelay(), second = ArtifactsShortcutRelay()
+        window.rootViewController = UIHostingController(rootView: HStack {
+            ArtifactsBrowserKeyboardScope(relay: first, watches: true, holdsKeyboard: true, available: [.newTab], perform: { _ in })
+            ArtifactsBrowserKeyboardScope(relay: second, watches: true, holdsKeyboard: true, available: [.newTab], perform: { _ in })
+        })
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func anchors(in view: UIView) -> [ArtifactsKeyboardFocusAnchorView] {
+            if let anchor = view as? ArtifactsKeyboardFocusAnchorView { return [anchor] }
+            return view.subviews.flatMap(anchors(in:))
+        }
+        var mounted: [ArtifactsKeyboardFocusAnchorView] = []
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            window.layoutIfNeeded(); mounted = anchors(in: window)
+            if mounted.count == 2 { break }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        XCTAssertEqual(mounted.count, 2)
+        for _ in 0..<5 { RunLoop.main.run(until: Date().addingTimeInterval(0.03)) }
+        let settled = focus.writesForTesting
+        for _ in 0..<10 {
+            window.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        }
+        XCTAssertEqual(focus.writesForTesting, settled, "two claiming scopes on screen at once stop trading the keyboard")
+        for anchor in mounted {
+            anchor.tearDown()
+            if focus.relay(in: window) != nil { return } // another scope still owns its claim
+        }
+        XCTFail("tearing down one scope released both claims")
+    }
+
+    func testCompactBrowserMountsItsCommandsInsideTheActiveNavigationScreen() throws {
+        let focus = ArtifactsKeyboardFocus.shared
+        focus.releaseAllForTesting()
+        defer { focus.releaseAllForTesting() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let lock = AppLockController(requiresOwnerAuthentication: { false }, locksWhenBackgrounded: { false }, autoLockMinutes: { 0 })
+        for fixture in ["empty", "file"] {
+            let store = ArtifactsBrowserPreviewStore(scene: fixture)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            window.rootViewController = UIHostingController(rootView: ArtifactsBrowserView(store: store)
+                .environment(lock).environment(AppearancePreferences()).environment(\.horizontalSizeClass, .compact))
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true; window.rootViewController = nil }
+            func navigation(in controller: UIViewController) -> UINavigationController? {
+                if let navigation = controller as? UINavigationController { return navigation }
+                return controller.children.lazy.compactMap(navigation(in:)).first
+            }
+            func anchor(in view: UIView) -> ArtifactsKeyboardFocusAnchorView? {
+                if let anchor = view as? ArtifactsKeyboardFocusAnchorView { return anchor }
+                return view.subviews.lazy.compactMap(anchor(in:)).first
+            }
+            var mounted: ArtifactsKeyboardFocusAnchorView?
+            let deadline = Date().addingTimeInterval(5)
+            while Date() < deadline {
+                window.layoutIfNeeded()
+                if let active = navigation(in: window.rootViewController!)?.topViewController,
+                   let found = anchor(in: active.view), found.window === window { mounted = found; break }
+                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            }
+            XCTAssertNotNil(mounted, "\(fixture): commands must belong to the active navigation screen")
+            XCTAssertTrue(focus.relay(in: window)?.available.contains(.newTab) == true)
+        }
     }
 
     /// Mounted as a surface's background, as the page and the Duo pane
@@ -607,8 +722,8 @@ final class ArtifactsBrowserChromeTests: XCTestCase {
     /// The address bar already shows the tab title, so the banner's dim line
     /// names a rule only when its label says something else, and notes the
     /// tunnel only for plain http.
-    func testTheForwardBannerSkipsARepeatedTitleAndNotesTheTunnelOnlyForHTTP() {
-        let note = String(localized: "the SSH tunnel encrypts this connection")
+    func testTheForwardFootnoteSkipsARepeatedTitleAndNotesTheTunnelOnlyForHTTP() {
+        let note = String(localized: "The SSH tunnel encrypts this connection")
         func detail(_ label: String, _ title: String, http: Bool) -> String {
             ArtifactTabContentView.forwardDetail(ruleLabel: label, tabTitle: title, isPlainHTTP: http)
         }
@@ -693,6 +808,30 @@ final class ArtifactsBrowserChromeTests: XCTestCase {
         XCTAssertEqual(sheet.request, request)
         XCTAssertEqual(sheet.request.placement, .navigate(tabID: "page"))
         XCTAssertEqual(sheet.request.currentHostID, "h1")
+    }
+
+    func testArtifactTitleUsesCodeForPathsAndAddressFallbacksButNotLearnedPageTitles() {
+        XCTAssertTrue(ArtifactsBrowserPresentation.titleUsesCode(tab("README.md", .file(path: "/srv/README.md"))))
+        // An HTML file that named itself reads as prose, like a page.
+        XCTAssertFalse(ArtifactsBrowserPresentation.titleUsesCode(tab("Test Summary", .file(path: "/reports/index.html"))))
+        XCTAssertTrue(ArtifactsBrowserPresentation.titleUsesCode(tab("index.html", .file(path: "/reports/index.html"))))
+        var page = tab(":8001", .page(scheme: "http", port: 8001, path: "/"))
+        XCTAssertTrue(ArtifactsBrowserPresentation.titleUsesCode(page))
+        page.title = "Build dashboard"
+        XCTAssertFalse(ArtifactsBrowserPresentation.titleUsesCode(page))
+        var web = tab("printer.internal", .web(url: "https://printer.internal/", throughHost: true))
+        XCTAssertTrue(ArtifactsBrowserPresentation.titleUsesCode(web))
+        web.title = "Printer status"
+        XCTAssertFalse(ArtifactsBrowserPresentation.titleUsesCode(web))
+    }
+
+    func testPlainDocumentProseUsesSFWhileSourceStructuredDataAndLogsKeepMono() {
+        for title in ["/srv/README", "LICENSE", "notes.txt", "COPYING", "guide.rst", "outline.org", "note.text"] {
+            XCTAssertFalse(ArtifactsBrowserPresentation.documentUsesCode(title: title), title)
+        }
+        for title in ["main.swift", "Dockerfile", "/srv/.env", "config.yaml", "report.json", "server.log", "sample.csv"] {
+            XCTAssertTrue(ArtifactsBrowserPresentation.documentUsesCode(title: title), title)
+        }
     }
 
     private func tab(_ id: String, _ target: ArtifactsTarget, host: String = "h1") -> ArtifactTab {

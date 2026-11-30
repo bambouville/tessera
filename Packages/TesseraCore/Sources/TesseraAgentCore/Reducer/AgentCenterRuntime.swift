@@ -1,27 +1,64 @@
 import Foundation
 
 public actor AgentCenterRuntime {
+    private struct SubmissionReceiptCandidate: Sendable {
+        let recordID: String
+        let revision: UInt64
+        let claim: String
+        let location: Location
+        var estimatedBytes: Int { claim.utf8.count + recordID.utf8.count + 32 }
+
+        enum Location: Sendable {
+            case physical(UInt64)
+            case head(sequence: UInt64, physical: Bool)
+        }
+    }
+
+    private enum OutgoingReceiptEnd: Sendable {
+        case beforeOffset(UInt64)
+        case throughSequence(UInt64)
+        case closed
+    }
+
+    private struct SubmissionReceiptFence: Sendable {
+        let physicalOffset: UInt64?
+        let sourceKey: String?
+        let epoch: String?
+        let sequence: UInt64?
+    }
+
     private struct OutgoingState: Sendable {
         var message: AgentOutgoingMessage
         var boundary: AgentProjectionPage?
         var frontier: AgentOutgoingFrontier?
         var dispatched = false
+        var submissionStarted = false
         var terminalAcknowledged = false
+        var presentationDeadline: ContinuousClock.Instant?
+        var presentationLimitDeadline: ContinuousClock.Instant?
+        var presentationExpired = false
         var observationalMatch = false
         var preDispatchSequence: UInt64?
         var preDispatchSourceKey: String?
         var preDispatchEpoch: String?
+        var observedBeforeSubmissionSequence: UInt64?
         var preAcknowledgmentPhysicalOffset: UInt64?
         /// Pre-ACK observations survive window eviction. Keep this separate
-        /// from the dispatch fence used by Claude's early image receipts.
+        /// from the dispatch fence used by Claude's early submission receipts.
         var observedBeforeAcknowledgmentPhysicalOffset: UInt64?
+        /// An exact Claude image receipt can leave the head while Return is
+        /// being checked. Keep its physical claim tentative until a key ACK.
+        var submissionReceiptCandidate: SubmissionReceiptCandidate?
+        var submissionReceiptFence: SubmissionReceiptFence?
+        // An uncertain key cannot borrow a receipt from a later dispatch.
+        var receiptEnd: OutgoingReceiptEnd?
         /// The receipt that settled this send, keyed by physical identity and
         /// offset when available. A replay cannot settle an identical send.
         var matchedReceipt: String?
         /// Exact receipts assigned to earlier eligible sends. Keep these on
         /// the waiting send even if the claimant's bubble is later evicted.
         var excludedReceiptClaims = Set<String>()
-        /// A loaded reader held no record at dispatch/ACK: every record is newer.
+        /// A loaded reader held no record at the latest submission fence.
         var heldNothing = false
         let binding: AgentTerminalBinding
     }
@@ -53,6 +90,13 @@ public actor AgentCenterRuntime {
         /// observe-only binding for every *stored* session so it can authorise
         /// transcript reads, and a stored session is not an open agent.
         var isLiveRoute = false
+        /// A complete occupancy observation proved this conversation's process
+        /// absent, or a clear proved it no longer runs here. Its retained
+        /// `working` status is then history, not evidence of a pending turn.
+        /// Losing the local carrier (detach, disconnect) proves nothing, and an
+        /// inventory rebind's observe-only binding never clears it; only a
+        /// lifecycle frame or a promoted terminal candidate does.
+        var workingEvidenceRetired = false
         /// The thread's latest frame came from a Codex child agent, which
         /// reports under its own thread in its root's process and so does not
         /// replace the root's conversation. Claude reports its subagents'
@@ -73,6 +117,13 @@ public actor AgentCenterRuntime {
         /// Interrupt comparison also admits a root-issued SubagentStart,
         /// without letting child callbacks establish process ownership.
         var latestRootFrameNanos: UInt64?
+        /// The provider turn of the frame that set `latestRootFrameNanos`, the
+        /// first frame seen of that turn, and the newest frame of any other
+        /// turn (or of none): an abort of the newest turn ends it only if it
+        /// is newer than both.
+        var latestRootFrameTurnID: String?
+        var latestRootTurnStartNanos: UInt64?
+        var latestOtherTurnFrameNanos: UInt64?
         var firstChildTimestampNanos: UInt64?
         var childRootTenureStartNanos: UInt64?
         var rootAgentID: String?
@@ -97,16 +148,31 @@ public actor AgentCenterRuntime {
         /// keeps unchanged snapshots cheap to compare on the platform side.
         var presentationSource: [AgentMessage] = []
         var presentationMessages: [AgentMessage] = []
+        var presentationPrompts: [AgentUserPrompt] = []
+        var presentationPromptBytes = 2
+        var presentationPromptsDirty = false
+        var presentationEditPaths: Set<String> = []
+        var transcriptPositions: AgentTranscriptRecordPositions?
+        var transcriptPositionBytes = 0
         var viewportAnchorRecordID: String?
         var liveCursor: String?
         var ingestionTransactions: [String] = []
         var metadataOrders: [String: UInt64] = [:]
+        var unknownMetadataKeys = Set<String>()
+        var cardMetadataKeys = Set<String>()
+        var trustedMetadataRecordIDs = Set<String>()
+        var metadataOlderCursor: String?
         var hookOverlay = AgentHookOverlayState()
         var messages: [AgentMessage] = []
         var livePrompt: AgentActionPrompt?
         /// An interrupt has no hook sequence. Its source time fences delayed
         /// hooks and sequence-fenced captures from the stopped turn.
         var transcriptInterruptNanos: UInt64?
+        /// The turn a Codex abort named. Its own frames can follow the abort
+        /// (a declined call's PostToolUse), and can't restart it.
+        var transcriptInterruptTurnID: String?
+        /// Newly admitted root aborts whose lifecycle frame has not arrived.
+        var pendingCodexAborts: [String: UInt64] = [:]
         var awaitingPermissionResolution = false
         /// A question tool the hook reported, until it is answered or its
         /// prompt is gone from the terminal.
@@ -186,6 +252,31 @@ public actor AgentCenterRuntime {
             }
         }
         var outgoing: [OutgoingState] = []
+        /// A physical receipt can still settle after its bubble expires and the window is released.
+        var needsWindowForOutgoing: Bool {
+            if actionLease != nil { return outgoing.contains { !$0.observationalMatch } }
+            let sourceKey = sourceIdentity.map(AgentCenterRuntime.sourceFileKey)
+            return outgoing.contains { send in
+                (!send.presentationExpired || (send.message.status != .unconfirmed && send.frontier?.consistency != .observedPrefix))
+                    && canSettle(send, sourceKey: sourceKey)
+            }
+        }
+
+        func canSettle(_ send: OutgoingState, sourceKey: String?, protectingSubmission: Bool = false) -> Bool {
+            guard send.dispatched, !send.observationalMatch,
+                  send.terminalAcknowledged || send.binding == binding else { return false }
+            if case .closed = send.receiptEnd { return false }
+            if let frontier = send.frontier {
+                guard send.terminalAcknowledged || protectingSubmission else { return false }
+                if frontier.consistency == .observedPrefix || send.preDispatchSourceKey == nil { return true }
+                return send.preDispatchSourceKey == sourceKey && send.preDispatchEpoch == ingestionEpoch &&
+                    (send.preDispatchSequence != nil || send.heldNothing)
+            }
+            // Legacy page boundaries can settle an unacknowledged write on its original route.
+            guard let boundary = send.boundary, AgentCenterRuntime.sourceFileKey(boundary.sourceIdentity) == sourceKey else { return false }
+            if let epoch = boundary.summary?.objectValue?["nativeReceiptEpoch"]?.stringValue { return epoch == ingestionEpoch }
+            return true
+        }
         var lastOutgoingReceiptSequence: UInt64?
         var lastOutgoingReceiptSourceKey: String?
         var lastReadRecordID: String?
@@ -198,10 +289,15 @@ public actor AgentCenterRuntime {
         var lineage: AgentThreadLineage?
         var lastAccessOrdinal: UInt64 = 0
         var estimatedContentBytes = 0
+        var hasEvictableContent: Bool {
+            ingestionWindow != nil || !records.isEmpty || !presentationSource.isEmpty || !activity.isEmpty ||
+                changes != .init() || !trustedMetadataRecordIDs.isEmpty || metadataOlderCursor != nil || hookOverlay.estimatedBytes > 0
+        }
         var deliveryGeneration: UInt64 = 0
         /// Advances only on entering `needsYou` or `unreadCompletion`; see
         /// `AgentThreadSnapshot.attentionEpoch`.
         var attentionEpoch: UInt64 = 0
+        var completionReason: AgentAttentionReason = .finished
         /// Content-free identity of the Stop behind the current unread
         /// completion; nil once it is read or superseded.
         var completionKey: String?
@@ -248,6 +344,8 @@ public actor AgentCenterRuntime {
         let normalized: AgentNormalizedRecord
         let recordBytes: Int
         let messageBytes: Int
+        let prompt: AgentUserPrompt?
+        let promptBytes: Int
         let activityBytes: Int
         let editBytes: Int
     }
@@ -329,12 +427,33 @@ public actor AgentCenterRuntime {
     /// platform sets it and Core re-clips every thread still resting on that
     /// tier.
     private var titleCharacterBudget = AgentCenterRuntime.defaultTitleCharacterBudget
+    private let outgoingReceiptPresentationWindow: Duration
+    private let outgoingReceiptPresentationLimit: Duration
+    private var snapshotReadSequence: UInt64 = 0
+    private let outgoingReceiptPresentationNow: @Sendable () -> ContinuousClock.Instant
+    private let outgoingReceiptPresentationWait: @Sendable (ContinuousClock.Instant) async throws -> Void
+    public static let outgoingReceiptPresentationWindow: Duration = .seconds(300)
+    /// Claude persists a queued prompt at the next tool boundary, normally
+    /// within minutes; Codex Tab-queued input can wait until the turn ends.
+    /// Two hours protects long turns but bounds stale working evidence even
+    /// when a detached or hookless process dies without a retirement proof.
+    public static let outgoingReceiptPresentationLimit: Duration = .seconds(7_200)
 
     public init(registry: AgentProviderRegistry = .builtIn, normalizer: AgentTranscriptNormalizer = .init(),
-                presentationLimitBytes: Int? = nil) {
+                presentationLimitBytes: Int? = nil,
+                outgoingReceiptPresentationWindow: Duration = AgentCenterRuntime.outgoingReceiptPresentationWindow,
+                outgoingReceiptPresentationLimit: Duration = AgentCenterRuntime.outgoingReceiptPresentationLimit,
+                outgoingReceiptPresentationNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+                outgoingReceiptPresentationWait: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = {
+                    try await ContinuousClock().sleep(until: $0)
+                }) {
         self.registry = registry
         self.normalizer = normalizer
         self.presentationLimitBytes = presentationLimitBytes
+        self.outgoingReceiptPresentationWindow = outgoingReceiptPresentationWindow
+        self.outgoingReceiptPresentationLimit = outgoingReceiptPresentationLimit
+        self.outgoingReceiptPresentationNow = outgoingReceiptPresentationNow
+        self.outgoingReceiptPresentationWait = outgoingReceiptPresentationWait
     }
 
     /// Reported once by the platform from the device's physical memory.
@@ -342,7 +461,7 @@ public actor AgentCenterRuntime {
         guard budget != self.budget else { return }
         self.budget = budget
         AgentMarkdownDocument.sizeCache(for: budget)
-        enforceCacheLimits(excluding: selectedThreadID)
+        enforceCacheLimits()
     }
 
     public func contentBudget() -> AgentContentBudget { budget }
@@ -416,7 +535,8 @@ public actor AgentCenterRuntime {
             state.lastReadRecordID = metadata.lastReadRecordID
             if let pinnedTitle = metadata.pinnedTitle { applyPinnedTitle(pinnedTitle, to: &state) }
         }
-        if let binding, binding != state.binding {
+        if let binding, binding != state.binding,
+           state.binding.map({ Self.confirmsObservation(held: $0, incoming: binding) }) != true {
             state.actionLease = nil
             Self.clearLivePrompt(&state)
             state.deliveryGeneration &+= 1
@@ -434,7 +554,8 @@ public actor AgentCenterRuntime {
     /// showed keeps that: rebinding reverted it to "receipt unavailable" with
     /// its text, and a matched send is never matched again, so it stayed.
     private static func unsettleOutgoing(_ state: inout ThreadState) {
-        for index in state.outgoing.indices where !state.outgoing[index].observationalMatch {
+        for index in state.outgoing.indices where !state.outgoing[index].observationalMatch
+            && state.outgoing[index].message.status != .unconfirmed {
             state.outgoing[index].message.status = state.outgoing[index].terminalAcknowledged ? .sentUnconfirmed : .unconfirmed
         }
     }
@@ -446,13 +567,19 @@ public actor AgentCenterRuntime {
         state.attentionEpoch &+= 1
     }
 
+    // f1 preserves a failed outcome through the existing content-free metadata
+    // path. The outcome prefix does not change which completion was read.
+    private static func completionIdentity(_ key: String) -> Substring {
+        key.hasPrefix("c1:") || key.hasPrefix("f1:") ? key.dropFirst(3) : key[...]
+    }
+
     /// Content-free identity of a completion: the hook's own source time and
     /// process, both stable when a pane's retained hook state is replayed
     /// after a reconnect or relaunch. Without a source time a completion has
     /// no durable identity (the arrival sequence is process-local).
     static func completionKey(_ envelope: AgentLifecycleEnvelope) -> String? {
         guard let timestamp = envelope.sourceTimestampNanoseconds else { return nil }
-        return "c1:" + String(timestamp, radix: 16) + ":" + String(envelope.agentPID ?? 0, radix: 16)
+        return (envelope.event == .stopFailure ? "f1:" : "c1:") + String(timestamp, radix: 16) + ":" + String(envelope.agentPID ?? 0, radix: 16)
     }
 
     /// Reading a completion records its identity so a replay of the same
@@ -505,7 +632,8 @@ public actor AgentCenterRuntime {
                 // still applies: a replayed Stop it already acknowledged is read.
                 let stored = durableCompletions[id]
                 if state.acknowledgedCompletionKey == nil { state.acknowledgedCompletionKey = stored?.acknowledged }
-                if let key = state.completionKey, key == stored?.acknowledged {
+                if let key = state.completionKey, let acknowledged = stored?.acknowledged,
+                   Self.completionIdentity(key) == Self.completionIdentity(acknowledged) {
                     state.completionKey = nil
                     if state.summary.attention == .unreadCompletion {
                         state.summary.attention = .none
@@ -596,6 +724,7 @@ public actor AgentCenterRuntime {
         // carry that liveness across, or the row would vanish at the moment it
         // gained a durable identity.
         threads[summary.id]?.isLiveRoute = true
+        threads[summary.id]?.workingEvidenceRetired = false
     }
 
     // MARK: - Title waterfall
@@ -675,6 +804,10 @@ public actor AgentCenterRuntime {
             // Legacy Tier C pages arrive newest-first too. Context updates
             // and resets must never rewind when older history is loaded.
             guard state.ingestionEpoch != nil || (key == "context" && state.summary.id.providerID == .claude) else { return true }
+            if state.unknownMetadataKeys.contains(key) {
+                guard state.trustedMetadataRecordIDs.contains(record.recordID) else { return false }
+                state.unknownMetadataKeys.remove(key)
+            }
             guard state.metadataOrders[key].map({ record.sequence >= $0 }) ?? true else { return false }
             state.metadataOrders[key] = record.sequence
             return true
@@ -708,30 +841,64 @@ public actor AgentCenterRuntime {
         state.summary.lastActivitySequence = max(state.summary.lastActivitySequence, record.sequence)
     }
 
-    /// Claude emits no interrupt hook. Only a newly admitted root user marker
-    /// newer than the latest frame can end a turn without unread attention.
-    private func applyClaudeInterrupt(from records: [AgentProjectionRecord], head: [AgentProjectionRecord],
-                                      previousHead: [AgentProjectionRecord],
-                                      to state: inout ThreadState) {
-        guard state.summary.id.providerID == .claude, !state.isChildConversation,
-              state.summary.status == .working || state.summary.status == .waitingForInput,
-              let activity = state.latestRootFrameNanos, !records.isEmpty else { return }
-        let newest = head.last { record in
-            guard record.record.objectValue?["isSidechain"]?.boolValue != true,
-                  record.record.objectValue?["isSubagent"]?.boolValue != true else { return false }
-            return normalizedRecord(record, providerID: .claude, state: &state).normalized.message?.role == .user
+    /// Neither provider emits a Stop hook on interrupt. Only newly admitted
+    /// root transcript evidence newer than the latest frame can end the turn.
+    private func applyTranscriptInterrupt(from records: [AgentProjectionRecord], head: [AgentProjectionRecord],
+                                          previousHead: [AgentProjectionRecord], to state: inout ThreadState) {
+        let provider = state.summary.id.providerID
+        guard provider == .claude || provider == .codex, !state.isChildConversation, !records.isEmpty else { return }
+        func isNewEvidence(_ record: AgentProjectionRecord) -> Bool {
+            guard records.contains(record) else { return false }
+            // A head refresh may include older rows. Only an append or a changed
+            // retained revision adds evidence, never a newly loaded older marker.
+            let previous = previousHead.first { $0.recordID == record.recordID }
+            return (previousHead.last.map({ record.sequence > $0.sequence }) ?? true) ||
+                previous.map({ record.sequence == $0.sequence && record.revision > $0.revision }) == true
         }
-        guard let newest, records.contains(newest),
+        func isRoot(_ record: AgentProjectionRecord) -> Bool {
+            record.record.objectValue?["isSidechain"]?.boolValue != true &&
+                record.record.objectValue?["isSubagent"]?.boolValue != true
+        }
+        let working = state.summary.status == .working || state.summary.status == .waitingForInput
+        if provider == .codex {
+            let activity = state.latestRootFrameNanos
+            let activityTurn = state.latestRootFrameTurnID
+            let activityTurnStart = state.latestRootTurnStartNanos
+            let otherTurnActivity = state.latestOtherTurnFrameNanos
+            for record in head.reversed() {
+                guard isRoot(record), let nanos = Self.codexAbortNanos(record), isNewEvidence(record) else { continue }
+                let turn = Self.codexAbortTurnID(record)
+                if working, let activity,
+                   nanos > activity || Self.isSameTurn(turn, activityTurn)
+                    && nanos >= (activityTurnStart ?? .max) && nanos > (otherTurnActivity ?? 0) {
+                    if let turn { state.pendingCodexAborts.removeValue(forKey: turn) }
+                    settleTranscriptInterrupt(in: &state, nanos: nanos, turnID: turn)
+                    return
+                }
+                if let turn, !turn.isEmpty, turn.utf8.count <= 256, nanos > (activity ?? 0) {
+                    state.pendingCodexAborts[turn] = max(nanos, state.pendingCodexAborts[turn] ?? 0)
+                }
+            }
+            if state.pendingCodexAborts.count > 16 {
+                let newest = state.pendingCodexAborts.sorted { $0.value > $1.value }.prefix(16)
+                state.pendingCodexAborts = Dictionary(uniqueKeysWithValues: newest.map { ($0.key, $0.value) })
+            }
+            return
+        }
+        guard working, let activity = state.latestRootFrameNanos else { return }
+        let newest = head.last { record in
+            isRoot(record) && normalizedRecord(record, providerID: .claude, state: &state).normalized.message
+                .map { $0.role == .user && !$0.isSlashCommand } == true
+        }
+        guard let newest, isNewEvidence(newest),
               let message = normalizedRecord(newest, providerID: .claude, state: &state).normalized.message,
-              AgentClaudeQuestion.isInterruptMarker(message),
-              let timestamp = message.displayTime,
-              let interruptNanos = UInt64(exactly: (timestamp.timeIntervalSince1970 * 1_000_000_000).rounded()),
-              interruptNanos > activity else { return }
-        // A head refresh may include older rows. Only an append or a changed
-        // retained revision adds evidence, never a newly loaded older marker.
-        let previous = previousHead.first { $0.recordID == newest.recordID }
-        guard (previousHead.last.map({ newest.sequence > $0.sequence }) ?? true) ||
-            previous.map({ newest.sequence == $0.sequence && newest.revision > $0.revision }) == true else { return }
+              AgentClaudeQuestion.isInterruptMarker(message), let timestamp = message.displayTime,
+              let nanos = UInt64(exactly: (timestamp.timeIntervalSince1970 * 1_000_000_000).rounded()),
+              nanos > activity else { return }
+        settleTranscriptInterrupt(in: &state, nanos: nanos, turnID: nil)
+    }
+
+    private func settleTranscriptInterrupt(in state: inout ThreadState, nanos: UInt64, turnID: String?) {
         let previousSummaryBytes = Self.summaryBytes(state.summary)
         state.summary.status = .idle
         state.summary.attention = .none
@@ -746,11 +913,92 @@ public actor AgentCenterRuntime {
         state.awaitingPermissionResolution = false
         state.retiredHookWait = nil
         state.completionKey = nil
-        state.transcriptInterruptNanos = interruptNanos
+        state.transcriptInterruptNanos = nanos
+        state.transcriptInterruptTurnID = turnID
         durableCompletions[state.summary.id] = .init(unread: nil, acknowledged: state.acknowledgedCompletionKey)
         state.deliveryGeneration &+= 1
         state.estimatedContentBytes += Self.summaryBytes(state.summary) - previousSummaryBytes
     }
+
+    /// A root Codex abort in any of its projected shapes: the native Agent Host's
+    /// `system` "Turn interrupted: <reason>" (Normalize.cpp, and CodexHistoryIndex for
+    /// a paginated rollout), its `unknown` form for a reason or shape it doesn't know,
+    /// the Python fallback's `unknown`, or a typed record.
+    /// A replaced or review-ended turn hands over to a new task that is still
+    /// running, so only those named reasons are not an end.
+    private static func codexAbortNanos(_ record: AgentProjectionRecord) -> UInt64? {
+        guard let object = record.record.objectValue, let type = object["type"]?.stringValue else { return nil }
+        let reason: String?
+        switch type {
+        case "system":
+            guard let text = object["text"]?.stringValue, text.hasPrefix(codexAbortPrefix) else { return nil }
+            reason = String(text.dropFirst(codexAbortPrefix.count))
+        case "turn_aborted":
+            reason = object["reason"]?.stringValue
+        case "unknown":
+            // The Python fallback names the payload type; the native reader's
+            // diagnostic for a paginated row it can't classify names the envelope
+            // too. Either still dates the abort, so a newer Codex shape ends the turn.
+            guard let source = object["sourceType"]?.stringValue,
+                  source == "turn_aborted" || source == "event_msg/turn_aborted" else { return nil }
+            reason = object["reason"]?.stringValue
+        default:
+            return nil
+        }
+        if let reason, codexHandoverReasons.contains(reason) { return nil }
+        guard let value = object["timestamp"]?.stringValue else { return nil }
+        guard let timestamp = abortTimestampFractional.date(from: value) ?? abortTimestampWhole.date(from: value)
+        else { return nil }
+        return UInt64(exactly: (timestamp.timeIntervalSince1970 * 1_000_000_000).rounded())
+    }
+
+    /// The turn a Codex abort names, in the native reader's or a typed record's spelling.
+    private static func codexAbortTurnID(_ record: AgentProjectionRecord) -> String? {
+        guard let object = record.record.objectValue else { return nil }
+        return (object["turnID"] ?? object["turn_id"])?.stringValue
+    }
+
+    /// Folds a root frame into the newest turn's span and the newest frame of
+    /// every other turn. A turn that comes back after another folds its older
+    /// frames into "other", which only ever keeps the timestamp rule.
+    private static func noteRootFrameTurn(_ turnID: String?, at timestamp: UInt64, in state: inout ThreadState) {
+        let newest = state.latestRootFrameNanos
+        let sameAsNewest = isSameTurn(turnID, state.latestRootFrameTurnID)
+        if let newest, timestamp < newest {
+            if sameAsNewest {
+                state.latestRootTurnStartNanos = min(state.latestRootTurnStartNanos ?? timestamp, timestamp)
+            } else {
+                state.latestOtherTurnFrameNanos = max(state.latestOtherTurnFrameNanos ?? timestamp, timestamp)
+            }
+            return
+        }
+        if !sameAsNewest {
+            if let newest { state.latestOtherTurnFrameNanos = max(state.latestOtherTurnFrameNanos ?? newest, newest) }
+            state.latestRootFrameTurnID = turnID
+            state.latestRootTurnStartNanos = timestamp
+        }
+    }
+
+    /// Both name the same provider turn.
+    private static func isSameTurn(_ lhs: String?, _ rhs: String?) -> Bool {
+        guard let lhs, !lhs.isEmpty else { return false }
+        return lhs == rhs
+    }
+
+    private static let codexAbortPrefix = "Turn interrupted: "
+    private static let codexHandoverReasons: Set<String> = ["replaced", "review_ended"]
+
+    // ISO8601DateFormatter is thread-safe; built once rather than per record.
+    private static let abortTimestampFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+    private static let abortTimestampWhole: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
 
     /// A canonical record's revision fixes its content (admission rejects a
     /// same-revision body change), so its normalization and sizes are reusable.
@@ -759,11 +1007,14 @@ public actor AgentCenterRuntime {
         if let cached = state.normalizedRecords[record.recordID], cached.revision == record.revision,
            cached.sequence == record.sequence { return cached }
         let normalized = normalizer.normalize(providerID: providerID, record: record)
+        let prompt = normalized.message.flatMap { AgentUserPromptIndex.entry(for: $0, record: record) }
         let entry = NormalizedRecord(revision: record.revision, sequence: record.sequence, normalized: normalized,
             recordBytes: (try? byteEncoder.encode(record).count) ?? 0,
             messageBytes: normalized.message.flatMap { try? byteEncoder.encode($0).count } ?? 0,
+            prompt: prompt, promptBytes: prompt.flatMap { try? byteEncoder.encode($0).count } ?? 0,
             activityBytes: normalized.activity.flatMap { try? byteEncoder.encode($0).count } ?? 0,
             editBytes: normalized.edit.flatMap { try? byteEncoder.encode($0).count } ?? 0)
+        if state.normalizedRecords[record.recordID]?.prompt != prompt { state.presentationPromptsDirty = true }
         state.normalizedRecords[record.recordID] = entry
         return entry
     }
@@ -772,7 +1023,7 @@ public actor AgentCenterRuntime {
         guard let summary, let source = summary.objectValue else { return }
 
         if let openingPrompt = source["openingPrompt"]?.stringValue {
-            let seed = Self.normalizeTitleSeed(openingPrompt)
+            let seed = Self.normalizeTitleSeed(normalizer.authoredOpeningPrompt(providerID: providerID, text: openingPrompt) ?? "")
             state.openingPrompt = seed.isEmpty ? nil : seed
         }
 
@@ -801,7 +1052,7 @@ public actor AgentCenterRuntime {
         } else {
             guard !state.hasMore, state.cursor == nil else { return }
         }
-        guard let opening = state.messages.first(where: { $0.role == .user }) else { return }
+        guard let opening = state.messages.first(where: { $0.role == .user && !$0.blocks.contains(where: \.isShellCommand) && !$0.isSlashCommand }) else { return }
         guard case .text(let value)? = opening.blocks.first(where: { if case .text = $0 { return true } else { return false } }) else { return }
         let seed = Self.normalizeTitleSeed(value)
         guard !seed.isEmpty else { return }
@@ -847,6 +1098,36 @@ public actor AgentCenterRuntime {
         threads[threadID] = state
     }
 
+    /// Replaces the binding only while Core still holds exactly `expected`,
+    /// for a platform that read the binding and must not overwrite one another
+    /// connection registered across its await.
+    @discardableResult
+    public func replaceBinding(_ binding: AgentTerminalBinding?, for threadID: AgentThreadID,
+                               ifCurrent expected: AgentTerminalBinding) -> Bool {
+        guard threads[threadID]?.binding == expected else { return false }
+        replaceBinding(binding, for: threadID)
+        return true
+    }
+
+    public enum CarrierClear: Equatable, Sendable {
+        case cleared
+        case unbound
+        case heldElsewhere(AgentTerminalBinding)
+    }
+
+    /// A retired connection's cleanup: clears the binding while it still
+    /// belongs to that connection (its live session and carrier generation,
+    /// whatever the binding became there), never one a replacement connection
+    /// registered while the cleanup waited.
+    public func clearBinding(for threadID: AgentThreadID, onCarrierOf retired: AgentTerminalBinding) -> CarrierClear {
+        guard let held = threads[threadID]?.binding else { return .unbound }
+        guard held.liveSessionID == retired.liveSessionID, held.carrierGeneration == retired.carrierGeneration else {
+            return .heldElsewhere(held)
+        }
+        replaceBinding(nil, for: threadID)
+        return .cleared
+    }
+
     /// Retires only routes whose process or pane a complete observation proves
     /// absent. History remains readable; absence names no successor.
     public func reconcileOccupancy(_ observation: AgentOccupancyObservation) -> [AgentThreadID] {
@@ -860,7 +1141,10 @@ public actor AgentCenterRuntime {
         }
         let retiredIDs = Set(AgentOccupancyPolicy.retirements(live: live, observation: observation))
         let retired = live.filter { retiredIDs.contains($0.0) }
-        for (id, _) in retired { replaceBinding(nil, for: id) }
+        for (id, _) in retired {
+            replaceBinding(nil, for: id)
+            threads[id]?.workingEvidenceRetired = true
+        }
         return retired
     }
 
@@ -895,6 +1179,7 @@ public actor AgentCenterRuntime {
         for (id, held) in retired {
             if let timestampNanoseconds { noteReplacementFence(id, binding: held, timestamp: timestampNanoseconds) }
             replaceBinding(nil, for: id)
+            threads[id]?.workingEvidenceRetired = true
         }
         return retired
     }
@@ -1005,9 +1290,9 @@ public actor AgentCenterRuntime {
         }
         refreshTitleSeed(&state)
         reconcileOutgoing(&state, sequenceByID: sequenceByID)
-        reconcilePhysicalOutgoing(&state, records: incoming)
+        reconcilePhysicalOutgoing(&state, records: incoming, liveHead: true)
         if page.from == nil {
-            applyClaudeInterrupt(from: incoming, head: state.records, previousHead: previousHead, to: &state)
+            applyTranscriptInterrupt(from: incoming, head: state.records, previousHead: previousHead, to: &state)
             Self.noteTranscriptQuestionCall(threadID.providerID, in: &state)
         }
         state.estimatedContentBytes = Self.estimatedBytes(state)
@@ -1036,6 +1321,7 @@ public actor AgentCenterRuntime {
         // state database), so accept only that metadata while selected too.
         let selected = selectedThreadID == threadID
         let previousSummaryBytes = Self.summaryBytes(state.summary)
+        let previousCardKeyCount = state.cardMetadataKeys.count
         for (index, body) in summary.records.enumerated() {
             guard let record = AgentProjectionRecord(sequence: UInt64(index), recordID: "summary-\(index)", record: body) else { return false }
             let normalized = normalizer.normalize(providerID: threadID.providerID, record: record)
@@ -1043,22 +1329,24 @@ public actor AgentCenterRuntime {
                 applyTitle(title, provenance: normalized.titleProvenance, to: &state)
             }
             if selected { continue }
-            if let model = normalized.model { state.summary.model = AgentDisplayText.sanitize(model) }
-            if let project = normalized.projectBasename { state.summary.projectBasename = AgentDisplayText.sanitize(project) }
-            if let branch = normalized.branch { state.summary.branch = AgentDisplayText.sanitize(branch) }
-            if let cost = normalized.cost { state.summary.cost = cost }
-            if let context = normalized.context { state.summary.context = context }
+            if let model = normalized.model { state.summary.model = AgentDisplayText.sanitize(model); state.cardMetadataKeys.insert("model") }
+            if let project = normalized.projectBasename { state.summary.projectBasename = AgentDisplayText.sanitize(project); state.cardMetadataKeys.insert("project") }
+            if let branch = normalized.branch { state.summary.branch = AgentDisplayText.sanitize(branch); state.cardMetadataKeys.insert("branch") }
+            if let cost = normalized.cost { state.summary.cost = cost; state.cardMetadataKeys.insert("cost") }
+            if let context = normalized.context { state.summary.context = context; state.cardMetadataKeys.insert("context") }
             if let message = normalized.message,
                let text = message.blocks.compactMap({ if case .text(let text) = $0 { return text }; return nil }).first {
                 state.summary.preview = String(AgentDisplayText.sanitize(text).prefix(512))
+                state.cardMetadataKeys.insert("preview")
             }
         }
         if !selected, state.summary.lastActivity.map({ $0 < summary.modified }) ?? true { state.summary.lastActivity = summary.modified }
         // No records/messages, pagination, status, attention, sequence,
         // permission prompt, outgoing receipt or binding can change here.
         state.estimatedContentBytes += Self.summaryBytes(state.summary) - previousSummaryBytes
+            + (state.cardMetadataKeys.count - previousCardKeyCount) * 64
         threads[threadID] = state
-        enforceCacheLimits(excluding: selectedThreadID)
+        enforceCacheLimits()
         return true
     }
 
@@ -1077,7 +1365,9 @@ public actor AgentCenterRuntime {
             guard page.from == nil, range.liveCursor != nil else { return .resyncRequired }
             clearProjectionContent(&state, for: threadID,
                 preservingTitle: (state.sourceIdentity == nil || state.sourceIdentity == page.sourceIdentity) && state.summary.titleProvenance >= .generated,
-                preservingOpeningPrompt: state.sourceIdentity == page.sourceIdentity)
+                preservingOpeningPrompt: state.sourceIdentity == page.sourceIdentity,
+                preservingSummary: state.sourceIdentity == page.sourceIdentity,
+                bootstrapOrderSpace: .between(previous: state.records, incoming: page.records))
             state.ingestionEpoch = range.epoch
         } else {
             guard state.ingestionEpoch == range.epoch, state.sourceIdentity == page.sourceIdentity,
@@ -1106,6 +1396,7 @@ public actor AgentCenterRuntime {
         }
         guard Set(records.values.map(\.sequence)).count == records.count else { return .resyncRequired }
         state.records = records.values.sorted { $0.sequence < $1.sequence }
+        noteMetadataProvenance(page, lane: resetting ? "bootstrap" : range.operation == .history ? "before" : "head", state: &state)
         for record in incoming.sorted(by: { $0.sequence < $1.sequence }) {
             state.messages.removeAll { $0.recordID == record.recordID }
             if let activity = state.projectionActivityByRecordID.removeValue(forKey: record.recordID) {
@@ -1119,15 +1410,16 @@ public actor AgentCenterRuntime {
         state.ingestionTransactions.append(range.requestID)
         if state.ingestionTransactions.count > 32 { state.ingestionTransactions.removeFirst(state.ingestionTransactions.count - 32) }
         let order = Dictionary(uniqueKeysWithValues: state.records.map { ($0.recordID, $0.sequence) })
+        state.trustedMetadataRecordIDs.formIntersection(order.keys)
         state.messages.sort { (order[$0.recordID] ?? 0) < (order[$1.recordID] ?? 0) }
         if range.operation == .updates {
             state.hookOverlay.reconcile(state.messages, newRecordIDs: Set(incoming.map(\.recordID)), allowCompletedMatch: true)
         }
         state.activity.sort { $0.sequence < $1.sequence }
         reconcileOutgoing(&state, sequenceByID: order)
-        reconcilePhysicalOutgoing(&state, records: incoming)
+        reconcilePhysicalOutgoing(&state, records: incoming, liveHead: range.operation != .history)
         if range.operation != .history {
-            applyClaudeInterrupt(from: incoming, head: state.records, previousHead: previousHead, to: &state)
+            applyTranscriptInterrupt(from: incoming, head: state.records, previousHead: previousHead, to: &state)
             Self.noteTranscriptQuestionCall(threadID.providerID, in: &state)
         }
         refreshTitleSeed(&state)
@@ -1160,7 +1452,9 @@ public actor AgentCenterRuntime {
                 // canonical page. A nil prior source is not a replacement;
                 // do not flash the newest user prompt during first open.
                 preservingTitle: (state.sourceIdentity == nil || state.sourceIdentity == page.sourceIdentity) && state.summary.titleProvenance >= .generated,
-                preservingOpeningPrompt: state.sourceIdentity == page.sourceIdentity)
+                preservingOpeningPrompt: state.sourceIdentity == page.sourceIdentity,
+                preservingSummary: state.sourceIdentity == page.sourceIdentity,
+                bootstrapOrderSpace: .between(previous: state.ingestionWindow.map { $0.records + $0.bridge + ($0.head?.records ?? []) } ?? state.records, incoming: page.records))
             state.ingestionEpoch = range.epoch; state.viewportAnchorRecordID = nil
         }
         state.sourceIdentity = page.sourceIdentity
@@ -1188,6 +1482,7 @@ public actor AgentCenterRuntime {
             guard window.version == transaction.version else { return .resyncRequired }
             while true {
                 state = original
+                noteMetadataProvenance(page, lane: transaction.lane.rawValue, window: window, state: &state)
                 rebuildWindow(window, state: &state, threadID: threadID)
                 if let source = page.summary?.objectValue {
                     // page.end metadata has no record sequence. Apply it after
@@ -1196,7 +1491,7 @@ public actor AgentCenterRuntime {
                         applyTitle(title, provenance: .native, to: &state)
                     }
                     if let opening = source["openingPrompt"]?.stringValue {
-                        let seed = Self.normalizeTitleSeed(opening)
+                        let seed = Self.normalizeTitleSeed(normalizer.authoredOpeningPrompt(providerID: threadID.providerID, text: opening) ?? "")
                         if !seed.isEmpty { state.openingPrompt = seed }
                     }
                     refreshTitleSeed(&state)
@@ -1206,7 +1501,7 @@ public actor AgentCenterRuntime {
                 // ABI operation metadata. ABI truncation must not secretly
                 // discard rows from an acknowledged viewport segment.
                 if state.estimatedContentBytes <= budget.perThreadBytes - 524_288 {
-                    let presentation = presentationLimitBytes.map { (limit: $0, bytes: Self.windowPresentationBytes(state)) }
+                    let presentation = presentationLimitBytes.map { (limit: $0, bytes: Self.windowPresentationBytes(&state, now: outgoingReceiptPresentationNow())) }
                     state.ingestionPresentationBytes = presentation?.bytes
                     if presentation.map({ $0.bytes <= $0.limit }) ?? true { break }
                 }
@@ -1243,16 +1538,36 @@ public actor AgentCenterRuntime {
         if transaction.lane == .bootstrap || transaction.lane == .head || transaction.lane == .revisions {
             let headOrders = Dictionary(uniqueKeysWithValues: (window.head?.records ?? []).map { ($0.recordID, $0.sequence) })
             reconcileOutgoing(&state, sequenceByID: headOrders)
-            applyClaudeInterrupt(from: page.records, head: window.head?.records ?? [],
+            applyTranscriptInterrupt(from: page.records, head: window.head?.records ?? [],
                 previousHead: original.ingestionWindow?.head?.records ?? [], to: &state)
             Self.noteTranscriptQuestionCall(threadID.providerID, in: &state)
         }
         // A resumed reader may find the sent prompt only in an older page.
         // Check this accepted page's own physical proof, without rescanning
         // the retained window or requesting any additional history.
-        reconcilePhysicalOutgoing(&state, records: page.records)
+        reconcilePhysicalOutgoing(&state, records: page.records,
+            liveHead: transaction.lane == .bootstrap || transaction.lane == .head || transaction.lane == .revisions)
         touch(&state); threads[threadID] = state; enforceCacheLimits(excluding: threadID)
         return reset ? .sourceReset : .applied
+    }
+
+    private func noteMetadataProvenance(_ page: AgentProjectionPage, lane: String, window: AgentIngestionWindow? = nil, state: inout ThreadState) {
+        // Only an unknown-order bootstrap creates unknown fields, and it clears
+        // trust first; with none outstanding, nothing needs provenance.
+        guard !state.unknownMetadataKeys.isEmpty else {
+            state.trustedMetadataRecordIDs.removeAll(); state.metadataOlderCursor = nil
+            return
+        }
+        // A seek and its older pages do not walk backward from the bootstrap.
+        // Trust stays on records, because later rebuilds replay those pages too.
+        let bootstrap = lane == "bootstrap"
+        let contiguous = lane == "before" && state.metadataOlderCursor != nil && page.from == state.metadataOlderCursor
+        if bootstrap || lane == "head" || contiguous {
+            state.trustedMetadataRecordIDs.formUnion(page.records.map(\.recordID))
+        }
+        if lane == "head", let window, window.atLiveHead, window.before == page.ingestion?.window?.before {
+            state.metadataOlderCursor = window.hasOlder ? window.before : nil
+        } else if bootstrap || contiguous { state.metadataOlderCursor = page.hasMore ? page.cursor : nil }
     }
 
     private func rebuildWindow(_ window: AgentIngestionWindow, state: inout ThreadState, threadID: AgentThreadID) {
@@ -1280,8 +1595,13 @@ public actor AgentCenterRuntime {
             normalizedRecord($0, providerID: threadID.providerID, state: &state).normalized.message
         }
         state.records = window.presentedRecords
+        // Counted while built: encoding the whole index again per rebuild
+        // grew with history on every transcript update.
+        state.transcriptPositions = AgentTranscriptRecordPositions(window, presented: state.records)
+        state.transcriptPositionBytes = state.transcriptPositions?.encodedByteCount ?? 0
         state.ingestionWindow = window
         let retained = Set(combined.map(\.recordID))
+        state.trustedMetadataRecordIDs.formIntersection(retained)
         state.normalizedRecords = state.normalizedRecords.filter { retained.contains($0.key) }
         pruneDerivedProjectionContent(&state)
         refreshTitleSeed(&state)
@@ -1302,7 +1622,9 @@ public actor AgentCenterRuntime {
     }
 
     public func releaseIngestionWindow(for threadID: AgentThreadID) {
-        guard var state = threads[threadID], state.outgoing.isEmpty else { return }
+        guard var state = threads[threadID] else { return }
+        Self.expireOutgoingPresentation(&state, now: outgoingReceiptPresentationNow())
+        guard !state.needsWindowForOutgoing else { return }
         clearCachedProjectionContent(&state)
         state.cursor = nil; state.hasMore = false
         threads[threadID] = state
@@ -1396,12 +1718,15 @@ public actor AgentCenterRuntime {
             return .rejected(.staleBinding)
         }
         // Hooks and transcripts arrive separately. A stopped turn's delayed
-        // frames prove route liveness but cannot change the turn.
+        // frames prove route liveness but cannot change the turn, and nor can
+        // its own frames stamped after the abort.
         if !isChild, var state = threads[threadID], let interrupt = state.transcriptInterruptNanos,
-           let timestamp = envelope.sourceTimestampNanoseconds, timestamp <= interrupt {
+           envelope.sourceTimestampNanoseconds.map({ $0 <= interrupt }) == true
+            || !isEnd && Self.isSameTurn(envelope.turnID, state.transcriptInterruptTurnID) {
             if threadID == existingID {
                 state.routeIdentity = proof.sourceIdentity
                 state.isLiveRoute = true
+                state.workingEvidenceRetired = false
             }
             if let sequence = envelope.eventSequence {
                 state.lastLifecycleSequence = max(state.lastLifecycleSequence ?? sequence, sequence)
@@ -1473,6 +1798,7 @@ public actor AgentCenterRuntime {
             if threadID == existingID, !state.isLiveRoute || state.routeIdentity != proof.sourceIdentity {
                 state.routeIdentity = proof.sourceIdentity
                 state.isLiveRoute = true
+                state.workingEvidenceRetired = false
                 if startsTenure { state.tenureStartNanos = envelope.sourceTimestampNanoseconds }
                 threads[threadID] = state
             }
@@ -1499,6 +1825,8 @@ public actor AgentCenterRuntime {
         }
         Self.noteProcess(of: proof.binding, in: &state)
         let previousAttention = state.summary.attention
+        let previousCompletionKey = state.completionKey
+        let previousCompletionReason = state.completionReason
         let previousStatus = state.summary.status
         if state.lastLifecycleFingerprint == nil, let stored = durableCompletions[threadID] {
             // First frame for this thread since launch. Restore its stored read
@@ -1508,6 +1836,7 @@ public actor AgentCenterRuntime {
             state.acknowledgedCompletionKey = stored.acknowledged
             if let pending = stored.unread, pending != stored.acknowledged {
                 state.completionKey = pending
+                state.completionReason = pending.hasPrefix("f1:") ? .failed : .finished
                 state.summary.attention = .unreadCompletion
             }
         }
@@ -1548,6 +1877,7 @@ public actor AgentCenterRuntime {
         if !statusIsNeutral {
             state.summary.status = envelope.status
             state.transcriptInterruptNanos = nil
+            state.transcriptInterruptTurnID = nil
         }
         switch (envelope.event, envelope.inputHint) {
         case (.preToolUse, .some(let hint)):
@@ -1624,12 +1954,17 @@ public actor AgentCenterRuntime {
             state.summary.attention = keepsDeferredPrompt ? .needsYou : .none
             if !keepsDeferredPrompt { state.livePrompt = nil }
             state.completionKey = nil
+            state.completionReason = .finished
         }
         // A completed/interrupted turn cannot still be waiting for an earlier
         // permission request (including one answered by an automatic reviewer).
-        if envelope.event == .stop {
+        if envelope.event == .stop || envelope.event == .stopFailure {
+            state.completionReason = envelope.event == .stopFailure ? .failed : .finished
             let key = Self.completionKey(envelope)
-            if let key, key == state.acknowledgedCompletionKey {
+            // Reading either outcome also reads a retained generic Stop with
+            // the same source timestamp and process identity.
+            if let key, let acknowledged = state.acknowledgedCompletionKey,
+               Self.completionIdentity(key) == Self.completionIdentity(acknowledged) {
                 // The retained Stop replayed after a relaunch: already read.
                 state.summary.attention = .none
                 if state.summary.status == .finished { state.summary.status = .idle }
@@ -1657,16 +1992,34 @@ public actor AgentCenterRuntime {
         // A miss must never revert attention the screen no longer owns.
         if state.summary.attention != .needsYou { state.promptRaisedAttention = false }
         Self.noteAttentionTransition(from: previousAttention, in: &state)
+        if previousAttention == .unreadCompletion, state.summary.attention == .unreadCompletion,
+           previousCompletionReason != state.completionReason
+               || (state.completionKey != nil && state.completionKey != previousCompletionKey) {
+            // The next completion still needs its own alert and read fence
+            // when the hook that started its turn was missed.
+            state.attentionEpoch &+= 1
+        }
         durableCompletions[threadID] = .init(unread: state.completionKey, acknowledged: state.acknowledgedCompletionKey)
         if !isChild, !isEnd, !statusIsNeutral, let timestamp = envelope.sourceTimestampNanoseconds {
             state.latestRootActivityNanos = max(state.latestRootActivityNanos ?? timestamp, timestamp)
         }
         if !isChild, !isEnd, envelope.event != .subagentStop, let timestamp = envelope.sourceTimestampNanoseconds {
+            Self.noteRootFrameTurn(envelope.turnID, at: timestamp, in: &state)
             state.latestRootFrameNanos = max(state.latestRootFrameNanos ?? timestamp, timestamp)
+        }
+        if !isChild, !isEnd, !statusIsNeutral, threadID.providerID == .codex,
+           let turn = envelope.turnID, let timestamp = envelope.sourceTimestampNanoseconds,
+           state.latestRootFrameTurnID == turn,
+           state.summary.status == .working || state.summary.status == .waitingForInput,
+           let abort = state.pendingCodexAborts.removeValue(forKey: turn),
+           envelope.event != .userPromptSubmit || timestamp <= abort,
+           abort > (state.latestOtherTurnFrameNanos ?? 0), abort >= (state.rootBoundaryNanos ?? 0) {
+            settleTranscriptInterrupt(in: &state, nanos: abort, turnID: turn)
         }
         state.binding = proof.binding
         state.routeIdentity = proof.sourceIdentity
         state.isLiveRoute = true
+        state.workingEvidenceRetired = false
         state.isChildConversation = isChild
         state.activity.append(.init(
             id: "lifecycle-\(state.activity.count)-\(envelope.event.rawValue)",
@@ -1798,6 +2151,23 @@ public actor AgentCenterRuntime {
             && held.liveSessionID == binding.liveSessionID && held.carrierGeneration == binding.carrierGeneration
             && held.incarnation == binding.incarnation && held.transport == binding.transport
             && held.tmuxSession == binding.tmuxSession && held.paneID == binding.paneID
+    }
+
+    /// Confirmation adds authority to an observe-only route without replacing
+    /// its conversation, prompt or delivery generation. Such a route can hold
+    /// only a navigation lease; mutation leases still require exact bindings.
+    /// Unlike sameProcess, placement must also be identical here.
+    public static func confirmsObservation(held: AgentTerminalBinding, incoming: AgentTerminalBinding) -> Bool {
+        guard held.agentPID != nil, held.capabilities.contains(.observe),
+              held.capabilities.isSubset(of: [.observe, .tmux]),
+              incoming.capabilities != held.capabilities,
+              incoming.capabilities.isSuperset(of: held.capabilities) else { return false }
+        return incoming == AgentTerminalBinding(
+            liveSessionID: held.liveSessionID, carrierGeneration: held.carrierGeneration,
+            incarnation: held.incarnation, transport: held.transport, tmuxSession: held.tmuxSession,
+            windowID: held.windowID, paneID: held.paneID, agentPID: held.agentPID,
+            capabilities: incoming.capabilities
+        )
     }
 
     private static func lifecycleFingerprint(_ envelope: AgentLifecycleEnvelope) -> String {
@@ -2150,29 +2520,29 @@ public actor AgentCenterRuntime {
         state.hookPromptMisses = nil
     }
 
+    /// Sequence is assigned in Core execution order, including absent threads.
+    /// Platform task start/finish order does not establish snapshot freshness.
+    public typealias SequencedSnapshot = (snapshot: AgentThreadSnapshot?, sequence: UInt64)
+
+    public func sequencedSnapshot(for threadID: AgentThreadID) -> SequencedSnapshot {
+        snapshotReadSequence += 1
+        return (snapshot(for: threadID), snapshotReadSequence)
+    }
+
     public func snapshot(for threadID: AgentThreadID) -> AgentThreadSnapshot? {
-        guard let state = threads[threadID] else { return nil }
-        var touched = state
-        touch(&touched)
-        threads[threadID] = touched
-        // Transcript/helper data is presentation evidence, never prompt-answer
-        // authority. Even a copied live token cannot turn it into a control.
-        // Unchanged messages reuse one derived array, so repeated snapshots
-        // share storage and compare in constant time on the platform side.
-        if touched.presentationSource != state.messages {
-            let transcriptMessages = state.messages.map { message in
-                guard message.blocks.contains(where: { if case .actionPrompt = $0 { return true }; return false }) else { return message }
-                return AgentMessage(recordID: message.recordID, role: message.role, displayTime: message.displayTime,
-                    blocks: message.blocks.map { block in
-                        guard case .actionPrompt(let prompt) = block else { return block }
-                        return .text(([prompt.title] + [prompt.detail].compactMap { $0 } + prompt.options.map(\.label)).joined(separator: "\n"))
-                    })
-            }
-            touched.presentationSource = state.messages
-            touched.presentationMessages = threadID.providerID == .codex ? AgentCodexTranscriptContent.presentationMessages(transcriptMessages) : transcriptMessages
-            threads[threadID] = touched
-        }
-        var messages = touched.presentationMessages
+        snapshotWithPrompts(for: threadID)?.thread
+    }
+
+    public func snapshotWithPrompts(for threadID: AgentThreadID) -> (thread: AgentThreadSnapshot, prompts: [AgentUserPrompt])? {
+        guard var state = threads[threadID] else { return nil }
+        // One policy instant latches and filters, so a bubble is never hidden
+        // here without the latch that keeps it hidden for later snapshots.
+        let now = outgoingReceiptPresentationNow()
+        Self.expireOutgoingPresentation(&state, now: now)
+        touch(&state)
+        Self.preparePresentation(&state)
+        threads[threadID] = state
+        var messages = state.presentationMessages
         // The card, sends and live preview sit under the newest record: shown
         // while the transcript reaches it, in the head or bridged into it (a
         // busy head rolls past a follower's rows), never under history.
@@ -2183,15 +2553,20 @@ public actor AgentCenterRuntime {
         }
         var summary = state.summary
         summary.livePromptWatch = Self.watchesLivePrompt(state)
-        return .init(summary: summary, messages: messages, turns: Self.makeTurns(records: state.records, messages: messages), activity: state.activity, changes: state.changes, lineage: state.lineage, cursor: state.cursor, hasMore: state.hasMore, binding: state.binding, deliveryGeneration: state.deliveryGeneration,
-            outgoingMessages: reachesLiveHead ? state.outgoing.map(\.message) : [],
+        var changes = state.changes
+        changes.editedPaths = state.presentationEditPaths.union(changes.edits.compactMap(\.path))
+        let snapshot = AgentThreadSnapshot(summary: summary, messages: messages, turns: Self.makeTurns(records: state.records, messages: messages), activity: state.activity, changes: changes, lineage: state.lineage, cursor: state.cursor, hasMore: state.hasMore, binding: state.binding, deliveryGeneration: state.deliveryGeneration,
+            outgoingMessages: reachesLiveHead ? Self.presentedOutgoing(state, now: now) : [],
             livePreview: reachesLiveHead ? state.hookOverlay.preview : nil,
             ingestionWindow: state.ingestionWindow.map { .init($0, epoch: state.ingestionEpoch!, liveCursor: state.liveCursor,
-                transition: state.ingestionWindowTransition, retainsOutgoing: !state.outgoing.isEmpty, derivedRoom: olderPageRoom(state)) },
+                transition: state.ingestionWindowTransition, retainsOutgoing: state.needsWindowForOutgoing, derivedRoom: olderPageRoom(state),
+                positions: state.transcriptPositions) },
             attentionEpoch: state.attentionEpoch,
             unreadCompletionKey: durableCompletions[threadID]?.unread,
             acknowledgedCompletionKey: durableCompletions[threadID]?.acknowledged,
-            conversationEnded: state.conversationEnded)
+            conversationEnded: state.conversationEnded,
+            attentionReason: state.summary.attention == .needsYou ? .input : state.completionReason)
+        return (snapshot, state.presentationPrompts)
     }
 
     public func listSnapshot() -> AgentCenterListSnapshot {
@@ -2445,7 +2820,8 @@ public actor AgentCenterRuntime {
     public func attentionEvent(for threadID: AgentThreadID, routeToken: AgentRouteToken) -> AgentAttentionEvent? {
         guard let state = threads[threadID], state.summary.attention != .none else { return nil }
         return .init(threadID: threadID, routeToken: routeToken, attention: state.summary.attention, deliveryGeneration: state.deliveryGeneration,
-                     attentionEpoch: state.attentionEpoch)
+                     attentionEpoch: state.attentionEpoch,
+                     reason: state.summary.attention == .needsYou ? .input : state.completionReason)
     }
 
     public func memoryWarning() {
@@ -2521,6 +2897,7 @@ public actor AgentCenterRuntime {
         // Explicit feature disable is a privacy purge, unlike memory pressure.
         for id in threads.keys {
             threads[id]?.outgoing = []
+            threads[id]?.pendingCodexAborts.removeAll()
             if let state = threads[id] { threads[id]?.estimatedContentBytes = Self.estimatedBytes(state) }
         }
         candidates.removeAll()
@@ -2651,8 +3028,143 @@ public actor AgentCenterRuntime {
                 [state.outgoing[index].observedBeforeAcknowledgmentPhysicalOffset,
                  Self.maximumReceiptOffset(in: state, identity: frontier.sourceIdentity)].compactMap { $0 }.max()
         }
+        let next = state.outgoing[index]
+        for earlier in state.outgoing.indices.prefix(index) where state.outgoing[earlier].terminalAcknowledged
+            && state.outgoing[earlier].message.status == .unconfirmed && state.outgoing[earlier].receiptEnd == nil {
+            let prior = state.outgoing[earlier]
+            if prior.frontier?.consistency == .observedPrefix,
+               let identity = prior.frontier?.sourceIdentity, identity == next.frontier?.sourceIdentity,
+               let end = next.frontier?.sourceEnd {
+                state.outgoing[earlier].receiptEnd = .beforeOffset(end)
+            } else if prior.frontier?.consistency == .unavailable,
+                      let key = prior.preDispatchSourceKey, key == next.preDispatchSourceKey,
+                      prior.preDispatchEpoch == next.preDispatchEpoch, let seq = next.preDispatchSequence {
+                state.outgoing[earlier].receiptEnd = .throughSequence(seq)
+            } else {
+                // No comparable fence. Leave the earlier attempt uncertain.
+                state.outgoing[earlier].receiptEnd = .closed
+            }
+        }
         state.estimatedContentBytes = Self.estimatedBytes(state)
         threads[lease.threadID] = state
+    }
+
+    /// Called before the submit-key write (on iOS, before its final composer
+    /// proof). Everything already observed is pre-submit text. An identical
+    /// prompt from another writer during that last inspection may resolve the
+    /// bubble observationally; avoiding a hop after the proof keeps Return safe.
+    /// Only an acknowledged key can later claim beyond this fence.
+    public func markOutgoingWillSubmit(_ lease: AgentActionLease) throws {
+        guard var state = threads[lease.threadID], state.actionLease == lease,
+              state.binding == lease.binding else { throw AgentActionError.staleBinding }
+        // A legacy boundary receipt may already have removed its bubble.
+        guard let index = state.outgoing.firstIndex(where: { $0.message.id == lease.token }) else { return }
+        guard state.outgoing[index].dispatched else { throw AgentActionError.staleBinding }
+        guard !state.outgoing[index].submissionStarted else { return }
+        let records = state.ingestionWindow?.head?.records ?? state.records
+        let key = state.sourceIdentity.map(Self.sourceFileKey)
+        let sameSource = state.outgoing[index].preDispatchSourceKey == key
+            && state.outgoing[index].preDispatchEpoch == state.ingestionEpoch
+        let held = records.map(\.sequence).max()
+        let sequence = sameSource
+            ? [state.outgoing[index].preDispatchSequence, state.outgoing[index].observedBeforeSubmissionSequence, held].compactMap { $0 }.max()
+            : held
+        let identity = state.outgoing[index].frontier?.sourceIdentity
+        let physicalOffset = [state.outgoing[index].preAcknowledgmentPhysicalOffset,
+            state.outgoing[index].observedBeforeAcknowledgmentPhysicalOffset,
+            Self.maximumReceiptOffset(in: state, identity: identity)].compactMap { $0 }.max()
+        let fence = SubmissionReceiptFence(physicalOffset: physicalOffset, sourceKey: key,
+            epoch: state.ingestionEpoch, sequence: sequence)
+        if lease.threadID.providerID == .claude, AgentTextInsertion.images(provider: "claude", text: state.outgoing[index].message.text) != nil {
+            // A proved departure retains the image path's prior observational
+            // window. A key ACK by itself needs the tighter pre-key fence.
+            state.outgoing[index].submissionReceiptFence = fence
+        } else {
+            Self.applySubmissionReceiptFence(fence, to: &state.outgoing[index])
+        }
+        state.outgoing[index].submissionStarted = true
+        threads[lease.threadID] = state
+    }
+
+    private static func applySubmissionReceiptFence(_ fence: SubmissionReceiptFence, to outgoing: inout OutgoingState) {
+        outgoing.preAcknowledgmentPhysicalOffset = fence.physicalOffset
+        outgoing.preDispatchSourceKey = fence.sourceKey
+        outgoing.preDispatchEpoch = fence.epoch
+        outgoing.preDispatchSequence = fence.sequence
+        outgoing.heldNothing = fence.sequence == nil && fence.epoch != nil
+    }
+
+    /// Bound the local acknowledged-send presentation, without claiming a
+    /// receipt, dropping an uncertain write, or discarding physical claims.
+    /// Both platform bridges wait here and publish when grace ends while the
+    /// agent is not working. A later status snapshot applies the same rule.
+    public func awaitOutgoingReceiptPresentationExpiry(_ lease: AgentActionLease) async -> Bool {
+        await awaitOutgoingReceiptPresentationExpiry(lease, atLimit: false)
+    }
+
+    /// Bridges wait here only if grace kept a working bubble. Keeping the two
+    /// waits separate lets grace callers return promptly while work continues.
+    public func awaitOutgoingReceiptPresentationLimit(_ lease: AgentActionLease) async -> Bool {
+        await awaitOutgoingReceiptPresentationExpiry(lease, atLimit: true)
+    }
+
+    /// Revalidate at publication too: disable, eviction or replacement can
+    /// remove this send after a waiter returns but before its callback runs.
+    public func outgoingReceiptPresentationExpirySnapshot(_ lease: AgentActionLease) -> SequencedSnapshot? {
+        snapshotReadSequence += 1
+        guard let outgoing = threads[lease.threadID]?.outgoing.first(where: { $0.message.id == lease.token }),
+              outgoing.terminalAcknowledged, outgoing.presentationExpired, !outgoing.observationalMatch else { return nil }
+        return (snapshot(for: lease.threadID), snapshotReadSequence)
+    }
+
+    private func awaitOutgoingReceiptPresentationExpiry(_ lease: AgentActionLease, atLimit: Bool) async -> Bool {
+        guard let outgoing = threads[lease.threadID]?.outgoing.first(where: { $0.message.id == lease.token }),
+              outgoing.terminalAcknowledged, !outgoing.observationalMatch,
+              let graceDeadline = outgoing.presentationDeadline,
+              let limitDeadline = outgoing.presentationLimitDeadline else { return false }
+        let deadline = atLimit ? limitDeadline : min(graceDeadline, limitDeadline)
+        do { try await outgoingReceiptPresentationWait(deadline) } catch { return false }
+        guard var state = threads[lease.threadID],
+              let index = state.outgoing.firstIndex(where: { $0.message.id == lease.token }),
+              state.outgoing[index].terminalAcknowledged, !state.outgoing[index].observationalMatch else { return false }
+        Self.expireOutgoingPresentation(&state, now: outgoingReceiptPresentationNow())
+        guard state.outgoing[index].presentationExpired else { return false }
+        threads[lease.threadID] = state
+        return true
+    }
+
+    /// Before the hard limit, grace and status must agree at the same instant. In
+    /// particular, an idle interval before grace ends cannot settle a queued
+    /// prompt once the agent is working again. Unavailable includes readers
+    /// with no lifecycle data, so those still have a finite grace period.
+    private static func shouldExpireOutgoingPresentation(_ outgoing: OutgoingState, in state: ThreadState,
+                                                        now: ContinuousClock.Instant) -> Bool {
+        guard outgoing.terminalAcknowledged, !outgoing.observationalMatch else { return false }
+        if outgoing.presentationLimitDeadline.map({ now >= $0 }) == true { return true }
+        switch state.summary.status {
+        case .working:
+            // Only proved absence turns a retained "working" into history.
+            // A detached carrier, an inventory rebind or a discovery-only
+            // (hookless) route keeps protecting the sent text.
+            if !state.workingEvidenceRetired { return false }
+        case .idle, .waitingForInput, .finished, .unavailable: break
+        }
+        return outgoing.presentationDeadline.map { now >= $0 } == true
+    }
+
+    private static func expireOutgoingPresentation(_ state: inout ThreadState, now: ContinuousClock.Instant) {
+        for index in state.outgoing.indices where !state.outgoing[index].presentationExpired {
+            if shouldExpireOutgoingPresentation(state.outgoing[index], in: state, now: now) {
+                state.outgoing[index].presentationExpired = true
+            }
+        }
+    }
+
+    private static func presentedOutgoing(_ state: ThreadState, now: ContinuousClock.Instant) -> [AgentOutgoingMessage] {
+        return state.outgoing.filter {
+            // Expire reader protection, but keep a possible swallowed key visible.
+            $0.message.status == .unconfirmed || (!$0.presentationExpired && !shouldExpireOutgoingPresentation($0, in: state, now: now))
+        }.map(\.message)
     }
 
     /// A new bounded tail boundary (or fresh page for non-JSONL providers)
@@ -2706,9 +3218,10 @@ public actor AgentCenterRuntime {
     }
 
     public func ingestionWindowSnapshot(for threadID: AgentThreadID) -> AgentIngestionWindowSnapshot? {
-        guard let state = threads[threadID], let window = state.ingestionWindow, let epoch = state.ingestionEpoch else { return nil }
+        guard var state = threads[threadID], let window = state.ingestionWindow, let epoch = state.ingestionEpoch else { return nil }
+        Self.expireOutgoingPresentation(&state, now: outgoingReceiptPresentationNow())
         return .init(window, epoch: epoch, liveCursor: state.liveCursor, transition: state.ingestionWindowTransition,
-            retainsOutgoing: !state.outgoing.isEmpty, derivedRoom: olderPageRoom(state))
+            retainsOutgoing: state.needsWindowForOutgoing, derivedRoom: olderPageRoom(state), positions: state.transcriptPositions)
     }
 
     /// Where a reader in history stands, as a record to seek: their anchor
@@ -2758,8 +3271,9 @@ public actor AgentCenterRuntime {
         return boundary
     }
 
-    public func releaseLease(_ lease: AgentActionLease, result: AgentActionResultStatus = .failed) {
-        guard var state = threads[lease.threadID] else { return }
+    @discardableResult
+    public func releaseLease(_ lease: AgentActionLease, result: AgentActionResultStatus = .failed) -> Bool {
+        guard var state = threads[lease.threadID] else { return false }
         guard state.actionLease == lease else {
             // A rebind revokes the lease (its bubble turns unconfirmed) while
             // the platform may still be proving the composer. A refusal before
@@ -2770,8 +3284,9 @@ public actor AgentCenterRuntime {
                 state.outgoing.remove(at: index)
                 state.estimatedContentBytes = Self.estimatedBytes(state)
                 threads[lease.threadID] = state
+                return true
             }
-            return
+            return false
         }
         state.actionLease = nil
         if result == .notSent, let index = state.outgoing.firstIndex(where: { $0.message.id == lease.token }) {
@@ -2780,19 +3295,36 @@ public actor AgentCenterRuntime {
             state.outgoing.remove(at: index)
             state.estimatedContentBytes = Self.estimatedBytes(state)
         } else if let index = state.outgoing.firstIndex(where: { $0.message.id == lease.token }) {
-            state.outgoing[index].terminalAcknowledged = result == .verified
-            if state.outgoing[index].frontier != nil && result == .verified {
+            let terminalAcknowledged = result == .verified
+                || (result == .submissionAcknowledged && state.outgoing[index].dispatched)
+            state.outgoing[index].terminalAcknowledged = terminalAcknowledged
+            let candidate = state.outgoing[index].submissionReceiptCandidate
+            Self.setSubmissionReceiptCandidate(nil, for: index, state: &state)
+            if result == .submissionAcknowledged, let fence = state.outgoing[index].submissionReceiptFence {
+                Self.applySubmissionReceiptFence(fence, to: &state.outgoing[index])
+            }
+            state.outgoing[index].submissionReceiptFence = nil
+            // Older producers can return a verified composer transition
+            // without the optional phase. An inconclusive result needs it.
+            let canClaimEarly = state.outgoing[index].submissionStarted
+                || (result == .verified && Self.canClaimDuringSubmission(state.outgoing[index]))
+            if terminalAcknowledged {
+                let now = outgoingReceiptPresentationNow()
+                state.outgoing[index].presentationDeadline = now + outgoingReceiptPresentationWindow
+                state.outgoing[index].presentationLimitDeadline = now + outgoingReceiptPresentationLimit
+            }
+            if state.outgoing[index].frontier != nil && terminalAcknowledged {
                 // The final process/composer proof follows dispatch arming.
                 // Fence everything observed before the terminal ACK. Claude
-                // image receipts below may settle advisorily during its longer
-                // departure check; never invent causality or retry the write.
+                // receipts below may settle advisorily beyond the pre-key fence or during
+                // the image departure check; never invent causality or retry the write.
                 let identity = state.outgoing[index].frontier?.sourceIdentity
                 let records = (state.ingestionWindow?.head?.records ?? state.records).filter { $0.receiptSourceIdentity == identity }
                 if lease.threadID.providerID == .claude,
-                   AgentTextInsertion.images(provider: "claude", text: state.outgoing[index].message.text) != nil,
+                   canClaimEarly,
                    let frontier = state.outgoing[index].frontier, frontier.consistency == .observedPrefix, let end = frontier.sourceEnd {
                     let held = Self.headMessages(state)
-                    // Claim a receipt ingested during Claude's departure check
+                    // Claim a receipt ingested before the final result
                     // as an observational match, never as causal proof. The
                     // physical claim prevents reuse by another identical send.
                     let claimed = state.outgoing.compactMap(\.matchedReceipt)
@@ -2801,17 +3333,24 @@ public actor AgentCenterRuntime {
                               state.outgoing[index].preAcknowledgmentPhysicalOffset.map({ offset > $0 }) ?? true,
                               !claimed.contains(Self.receiptClaimKey(record, in: state)),
                               !state.outgoing[index].excludedReceiptClaims.contains(Self.receiptClaimKey(record, in: state)),
-                              let message = held.first(where: { $0.recordID == record.recordID && $0.role == .user }) else { return false }
+                              let message = held.first(where: { $0.recordID == record.recordID && $0.role == .user && !$0.isSlashCommand }) else { return false }
                         return AgentTextInsertion.matchesReceipt(provider: "claude", text: state.outgoing[index].message.text, blocks: message.blocks)
+                            && Self.isCurrentReceiptRevision(record, in: state)
                     }) {
                         if let message = held.first(where: { $0.recordID == receipt.recordID }) {
-                            let matching = headReceiptMatches(state, message: message, record: receipt, openingPromptID: nil, protectingImageDeparture: true)
+                            let matching = headReceiptMatches(state, message: message, record: receipt, openingPromptID: nil, protectingSubmission: true)
                             Self.claimOutgoingReceipt(Self.receiptClaimKey(receipt, in: state), physical: true,
                                 for: index, matching: matching, state: &state)
                         }
                         state.outgoing[index].observationalMatch = true
                         // Do not advance the reconcile sequence watermark here:
                         // an older held record may still settle another send.
+                    } else if let candidate, case .physical(let offset) = candidate.location, let identity,
+                              !claimed.contains(candidate.claim),
+                              Self.physicalReceiptMatches(state.outgoing[index], identity: identity, offset: offset,
+                                  claim: candidate.claim) {
+                        Self.claimOutgoingReceipt(candidate.claim, physical: true, for: index, matching: [], state: &state)
+                        state.outgoing[index].observationalMatch = true
                     }
                 }
                 let observed = Self.maximumReceiptOffset(in: state, identity: identity)
@@ -2819,31 +3358,31 @@ public actor AgentCenterRuntime {
                     [state.outgoing[index].preAcknowledgmentPhysicalOffset,
                      state.outgoing[index].observedBeforeAcknowledgmentPhysicalOffset, observed].compactMap { $0 }.max()
             }
-            // A send with no source at dispatch keeps the opening-prompt rule:
+            // A send with no source at its pre-write fence keeps the opening-prompt rule:
             // the new transcript's first window can land before the ACK, and
             // fencing at it excluded the send's own prompt.
-            if state.outgoing[index].frontier?.consistency == .unavailable && result == .verified,
+            if state.outgoing[index].frontier?.consistency == .unavailable && terminalAcknowledged,
                state.outgoing[index].preDispatchSourceKey != nil,
                let key = state.sourceIdentity.map(Self.sourceFileKey) {
                 let records = state.ingestionWindow?.head?.records ?? state.records
                 let held = records.map(\.sequence).max()
                 let sameSource = state.outgoing[index].preDispatchSourceKey == key
                     && state.outgoing[index].preDispatchEpoch == state.ingestionEpoch
-                if sameSource, lease.threadID.providerID == .claude,
-                   AgentTextInsertion.images(provider: "claude", text: state.outgoing[index].message.text) != nil {
+                if sameSource, lease.threadID.providerID == .claude, canClaimEarly {
                     let messages = state.ingestionWindow == nil ? state.messages : state.ingestionHeadMessages
                     let claimed = state.outgoing.compactMap(\.matchedReceipt)
-                    // As with a physical frontier, claim Claude's early image
+                    // As with a physical frontier, claim Claude's early
                     // receipt before fencing the rest of the held records.
                     if let receipt = records.first(where: { record in
                         guard state.outgoing[index].preDispatchSequence.map({ record.sequence > $0 }) ?? state.outgoing[index].heldNothing,
                               !claimed.contains(Self.receiptClaimKey(record, in: state)),
                               !state.outgoing[index].excludedReceiptClaims.contains(Self.receiptClaimKey(record, in: state)),
-                              let message = messages.first(where: { $0.recordID == record.recordID && $0.role == .user }) else { return false }
+                              let message = messages.first(where: { $0.recordID == record.recordID && $0.role == .user && !$0.isSlashCommand }) else { return false }
                         return AgentTextInsertion.matchesReceipt(provider: "claude", text: state.outgoing[index].message.text, blocks: message.blocks)
+                            && Self.isCurrentReceiptRevision(record, in: state)
                     }) {
                         if let message = messages.first(where: { $0.recordID == receipt.recordID }) {
-                            let matching = headReceiptMatches(state, message: message, record: receipt, openingPromptID: nil, protectingImageDeparture: true)
+                            let matching = headReceiptMatches(state, message: message, record: receipt, openingPromptID: nil, protectingSubmission: true)
                             Self.claimOutgoingReceipt(Self.receiptClaimKey(receipt, in: state), physical: receipt.receiptSourceIdentity != nil,
                                 for: index, matching: matching, state: &state)
                         }
@@ -2851,46 +3390,98 @@ public actor AgentCenterRuntime {
                         // Leave the reconcile watermark for older held receipts.
                     }
                 }
-                // Every other record held before the ACK predates this write.
+                if !state.outgoing[index].observationalMatch,
+                   let candidate, case .head(let sequence, let physical) = candidate.location,
+                   state.outgoing[index].preDispatchSequence.map({ sequence > $0 }) ?? state.outgoing[index].heldNothing,
+                   !state.outgoing.contains(where: { $0.matchedReceipt == candidate.claim }),
+                   !state.outgoing[index].excludedReceiptClaims.contains(candidate.claim) {
+                    Self.claimOutgoingReceipt(candidate.claim, physical: physical, for: index, matching: [], state: &state)
+                    state.outgoing[index].observationalMatch = true
+                }
+                // Fence other held records: dispatch alone does not prove a write.
                 state.outgoing[index].preDispatchSequence = sameSource
                     ? [state.outgoing[index].preDispatchSequence, held].compactMap { $0 }.max() : held
                 state.outgoing[index].preDispatchSourceKey = key
                 state.outgoing[index].preDispatchEpoch = state.ingestionEpoch
                 state.outgoing[index].heldNothing = held == nil && state.ingestionEpoch != nil
             }
-            state.outgoing[index].message.status = result == .verified
-                ? (state.outgoing[index].observationalMatch ? .observed
-                    : state.outgoing[index].frontier?.consistency == .unavailable ? .sentUnconfirmed : .awaitingReceipt) : .unconfirmed
+            if terminalAcknowledged && state.outgoing[index].observationalMatch {
+                state.outgoing[index].message.status = .observed
+            } else if result == .verified {
+                state.outgoing[index].message.status = state.outgoing[index].frontier?.consistency == .unavailable
+                    ? .sentUnconfirmed : .awaitingReceipt
+            } else {
+                state.outgoing[index].message.status = .unconfirmed
+            }
+            if terminalAcknowledged, lease.threadID.providerID == .claude,
+               state.outgoing[index].submissionStarted,
+               state.outgoing[index].frontier?.consistency == .unavailable,
+               state.outgoing[index].preDispatchSourceKey == nil {
+                // A brand-new transcript may deliver its opening prompt
+                // during the key ACK too. Keep the existing opening-only
+                // rule; do not require a second page to trigger it.
+                let records = state.ingestionWindow?.head?.records ?? state.records
+                reconcileOutgoing(&state, sequenceByID: Dictionary(uniqueKeysWithValues: records.map { ($0.recordID, $0.sequence) }))
+            }
         }
         threads[lease.threadID] = state
+        return true
     }
 
     /// Physical frontiers order records across reader restarts and history
     /// navigation. Sequence watermarks belong only to the head-only fallback.
-    private func reconcilePhysicalOutgoing(_ state: inout ThreadState, records: [AgentProjectionRecord]) {
+    private func reconcilePhysicalOutgoing(_ state: inout ThreadState, records: [AgentProjectionRecord], liveHead: Bool) {
         // At most one action owns the terminal. Retain only its maximum
         // accepted physical offset, even before dispatch, so replacing the
         // reader window before the ACK cannot make an old record look new.
         if let token = state.actionLease?.token,
-           let index = state.outgoing.firstIndex(where: { $0.message.id == token && !$0.terminalAcknowledged }),
-           let identity = state.outgoing[index].frontier?.sourceIdentity,
-           let observed = records.lazy.filter({ $0.receiptSourceIdentity == identity }).compactMap(\.receiptSourceOffset).max() {
-            state.outgoing[index].observedBeforeAcknowledgmentPhysicalOffset =
-                max(state.outgoing[index].observedBeforeAcknowledgmentPhysicalOffset ?? 0, observed)
+           let index = state.outgoing.firstIndex(where: { $0.message.id == token && !$0.terminalAcknowledged }) {
+            let outgoing = state.outgoing[index]
+            if let identity = outgoing.frontier?.sourceIdentity,
+               let observed = records.lazy.filter({ $0.receiptSourceIdentity == identity }).compactMap(\.receiptSourceOffset).max() {
+                state.outgoing[index].observedBeforeAcknowledgmentPhysicalOffset =
+                    max(outgoing.observedBeforeAcknowledgmentPhysicalOffset ?? 0, observed)
+            }
+            if liveHead, outgoing.dispatched, !outgoing.submissionStarted, outgoing.frontier?.consistency == .unavailable,
+               let key = outgoing.preDispatchSourceKey, key == state.sourceIdentity.map(Self.sourceFileKey),
+               outgoing.preDispatchEpoch == state.ingestionEpoch, let observed = records.map(\.sequence).max() {
+                state.outgoing[index].observedBeforeSubmissionSequence = max(outgoing.observedBeforeSubmissionSequence ?? 0, observed)
+            }
         }
+        let activeImage = state.outgoing.firstIndex(where: {
+            Self.isActiveSubmission($0, in: state)
+                && $0.submissionStarted
+                && AgentTextInsertion.images(provider: "claude", text: $0.message.text) != nil
+        })
         var pending = state.outgoing.indices.filter {
             let outgoing = state.outgoing[$0]
             return outgoing.dispatched && outgoing.terminalAcknowledged && !outgoing.observationalMatch
                 && outgoing.frontier?.consistency == .observedPrefix
         }
-        guard !pending.isEmpty else { return }
+        guard !pending.isEmpty || activeImage != nil else { return }
         var claimed = Set(state.outgoing.compactMap(\.matchedReceipt))
         for record in records {
+            if let activeImage, let candidate = state.outgoing[activeImage].submissionReceiptCandidate,
+               candidate.recordID == record.recordID, candidate.revision < record.revision {
+                // A newer accepted revision supersedes the old body and
+                // provenance even when it moves to another file or offset.
+                Self.setSubmissionReceiptCandidate(nil, for: activeImage, state: &state)
+            }
+            if let activeImage, liveHead, state.outgoing[activeImage].frontier?.consistency == .unavailable {
+                stageHeadSubmissionReceipt(record, for: activeImage, state: &state)
+            }
             guard let identity = record.receiptSourceIdentity, let offset = record.receiptSourceOffset else { continue }
             let claim = Self.receiptClaimKey(record, in: state)
-            let eligible = pending.filter {
+            var eligible = pending.filter {
                 Self.physicalReceiptMatches(state.outgoing[$0], identity: identity, offset: offset,
                     claim: claim)
+            }
+            // Previously acknowledged sends get first claim on this page.
+            if let activeImage, state.outgoing[activeImage].submissionReceiptCandidate.map({ $0.claim == claim }) ?? true,
+               state.outgoing[activeImage].submissionReceiptFence?.physicalOffset.map({ offset > $0 }) ?? true,
+               Self.physicalReceiptMatches(state.outgoing[activeImage], identity: identity, offset: offset,
+                   claim: claim, protectingSubmission: true) {
+                eligible.append(activeImage)
             }
             guard !eligible.isEmpty else { continue }
             guard !claimed.contains(claim) else { continue }
@@ -2901,29 +3492,79 @@ public actor AgentCenterRuntime {
             if let cached = state.normalizedRecords[record.recordID], cached.revision == record.revision,
                cached.sequence == record.sequence { normalized = cached.normalized }
             else { normalized = normalizer.normalize(providerID: state.summary.id.providerID, record: record) }
-            guard let message = normalized.message, message.role == .user else { continue }
-            let matching = eligible.filter {
-                AgentTextInsertion.matchesReceipt(provider: state.summary.id.providerID.rawValue,
-                    text: state.outgoing[$0].message.text, blocks: message.blocks)
+            let message = normalized.message.flatMap { $0.role == .user && !$0.isSlashCommand ? $0 : nil }
+            let index = eligible.first { index in
+                message.map {
+                    AgentTextInsertion.matchesReceipt(provider: state.summary.id.providerID.rawValue,
+                        text: state.outgoing[index].message.text, blocks: $0.blocks)
+                } ?? false
             }
-            guard let index = matching.first else { continue }
-            let protected = headReceiptMatches(state, message: message, record: record, openingPromptID: nil, protectingImageDeparture: true)
+            if let activeImage {
+                if index == activeImage {
+                    guard Self.isCurrentReceiptRevision(record, in: state) else { continue }
+                    Self.setSubmissionReceiptCandidate(.init(recordID: record.recordID, revision: record.revision,
+                        claim: claim, location: .physical(offset)), for: activeImage, state: &state)
+                    continue
+                }
+                if state.outgoing[activeImage].submissionReceiptCandidate?.claim == claim {
+                    Self.setSubmissionReceiptCandidate(nil, for: activeImage, state: &state)
+                }
+            }
+            guard let index, let message else { continue }
+            let protected = headReceiptMatches(state, message: message, record: record, openingPromptID: nil, protectingSubmission: true)
             Self.claimOutgoingReceipt(claim, physical: true, for: index, matching: protected, state: &state)
             Self.advanceOutgoingReceiptWatermark(record.sequence, state: &state)
             state.outgoing[index].observationalMatch = true
             state.outgoing[index].message.status = .observed
             claimed.insert(claim)
             pending.removeAll { $0 == index }
-            if pending.isEmpty { return }
+            if pending.isEmpty && activeImage == nil { return }
         }
     }
 
+    private func stageHeadSubmissionReceipt(_ record: AgentProjectionRecord, for index: Int, state: inout ThreadState) {
+        let head = state.ingestionWindow?.head?.records ?? state.records
+        let outgoing = state.outgoing[index]
+        let claim = Self.receiptClaimKey(record, in: state)
+        guard outgoing.submissionReceiptCandidate == nil,
+              let fence = outgoing.submissionReceiptFence, let key = fence.sourceKey,
+              key == state.sourceIdentity.map(Self.sourceFileKey), fence.epoch == state.ingestionEpoch,
+              fence.sequence.map({ record.sequence > $0 }) ?? (fence.epoch != nil),
+              state.lastOutgoingReceiptSourceKey != key || state.lastOutgoingReceiptSequence.map({ record.sequence > $0 }) != false,
+              !state.outgoing.contains(where: { $0.matchedReceipt == claim }),
+              !outgoing.excludedReceiptClaims.contains(claim),
+              head.contains(record),
+              Self.isCurrentReceiptRevision(record, in: state),
+              let message = Self.headMessages(state).first(where: { $0.recordID == record.recordID && $0.role == .user && !$0.isSlashCommand }),
+              AgentTextInsertion.matchesReceipt(provider: "claude", text: outgoing.message.text, blocks: message.blocks)
+        else { return }
+        Self.setSubmissionReceiptCandidate(.init(recordID: record.recordID, revision: record.revision,
+            claim: claim,
+            location: .head(sequence: record.sequence, physical: record.receiptSourceIdentity != nil)), for: index, state: &state)
+    }
+
+    private static func isCurrentReceiptRevision(_ record: AgentProjectionRecord, in state: ThreadState) -> Bool {
+        guard let window = state.ingestionWindow else { return true }
+        func supersedes(_ other: AgentProjectionRecord) -> Bool {
+            other.recordID == record.recordID && other.revision > record.revision
+        }
+        return !window.viewport.contains { $0.records.contains(where: supersedes) } && !window.bridge.contains(where: supersedes)
+    }
+
+    private static func setSubmissionReceiptCandidate(_ candidate: SubmissionReceiptCandidate?, for index: Int, state: inout ThreadState) {
+        let previousBytes = state.outgoing[index].submissionReceiptCandidate?.estimatedBytes ?? 0
+        state.outgoing[index].submissionReceiptCandidate = candidate
+        state.estimatedContentBytes += (candidate?.estimatedBytes ?? 0) - previousBytes
+    }
+
     private static func physicalReceiptMatches(_ outgoing: OutgoingState, identity: String, offset: UInt64, claim: String,
-                                               protectingImageDeparture: Bool = false) -> Bool {
-        guard outgoing.dispatched, outgoing.terminalAcknowledged || protectingImageDeparture, !outgoing.observationalMatch,
+                                               protectingSubmission: Bool = false) -> Bool {
+        guard outgoing.dispatched, outgoing.terminalAcknowledged || protectingSubmission, !outgoing.observationalMatch,
               !outgoing.excludedReceiptClaims.contains(claim),
               let frontier = outgoing.frontier, frontier.consistency == .observedPrefix,
               frontier.sourceIdentity == identity, let end = frontier.sourceEnd else { return false }
+        if case .closed = outgoing.receiptEnd { return false }
+        if case .beforeOffset(let cutoff) = outgoing.receiptEnd, offset >= cutoff { return false }
         return offset >= end && (outgoing.preAcknowledgmentPhysicalOffset.map { offset > $0 } ?? true)
     }
 
@@ -2931,10 +3572,10 @@ public actor AgentCenterRuntime {
         let previousBytes = state.outgoing[index].matchedReceipt?.utf8.count ?? 0
         state.outgoing[index].matchedReceipt = claim
         state.estimatedContentBytes += claim.utf8.count - previousBytes
-        // Physical sends and the active image departure check can bypass the
+        // Physical sends and the active submission check can bypass the
         // fallback sequence watermark; reserve their exact competing claims.
         for other in matching where other != index && ((physical && state.outgoing[other].frontier?.consistency == .observedPrefix)
-            || Self.isActiveImageDeparture(state.outgoing[other], in: state)) {
+            || Self.isActiveSubmission(state.outgoing[other], in: state)) {
             if state.outgoing[other].excludedReceiptClaims.insert(claim).inserted {
                 // Window admission already measured the retained content.
                 // Account for new claims without re-encoding that window.
@@ -2946,10 +3587,14 @@ public actor AgentCenterRuntime {
         }
     }
 
-    private static func isActiveImageDeparture(_ outgoing: OutgoingState, in state: ThreadState) -> Bool {
+    private static func isActiveSubmission(_ outgoing: OutgoingState, in state: ThreadState) -> Bool {
         outgoing.frontier != nil && outgoing.dispatched && !outgoing.terminalAcknowledged
             && state.actionLease?.token == outgoing.message.id && state.summary.id.providerID == .claude
-            && AgentTextInsertion.images(provider: "claude", text: outgoing.message.text) != nil
+            && canClaimDuringSubmission(outgoing)
+    }
+
+    private static func canClaimDuringSubmission(_ outgoing: OutgoingState) -> Bool {
+        outgoing.submissionStarted || AgentTextInsertion.images(provider: "claude", text: outgoing.message.text) != nil
     }
 
     private static func advanceOutgoingReceiptWatermark(_ sequence: UInt64, state: inout ThreadState) {
@@ -2983,15 +3628,18 @@ public actor AgentCenterRuntime {
         let records = state.ingestionWindow?.head?.records ?? state.records
         let byID = Dictionary(uniqueKeysWithValues: records.map { ($0.recordID, $0) })
         // Only the opening prompt can settle an unavailable frontier that
-        // had no transcript at dispatch.
+        // had no transcript at its pre-write fence.
         let heldFromStart = state.ingestionWindow.map { $0.head?.hasOlder == false } ?? !state.hasMore
-        let prompts = held.filter { $0.role == .user }
+        // A shell command counts here like any human input: when it is the
+        // only one, it is the record a first `!` send into a new transcript
+        // settles against (a text send can never match a shell block).
+        let prompts = held.filter { $0.role == .user && !$0.isSlashCommand }
         let openingPromptID = heldFromStart && prompts.count == 1 ? prompts[0].recordID : nil
-        for message in held where message.role == .user {
+        for message in held where message.role == .user && !message.isSlashCommand {
             guard sequenceByID[message.recordID] != nil, let record = byID[message.recordID] else { continue }
             let matching = headReceiptMatches(state, message: message, record: record, openingPromptID: openingPromptID)
             guard let index = matching.first else { continue }
-            let protected = headReceiptMatches(state, message: message, record: record, openingPromptID: openingPromptID, protectingImageDeparture: true)
+            let protected = headReceiptMatches(state, message: message, record: record, openingPromptID: openingPromptID, protectingSubmission: true)
             Self.claimOutgoingReceipt(Self.receiptClaimKey(record, in: state), physical: record.receiptSourceIdentity != nil,
                 for: index, matching: protected, state: &state)
             if state.outgoing[index].frontier != nil {
@@ -3004,7 +3652,7 @@ public actor AgentCenterRuntime {
     }
 
     private func headReceiptMatches(_ state: ThreadState, message: AgentMessage, record: AgentProjectionRecord,
-                                    openingPromptID: String?, protectingImageDeparture: Bool = false) -> [Int] {
+                                    openingPromptID: String?, protectingSubmission: Bool = false) -> [Int] {
         let sourceKey = state.sourceIdentity.map(Self.sourceFileKey)
         let claim = Self.receiptClaimKey(record, in: state)
         guard !state.outgoing.contains(where: { $0.matchedReceipt == claim }) else { return [] }
@@ -3012,36 +3660,32 @@ public actor AgentCenterRuntime {
         let records = state.ingestionWindow?.head?.records ?? state.records
         return state.outgoing.indices.filter { index in
             let outgoing = state.outgoing[index]
-            let protect = protectingImageDeparture && Self.isActiveImageDeparture(outgoing, in: state)
+            let protect = protectingSubmission && Self.isActiveSubmission(outgoing, in: state)
             // Acknowledged writes belong to the conversation even after a
             // route rebind; unacknowledged writes still need their own route.
-            guard outgoing.dispatched, !outgoing.observationalMatch,
+            guard state.canSettle(outgoing, sourceKey: sourceKey, protectingSubmission: protect),
                   !outgoing.excludedReceiptClaims.contains(claim),
-                  outgoing.binding == state.binding || outgoing.terminalAcknowledged,
                   AgentTextInsertion.matchesReceipt(provider: state.summary.id.providerID.rawValue,
                     text: outgoing.message.text, blocks: message.blocks) else { return false }
             if let frontier = outgoing.frontier, frontier.consistency == .observedPrefix {
                 guard let identity = record.receiptSourceIdentity, let offset = record.receiptSourceOffset else { return false }
-                // Claude's active image departure check can observe a receipt
+                // Claude's active submission check can observe a receipt
                 // before its terminal ACK. Reserve earlier sends' claims for
                 // it now; only the normal acknowledged pass may settle it.
                 return Self.physicalReceiptMatches(outgoing, identity: identity, offset: offset, claim: claim,
-                    protectingImageDeparture: protect)
+                    protectingSubmission: protect)
             }
             if state.lastOutgoingReceiptSourceKey == sourceKey,
                let last = state.lastOutgoingReceiptSequence, sequence <= last { return false }
             if outgoing.frontier?.consistency == .unavailable {
-                guard outgoing.terminalAcknowledged || protect else { return false }
-                guard let before = outgoing.preDispatchSourceKey else { return message.recordID == openingPromptID }
-                guard before == sourceKey, outgoing.preDispatchEpoch == state.ingestionEpoch else { return false }
+                if case .throughSequence(let cutoff) = outgoing.receiptEnd, sequence > cutoff { return false }
+                if outgoing.preDispatchSourceKey == nil { return message.recordID == openingPromptID }
                 guard let baseline = outgoing.preDispatchSequence else { return outgoing.heldNothing }
                 return sequence > baseline
             }
             if outgoing.preDispatchSourceKey == sourceKey, let before = outgoing.preDispatchSequence, sequence <= before { return false }
-            guard let boundary = outgoing.boundary,
-                  Self.sourceFileKey(boundary.sourceIdentity) == sourceKey else { return false }
-            if let epoch = boundary.summary?.objectValue?["nativeReceiptEpoch"]?.stringValue {
-                guard epoch == state.ingestionEpoch else { return false }
+            guard let boundary = outgoing.boundary else { return false }
+            if boundary.summary?.objectValue?["nativeReceiptEpoch"]?.stringValue != nil {
                 if AgentIngestionSourceIdentity.file(boundary.sourceIdentity) {
                     let offset = AgentIngestionSourceIdentity.indexedFile(boundary.sourceIdentity) ? record.sourceOffset : sequence
                     guard let raw = boundary.summary?.objectValue?["nativeReceiptSourceEnd"]?.stringValue,
@@ -3087,9 +3731,11 @@ public actor AgentCenterRuntime {
         state.lastAccessOrdinal = accessOrdinal
     }
 
-    private func enforceCacheLimits(excluding selected: AgentThreadID?) {
-        for id in threads.keys {
-            guard var state = threads[id], state.estimatedContentBytes > budget.perThreadBytes else { continue }
+    private func enforceCacheLimits(excluding updated: AgentThreadID? = nil) {
+        var totalBytes = 0
+        for (id, var state) in threads {
+            defer { totalBytes += state.estimatedContentBytes }
+            guard state.estimatedContentBytes > budget.perThreadBytes else { continue }
             // Window admission owns whole segments and their recovery cursors.
             // Never partially prune an acknowledged segment in a cache sweep.
             if state.ingestionWindow != nil { continue }
@@ -3116,17 +3762,21 @@ public actor AgentCenterRuntime {
             }
             threads[id] = state
         }
-        while threads.values.reduce(0, { $0 + $1.estimatedContentBytes }) > budget.globalBytes {
-            guard let victim = threads.filter({ entry in
-                entry.key != selected && (!entry.value.records.isEmpty || !entry.value.activity.isEmpty ||
-                    !entry.value.changes.edits.isEmpty || !entry.value.outgoing.isEmpty || entry.value.hookOverlay.preview != nil)
-            }).min(by: { $0.value.lastAccessOrdinal < $1.value.lastAccessOrdinal })?.key,
-                  var state = threads[victim] else { break }
+        guard totalBytes > budget.globalBytes else { return }
+        // Keep the visible reader and the window that the current update must ACK.
+        // Receipts survive eviction. Visit reclaimable threads once, oldest first.
+        let victims = threads.compactMap { id, state -> (id: AgentThreadID, ordinal: UInt64)? in
+            guard id != selectedThreadID, id != updated, state.hasEvictableContent else { return nil }
+            return (id, state.lastAccessOrdinal)
+        }.sorted { $0.ordinal < $1.ordinal }
+        for victim in victims {
+            guard var state = threads[victim.id] else { continue }
             let before = state.estimatedContentBytes
-            if state.ingestionWindow != nil { ingestionEvictions.insert(victim) }
+            if state.ingestionWindow != nil { ingestionEvictions.insert(victim.id) }
             evictThreadContent(&state)
-            threads[victim] = state
-            guard state.estimatedContentBytes < before else { break }
+            threads[victim.id] = state
+            totalBytes += state.estimatedContentBytes - before
+            if totalBytes <= budget.globalBytes { break }
         }
     }
 
@@ -3135,7 +3785,8 @@ public actor AgentCenterRuntime {
     // publishes a visible native -> prompt -> native flash on both platforms.
     // Source replacement and conformance retirement retain the strict default.
     private func clearProjectionContent(_ state: inout ThreadState, for threadID: AgentThreadID,
-                                        preservingTitle: Bool = false, preservingOpeningPrompt: Bool = false) {
+                                        preservingTitle: Bool = false, preservingOpeningPrompt: Bool = false, preservingSummary: Bool = false,
+                                        bootstrapOrderSpace: AgentTranscriptOrderSpace = .unknown) {
         // A same-source bootstrap replaces only the viewport. Source changes,
         // retirement and cache eviction must discard the old opening prompt.
         // A seed is only ever the opening prompt (supplied, or read once the
@@ -3144,6 +3795,7 @@ public actor AgentCenterRuntime {
         let openingPrompt = preservingOpeningPrompt ? state.openingPrompt : nil
         let titleSeed = preservingOpeningPrompt ? state.summary.titleSeed : nil
         clearCachedProjectionContent(&state)
+        if !preservingSummary { state.pendingCodexAborts.removeAll() }
         state.openingPrompt = openingPrompt
         state.cursor = nil
         state.hasMore = false
@@ -3158,30 +3810,64 @@ public actor AgentCenterRuntime {
                 applyTitle(Self.clipTitleSeed(titleSeed, budget: titleCharacterBudget), provenance: .prompt, to: &state)
             }
         }
-        state.summary.model = nil
-        state.summary.projectBasename = nil
-        state.summary.branch = nil
-        state.summary.preview = nil
-        state.summary.cost = .init()
-        state.summary.context = .init()
-        state.summary.queuedMessageCount = 0
-        state.summary.permissionMode = .unavailable
-        state.summary.lastActivitySequence = state.lastLifecycleSequence ?? 0
-        state.summary.lastActivity = nil
+        // Missing metadata in a newest-first page is not evidence that the
+        // conversation lost its model, totals or lifecycle timestamp.
+        if !preservingSummary {
+            state.metadataOrders = [:]
+            state.unknownMetadataKeys.removeAll()
+            state.cardMetadataKeys.removeAll()
+            state.summary.model = nil
+            state.summary.projectBasename = nil
+            state.summary.branch = nil
+            state.summary.preview = nil
+            state.summary.cost = .init()
+            state.summary.context = .init()
+            state.summary.queuedMessageCount = 0
+            state.summary.permissionMode = .unavailable
+            state.summary.lastActivitySequence = state.lastLifecycleSequence ?? 0
+            state.summary.lastActivity = nil
+        } else {
+            // Identity overlap relates native order spaces. Unknown values
+            // await current-head or contiguous-history provenance.
+            let translated = state.metadataOrders.compactMapValues { bootstrapOrderSpace.translate($0) }
+            state.unknownMetadataKeys.formUnion(state.metadataOrders.keys.filter { translated[$0] == nil })
+            if case .unknown = bootstrapOrderSpace {
+                // Presence includes explicit empty resets supplied only by cards.
+                state.unknownMetadataKeys.formUnion(state.cardMetadataKeys)
+                // Card summaries can supply values without a record watermark.
+                let retained: [(String, Bool)] = [
+                    ("model", state.summary.model != nil), ("project", state.summary.projectBasename != nil),
+                    ("branch", state.summary.branch != nil), ("preview", state.summary.preview != nil),
+                    ("cost", state.summary.cost != .init()), ("context", state.summary.context != .init()),
+                    ("queue", state.summary.queuedMessageCount != 0), ("permission", state.summary.permissionMode != .unavailable),
+                ]
+                state.unknownMetadataKeys.formUnion(retained.compactMap { $0.1 ? $0.0 : nil })
+            }
+            state.metadataOrders = translated
+            // This conversation-wide fence also outlives sends. A known
+            // shift must not make it reject a new send's current-space receipt.
+            // Unknown-space pending-send authority stays conservative.
+            if state.lastOutgoingReceiptSourceKey == state.sourceIdentity.map(Self.sourceFileKey),
+               let last = state.lastOutgoingReceiptSequence {
+                state.lastOutgoingReceiptSequence = bootstrapOrderSpace.translate(last)
+                if state.lastOutgoingReceiptSequence == nil { state.lastOutgoingReceiptSourceKey = nil }
+            }
+        }
         state.estimatedContentBytes = Self.estimatedBytes(state)
     }
 
-    /// Cache eviction intentionally preserves the summary, read marker, and
+    /// Cache eviction preserves the summary and its ordering, read marker, and
     /// cursor. Source replacement above is stricter because its old summary is
     /// itself transcript-derived provider projection.
     private func clearCachedProjectionContent(_ state: inout ThreadState) {
         state.hookOverlay.reset()
         // The next page seeds it again; an answer keeps its own call.
         state.transcriptQuestionCalls = []
-        let projectionActivityIDs = Set(state.projectionActivityByRecordID.values)
         state.records = []
         state.ingestionEpoch = nil
         state.ingestionWindow = nil
+        state.transcriptPositions = nil
+        state.transcriptPositionBytes = 0
         state.ingestionHeadMessages = []
         state.viewportAnchorRecordID = nil
         state.liveCursor = nil
@@ -3190,14 +3876,22 @@ public actor AgentCenterRuntime {
         state.ingestionLastWindowPageBytes = 0
         state.ingestionOlderPageCost = 0; state.ingestionOlderRefusedBytes = nil
         state.normalizedRecords = [:]
-        state.metadataOrders = [:]
+        state.trustedMetadataRecordIDs.removeAll()
+        state.metadataOlderCursor = nil
         state.openingPrompt = nil
         state.messages = []
         // Eviction, memory warnings and disable purge the derived copy too.
         state.presentationSource = []
         state.presentationMessages = []
+        state.presentationPrompts = []
+        state.presentationPromptBytes = 2
+        state.presentationPromptsDirty = false
+        state.presentationEditPaths = []
         state.turns = []
-        state.activity.removeAll { projectionActivityIDs.contains($0.id) }
+        if !state.activity.isEmpty {
+            let projectionActivityIDs = Set(state.projectionActivityByRecordID.values)
+            state.activity.removeAll { projectionActivityIDs.contains($0.id) }
+        }
         state.projectionActivityByRecordID = [:]
         state.changes = .init()
         state.estimatedContentBytes = Self.estimatedBytes(state)
@@ -3207,12 +3901,8 @@ public actor AgentCenterRuntime {
         // Memory pressure cannot turn an uncertain send into an absent send.
         // Preserve the bounded receipt fence and surface uncertainty instead.
         Self.unsettleOutgoing(&state)
-        clearCachedProjectionContent(&state)
-        // Activity is display cache, not durable metadata. Dropping it on a
-        // global eviction guarantees progress even if lifecycle churn alone
-        // filled the process-wide budget.
         state.activity = []
-        state.estimatedContentBytes = Self.estimatedBytes(state)
+        clearCachedProjectionContent(&state)
     }
 
     private func pruneDerivedProjectionContent(_ state: inout ThreadState) {
@@ -3237,16 +3927,76 @@ public actor AgentCenterRuntime {
         (try? JSONEncoder().encode(summary))?.count ?? 0
     }
 
-    private static func windowPresentationBytes(_ state: ThreadState) -> Int {
-        let messages = state.summary.id.providerID == .codex ? AgentCodexTranscriptContent.presentationMessages(state.messages) : state.messages
+    /// What the platforms show of a provider's messages: Codex's repeated final
+    /// answers dropped, and answered dialog questions as cards (both providers).
+    static func presentationMessages(_ messages: [AgentMessage], providerID: AgentProviderID) -> [AgentMessage] {
+        let shown = providerID == .codex ? AgentCodexTranscriptContent.presentationMessages(messages) : messages
+        return AgentAnsweredQuestions.presentationMessages(shown, providerID: providerID)
+    }
+
+    /// Both snapshots and admission use the same presentation. Unchanged
+    /// record revisions reuse their classified prompts and encoded sizes.
+    private static func preparePresentation(_ state: inout ThreadState) {
+        // Transcript/helper data is presentation evidence, never prompt-answer
+        // authority. Even a copied live token cannot turn it into a control.
+        // Unchanged messages reuse one derived array, so repeated snapshots
+        // share storage and compare in constant time on the platform side.
+        let messagesChanged = state.presentationSource != state.messages
+        guard messagesChanged || state.presentationPromptsDirty else { return }
+        if messagesChanged {
+            let transcriptMessages = state.messages.map { message in
+                guard message.blocks.contains(where: { if case .actionPrompt = $0 { return true }; return false }) else { return message }
+                return AgentMessage(recordID: message.recordID, role: message.role, displayTime: message.displayTime,
+                    blocks: message.blocks.map { block in
+                        guard case .actionPrompt(let prompt) = block else { return block }
+                        return .text(([prompt.title] + [prompt.detail].compactMap { $0 } + prompt.options.map(\.label)).joined(separator: "\n"))
+                    })
+            }
+            state.presentationSource = state.messages
+            state.presentationMessages = Self.presentationMessages(transcriptMessages, providerID: state.summary.id.providerID)
+            var editPaths = Set<String>()
+            for message in state.presentationMessages {
+                for case .edit(let path?, _) in message.blocks { editPaths.insert(path) }
+            }
+            state.presentationEditPaths = editPaths
+        }
+        state.presentationPromptsDirty = false
+        var prompts: [AgentUserPrompt] = []
+        var bytes = 2  // Array brackets.
+        for message in state.presentationMessages where message.role == .user {
+            let cached = state.normalizedRecords[message.recordID]
+            let prompt: AgentUserPrompt?
+            let size: Int
+            if cached?.normalized.message == message {
+                prompt = cached?.prompt
+                size = cached?.promptBytes ?? 0
+            } else {
+                prompt = AgentUserPromptIndex.entry(for: message, sequence: cached?.sequence)
+                size = prompt.flatMap { try? JSONEncoder().encode($0).count } ?? 0
+            }
+            if let prompt {
+                if !prompts.isEmpty { bytes += 1 }
+                prompts.append(prompt)
+                bytes += size
+            }
+        }
+        state.presentationPrompts = prompts
+        state.presentationPromptBytes = bytes
+    }
+
+    private static func windowPresentationBytes(_ state: inout ThreadState, now: ContinuousClock.Instant) -> Int {
+        Self.preparePresentation(&state)
+        let messages = state.presentationMessages
         // Bounded platforms receive messages without the duplicate `turns`.
         let snapshot = AgentThreadSnapshot(summary: state.summary, messages: messages,
             turns: [], activity: state.activity, changes: state.changes,
             lineage: state.lineage, cursor: state.cursor, hasMore: state.hasMore, binding: state.binding,
-            outgoingMessages: state.outgoing.map(\.message), livePreview: state.hookOverlay.preview)
+            outgoingMessages: Self.presentedOutgoing(state, now: now), livePreview: state.hookOverlay.preview)
         let encoder = JSONEncoder()
         return ((try? encoder.encode(snapshot).count) ?? Int.max / 4) +
-            ((try? encoder.encode(AgentTranscriptGrouping.toolRunDescriptors(messages)).count) ?? Int.max / 4) + 65_536
+            ((try? encoder.encode(AgentTranscriptGrouping.toolRunDescriptors(messages)).count) ?? Int.max / 4) +
+            state.presentationPromptBytes +
+            state.transcriptPositionBytes + 65_536
     }
 
     /// Each retained record and derived row is counted once, from sizes
@@ -3259,6 +4009,7 @@ public actor AgentCenterRuntime {
         let records = state.ingestionWindow?.encodedBytes ??
             state.records.reduce(0) { $0 + (cache[$1.recordID]?.recordBytes ?? encoded($1)) }
         let messages = state.messages.reduce(0) { $0 + (cache[$1.recordID]?.messageBytes ?? encoded($1)) }
+        let prompts = cache.values.reduce(0) { $0 + $1.promptBytes }
         let headMessages = state.ingestionHeadMessages.reduce(0) { $0 + (cache[$1.recordID]?.messageBytes ?? encoded($1)) }
         let projectionActivity = Set(state.projectionActivityByRecordID.values)
         let activity = state.projectionActivityByRecordID.keys.reduce(0) { $0 + (cache[$1]?.activityBytes ?? 256) } +
@@ -3268,10 +4019,15 @@ public actor AgentCenterRuntime {
         let outgoing = encoded(state.outgoing.map(\.message))
         let boundaries = state.outgoing.reduce(0) { total, outgoing in
             let claims = outgoing.excludedReceiptClaims.reduce(0) { $0 + $1.utf8.count + 16 }
-            let keys = (outgoing.preDispatchSourceKey?.utf8.count ?? 0) + (outgoing.matchedReceipt?.utf8.count ?? 0)
+            let candidateBytes = outgoing.submissionReceiptCandidate?.estimatedBytes ?? 0
+            let keys = (outgoing.preDispatchSourceKey?.utf8.count ?? 0) + (outgoing.matchedReceipt?.utf8.count ?? 0) + candidateBytes
             return total + encoded(outgoing.boundary) + encoded(outgoing.frontier) + keys + claims + 80
         }
-        return records + messages + headMessages + activity + edits + summary + outgoing + boundaries +
+        // A set can retain a prior equal ID allocation. Charge the bounded
+        // 512-byte ID limit without another transcript scan per estimate.
+        let provenance = state.trustedMetadataRecordIDs.count * (512 + 64)
+            + (state.unknownMetadataKeys.count + state.cardMetadataKeys.count) * 64 + (state.metadataOlderCursor?.utf8.count ?? 0)
+        return records + messages + prompts + headMessages + activity + edits + summary + outgoing + boundaries + provenance + state.transcriptPositionBytes +
             state.hookOverlay.estimatedBytes + (state.ingestionLastWindowPage == nil ? 0 : state.ingestionLastWindowPageBytes)
     }
 
@@ -3281,10 +4037,13 @@ public actor AgentCenterRuntime {
         if block == .shortenedPreviewNotice { return nil }
         switch block {
         case .text(let value), .thinking(let value), .queuedMessage(let value), .workflow(let value), .systemEvent(let value), .compactSummary(let value): return value
+        case .shellCommand(let command, let output, _, _): return [command, output].compactMap { $0 }.joined(separator: "\n")
         case .toolCall(let name, let preview, _): return "\(name)\n\(preview)"
         case .toolResult(let preview, _, _): return preview
         case .edit(let path, let diff): return [path, diff].compactMap { $0 }.joined(separator: "\n")
         case .permission(let title), .question(let title): return title
+        case .answeredQuestions(let answers):
+            return answers.map { [$0.header, $0.question, $0.answer, $0.note].compactMap { $0 }.joined(separator: "\n") }.joined(separator: "\n")
         case .completion(let summary): return summary
         case .attachment(let name, _): return name
         case .actionPrompt(let prompt): return ([prompt.title, prompt.detail] + prompt.options.map(\.label)).compactMap { $0 }.joined(separator: "\n")

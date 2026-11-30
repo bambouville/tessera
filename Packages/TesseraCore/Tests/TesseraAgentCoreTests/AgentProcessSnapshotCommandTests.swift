@@ -38,6 +38,71 @@ final class AgentProcessSnapshotCommandTests: XCTestCase {
         XCTAssertFalse(output.contains { $0.hasPrefix("101 ") }, "\(output)")
     }
 
+    /// 2026-11-24, iPad to a loaded Mac: a `ps` that hung outlived the app's
+    /// timeout and kept its sshd session until the connection was full. At
+    /// its deadline the probe's process group ends, so the hung `ps` and the
+    /// rest of its pipeline end with the shell, wherever `ps` hangs.
+    ///
+    /// The deadline is 2 s, not 1: on a loaded machine a 1 s group kill can
+    /// land while the shell is still forking the `ps` pipeline, and a child
+    /// mid-fork can miss a group signal (seen on the build Mac). Production's
+    /// deadline is 8 s, long after `ps` has started.
+    func testAHungPSEndsTheProbeAndItsPipelineAtTheDeadline() throws {
+        for shell in HostCommandLauncher.shells {
+            for rootPID in [100, nil] as [Int?] {
+                let label = "\(shell), root \(String(describing: rootPID))"
+                let (ps, hung) = HostCommandLauncher.hungPS()
+                addTeardownBlock { HostCommandLauncher.kill(hung) }
+                let started = Date()
+                let run = try HostCommandLauncher.launch(
+                    AgentProcessSnapshotCommand.makeCommand(rootPID: rootPID, expectedPID: 101, deadlineSeconds: 2),
+                    psScript: ps, shape: .groupLeader, shell: shell, in: self)
+                XCTAssertTrue(HostCommandLauncher.wait(for: run), "the command outlived its deadline by far")
+                XCTAssertEqual(run.process.terminationReason, .uncaughtSignal, label)
+                XCTAssertEqual(run.process.terminationStatus, SIGKILL, label)
+                XCTAssertLessThan(Date().timeIntervalSince(started), 4, "\(label): the shell outlived its deadline")
+                XCTAssertFalse(try HostCommandLauncher.isRunning(hung), "\(label): the hung ps outlived the probe")
+            }
+        }
+    }
+
+    /// A login shell such as tcsh forks the probe instead of becoming it, so
+    /// the probe's shell leads no group. The watchdog's group kill then names
+    /// no group, and it kills the probe's shell alone: the login shell goes on
+    /// and the session ends. Only the hung `ps` is left to finish.
+    func testAHungPSUnderAForkingLoginShellStillEndsTheProbesShell() throws {
+        for shell in HostCommandLauncher.shells {
+            let (ps, hung) = HostCommandLauncher.hungPS()
+            addTeardownBlock { HostCommandLauncher.kill(hung) }
+            let started = Date()
+            let run = try HostCommandLauncher.launch(
+                AgentProcessSnapshotCommand.makeCommand(rootPID: 100, expectedPID: 101, deadlineSeconds: 2),
+                psScript: ps, shape: .forkedByLoginShell, shell: shell, in: self)
+            XCTAssertTrue(HostCommandLauncher.wait(for: run), "the command outlived its deadline by far")
+            XCTAssertEqual(run.process.terminationReason, .exit, shell)
+            XCTAssertEqual(run.process.terminationStatus, 0, "\(shell): the login shell was killed with the probe")
+            XCTAssertEqual(run.text, "probe=\(128 + SIGKILL)\n", shell)
+            XCTAssertLessThan(Date().timeIntervalSince(started), 4, "\(shell): the probe's shell outlived its deadline")
+            HostCommandLauncher.kill(hung)
+        }
+    }
+
+    /// On the normal path the watchdog stops, with its `sleep`, before the
+    /// shell exits: no process is left behind and the probe exits 0. Several
+    /// fast probes, so a stop that races the watchdog's start would show.
+    func testASnapshotLeavesNoWatchdogBehind() throws {
+        let deadline = 1_000 + Int.random(in: 0..<8_000)
+        addTeardownBlock { HostCommandLauncher.kill("sleep \(deadline)") }
+        for shell in HostCommandLauncher.shells {
+            for _ in 0..<8 {
+                let output = try probe(rows: ["100 1 Ss pts/1 bash bash", "101 100 Sl+ pts/1 codex codex"],
+                                       expectedPID: 101, deadlineSeconds: deadline, shell: shell)
+                XCTAssertTrue(output.split(separator: "\n").contains { $0.hasPrefix("101 ") }, shell)
+            }
+        }
+        XCTAssertFalse(try HostCommandLauncher.isRunning("sleep \(deadline)"), "the watchdog's sleep \(deadline) outlived the probe")
+    }
+
     /// `ps` answers from `rows` (pid ppid stat tty comm args); a process it
     /// does not list, which is the probe's own shell, is `sh` under 50.
     private func probe(
@@ -45,13 +110,21 @@ final class AgentProcessSnapshotCommandTests: XCTestCase {
             + (102...301).map { "\($0) 101 S+ pts/1 sleep sleep" }
             + ["9999 1 Sl+ pts/2 codex codex"],
         rootPID: Int? = 100,
-        expectedPID: Int
+        expectedPID: Int,
+        deadlineSeconds: Int = AgentProcessSnapshotCommand.hostDeadlineSeconds,
+        shell: String = "/bin/sh"
     ) throws -> String {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let ps = directory.appendingPathComponent("ps")
-        try Data(("""
+        let run = try HostCommandLauncher.launch(
+            AgentProcessSnapshotCommand.makeCommand(rootPID: rootPID, expectedPID: expectedPID, deadlineSeconds: deadlineSeconds),
+            psScript: Self.fakePS(rows: rows), shape: .groupLeader, shell: shell, in: self)
+        XCTAssertTrue(HostCommandLauncher.wait(for: run), "the command outlived its deadline by far")
+        XCTAssertEqual(run.process.terminationReason, .exit)
+        XCTAssertEqual(run.process.terminationStatus, 0)
+        return run.text
+    }
+
+    private static func fakePS(rows: [String]) -> String {
+        """
             #!/bin/sh
             pid=''; field=''
             while [ $# -gt 0 ]; do
@@ -67,19 +140,7 @@ final class AgentProcessSnapshotCommandTests: XCTestCase {
                 $1 == pid { found = 1; if (field == "ppid=") print $2; else if (field == "comm=") print $5 }
                 END { if (!found) print (field == "ppid=" ? "50" : "sh") }'
 
-            """).utf8).write(to: ps)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ps.path)
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", AgentProcessSnapshotCommand.makeCommand(rootPID: rootPID, expectedPID: expectedPID)]
-        process.environment = ProcessInfo.processInfo.environment.merging(["PATH": directory.path + ":/usr/bin:/bin"]) { _, new in new }
-        let output = Pipe()
-        process.standardOutput = output
-        try process.run()
-        let data = output.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
-        return String(decoding: data, as: UTF8.self)
+            """
     }
 }
 #endif

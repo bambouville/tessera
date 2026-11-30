@@ -7,6 +7,29 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteSelectionPathResolverTest {
+    @Test fun `transcript exact actions preserve their only candidate and disable guessing`() {
+        for (path in listOf("/srv/report.md.", "/srv/report.md,", "/srv/report.md;", "/srv/report.md:", "/srv/my report.md", "/srv/report:12#L3")) {
+            val action = RemoteSelectionPathResolver.transcriptPathAction(RemoteSelectionPathResolver.exactPathAction(path))
+            assertEquals(listOf(path), action.candidates)
+            assertFalse(action.allowsWhitespaceGuessing)
+        }
+        val prose = RemoteSelectionPathResolver.transcriptPathAction("\"/srv/my report.md.\"")
+        assertEquals(listOf("/srv/my report.md", "/srv/myreport.md"), prose.candidates)
+        assertTrue(prose.allowsWhitespaceGuessing)
+    }
+
+    @Test fun `exact expansion preserves decoded whitespace and only normalizes segments`() {
+        assertEquals("/srv/report.md ", RemoteSelectionPathResolver.expandExactPath("/srv/report.md ", null, null))
+        assertEquals("/srv/ report.md ", RemoteSelectionPathResolver.expandExactPath("../ report.md ", null, "/srv/app"))
+        assertEquals("/home/mock/ report.md ", RemoteSelectionPathResolver.expandExactPath("~/x/../ report.md ", "/home/mock", null))
+        assertEquals("/", RemoteSelectionPathResolver.expandExactPath("~", "/", null))
+        assertNull(RemoteSelectionPathResolver.expandExactPath("~/x", null, "/srv"))
+        assertNull(RemoteSelectionPathResolver.expandExactPath("~other/x", "/home/mock", null))
+        assertNull(RemoteSelectionPathResolver.expandExactPath("x", null, null))
+        assertNull(RemoteSelectionPathResolver.expandExactPath("", null, "/srv"))
+        assertNull(RemoteSelectionPathResolver.expandExactPath("/srv/bad\u0000path", null, null))
+    }
+
     @Test
     fun `selection cleanup accepts one quoted path and compiler suffixes`() {
         assertEquals("/tmp/a file.png", RemoteSelectionPathResolver.pathCandidate("  '/tmp/a file.png'  "))

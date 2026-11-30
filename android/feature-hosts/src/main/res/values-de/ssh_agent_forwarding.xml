@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_forward_host">SSH-Agent weiterleiten</string>
+    <string name="agent_forward_key">Agent-Weiterleitung erlauben</string>
+    <string name="agent_forward_approval_body">Jede Signatur erfordert Biometrie oder Gerätecode auf diesem Gerät.</string>
+    <string name="agent_forward_mosh_unavailable">Nach dem Mosh-SSH-Start ist keine Agent-Weiterleitung verfügbar.</string>
+    <string name="agent_setting_failed">Die Weiterleitungseinstellung konnte nicht gespeichert werden.</string>
+</resources>

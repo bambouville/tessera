@@ -1,8 +1,11 @@
 package com.bambouville.tessera
 
+import com.bambouville.tessera.design.ChangesetReviewDelivery
+
 import android.Manifest
 import android.content.Intent
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +17,7 @@ import java.io.File
 import java.io.InputStream
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
@@ -22,6 +26,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -49,9 +54,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material3.Surface
@@ -78,6 +89,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,6 +108,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.stateDescription
@@ -106,9 +120,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.core.content.FileProvider
 import androidx.core.content.edit
+import androidx.core.graphics.toColorInt
 import com.bambouville.tessera.core.bridge.CoreBridge
 import com.bambouville.tessera.core.bridge.CoreBridgeState
 import com.bambouville.tessera.core.bridge.SharedInputEncoding
@@ -147,6 +163,7 @@ import com.bambouville.tessera.data.continuity.SessionRestorePresentationPolicy
 import com.bambouville.tessera.data.continuity.PendingContinuationRecovery
 import com.bambouville.tessera.data.continuity.isFreshAt
 import com.bambouville.tessera.data.continuity.normalizedRestoreTransportKind
+import com.bambouville.tessera.feature.hosts.HostListRequest
 import com.bambouville.tessera.feature.hosts.HostListScreen
 import com.bambouville.tessera.feature.hosts.IdentityListScreen
 import com.bambouville.tessera.feature.hosts.KnownHostsScreen
@@ -182,7 +199,6 @@ import com.bambouville.tessera.onboarding.OnboardingTarget
 import com.bambouville.tessera.onboarding.onboardingAnchor
 import com.bambouville.tessera.onboarding.rememberOnboardingController
 import com.bambouville.tessera.files.PendingShareUpload
-import com.bambouville.tessera.files.RemoteFilesConstants
 import com.bambouville.tessera.files.SelectedPathIntent
 import com.bambouville.tessera.files.ShareTextMode
 import com.bambouville.tessera.files.ShareUploadDestination
@@ -236,6 +252,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
@@ -316,6 +333,10 @@ class MainActivity : ComponentActivity() {
     // Start fail-closed until the persisted policy is loaded; this prevents protected host data
     // from flashing for one composition on process launch.
     private val locked = MutableStateFlow(true)
+    private fun setLocked(value: Boolean) {
+        LiveSessionStore.get().setReconnectLocked(value)
+        locked.value = value
+    }
     private val appLockError = MutableStateFlow<String?>(null)
     private lateinit var preferences: AndroidAppPreferences
     private lateinit var diagnostics: DiagnosticLogStore
@@ -336,6 +357,10 @@ class MainActivity : ComponentActivity() {
         // Fail closed until the persisted app-switcher policy loads below.
         setRecentsScreenshotEnabled(false)
         applyDebugAcceptanceKeepAwake(intent)
+        if (BuildConfig.DEBUG) {
+            FixtureConnectLaunch.initialize(applicationContext)
+            if (savedInstanceState == null) FixtureConnectLaunch.accept(intent)
+        }
         diagnostics = DiagnosticLogStore(applicationContext)
         diagnostics.record(
             "app_launch",
@@ -345,6 +370,11 @@ class MainActivity : ComponentActivity() {
                 "device" to "${Build.MANUFACTURER} ${Build.MODEL}",
             ),
         )
+        setLocked(true)
+        LiveSessionStore.get().apply {
+            observeReconnectNetwork(applicationContext)
+            observeReconnectHealth(agentRuntime.presenter::sessionReconnectHealthy)
+        }
         preferences = AndroidAppPreferences(applicationContext)
         lifecycleScope.launch {
             preferences.values.collectLatest { value ->
@@ -353,7 +383,7 @@ class MainActivity : ComponentActivity() {
                 setRecentsScreenshotEnabled(!value.hidesContentInAppSwitcher)
                 val becameEnabled = value.appLockEnabled && !appLockEnabled
                 appLockEnabled = value.appLockEnabled
-                if (becameEnabled || !value.appLockEnabled) locked.value = value.appLockEnabled
+                if (becameEnabled || !value.appLockEnabled) setLocked(value.appLockEnabled)
             }
         }
         savedInstanceState?.let { saved ->
@@ -373,6 +403,7 @@ class MainActivity : ComponentActivity() {
                 val notificationTarget by agentRuntime.notificationTarget.collectAsState()
                 CompositionLocalProvider(
                     LocalArtifactOpener provides artifactsStore,
+                    com.bambouville.tessera.design.LocalChangesetAccess provides artifactsStore,
                     LocalArtifactsStore provides artifactsStore,
                 ) {
                     FoundationScreen(
@@ -402,6 +433,7 @@ class MainActivity : ComponentActivity() {
                         agentSessions = agentRuntime.sessions,
                         agentIntegration = agentRuntime.integration,
                         agentPresenter = agentRuntime.presenter,
+                        agentPermissionRequest = agentRuntime.notificationPermissionRequest,
                         notificationThreadKey = notificationTarget?.threadKey,
                         notificationPrearmedAnswer = notificationTarget?.prearmedAnswer ?: false,
                         onNotificationThreadConsumed = agentRuntime::consumeNotificationTarget,
@@ -410,6 +442,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) artifactsStore.trimReadingMemory()
     }
 
     override fun onStop() {
@@ -431,13 +469,14 @@ class MainActivity : ComponentActivity() {
         if (realBackground) {
             // The local pairing listener is foreground-only even when app lock is disabled.
             pairingCoordinator?.applicationDidLock()
-            if (appLockEnabled) locked.value = true
+            if (appLockEnabled) setLocked(true)
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (BuildConfig.DEBUG) FixtureConnectLaunch.accept(intent)
         applyDebugAcceptanceKeepAwake(intent)
         acceptShareIntent(intent)
         AgentNotificationContract.parse(intent)?.let(agentRuntime::handleNotification)
@@ -557,7 +596,7 @@ class MainActivity : ComponentActivity() {
         if (unlockPrompt?.isActive == true || !canConfirmDeviceOwner(this)) return
         unlockPrompt = lifecycleScope.launch {
             if (confirmDeviceOwner(this@MainActivity, getString(R.string.app_lock_title), getString(R.string.app_lock_body))) {
-                locked.value = false
+                setLocked(false)
             }
         }
     }
@@ -571,7 +610,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             preferences.updateAppLockEnabled(enabled)
             appLockEnabled = enabled
-            locked.value = enabled
+            setLocked(enabled)
             if (enabled) requestUnlock()
         }
     }
@@ -627,12 +666,14 @@ private fun FoundationScreen(
     agentSessions: LiveAgentSessionRegistry,
     agentIntegration: AgentSessionIntegrationCoordinator,
     agentPresenter: AgentCenterPresenter,
+    agentPermissionRequest: AgentNotificationPermissionRequestState,
     notificationThreadKey: String?,
     notificationPrearmedAnswer: Boolean,
     onNotificationThreadConsumed: () -> Unit,
     artifactsStore: ArtifactsStore,
 ) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val compositionScope = rememberCoroutineScope()
     val testBellPaneTitle = stringResource(R.string.app_test_bell_pane)
     // Settings' pickers, pairing camera and permission sheets share one slot
@@ -642,7 +683,7 @@ private fun FoundationScreen(
         AndroidHostRepository(context.applicationContext)
     }
     val knownHostsRepository = remember(context) {
-        AndroidKnownHostsRepository(context.applicationContext)
+        FixtureConnectLaunch.knownHosts(AndroidKnownHostsRepository(context.applicationContext))
     }
     val identityRepository = remember(context) {
         AndroidIdentityRepository(context.applicationContext)
@@ -662,7 +703,12 @@ private fun FoundationScreen(
     }
     DisposableEffect(bellController) { onDispose(bellController::close) }
     val bellUnread by bellController.unread.state.collectAsState()
-    val appPreferences by preferences.values.collectAsState(initial = AppPreferences())
+    // Null until DataStore's first read. Agent Center defaults on, so until a
+    // stored "off" has had the chance to load it stays off: no discovery,
+    // probe or Agents tab for someone who turned it off.
+    val loadedPreferences: AppPreferences? by preferences.values.collectAsState(initial = null)
+    val appPreferences = loadedPreferences ?: AppPreferences()
+    val agentCenterEnabled = loadedPreferences?.agentCenterEnabled == true
     val onboardingController = rememberOnboardingController(preferences)
     var bellPermissionRefresh by remember { mutableIntStateOf(0) }
     val bellPermissionLauncher = rememberLauncherForActivityResult(
@@ -701,7 +747,9 @@ private fun FoundationScreen(
     /** The thread behind each session's latest transcript path, for the reveal that may follow. */
     val transcriptSelectionThreads = remember { mutableMapOf<String, Pair<Long, AgentThreadDetail>>() }
     val agentState by agentPresenter.state.collectAsState()
+    val hasDiscoveredAgent by agentPresenter.hasDiscoveredAgent.collectAsState()
     val paneAgentProviders by agentPresenter.paneAgentProviders.collectAsState()
+    val paneThreads by agentPresenter.paneThreads.collectAsState()
     val liveSessionIds = sessionStore.sessionIds
     val liveSessionCreatedAt = sessionStore.createdAt
     /**
@@ -732,11 +780,33 @@ private fun FoundationScreen(
     // With the store: an Activity rebuilt around live sessions comes back to
     // the tab the user was looking at rather than to the session list.
     var presentedHostId by sessionStore.presentedHost
+    var paneThreadReturnHostId by remember { mutableStateOf<String?>(null) }
     var selectedTab by remember { mutableStateOf(CompactRootTab.Hosts) }
+    val agentReconnectSessions by agentPresenter.reconnectSessionIds.collectAsState()
+    val agentsShown = agentCenterEnabled && presentedHostId == null && selectedTab == CompactRootTab.Agents
+    val reconnectableAgentSessions = liveSessionIds.values.toSet()
+    LaunchedEffect(reconnectableAgentSessions) {
+        agentPresenter.setReconnectableSessions(reconnectableAgentSessions)
+    }
+    LaunchedEffect(agentsShown, agentReconnectSessions) {
+        sessionStore.setAgentCenterReconnectDemand(if (agentsShown) agentReconnectSessions else emptySet())
+    }
+    var compactAgentThreadVisible by remember { mutableStateOf(false) }
     var settingsDestination by remember { mutableStateOf<SettingsDestination?>(null) }
     var settingsReturnTab by remember { mutableStateOf(CompactRootTab.Hosts) }
+    // Edit or Delete asked for from outside the hosts list (the Sessions menu,
+    // a session's "edit host"); the list opens its own editor or confirmation.
+    var hostListRequest by remember { mutableStateOf<HostListRequest?>(null) }
 
-    fun selectRootTab(tab: CompactRootTab, destination: SettingsDestination? = null) {
+    fun presentSession(hostId: String?) {
+        paneThreadReturnHostId = null
+        presentedHostId = hostId
+    }
+
+    fun selectRootTab(tab: CompactRootTab, destination: SettingsDestination? = null,
+        fromSessionHostId: String? = null) {
+        paneThreadReturnHostId = com.bambouville.tessera.feature.session.paneThreadReturnHostForNavigation(
+            fromSessionHostId, tab == CompactRootTab.Agents, presentedHostId, liveSessions.map { it.id }.toSet())
         if (tab == CompactRootTab.Settings && selectedTab != CompactRootTab.Settings) {
             settingsReturnTab = selectedTab
         }
@@ -751,6 +821,61 @@ private fun FoundationScreen(
     }
     LaunchedEffect(liveSessionCwds.toMap()) {
         artifactsStore.updateDirectories(liveSessionCwds.toMap())
+    }
+    LaunchedEffect(artifactsStore, agentPresenter, agentCenterEnabled) {
+        artifactsStore.reconcileDocumentReview = { record ->
+            val current = agentPresenter.state.value
+            val detail = current.projectedDetails[record.recipient] ?: current.detail?.takeIf { it.row.key == record.recipient }
+            detail?.outgoingMessages?.any { message ->
+                com.bambouville.tessera.feature.agentcenter.documentReviewOutgoingAccepted(record.outgoingId, message)
+            } == true
+        }
+        artifactsStore.sendDocumentReview = { record, beforeWrite ->
+            val visible = agentPresenter.state.value
+            val current = if (visible.projectedDetails[record.recipient] != null || visible.detail?.row?.key == record.recipient) visible else {
+                agentPresenter.select(record.recipient)
+                kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                    agentPresenter.state.first { it.projectedDetails[record.recipient] != null || it.detail?.row?.key == record.recipient }
+                } ?: agentPresenter.state.value
+            }
+            val detail = current.projectedDetails[record.recipient] ?: current.detail?.takeIf { it.row.key == record.recipient }
+            when {
+                detail == null -> ChangesetReviewDelivery.NotDelivered
+                // The recipient's detail loaded only now: its journaled lease
+                // may already be there, so never type the pointer twice.
+                detail.outgoingMessages.any {
+                    com.bambouville.tessera.feature.agentcenter.documentReviewOutgoingAccepted(record.outgoingId, it)
+                } -> ChangesetReviewDelivery.Delivered
+                else -> agentPresenter.submitChangesetReview(detail, record.pointer, beforeWrite)
+            }
+        }
+        artifactsStore.sendChangesetReview = { id, pointer ->
+            val visible = agentPresenter.state.value
+            val current = if (visible.projectedDetails[id] != null || visible.detail?.row?.key == id) visible else {
+                // Resolve the chosen live thread through the existing selection/proof path.
+                agentPresenter.select(id)
+                kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                    agentPresenter.state.first { it.projectedDetails[id] != null || it.detail?.row?.key == id }
+                } ?: agentPresenter.state.value
+            }
+            val detail = current.projectedDetails[id] ?: current.detail?.takeIf { it.row.key == id }
+            if (detail == null) ChangesetReviewDelivery.NotDelivered else agentPresenter.submitChangesetReview(detail, pointer)
+        }
+        // A refused review names Agent Center's own reason, such as unsent
+        // text in the agent's prompt or another action still running.
+        artifactsStore.reviewRefusalDetail = { id -> agentPresenter.lastReviewSendRefusal(id) }
+        val statuses = mutableMapOf<String, String>()
+        agentPresenter.state.collect { current ->
+            val details = listOfNotNull(current.detail).associateBy { it.row.key } + current.projectedDetails // projected wins, as before
+            artifactsStore.updateReviewAgents(agentCenterEnabled, current.threads.filter { it.status != "finished" && it.actionAvailable }.map { row ->
+                com.bambouville.tessera.feature.artifacts.ChangesetAgentChoice(row.key, row.title, row.hostID,
+                    details[row.key]?.provenDirectories?.singleOrNull(), row.status == "working")
+            })
+            statuses.keys.retainAll(current.threads.mapTo(HashSet()) { it.key })
+            current.threads.forEach { row ->
+                if (statuses.put(row.key, row.status) == "working" && row.status != "working") artifactsStore.reviewTurnEnded(row.hostID)
+            }
+        }
     }
     LaunchedEffect(artifactsStore, agentPresenter) {
         val observed = mutableMapOf<String, com.bambouville.tessera.feature.agentcenter.AgentThreadDetail>()
@@ -872,8 +997,30 @@ private fun FoundationScreen(
         // A wake can restore several sessions in one pass, and each one calling
         // itself the presented host would walk the user through every tab
         // before landing on an arbitrary last one.
-        if (presents) presentedHostId = host.id
+        if (presents) presentSession(host.id)
         if (presents && explicitOpen) sessionStore.requestExplicitOpen(host.id)
+    }
+
+    val fixtureRequest by FixtureConnectLaunch.pending.collectAsState()
+    LaunchedEffect(fixtureRequest, locked, startupRestoreResolved, coreState) {
+        val request = fixtureRequest ?: return@LaunchedEffect
+        if (!BuildConfig.DEBUG || locked || !startupRestoreResolved || coreState !is CoreBridgeState.Ready) return@LaunchedEffect
+        FixtureConnectLaunch.connect(request, hostRepository, identityRepository) { host ->
+            val previous = liveSessionStates[host.id]
+            val shouldStart = previous == null || previous == SshSessionUiState.Disconnected
+            // The UI gate also handles existing disconnected tabs and reveals
+            // connected ones without redialling them.
+            openHost(host, connectOnPresent = true, explicitOpen = true)
+            if (shouldStart) {
+                // Each selected array entry must compose as presented long enough
+                // to consume the ordinary UI Connect request before opening the next.
+                checkNotNull(withTimeoutOrNull(15_000) {
+                    androidx.compose.runtime.snapshotFlow { liveSessionStates[host.id] }
+                        .first { it != null && it != SshSessionUiState.Disconnected }
+                }) { "Fixture launch did not start" }
+            }
+            shouldStart
+        }
     }
 
     /** The live tab an agent thread is bound to, only while its transport is connected. */
@@ -943,7 +1090,7 @@ private fun FoundationScreen(
             val selectedHostId = restorable.firstOrNull { (_, snapshot) ->
                 snapshot.sessionId == selectedSessionId
             }?.first?.id ?: restorable.firstOrNull()?.first?.id
-            presentedHostId = selectedHostId
+            presentSession(selectedHostId)
             if (selectedHostId == null) selectRootTab(CompactRootTab.Sessions)
         } else {
             // Mid-wake the user may be looking at a session already. Only claim
@@ -951,7 +1098,7 @@ private fun FoundationScreen(
             // they left off on.
             if (presentedHostId == null) {
                 restorable.firstOrNull { (_, snapshot) -> snapshot.sessionId == selectedSessionId }
-                    ?.let { (host, _) -> presentedHostId = host.id }
+                    ?.let { (host, _) -> presentSession(host.id) }
             }
         }
         return restorable.size
@@ -1596,16 +1743,20 @@ private fun FoundationScreen(
             }
         }
     }
-    LaunchedEffect(appPreferences.agentCenterEnabled) {
-        agentPresenter.setEnabled(appPreferences.agentCenterEnabled)
-        agentIntegration.setEnabled(appPreferences.agentCenterEnabled)
-        if (!appPreferences.agentCenterEnabled && selectedTab == CompactRootTab.Agents) {
+    LaunchedEffect(agentCenterEnabled) {
+        agentPresenter.setEnabled(agentCenterEnabled)
+        agentIntegration.setEnabled(agentCenterEnabled)
+        if (!agentCenterEnabled && selectedTab == CompactRootTab.Agents) {
             selectRootTab(CompactRootTab.Hosts)
         }
     }
-    LaunchedEffect(notificationThreadKey, notificationPrearmedAnswer) {
+    val preferencesLoaded = loadedPreferences != null
+    LaunchedEffect(notificationThreadKey, notificationPrearmedAnswer, preferencesLoaded) {
         notificationThreadKey ?: return@LaunchedEffect
-        if (!appPreferences.agentCenterEnabled) {
+        // A cold start from a notification arrives before the first read:
+        // wait for it rather than drop the thread as if Agent Center were off.
+        if (!preferencesLoaded) return@LaunchedEffect
+        if (!agentCenterEnabled) {
             onNotificationThreadConsumed()
             return@LaunchedEffect
         }
@@ -1619,7 +1770,7 @@ private fun FoundationScreen(
     LaunchedEffect(presentedHostId) {
         presentedHostId?.let { liveSessionLastTouched[it] = System.currentTimeMillis() }
     }
-    val programStatusAgents = if (appPreferences.agentCenterEnabled) {
+    val programStatusAgents = if (agentCenterEnabled) {
         programStatusAgentInput(agentState, liveSessions.mapNotNull { host ->
             liveSessionIds[host.id]?.let { host.id to it }
         }.toMap())
@@ -1628,7 +1779,7 @@ private fun FoundationScreen(
     SideEffect {
         programStatusCenter.onOpenTerminal = { hostId, windowId, paneId ->
             if (liveSessions.any { it.id == hostId } && liveSessionIds[hostId] != null) {
-                presentedHostId = hostId
+                presentSession(hostId)
                 programStatusFocusRequests[hostId] = ProgramStatusFocusRequest(windowId, paneId, System.nanoTime())
             }
         }
@@ -1662,8 +1813,36 @@ private fun FoundationScreen(
             it is SshSessionUiState.AwaitingHostKey || it is SshSessionUiState.AwaitingCredential ||
                 it is SshSessionUiState.AwaitingOwnerAuthorization
         }
+    AgentNotificationPermissionEffect(
+        preferences = loadedPreferences,
+        permissionGranted = remember(bellPermissionRefresh) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        },
+        // A denial from an earlier app version has no local automatic receipt.
+        permissionPreviouslyDenied = remember(activity, bellPermissionRefresh) {
+            activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
+        },
+        appActive = appActive,
+        blockingUIVisible = onboardingBlocked ||
+            !onboardingController.automaticPresentationDecided ||
+            onboardingController.phase != com.bambouville.tessera.onboarding.OnboardingPhase.Inactive,
+        trigger = when {
+            agentCenterEnabled && presentedHostId == null && selectedTab == CompactRootTab.Agents ->
+                AgentNotificationPermissionTrigger.AgentsTab
+            hasDiscoveredAgent -> AgentNotificationPermissionTrigger.FirstAgent
+            else -> AgentNotificationPermissionTrigger.None
+        },
+        requestState = agentPermissionRequest,
+        claimAutoAsk = preferences::claimAgentNotificationPermissionAutoAsk,
+        requestPermission = { bellPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+    )
+    // Compose root callbacks before their screens: later, enabled child
+    // callbacks (thread detail, settings subpages, onboarding) take priority.
+    BackHandler(enabled = presentedHostId == null && selectedTab == CompactRootTab.Agents && !locked) {
+        selectRootTab(CompactRootTab.Hosts)
+    }
     BackHandler(enabled = presentedHostId == null && selectedTab == CompactRootTab.Settings && !locked) {
-        val returnTab = settingsReturnTab.takeIf { it != CompactRootTab.Agents || appPreferences.agentCenterEnabled }
+        val returnTab = settingsReturnTab.takeIf { it != CompactRootTab.Agents || agentCenterEnabled }
             ?: CompactRootTab.Hosts
         selectRootTab(returnTab)
     }
@@ -1677,13 +1856,25 @@ private fun FoundationScreen(
                 when (target) {
                     OnboardingTarget.AddHost, OnboardingTarget.Hosts -> CompactRootTab.Hosts
                     OnboardingTarget.Sessions -> CompactRootTab.Sessions
-                    OnboardingTarget.Agents -> if (appPreferences.agentCenterEnabled) CompactRootTab.Agents else CompactRootTab.Hosts
+                    OnboardingTarget.Agents -> if (agentCenterEnabled) CompactRootTab.Agents else CompactRootTab.Hosts
                     OnboardingTarget.Artifacts -> CompactRootTab.Artifacts
                     OnboardingTarget.Settings -> CompactRootTab.Settings
                 },
             )
         },
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().onPreviewKeyEvent { event ->
+            val key = event.nativeKeyEvent
+            if (!locked && presentedHostId == null && selectedTab == CompactRootTab.Agents &&
+                com.bambouville.tessera.feature.session.isPaneThreadShortcut(key.keyCode, key.action,
+                    key.isMetaPressed, key.isShiftPressed, key.isCtrlPressed, key.isAltPressed, key.repeatCount)) {
+                val target = com.bambouville.tessera.feature.session.paneThreadReturnHostForNavigation(
+                    paneThreadReturnHostId, true, presentedHostId, liveSessions.map { it.id }.toSet())
+                if (target != null) {
+                    presentSession(target)
+                    true
+                } else false
+            } else false
+        },
     ) {
         when (val state = coreState) {
             is CoreBridgeState.Ready -> {
@@ -1702,7 +1893,14 @@ private fun FoundationScreen(
                             bellPreferences = appPreferences.toBellPreferences(),
                             liveSessionId = liveSessionIds[sessionHost.id] ?: sessionHost.id,
                             agentSessions = agentSessions,
-                            paneAgentProviders = if (appPreferences.agentCenterEnabled) paneAgentProviders else emptyMap(),
+                            paneAgentProviders = if (agentCenterEnabled) paneAgentProviders else emptyMap(),
+                            paneThreads = if (agentCenterEnabled) paneThreads else emptyMap(),
+                            onOpenPaneThread = { key, pane ->
+                                if (agentPresenter.openPaneThread(key, pane)) {
+                                    presentedHostId = null
+                                    selectRootTab(CompactRootTab.Agents, fromSessionHostId = sessionHost.id)
+                                }
+                            },
                             programStatusCenter = programStatusCenter,
                             programStatusEnabled = appPreferences.programStatusEnabled,
                             programStatusAgents = programStatusAgents,
@@ -1725,10 +1923,10 @@ private fun FoundationScreen(
                                         presentedHostId == null && selectedTab == CompactRootTab.Agents) openAgentTerminal(thread)
                                 }
                             },
-                            onOpenAgentCenter = if (appPreferences.agentCenterEnabled) {
+                            onOpenAgentCenter = if (agentCenterEnabled) {
                                 {
                                     presentedHostId = null
-                                    selectRootTab(CompactRootTab.Agents)
+                                    selectRootTab(CompactRootTab.Agents, fromSessionHostId = sessionHost.id)
                                 }
                             } else null,
                             sessions = sessionStore,
@@ -1751,6 +1949,7 @@ private fun FoundationScreen(
                             terminalBackgroundFillMode = appPreferences.terminalBackgroundFillMode,
                             smoothScrollingEnabled = appPreferences.smoothScrollingEnabled,
                             smoothScrollingSpeed = appPreferences.smoothScrollingSpeed,
+                            filesReaperDays = appPreferences.filesReaperDays,
                             onTerminalTextSizeChanged = { size ->
                                 compositionScope.launch { preferences.updateTerminalTextSize(size) }
                             },
@@ -1772,6 +1971,7 @@ private fun FoundationScreen(
                             },
                             onEditHost = {
                                 presentedHostId = null
+                                hostListRequest = HostListRequest(sessionHost.id, HostListRequest.Action.Edit)
                                 selectRootTab(CompactRootTab.Hosts)
                             },
                             onContinueOnAnotherDevice = {
@@ -1780,7 +1980,7 @@ private fun FoundationScreen(
                                 selectRootTab(CompactRootTab.Settings, SettingsDestination.Pairing)
                             },
                             switcherSessions = switcherSessions,
-                            onSelectSession = { hostId -> presentedHostId = hostId },
+                            onSelectSession = { hostId -> presentSession(hostId) },
                             onStateChanged = { nextState ->
                                 val pairingAttempt = pairingAttemptOverrides[sessionHost.id]
                                 if (pairingAttempt != null &&
@@ -1806,6 +2006,7 @@ private fun FoundationScreen(
                                     // one place. A tab removed without closing
                                     // its controller would leave a process-held
                                     // transport nothing on screen can reach.
+                                    if (paneThreadReturnHostId == sessionHost.id) paneThreadReturnHostId = null
                                     sessionStore.close(sessionHost.id)
                                     programStatusCenter.remove(sessionHost.id)
                                     programStatusFocusRequests.remove(sessionHost.id)
@@ -1839,10 +2040,33 @@ private fun FoundationScreen(
                     }
                 }
                 if (presentedHostId == null) {
+            // Ends a session the user dismissed from a list (Sessions or Hosts).
+            fun closeSession(hostId: String) {
+                // An explicit dismissal retires its entry, or an open window
+                // reopens the session the user just closed.
+                liveSessionIds[hostId]?.let { restoreWindow.retire(listOf(it)) }
+                // The session is over: the transport goes with the tab, which
+                // is the whole difference between this and a window the system
+                // happened to rebuild.
+                if (paneThreadReturnHostId == hostId) paneThreadReturnHostId = null
+                sessionStore.close(hostId)
+                programStatusCenter.remove(hostId)
+                programStatusFocusRequests.remove(hostId)
+                liveSessionStates.remove(hostId)
+                liveSessionTransportReachable.remove(hostId)
+                restoreOnMountHostIds.remove(hostId)
+                hostOpenConnectRequests.remove(hostId)
+                restoreReconnectRequests.remove(hostId)
+                compositionScope.launch {
+                    restoreRepository.deleteForHost(hostId)
+                    foregroundRestoreStore.removeForHost(hostId)
+                }
+            }
             CompactRootScaffold(
                 selectedTab = selectedTab,
-                agentCenterEnabled = appPreferences.agentCenterEnabled,
+                agentCenterEnabled = agentCenterEnabled,
                 programAttention = programAttentionCounts,
+                hideBottomBar = selectedTab == CompactRootTab.Agents && compactAgentThreadVisible,
                 onSelect = { selectRootTab(it) },
                 modifier = Modifier.fillMaxSize().zIndex(1f),
             ) { padding ->
@@ -1853,6 +2077,9 @@ private fun FoundationScreen(
                         connectedHostIds = connectedHostIds,
                         liveForwarding = sessionStore::forwarding,
                         addHostButtonModifier = Modifier.onboardingAnchor(OnboardingTarget.AddHost),
+                        onDisconnectHost = { host -> closeSession(host.id) },
+                        request = hostListRequest,
+                        onRequestHandled = { hostListRequest = null },
                                 onOpenHost = { host ->
                                     openHost(host, connectOnPresent = true, explicitOpen = true)
                                 },
@@ -1900,32 +2127,38 @@ private fun FoundationScreen(
                                         openHost(host, connectOnPresent = true, explicitOpen = true)
                                     }
                                 },
-                                onCloseSession = { hostId ->
-                                    // An explicit dismissal retires its entry, or
-                                    // an open window reopens the session the user
-                                    // just closed.
-                                    liveSessionIds[hostId]?.let { restoreWindow.retire(listOf(it)) }
-                                    // The session is over: the transport goes
-                                    // with the tab, which is the whole
-                                    // difference between this and a window the
-                                    // system happened to rebuild.
-                                    sessionStore.close(hostId)
-                                    programStatusCenter.remove(hostId)
-                                    programStatusFocusRequests.remove(hostId)
-                                    liveSessionStates.remove(hostId)
-                                    liveSessionTransportReachable.remove(hostId)
-                                    restoreOnMountHostIds.remove(hostId)
-                                    hostOpenConnectRequests.remove(hostId)
-                                    restoreReconnectRequests.remove(hostId)
-                                    compositionScope.launch {
-                                        restoreRepository.deleteForHost(hostId)
-                                        foregroundRestoreStore.removeForHost(hostId)
-                                    }
+                                onCloseSession = { hostId -> closeSession(hostId) },
+                                // The hosts list owns the editor and the confirmed
+                                // delete (jump-host checks, forwarding cleanup).
+                                onEditHost = { hostId ->
+                                    hostListRequest = HostListRequest(hostId, HostListRequest.Action.Edit)
+                                    selectRootTab(CompactRootTab.Hosts)
+                                },
+                                onDeleteHost = { hostId ->
+                                    hostListRequest = HostListRequest(hostId, HostListRequest.Action.Delete)
+                                    selectRootTab(CompactRootTab.Hosts)
                                 },
                         modifier = Modifier.fillMaxSize().padding(padding),
                     )
                     CompactRootTab.Agents -> AgentCenterScreen(
                         presenter = agentPresenter,
+                        onCompactThreadVisibleChanged = { compactAgentThreadVisible = it },
+                        backNavigationEnabled = !locked,
+                        appLocked = locked,
+                        programStatusForThread = { detail ->
+                            val enabled = appPreferences.programStatusEnabled && agentCenterEnabled
+                            val current = agentPresenter.isTerminalBindingCurrent(detail)
+                            val carriers = liveSessions.mapNotNull { host -> liveSessionIds[host.id]?.let { host.id to it } }.toMap()
+                            // Collected once; the derived value recomposes the header only when
+                            // this thread's own resolved status changes, not on every pane's report.
+                            val sessions = programStatusCenter.sessions.collectAsState()
+                            val report by remember(detail.binding, detail.row.key, carriers, enabled, current) {
+                                androidx.compose.runtime.derivedStateOf {
+                                    programStatusForAgentThread(detail, carriers, sessions.value, enabled, current)
+                                }
+                            }
+                            report
+                        },
                         captureProtectionEnabled = appPreferences.hidesContentInAppSwitcher,
                         onOpenTerminal = ::openAgentTerminal,
                         isBoundSessionConnected = { detail -> connectedAgentSessionHost(detail) != null },
@@ -2039,6 +2272,9 @@ private fun FoundationScreen(
                             onProgramStatusEnabledChanged = { enabled ->
                                 compositionScope.launch { preferences.updateProgramStatusEnabled(enabled) }
                             },
+                            onFilesReaperDaysChanged = { days ->
+                                compositionScope.launch { preferences.updateFilesReaperDays(days) }
+                            },
                             onAccessoryBarKeysChanged = { keys ->
                                 compositionScope.launch { preferences.updateAccessoryBarKeys(keys) }
                             },
@@ -2097,11 +2333,28 @@ private fun FoundationScreen(
                             onHideContentInAppSwitcherChanged = { enabled ->
                                 compositionScope.launch { preferences.updateHideContentInAppSwitcher(enabled) }
                             },
+                            onAgentCenterNotifyInputChanged = { enabled ->
+                                compositionScope.launch { preferences.updateAgentCenterNotifyInputEnabled(enabled) }
+                            },
+                            onAgentCenterNotifyFinishedChanged = { enabled ->
+                                compositionScope.launch { preferences.updateAgentCenterNotifyFinishedEnabled(enabled) }
+                            },
+                            onAgentCenterNotifyDetailsChanged = { enabled ->
+                                compositionScope.launch { preferences.updateAgentCenterNotifyDetailsEnabled(enabled) }
+                            },
+                            onAgentCenterNotifyFailedChanged = { enabled ->
+                                compositionScope.launch { preferences.updateAgentCenterNotifyFailedEnabled(enabled) }
+                            },
                             onAgentCenterNotificationsChanged = { enabled ->
                                 compositionScope.launch { preferences.updateAgentCenterNotificationsEnabled(enabled) }
                                 if (enabled && !bellController.canPostNotifications()) {
                                     // This is an explicit Agent Center notification opt-in, not screen entry.
-                                    bellPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    compositionScope.launch {
+                                        requestAgentNotificationsExplicitly(
+                                            claimAutoAsk = preferences::claimAgentNotificationPermissionAutoAsk,
+                                            requestPermission = { bellPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                        )
+                                    }
                                 }
                             },
                             autoStartContinuationHost = hosts.firstOrNull {
@@ -2127,7 +2380,7 @@ private fun FoundationScreen(
                 ) {
                     TesseraLogoMark(size = 56.dp)
                     Text(
-                        text = stringResource(R.string.app_name).lowercase(),
+                        text = stringResource(R.string.app_name),
                         modifier = Modifier.padding(top = 18.dp),
                         style = TesseraType.page,
                         color = tokens.fg,
@@ -2260,7 +2513,7 @@ private fun FoundationScreen(
                     ?.sum(),
                 sharedText = payload.text,
                 targets = shareTargets,
-                reaperDays = RemoteFilesConstants.DEFAULT_REAPER_DAYS,
+                reaperDays = appPreferences.filesReaperDays,
                 initialTargetId = pendingShareTargetId,
                 rememberedDestination = { hostId ->
                     sharePreferences.getString(ShareUploadPolicy.rememberedDestinationKey(hostId), null)
@@ -2427,7 +2680,7 @@ private fun AppLockOverlay(onUnlock: () -> Unit, modifier: Modifier = Modifier) 
             verticalArrangement = Arrangement.Center,
         ) {
             TesseraEmptyState(
-                title = stringResource(R.string.app_lock_title).lowercase(),
+                title = stringResource(R.string.app_lock_title),
                 body = stringResource(R.string.app_lock_body),
                 icon = TesseraIcons.Lock,
                 action = {
@@ -2459,12 +2712,13 @@ internal fun CompactRootScaffold(
     onSelect: (CompactRootTab) -> Unit,
     modifier: Modifier = Modifier,
     programAttention: ProgramAttentionCounts = ProgramAttentionCounts(),
+    hideBottomBar: Boolean = false,
     content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit,
 ) {
     Scaffold(
         modifier = modifier,
         containerColor = LocalTesseraTokens.current.bg,
-        bottomBar = { CompactBottomBar(selectedTab, agentCenterEnabled, onSelect, programAttention) },
+        bottomBar = { if (!hideBottomBar) CompactBottomBar(selectedTab, agentCenterEnabled, onSelect, programAttention) },
         content = content,
     )
 }
@@ -2489,71 +2743,37 @@ private fun CompactBottomBar(
     programAttention: ProgramAttentionCounts,
 ) {
     val tokens = LocalTesseraTokens.current
-    Column(Modifier.background(tokens.panelBg)) {
-        TesseraHairline()
-        Row(
-            Modifier.fillMaxWidth().navigationBarsPadding().heightIn(min = 60.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CompactRootTab.entries.filter { it != CompactRootTab.Agents || agentCenterEnabled }.forEach { tab ->
-                val selected = tab == selectedTab
-                val tint = if (selected) tokens.accent else tokens.fgMuted
-                val attention = programAttention.takeIf { tab == CompactRootTab.Sessions && it.total > 0 }
-                val attentionSummary = attention?.let { programStatusCountSummary(it) }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 56.dp)
-                        .testTag("root-${tab.label}")
-                        .onboardingAnchor(
-                            when (tab) {
-                                CompactRootTab.Hosts -> OnboardingTarget.Hosts
-                                CompactRootTab.Sessions -> OnboardingTarget.Sessions
-                                CompactRootTab.Agents -> OnboardingTarget.Agents
-                                CompactRootTab.Artifacts -> OnboardingTarget.Artifacts
-                                CompactRootTab.Settings -> OnboardingTarget.Settings
-                            },
-                        )
-                        .clickable(role = Role.Tab) { onSelect(tab) }
-                        .semantics {
-                            this.selected = selected
-                            if (attention != null) stateDescription = "${attention.total} · $attentionSummary"
+    androidx.compose.material3.NavigationBar {
+        CompactRootTab.entries.filter { it != CompactRootTab.Agents || agentCenterEnabled }.forEach { tab ->
+            val attention = programAttention.takeIf { tab == CompactRootTab.Sessions && it.total > 0 }
+            val summary = attention?.let { programStatusCountSummary(it) }
+            NavigationBarItem(
+                selected = tab == selectedTab,
+                onClick = { onSelect(tab) },
+                label = { Text(stringResource(tab.titleRes)) },
+                icon = {
+                    androidx.compose.material3.BadgedBox(badge = {
+                        if (attention != null) androidx.compose.material3.Badge {
+                            Text(attention.total.toString())
                         }
-                        .padding(vertical = 8.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box {
-                        Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(24.dp))
-                        if (attention != null) {
-                            val badgeTone = when (attention.tone) {
-                                ProgramAttentionTone.NEEDS_INPUT -> tokens.amber
-                                ProgramAttentionTone.FAILED -> tokens.red
-                                ProgramAttentionTone.FINISHED -> tokens.green
-                                null -> tokens.fgDim
-                            }
-                            Text(
-                                attention.total.toString(),
-                                modifier = Modifier.align(Alignment.TopEnd)
-                                    .background(tokens.panelBg, RoundedCornerShape(6.dp))
-                                    .padding(horizontal = 3.dp),
-                                color = badgeTone,
-                                style = TesseraType.rowMicro,
-                            )
-                        }
-                    }
-                    Text(
-                        stringResource(tab.titleRes),
-                        modifier = Modifier.padding(top = 4.dp),
-                        color = tint,
-                        style = TesseraType.navLabel,
-                    )
-                }
-            }
+                    }) { Icon(tab.icon, contentDescription = null) }
+                },
+                modifier = Modifier.testTag("root-${tab.label}")
+                    .onboardingAnchor(when (tab) {
+                        CompactRootTab.Hosts -> OnboardingTarget.Hosts
+                        CompactRootTab.Sessions -> OnboardingTarget.Sessions
+                        CompactRootTab.Agents -> OnboardingTarget.Agents
+                        CompactRootTab.Artifacts -> OnboardingTarget.Artifacts
+                        CompactRootTab.Settings -> OnboardingTarget.Settings
+                    }).semantics {
+                        if (attention != null) stateDescription = "${attention.total} · $summary"
+                    },
+            )
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun SessionLandingScreen(
     hosts: List<SavedHost>,
@@ -2564,6 +2784,8 @@ private fun SessionLandingScreen(
     unreadSessionIds: Set<String>,
     onOpenHost: (SavedHost) -> Unit,
     onCloseSession: (String) -> Unit,
+    onEditHost: (String) -> Unit,
+    onDeleteHost: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = LocalTesseraTokens.current
@@ -2609,11 +2831,12 @@ private fun SessionLandingScreen(
                             null -> R.string.app_reconnect
                         },
                     )
+                    var actionsOpen by remember(host.id) { mutableStateOf(false) }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 68.dp)
-                            .clickable { onOpenHost(host) }
+                            .combinedClickable(onClick = { onOpenHost(host) }, onLongClick = { actionsOpen = true })
                             .padding(start = 18.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -2623,7 +2846,7 @@ private fun SessionLandingScreen(
                             Text(
                                 "${host.username}@${host.hostname}:${host.port}",
                                 color = tokens.fgMuted,
-                                style = TesseraType.rowMeta,
+                                style = TesseraType.code,
                                 maxLines = 1,
                             )
                             if (counts.total > 0) {
@@ -2639,11 +2862,37 @@ private fun SessionLandingScreen(
                             Spacer(Modifier.width(8.dp))
                         }
                         TesseraTag(label, tone = tone)
-                        TesseraIconButton(
-                            icon = TesseraIcons.Close,
-                            contentDescription = stringResource(R.string.app_session_close, host.displayName),
-                            onClick = { onCloseSession(host.id) },
-                        )
+                        Box {
+                            TesseraIconButton(
+                                icon = TesseraIcons.MoreVertical,
+                                contentDescription = stringResource(R.string.app_session_actions, host.displayName),
+                                onClick = { actionsOpen = true },
+                            )
+                            // Disconnect, then the Hosts list's own Edit and Delete
+                            // (styled as there); Delete opens that list's confirmation.
+                            androidx.compose.material3.DropdownMenu(actionsOpen, { actionsOpen = false }) {
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.app_session_disconnect)) },
+                                    onClick = { actionsOpen = false; onCloseSession(host.id) },
+                                    modifier = Modifier.testTag("sessions-row-disconnect"),
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(com.bambouville.tessera.feature.hosts.R.string.host_edit)) },
+                                    onClick = { actionsOpen = false; onEditHost(host.id) },
+                                    modifier = Modifier.testTag("sessions-row-edit-host"),
+                                )
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            stringResource(com.bambouville.tessera.feature.hosts.R.string.host_delete),
+                                            color = tokens.red,
+                                        )
+                                    },
+                                    onClick = { actionsOpen = false; onDeleteHost(host.id) },
+                                    modifier = Modifier.testTag("sessions-row-delete-host"),
+                                )
+                            }
+                        }
                     }
                     TesseraHairline(Modifier.padding(start = 66.dp))
                 }
@@ -2686,6 +2935,7 @@ private fun SettingsLandingScreen(
     onSmoothScrollingEnabledChanged: (Boolean) -> Unit,
     onSmoothScrollingSpeedChanged: (Float) -> Unit,
     onProgramStatusEnabledChanged: (Boolean) -> Unit,
+    onFilesReaperDaysChanged: (Int) -> Unit,
     onAccessoryBarKeysChanged: (List<String>) -> Unit,
     onModifierBehaviorChanged: (String) -> Unit,
     onModifierNotationChanged: (String) -> Unit,
@@ -2698,6 +2948,10 @@ private fun SettingsLandingScreen(
     onTestBell: () -> Unit,
     onAgentCenterEnabledChanged: (Boolean) -> Unit,
     onAgentCenterNotificationsChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyInputChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyFinishedChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyFailedChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyDetailsChanged: (Boolean) -> Unit,
     onHideContentInAppSwitcherChanged: (Boolean) -> Unit,
     autoStartContinuationHost: SavedHost?,
     onAutoStartConsumed: () -> Unit,
@@ -2752,28 +3006,40 @@ private fun SettingsLandingScreen(
         }
         null -> Unit
     }
-    // One long scroll mixed typography, colour, cursor, scrollback, background,
-    // scrolling and the accessory bar into a single "terminal" heading, and
-    // filed diagnostics under security. Sections are their own pages now, named
-    // as iOS names them where the same settings exist, so the landing screen is
-    // a map rather than a wall.
-    Column(modifier.background(tokens.bg).verticalScroll(rememberScrollState())) {
+    // Pages are named and grouped as iOS groups them (General · Connections ·
+    // Security · Tessera), so a setting lives under the same heading on both
+    // platforms and the landing screen is a map rather than a wall.
+    Column(modifier.background(tokens.bg)) {
         val current = section
         if (current == null) {
-            TesseraPageHeader(stringResource(R.string.app_tab_settings))
-            TesseraHairline()
-            SettingsSection.entries.forEach { entry ->
-                TesseraNavigationRow(
-                    title = stringResource(entry.title),
-                    subtitle = stringResource(entry.summary),
-                    onClick = {
-                        val opens = entry.opens
-                        if (opens != null) onDestinationChanged(opens) else section = entry
-                    },
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                TesseraPageHeader(stringResource(R.string.app_tab_settings))
+                TesseraHairline()
+                val groups = listOf(
+                    R.string.app_settings_group_general to listOf(SettingsSection.Appearance, SettingsSection.Themes,
+                        SettingsSection.Terminal, SettingsSection.Keyboard, SettingsSection.Bell, SettingsSection.Files),
+                    R.string.app_settings_group_connections to listOf(SettingsSection.Continuity, SettingsSection.Agents,
+                        SettingsSection.Pairing),
+                    R.string.app_settings_security to listOf(SettingsSection.Security, SettingsSection.Keys, SettingsSection.KnownHosts),
+                    // Unlimited hosts and Experimental stay hidden: this build has no host
+                    // limit and no experiments, and Settings hides what doesn't apply.
+                    R.string.app_name to listOf(SettingsSection.Diagnostics, SettingsSection.About),
                 )
-                TesseraHairline(Modifier.padding(start = 18.dp))
+                groups.forEach { (groupTitle, entries) ->
+                    SettingsSectionHeader(stringResource(groupTitle))
+                    entries.forEach { entry ->
+                        TesseraNavigationRow(
+                            title = stringResource(entry.title), subtitle = stringResource(entry.summary),
+                            modifier = Modifier.testTag("settings-${entry.name}"),
+                            onClick = {
+                                val opens = entry.opens
+                                if (opens != null) onDestinationChanged(opens) else section = entry
+                            },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
             }
-            Spacer(Modifier.height(24.dp))
             return@Column
         }
 
@@ -2783,163 +3049,141 @@ private fun SettingsLandingScreen(
             backContentDescription = stringResource(R.string.app_settings_back),
         )
         TesseraHairline()
-
-        if (current == SettingsSection.Appearance) {
-            AppearanceSettings(
-                preferences = preferences,
-                onExternalUiActiveChanged = onExternalUiActiveChanged,
-                onTerminalThemeChanged = onTerminalThemeChanged,
-                onTerminalFontChanged = onTerminalFontChanged,
-                onTerminalBackgroundUsesImageChanged = onTerminalBackgroundUsesImageChanged,
-                onTerminalBackgroundImageChanged = onTerminalBackgroundImageChanged,
-                onTerminalBackgroundDimChanged = onTerminalBackgroundDimChanged,
-                onTerminalBackgroundBlurChanged = onTerminalBackgroundBlurChanged,
-                onTerminalBackgroundFillModeChanged = onTerminalBackgroundFillModeChanged,
-            )
+        // Only the page scrolls: Back stays on screen, as Android top bars do.
+        // Inside the scroll, a long page such as Appearance carried it away.
+        key(current) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                when (current) {
+                    SettingsSection.Appearance -> AppearanceSettings(
+                        preferences = preferences,
+                        onTerminalFontChanged = onTerminalFontChanged,
+                        onTerminalTextSizeChanged = onTerminalTextSizeChanged,
+                    )
+                    SettingsSection.Themes -> ThemesSettings(
+                        preferences = preferences,
+                        onExternalUiActiveChanged = onExternalUiActiveChanged,
+                        onTerminalThemeChanged = onTerminalThemeChanged,
+                        onTerminalBackgroundUsesImageChanged = onTerminalBackgroundUsesImageChanged,
+                        onTerminalBackgroundImageChanged = onTerminalBackgroundImageChanged,
+                        onTerminalBackgroundDimChanged = onTerminalBackgroundDimChanged,
+                        onTerminalBackgroundBlurChanged = onTerminalBackgroundBlurChanged,
+                        onTerminalBackgroundFillModeChanged = onTerminalBackgroundFillModeChanged,
+                    )
+                    SettingsSection.Terminal -> TerminalSettings(
+                        preferences = preferences,
+                        onTerminalCursorStyleChanged = onTerminalCursorStyleChanged,
+                        onTerminalCursorBlinkChanged = onTerminalCursorBlinkChanged,
+                        onScrollbackLinesChanged = onScrollbackLinesChanged,
+                        onSmoothScrollingEnabledChanged = onSmoothScrollingEnabledChanged,
+                        onSmoothScrollingSpeedChanged = onSmoothScrollingSpeedChanged,
+                        onProgramStatusEnabledChanged = onProgramStatusEnabledChanged,
+                    )
+                    SettingsSection.Keyboard -> KeyboardSettings(
+                        preferences = preferences,
+                        onResizeTerminalWithKeyboardChanged = onResizeTerminalWithKeyboardChanged,
+                        onAccessoryBarKeysChanged = onAccessoryBarKeysChanged,
+                        onModifierBehaviorChanged = onModifierBehaviorChanged,
+                        onModifierNotationChanged = onModifierNotationChanged,
+                    )
+                    SettingsSection.Bell -> BellSettings(
+                        preferences = preferences,
+                        bellNotificationsAvailable = bellNotificationsAvailable,
+                        onBellSoundChanged = onBellSoundChanged,
+                        onBellVisualChanged = onBellVisualChanged,
+                        onBellNotificationChanged = onBellNotificationChanged,
+                        onOpenBellNotificationSettings = onOpenBellNotificationSettings,
+                        onTestBell = onTestBell,
+                    )
+                    SettingsSection.Files -> FilesSettings(
+                        reaperDays = preferences.filesReaperDays,
+                        onReaperDaysChanged = onFilesReaperDaysChanged,
+                    )
+                    SettingsSection.Continuity -> ContinuitySettings(
+                        sessionRestorePolicy = sessionRestorePolicy,
+                        usesCompactShell = usesCompactShell,
+                        onSessionRestorePolicyChanged = onSessionRestorePolicyChanged,
+                    )
+                    SettingsSection.Agents -> AgentsSettings(
+                        preferences = preferences,
+                        onAgentCenterEnabledChanged = onAgentCenterEnabledChanged,
+                        onAgentCenterNotificationsChanged = onAgentCenterNotificationsChanged,
+                        onAgentCenterNotifyInputChanged = onAgentCenterNotifyInputChanged,
+                        onAgentCenterNotifyFinishedChanged = onAgentCenterNotifyFinishedChanged,
+                        onAgentCenterNotifyFailedChanged = onAgentCenterNotifyFailedChanged,
+                        onAgentCenterNotifyDetailsChanged = onAgentCenterNotifyDetailsChanged,
+                    )
+                    SettingsSection.Security -> SecuritySettings(
+                        preferences = preferences,
+                        appLockError = appLockError,
+                        onAppLockChanged = onAppLockChanged,
+                        onHideContentInAppSwitcherChanged = onHideContentInAppSwitcherChanged,
+                    )
+                    SettingsSection.Unlimited -> UnlimitedHostsSettings()
+                    SettingsSection.Experimental -> ExperimentalSettings()
+                    SettingsSection.About -> AboutSettings()
+                    // Their landing rows open their own screens instead of a page.
+                    SettingsSection.Pairing, SettingsSection.Keys, SettingsSection.KnownHosts, SettingsSection.Diagnostics -> Unit
+                }
+                Spacer(Modifier.height(24.dp))
+            }
         }
-        if (current == SettingsSection.Terminal) {
-            TerminalSettings(
-                preferences = preferences,
-                onTerminalTextSizeChanged = onTerminalTextSizeChanged,
-                onTerminalCursorStyleChanged = onTerminalCursorStyleChanged,
-                onTerminalCursorBlinkChanged = onTerminalCursorBlinkChanged,
-                onScrollbackLinesChanged = onScrollbackLinesChanged,
-                onSmoothScrollingEnabledChanged = onSmoothScrollingEnabledChanged,
-                onSmoothScrollingSpeedChanged = onSmoothScrollingSpeedChanged,
-                onProgramStatusEnabledChanged = onProgramStatusEnabledChanged,
-            )
-        }
-        if (current == SettingsSection.Keyboard) {
-            KeyboardSettings(
-                preferences = preferences,
-                onResizeTerminalWithKeyboardChanged = onResizeTerminalWithKeyboardChanged,
-                onAccessoryBarKeysChanged = onAccessoryBarKeysChanged,
-                onModifierBehaviorChanged = onModifierBehaviorChanged,
-                onModifierNotationChanged = onModifierNotationChanged,
-            )
-        }
-        if (current == SettingsSection.Continuity) {
-            ContinuitySettings(
-                sessionRestorePolicy = sessionRestorePolicy,
-                usesCompactShell = usesCompactShell,
-                onDestinationChanged = onDestinationChanged,
-                onSessionRestorePolicyChanged = onSessionRestorePolicyChanged,
-            )
-        }
-        if (current == SettingsSection.Bell) {
-            BellSettings(
-                preferences = preferences,
-                bellNotificationsAvailable = bellNotificationsAvailable,
-                onBellSoundChanged = onBellSoundChanged,
-                onBellVisualChanged = onBellVisualChanged,
-                onBellNotificationChanged = onBellNotificationChanged,
-                onOpenBellNotificationSettings = onOpenBellNotificationSettings,
-                onTestBell = onTestBell,
-            )
-        }
-        if (current == SettingsSection.Security) {
-            SecuritySettings(
-                preferences = preferences,
-                appLockError = appLockError,
-                onAppLockChanged = onAppLockChanged,
-                onHideContentInAppSwitcherChanged = onHideContentInAppSwitcherChanged,
-            )
-        }
-        if (current == SettingsSection.Experimental) {
-            ExperimentalSettings(
-                preferences = preferences,
-                onAgentCenterEnabledChanged = onAgentCenterEnabledChanged,
-                onAgentCenterNotificationsChanged = onAgentCenterNotificationsChanged,
-            )
-        }
-        if (current == SettingsSection.About) {
-            AboutSettings()
-        }
-        Spacer(Modifier.height(24.dp))
     }
+}
+
+/** Material list subheader over one group of settings rows; TalkBack announces it as a heading. */
+@Composable
+private fun SettingsSectionHeader(text: String, modifier: Modifier = Modifier) {
+    TesseraKicker(
+        text,
+        modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp)
+            .semantics { heading() },
+    )
+}
+
+/** What a section is for, directly under its header. */
+@Composable
+private fun SettingsSectionNote(text: String) {
+    Text(
+        text,
+        style = TesseraType.rowMeta,
+        color = LocalTesseraTokens.current.fgMuted,
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 8.dp),
+    )
+}
+
+/** One choice in a single-choice list: a Material list item led by a radio button. */
+@Composable
+private fun SettingsRadioRow(
+    title: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    ListItem(
+        headlineContent = { Text(title) },
+        leadingContent = { RadioButton(selected = selected, onClick = null) },
+        trailingContent = trailing,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick),
+    )
 }
 
 @Composable
 private fun AppearanceSettings(
     preferences: AppPreferences,
-    onExternalUiActiveChanged: (Boolean) -> Unit,
-    onTerminalThemeChanged: (String) -> Unit,
     onTerminalFontChanged: (String) -> Unit,
-    onTerminalBackgroundUsesImageChanged: (Boolean) -> Unit,
-    onTerminalBackgroundImageChanged: (String?) -> Unit,
-    onTerminalBackgroundDimChanged: (Float) -> Unit,
-    onTerminalBackgroundBlurChanged: (Int) -> Unit,
-    onTerminalBackgroundFillModeChanged: (String) -> Unit,
-) {
-    val tokens = LocalTesseraTokens.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Text(stringResource(R.string.app_color_theme), style = TesseraType.rowTitle, color = tokens.fg)
-        Text(
-            stringResource(R.string.app_color_theme_subtitle),
-            style = TesseraType.rowMeta,
-            color = tokens.fgMuted,
-            modifier = Modifier.padding(top = 3.dp, bottom = 8.dp),
-        )
-        val themes = listOf("void", "graphite", "amber", "paper", "dracula", "nord")
-        TesseraSegmented(
-            options = listOf(stringResource(R.string.app_theme_automatic)),
-            selectedIndex = if (preferences.terminalThemeId == AutomaticTerminalThemeId) 0 else -1,
-            onSelect = { onTerminalThemeChanged(AutomaticTerminalThemeId) },
-        )
-        TesseraSegmented(
-            options = themes.take(3),
-            selectedIndex = themes.take(3).indexOf(preferences.terminalThemeId),
-            onSelect = { onTerminalThemeChanged(themes[it]) },
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        TesseraSegmented(
-            options = themes.drop(3),
-            selectedIndex = themes.drop(3).indexOf(preferences.terminalThemeId),
-            onSelect = { onTerminalThemeChanged(themes[it + 3]) },
-            modifier = Modifier.padding(top = 4.dp),
-        )
-    }
-    TesseraHairline(Modifier.padding(start = 18.dp))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Text(stringResource(R.string.app_terminal_font), style = TesseraType.rowTitle, color = tokens.fg)
-        Text(
-            stringResource(R.string.app_terminal_font_subtitle),
-            style = TesseraType.rowMeta,
-            color = tokens.fgMuted,
-            modifier = Modifier.padding(top = 3.dp, bottom = 8.dp),
-        )
-        TesseraTerminalFontPicker(
-            selectedId = TerminalFontCatalog.resolve(preferences.terminalFontId),
-            onSelect = onTerminalFontChanged,
-        )
-    }
-    TesseraHairline(Modifier.padding(start = 18.dp))
-    TerminalBackgroundSettings(
-        preferences = preferences,
-        onExternalUiActiveChanged = onExternalUiActiveChanged,
-        onUsesImageChanged = onTerminalBackgroundUsesImageChanged,
-        onImageChanged = onTerminalBackgroundImageChanged,
-        onDimChanged = onTerminalBackgroundDimChanged,
-        onBlurChanged = onTerminalBackgroundBlurChanged,
-        onFillModeChanged = onTerminalBackgroundFillModeChanged,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp),
-    )
-    TesseraHairline(Modifier.padding(start = 18.dp))
-}
-
-@Composable
-private fun TerminalSettings(
-    preferences: AppPreferences,
     onTerminalTextSizeChanged: (Int) -> Unit,
-    onTerminalCursorStyleChanged: (String) -> Unit,
-    onTerminalCursorBlinkChanged: (Boolean) -> Unit,
-    onScrollbackLinesChanged: (Int) -> Unit,
-    onSmoothScrollingEnabledChanged: (Boolean) -> Unit,
-    onSmoothScrollingSpeedChanged: (Float) -> Unit,
-    onProgramStatusEnabledChanged: (Boolean) -> Unit,
 ) {
     val tokens = LocalTesseraTokens.current
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+    // Face and size together, as iOS's Terminal Font section has them.
+    SettingsSectionHeader(stringResource(R.string.app_terminal_font))
+    SettingsSectionNote(stringResource(R.string.app_terminal_font_subtitle))
+    TesseraTerminalFontPicker(
+        selectedId = TerminalFontCatalog.resolve(preferences.terminalFontId),
+        onSelect = onTerminalFontChanged,
+        modifier = Modifier.padding(horizontal = 18.dp),
+    )
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.app_text_size), modifier = Modifier.weight(1f), style = TesseraType.rowTitle, color = tokens.fg)
             Text("${preferences.terminalTextSizeSp}sp", style = TesseraType.rowMeta, color = tokens.fgMuted)
@@ -2959,28 +3203,99 @@ private fun TerminalSettings(
             modifier = Modifier.padding(bottom = 10.dp),
         )
     }
-    TesseraHairline(Modifier.padding(start = 18.dp))
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
-        Text(stringResource(R.string.app_cursor), style = TesseraType.rowTitle, color = tokens.fg)
-        val styles = listOf("block", "bar", "underline")
-        TesseraSegmented(
-            options = listOf(
-                stringResource(R.string.app_cursor_block),
-                stringResource(R.string.app_cursor_bar),
-                stringResource(R.string.app_cursor_underline),
-            ),
-            selectedIndex = styles.indexOf(preferences.terminalCursorStyle).coerceAtLeast(0),
-            onSelect = { onTerminalCursorStyleChanged(styles[it]) },
+}
+
+@Composable
+private fun ThemesSettings(
+    preferences: AppPreferences,
+    onExternalUiActiveChanged: (Boolean) -> Unit,
+    onTerminalThemeChanged: (String) -> Unit,
+    onTerminalBackgroundUsesImageChanged: (Boolean) -> Unit,
+    onTerminalBackgroundImageChanged: (String?) -> Unit,
+    onTerminalBackgroundDimChanged: (Float) -> Unit,
+    onTerminalBackgroundBlurChanged: (Int) -> Unit,
+    onTerminalBackgroundFillModeChanged: (String) -> Unit,
+) {
+    SettingsSectionHeader(stringResource(R.string.app_color_theme))
+    SettingsSectionNote(stringResource(R.string.app_color_theme_subtitle))
+    Column(Modifier.selectableGroup()) {
+        SettingsRadioRow(
+            title = stringResource(R.string.app_theme_automatic),
+            selected = preferences.terminalThemeId == AutomaticTerminalThemeId,
+            onClick = { onTerminalThemeChanged(AutomaticTerminalThemeId) },
         )
+        TerminalTheme.all.forEach { theme ->
+            SettingsRadioRow(
+                // Theme names are proper names, the same in every language.
+                title = theme.id.replaceFirstChar { it.uppercaseChar() },
+                selected = preferences.terminalThemeId == theme.id,
+                onClick = { onTerminalThemeChanged(theme.id) },
+                trailing = { TerminalThemeSwatch(theme) },
+            )
+        }
     }
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    SettingsSectionHeader(stringResource(R.string.app_background))
+    TerminalBackgroundSettings(
+        preferences = preferences,
+        onExternalUiActiveChanged = onExternalUiActiveChanged,
+        onUsesImageChanged = onTerminalBackgroundUsesImageChanged,
+        onImageChanged = onTerminalBackgroundImageChanged,
+        onDimChanged = onTerminalBackgroundDimChanged,
+        onBlurChanged = onTerminalBackgroundBlurChanged,
+        onFillModeChanged = onTerminalBackgroundFillModeChanged,
+        modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 12.dp),
+        showsTitle = false,
+    )
+}
+
+/** A theme as a terminal shows it: its background with its text and cursor colours. Decorative. */
+@Composable
+private fun TerminalThemeSwatch(theme: TerminalTheme) {
+    val tokens = LocalTesseraTokens.current
+    val shape = RoundedCornerShape(8.dp)
+    Row(
+        Modifier.size(width = 44.dp, height = 28.dp).clip(shape)
+            .background(Color(theme.background.toColorInt()))
+            .border(1.dp, tokens.border, shape)
+            .clearAndSetSemantics {},
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(theme.foreground.toColorInt())))
+        Box(Modifier.size(10.dp).clip(CircleShape).background(Color(theme.cursor.toColorInt())))
+    }
+}
+
+@Composable
+private fun TerminalSettings(
+    preferences: AppPreferences,
+    onTerminalCursorStyleChanged: (String) -> Unit,
+    onTerminalCursorBlinkChanged: (Boolean) -> Unit,
+    onScrollbackLinesChanged: (Int) -> Unit,
+    onSmoothScrollingEnabledChanged: (Boolean) -> Unit,
+    onSmoothScrollingSpeedChanged: (Float) -> Unit,
+    onProgramStatusEnabledChanged: (Boolean) -> Unit,
+) {
+    val tokens = LocalTesseraTokens.current
+    SettingsSectionHeader(stringResource(R.string.app_cursor))
+    val styles = listOf("block", "bar", "underline")
+    TesseraSegmented(
+        options = listOf(
+            stringResource(R.string.app_cursor_block),
+            stringResource(R.string.app_cursor_bar),
+            stringResource(R.string.app_cursor_underline),
+        ),
+        selectedIndex = styles.indexOf(preferences.terminalCursorStyle).coerceAtLeast(0),
+        onSelect = { onTerminalCursorStyleChanged(styles[it]) },
+        modifier = Modifier.padding(horizontal = 18.dp).padding(bottom = 4.dp),
+    )
     TesseraToggleRow(
         title = stringResource(R.string.app_blink_cursor),
         subtitle = stringResource(R.string.app_blink_cursor_subtitle),
         checked = preferences.terminalCursorBlink,
         onCheckedChange = onTerminalCursorBlinkChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_scrolling))
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.app_scrollback), modifier = Modifier.weight(1f), style = TesseraType.rowTitle, color = tokens.fg)
@@ -3002,21 +3317,19 @@ private fun TerminalSettings(
             contentDescription = stringResource(R.string.app_scrollback_description),
         )
     }
-    TesseraHairline(Modifier.padding(start = 18.dp))
     SmoothScrollingSettings(
         enabled = preferences.smoothScrollingEnabled,
         speed = preferences.smoothScrollingSpeed,
         onEnabledChanged = onSmoothScrollingEnabledChanged,
         onSpeedChanged = onSmoothScrollingSpeedChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_status))
     TesseraToggleRow(
         title = stringResource(R.string.app_program_status),
         subtitle = stringResource(R.string.app_program_status_subtitle),
         checked = preferences.programStatusEnabled,
         onCheckedChange = onProgramStatusEnabledChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
 }
 
 @Composable
@@ -3027,43 +3340,38 @@ private fun KeyboardSettings(
     onModifierBehaviorChanged: (String) -> Unit,
     onModifierNotationChanged: (String) -> Unit,
 ) {
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_software_keyboard))
     TesseraToggleRow(
         title = stringResource(R.string.app_resize_with_keyboard),
         subtitle = stringResource(R.string.app_resize_with_keyboard_subtitle),
         checked = preferences.resizeTerminalWithKeyboard,
         onCheckedChange = onResizeTerminalWithKeyboardChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_accessory_bar))
     AccessoryBarEditor(
         persistedKeys = preferences.accessoryBarKeys,
         notation = preferences.modifierNotation,
         onKeysChanged = onAccessoryBarKeysChanged,
-        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    SettingsSectionHeader(stringResource(R.string.app_modifier_keys))
     ModifierBehaviorSettings(
         behavior = preferences.modifierBehavior,
         notation = preferences.modifierNotation,
         onBehaviorChanged = onModifierBehaviorChanged,
         onNotationChanged = onModifierNotationChanged,
-        modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+        modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
 }
 
 @Composable
 private fun ContinuitySettings(
     sessionRestorePolicy: SessionRestorePolicy,
     usesCompactShell: Boolean,
-    onDestinationChanged: (SettingsDestination?) -> Unit,
     onSessionRestorePolicyChanged: (SessionRestorePolicy) -> Unit,
 ) {
-    TesseraNavigationRow(
-        title = stringResource(R.string.app_pair_device),
-        subtitle = stringResource(R.string.app_pair_device_subtitle),
-        onClick = { onDestinationChanged(SettingsDestination.Pairing) },
-    )
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    // Pairing has its own row under Connections.
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_startup))
     if (usesCompactShell) {
         TesseraToggleRow(
             title = stringResource(R.string.app_restore_on_launch),
@@ -3097,7 +3405,6 @@ private fun ContinuitySettings(
             )
         }
     }
-    TesseraHairline(Modifier.padding(start = 18.dp))
 }
 
 @Composable
@@ -3110,20 +3417,19 @@ private fun BellSettings(
     onOpenBellNotificationSettings: () -> Unit,
     onTestBell: () -> Unit,
 ) {
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_bell))
     TesseraToggleRow(
         title = stringResource(R.string.app_bell_sound),
         subtitle = stringResource(R.string.app_bell_sound_subtitle),
         checked = preferences.bellSoundEnabled,
         onCheckedChange = onBellSoundChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
     TesseraToggleRow(
         title = stringResource(R.string.app_bell_visual),
         subtitle = stringResource(R.string.app_bell_visual_subtitle),
         checked = preferences.bellVisualEnabled,
         onCheckedChange = onBellVisualChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
     TesseraToggleRow(
         title = stringResource(R.string.app_bell_notify),
         subtitle = if (preferences.bellNotificationEnabled && !bellNotificationsAvailable) {
@@ -3151,7 +3457,31 @@ private fun BellSettings(
             compact = true,
         )
     }
-    TesseraHairline(Modifier.padding(start = 18.dp))
+}
+
+@Composable
+private fun FilesSettings(
+    reaperDays: Int,
+    onReaperDaysChanged: (Int) -> Unit,
+) {
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_cleanup))
+    SettingsSectionNote(stringResource(R.string.app_files_cleanup_subtitle))
+    // The same choices as iOS's Temp File Cleanup picker.
+    val choices = listOf(
+        0 to R.string.app_files_cleanup_off,
+        1 to R.string.app_files_cleanup_1_day,
+        7 to R.string.app_files_cleanup_7_days,
+        30 to R.string.app_files_cleanup_30_days,
+    )
+    Column(Modifier.selectableGroup()) {
+        choices.forEach { (days, label) ->
+            SettingsRadioRow(
+                title = stringResource(label),
+                selected = reaperDays == days,
+                onClick = { onReaperDaysChanged(days) },
+            )
+        }
+    }
 }
 
 @Composable
@@ -3161,6 +3491,7 @@ private fun SecuritySettings(
     onAppLockChanged: (Boolean) -> Unit,
     onHideContentInAppSwitcherChanged: (Boolean) -> Unit,
 ) {
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_unlock))
     TesseraToggleRow(
         title = stringResource(R.string.app_lock_setting),
         subtitle = stringResource(R.string.app_lock_setting_subtitle),
@@ -3173,7 +3504,7 @@ private fun SecuritySettings(
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 4.dp),
         )
     }
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_privacy))
     // Shows the effective policy: app lock forces it on, as on iOS.
     TesseraToggleRow(
         title = stringResource(R.string.app_hide_in_switcher),
@@ -3186,29 +3517,86 @@ private fun SecuritySettings(
         onCheckedChange = onHideContentInAppSwitcherChanged,
         enabled = !preferences.appLockEnabled,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
 }
 
 @Composable
-private fun ExperimentalSettings(
+private fun AgentsSettings(
     preferences: AppPreferences,
     onAgentCenterEnabledChanged: (Boolean) -> Unit,
     onAgentCenterNotificationsChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyInputChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyFinishedChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyFailedChanged: (Boolean) -> Unit,
+    onAgentCenterNotifyDetailsChanged: (Boolean) -> Unit,
 ) {
+    SettingsSectionHeader(stringResource(R.string.app_settings_group_general))
     TesseraToggleRow(
         title = stringResource(R.string.app_agent_center),
         subtitle = stringResource(R.string.app_agent_center_subtitle),
         checked = preferences.agentCenterEnabled,
         onCheckedChange = onAgentCenterEnabledChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_notifications))
     TesseraToggleRow(
         title = stringResource(R.string.app_agent_notifications),
         subtitle = stringResource(R.string.app_agent_notifications_subtitle),
         checked = preferences.agentCenterNotificationsEnabled,
         onCheckedChange = onAgentCenterNotificationsChanged,
     )
-    TesseraHairline(Modifier.padding(start = 18.dp))
+    TesseraToggleRow(
+        title = stringResource(R.string.app_agent_notify_input),
+        subtitle = stringResource(R.string.app_agent_notify_input_subtitle),
+        checked = preferences.agentCenterNotifyInputEnabled,
+        onCheckedChange = onAgentCenterNotifyInputChanged,
+        enabled = preferences.agentCenterEnabled && preferences.agentCenterNotificationsEnabled,
+    )
+    TesseraToggleRow(
+        title = stringResource(R.string.app_agent_notify_finished),
+        subtitle = stringResource(R.string.app_agent_notify_finished_subtitle),
+        checked = preferences.agentCenterNotifyFinishedEnabled,
+        onCheckedChange = onAgentCenterNotifyFinishedChanged,
+        enabled = preferences.agentCenterEnabled && preferences.agentCenterNotificationsEnabled,
+    )
+    TesseraToggleRow(
+        title = stringResource(R.string.app_agent_notify_failed),
+        subtitle = stringResource(R.string.app_agent_notify_failed_subtitle),
+        checked = preferences.agentCenterNotifyFailedEnabled,
+        onCheckedChange = onAgentCenterNotifyFailedChanged,
+        enabled = preferences.agentCenterEnabled && preferences.agentCenterNotificationsEnabled,
+    )
+    TesseraToggleRow(
+        title = stringResource(R.string.app_agent_notify_details),
+        subtitle = stringResource(R.string.app_agent_notify_details_subtitle),
+        checked = preferences.agentCenterNotifyDetailsEnabled,
+        onCheckedChange = onAgentCenterNotifyDetailsChanged,
+        enabled = preferences.agentCenterEnabled && preferences.agentCenterNotificationsEnabled,
+    )
+}
+
+/**
+ * iOS sells unlimited hosts; this Android build has no host limit, so the page
+ * says what the user already has rather than offering a purchase.
+ */
+@Composable
+private fun UnlimitedHostsSettings() {
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_access))
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.app_settings_unlimited)) },
+        supportingContent = { Text(stringResource(R.string.app_unlimited_body)) },
+        trailingContent = { Icon(TesseraIcons.Check, contentDescription = null) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    )
+}
+
+/** The iOS page's experiments (Swipe Pad, voice input) have no Android counterpart yet. */
+@Composable
+private fun ExperimentalSettings() {
+    SettingsSectionHeader(stringResource(R.string.app_settings_section_heads_up))
+    SettingsSectionNote(stringResource(R.string.app_experimental_body))
+    ListItem(
+        headlineContent = { Text(stringResource(R.string.app_experimental_empty)) },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    )
 }
 
 private enum class SettingsDestination { Keys, KnownHosts, Diagnostics, Pairing }
@@ -3225,15 +3613,20 @@ private enum class SettingsSection(
     val opens: SettingsDestination? = null,
 ) {
     Appearance(R.string.app_settings_appearance, R.string.app_settings_appearance_summary),
+    Themes(R.string.app_settings_themes, R.string.app_settings_themes_summary),
     Terminal(R.string.app_settings_terminal, R.string.app_settings_terminal_summary),
+    Agents(R.string.app_settings_agents, R.string.app_settings_agents_summary),
     Keyboard(R.string.app_settings_keyboard, R.string.app_settings_keyboard_summary),
     Continuity(R.string.app_settings_continuity, R.string.app_settings_continuity_summary),
     Bell(R.string.app_settings_bell, R.string.app_settings_bell_summary),
+    Files(R.string.app_settings_files, R.string.app_settings_files_summary),
+    Pairing(R.string.app_pair_device, R.string.app_pair_device_subtitle, SettingsDestination.Pairing),
     Security(R.string.app_settings_security, R.string.app_settings_security_summary),
     Keys(R.string.app_settings_keys, R.string.app_settings_keys_summary, SettingsDestination.Keys),
     KnownHosts(R.string.app_settings_known_hosts, R.string.app_settings_known_hosts_summary, SettingsDestination.KnownHosts),
-    Diagnostics(R.string.app_settings_diagnostics, R.string.app_settings_diagnostics_summary, SettingsDestination.Diagnostics),
+    Unlimited(R.string.app_settings_unlimited, R.string.app_settings_unlimited_summary),
     Experimental(R.string.app_settings_experimental, R.string.app_settings_experimental_summary),
+    Diagnostics(R.string.app_settings_diagnostics, R.string.app_settings_diagnostics_summary, SettingsDestination.Diagnostics),
     About(R.string.app_settings_about, R.string.app_settings_about_summary),
 }
 
@@ -3249,6 +3642,8 @@ internal fun TerminalBackgroundSettings(
     onBlurChanged: (Int) -> Unit,
     onFillModeChanged: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** False under a section header that already names the setting. */
+    showsTitle: Boolean = true,
 ) {
     val tokens = LocalTesseraTokens.current
     val context = LocalContext.current
@@ -3258,6 +3653,20 @@ internal fun TerminalBackgroundSettings(
     }
     var previewBlur by remember(preferences.terminalBackgroundImageId) {
         mutableIntStateOf(preferences.terminalBackgroundBlur)
+    }
+    var confirmingRemoveImage by remember { mutableStateOf(false) }
+    if (confirmingRemoveImage) {
+        TesseraConfirmDialog(title = stringResource(R.string.app_remove),
+            body = stringResource(R.string.app_background_remove_body),
+            confirmLabel = stringResource(R.string.app_remove), cancelLabel = stringResource(R.string.app_not_now),
+            destructive = true, onDismiss = { confirmingRemoveImage = false },
+            onConfirm = {
+                confirmingRemoveImage = false
+                val imageId = preferences.terminalBackgroundImageId
+                onUsesImageChanged(false)
+                onImageChanged(null)
+                if (imageId != null) scope.launch(Dispatchers.IO) { store.delete(imageId) }
+            })
     }
     var importFailed by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -3286,12 +3695,12 @@ internal fun TerminalBackgroundSettings(
     }
 
     Column(modifier) {
-        Text(stringResource(R.string.app_background), style = TesseraType.rowTitle, color = tokens.fg)
+        if (showsTitle) Text(stringResource(R.string.app_background), style = TesseraType.rowTitle, color = tokens.fg)
         Text(
             stringResource(R.string.app_background_subtitle),
             style = TesseraType.rowMeta,
             color = tokens.fgMuted,
-            modifier = Modifier.padding(top = 3.dp, bottom = 9.dp),
+            modifier = Modifier.padding(top = if (showsTitle) 3.dp else 0.dp, bottom = 9.dp),
         )
         TesseraSegmented(
             options = listOf(
@@ -3326,12 +3735,7 @@ internal fun TerminalBackgroundSettings(
             if (preferences.terminalBackgroundImageId != null) {
                 TesseraButton(
                     text = stringResource(R.string.app_remove),
-                    onClick = {
-                        val imageId = preferences.terminalBackgroundImageId
-                        onUsesImageChanged(false)
-                        onImageChanged(null)
-                        if (imageId != null) scope.launch(Dispatchers.IO) { store.delete(imageId) }
-                    },
+                    onClick = { confirmingRemoveImage = true },
                     style = TesseraButtonStyle.Danger,
                     compact = true,
                 )
@@ -3677,13 +4081,13 @@ private fun ModifierBehaviorSettings(
 ) {
     val tokens = LocalTesseraTokens.current
     val chordNotation = rememberChordNotation(notation)
+    // The page's "Modifier keys" header names this section.
     Column(modifier.fillMaxWidth()) {
-        Text(stringResource(R.string.app_modifier_keys), style = TesseraType.rowTitle, color = tokens.fg)
         Text(
             stringResource(R.string.app_modifier_keys_subtitle),
             style = TesseraType.rowMeta,
             color = tokens.fgMuted,
-            modifier = Modifier.padding(top = 3.dp, bottom = 8.dp),
+            modifier = Modifier.padding(bottom = 8.dp),
         )
         val behaviors = SharedModifierBehavior.entries
         TesseraSegmented(
@@ -4128,6 +4532,7 @@ private fun DiagnosticsScreen(
     // reads on a phone. iOS shows the same page as a size, a timestamp and the
     // actions that move the file.
     var info by remember(store) { mutableStateOf(DiagnosticLogStore.Info.EMPTY) }
+    var confirmingClear by remember(store) { mutableStateOf(false) }
     var staging by remember(store) { mutableStateOf(false) }
 
     suspend fun refresh() {
@@ -4150,6 +4555,13 @@ private fun DiagnosticsScreen(
         }
     }
 
+    if (confirmingClear) {
+        TesseraConfirmDialog(title = stringResource(R.string.app_clear),
+            body = stringResource(R.string.app_debug_log_clear_body),
+            confirmLabel = stringResource(R.string.app_clear), cancelLabel = stringResource(R.string.app_not_now),
+            destructive = true, onDismiss = { confirmingClear = false },
+            onConfirm = { confirmingClear = false; scope.launch { withContext(Dispatchers.IO) { store.clear() }; refresh() } })
+    }
     Column(modifier.background(tokens.bg)) {
         TesseraSubPageHeader(
             title = stringResource(R.string.app_settings_diagnostics),
@@ -4230,12 +4642,7 @@ private fun DiagnosticsScreen(
                     compact = true,
                     style = TesseraButtonStyle.Danger,
                     enabled = !info.isEmpty && !staging,
-                    onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { store.clear() }
-                            refresh()
-                        }
-                    },
+                    onClick = { confirmingClear = true },
                 )
             }
             Text(

@@ -4,7 +4,9 @@ import CryptoKit
 import PortForwarding
 import SwiftTerm
 import TesseraCore
+import TesseraArtifactsCore
 import TmuxControlCore
+import WebKit
 @testable import TmuxControl
 @testable import Tessera
 
@@ -333,6 +335,96 @@ final class RealHostTransportIntegrationTests: XCTestCase {
             output.contains(token + "_RECOVERED")
         }
         XCTAssertEqual(session.state, .connected)
+    }
+
+    /// 2026-11-24, iPad to a loaded Mac: every process probe timed out, then
+    /// later channels on that connection were refused within milliseconds
+    /// until the app reconnected. A probe that times out keeps its sshd
+    /// session while its command runs, even after the app closed the channel,
+    /// so enough of them fill the host's limit of sessions per connection
+    /// (MaxSessions; 64 on the fixture's app port, 10 by default).
+    ///
+    /// On one settled connection: commands that run 20 s fill its free
+    /// sessions and a later channel is refused; the sessions come back when
+    /// those commands end. With three sessions left, process probes whose
+    /// `ps` hangs end on the host at their deadline, with their `ps`, so
+    /// wave after wave of them still gets a channel.
+    @MainActor
+    func test_liveHungProcessProbesEndBeforeTheyFillTheConnection() async throws {
+        let config = try Config.load()
+        let timedOut = "AgentProjectionError.channel-unavailable"
+        func run(_ session: SSHSession, _ commands: [String]) async -> [String] {
+            await withTaskGroup(of: String.self) { group in
+                for command in commands {
+                    group.addTask { @MainActor in
+                        do { _ = try await session.executeAgentIntegrationProbeCommand(command); return "finished" }
+                        catch { return DiagnosticLogStore.sshErrorKind(of: error) }
+                    }
+                }
+                return await group.reduce(into: [String]()) { $0.append($1) }
+            }
+        }
+        func refused(_ kinds: [String]) -> Int { kinds.filter { $0.hasPrefix("NIOSSHError.channel-setup-rejected") }.count }
+        func summary(_ kinds: [String]) -> String {
+            Dictionary(kinds.map { ($0, 1) }, uniquingKeysWith: +).map { "\($0.key)x\($0.value)" }.sorted().joined(separator: ",")
+        }
+        func echo(_ session: SSHSession) async -> String {
+            do {
+                return try await session.executeAgentIntegrationProbeCommand("echo ok")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            } catch { return DiagnosticLogStore.sshErrorKind(of: error) }
+        }
+
+        let session = SSHSession(host: makeHost(config: config, transport: .ssh))
+        defer { session.disconnect() }
+        _ = try await connect(session: session, pendingRequest: { session.pendingHostKeyVerification }, timeout: 20)
+        // Settle the connection before counting its sessions: the terminal's
+        // shell answers, and the OS check's channel has come and gone.
+        session.send(Array("printf 'HUNGPROBE_%s\\n' READY\n".utf8))
+        _ = try await waitForOutput(session.outputStream, containing: "HUNGPROBE_READY", timeout: 15)
+        for _ in 0..<60 where session.detectedOSHint == nil { try await Task.sleep(for: .milliseconds(250)) }
+        XCTAssertNotNil(session.detectedOSHint, "the OS check must finish before the sessions are counted")
+
+        let floodStarted = ContinuousClock.now
+        let flood = await run(session, Array(repeating: "exec sleep 20", count: 80))
+        let free = flood.filter { $0 == timedOut }.count
+        NSLog("hung-probe flood: %@", summary(flood))
+        XCTAssertFalse(flood.contains("finished"), "a command that runs 20 s must time out: \(summary(flood))")
+        XCTAssertGreaterThan(refused(flood), 0, "80 commands must pass the host's session limit: \(summary(flood))")
+        XCTAssertGreaterThanOrEqual(free, 4, summary(flood))
+        let later = await echo(session)
+        NSLog("hung-probe flood: a later channel on the same connection: %@", later)
+        XCTAssertTrue(later.hasPrefix("NIOSSHError.channel-setup-rejected"), "running commands must fill the connection: \(later)")
+        // sshd frees each session when its command ends, long after the app
+        // closed the channel: what the probe's deadline relies on.
+        try await Task.sleep(until: floodStarted + .seconds(24), clock: .continuous)
+        let recovered = await echo(session)
+        XCTAssertEqual(recovered, "ok", "sessions must come back when their commands end")
+
+        let prefill = await run(session, Array(repeating: "exec sleep 90", count: max(free - 3, 0)))
+        XCTAssertEqual(prefill.filter { $0 == timedOut }.count, free - 3, summary(prefill))
+        SwipePadPlainSSHProcessProbe.commandPrefixForTesting = "ps() { exec sleep 47; }; "
+        defer { SwipePadPlainSSHProcessProbe.commandPrefixForTesting = "" }
+        let hungProbe = SwipePadPlainSSHProcessProbe.makeCommand(rootPID: nil)
+        for wave in 1...3 {
+            let kinds = await run(session, Array(repeating: hungProbe, count: 3))
+            NSLog("hung-probe wave %d: %@", wave, summary(kinds))
+            XCTAssertEqual(kinds, Array(repeating: timedOut, count: 3), "wave \(wave) must get its channels: \(summary(kinds))")
+            // The app gave up at 6 s; the host ends each probe at 8 s.
+            try await Task.sleep(for: .seconds(5))
+        }
+        SwipePadPlainSSHProcessProbe.commandPrefixForTesting = ""
+        let afterWaves = await echo(session)
+        XCTAssertEqual(afterWaves, "ok")
+        let hungLeft = try await session.executeAgentIntegrationProbeCommand("pgrep -f '^sleep 47$' | wc -l")
+        NSLog("hung-probe: hung ps left on the host: %@", hungLeft.trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertEqual(hungLeft.trimmingCharacters(in: .whitespacesAndNewlines), "0", "a probe's hung ps must end with it")
+        let snapshot = await session.detectForegroundProcessSnapshotIfAvailable()
+        XCTAssertNotNil(snapshot, "a real probe must still answer")
+        // Only three sessions were free, so four that never finish leave one refused.
+        let control = await run(session, Array(repeating: "exec sleep 30", count: 4))
+        NSLog("hung-probe control: %@", summary(control))
+        XCTAssertEqual(refused(control), 1, "only three sessions were free: \(summary(control))")
     }
 
     /// Raw SSH has no pane root: the read child scopes its snapshot to the
@@ -1737,6 +1829,224 @@ final class RealHostTransportIntegrationTests: XCTestCase {
             }
             return forwarder.bytesUp > 0 && forwarder.bytesDown >= data.count
         }
+    }
+
+    @MainActor
+    func test_liveThroughHostProxyKeepsTheOriginalHostName() async throws {
+        let config = try Config.load()
+        await resetConnectionState(endpoint: "\(config.stableHost):\(config.port)")
+        let host = makeHost(config: config, transport: .ssh)
+        let session = SSHSession(host: host)
+        defer { session.disconnect() }
+        _ = try await connect(
+            session: session,
+            pendingRequest: { session.pendingHostKeyVerification },
+            timeout: 20
+        )
+        try await waitUntil("artifact tunnel manager attached", timeout: 8) {
+            session.portForwarderManager.canStartEphemeral
+        }
+
+        // Bound the SSH exec itself, including a missing channel reply. Do not
+        // use a task group whose scope could await an uncooperative SSH task.
+        func execute(_ command: String) async throws -> String {
+            var result: Result<String, Error>?
+            let task = Task { @MainActor in
+                do { result = .success(try await session.executeConnectedCommand(command, inShell: false)) }
+                catch { result = .failure(error) }
+            }
+            defer { task.cancel() }
+            try await waitUntil("through-host fixture exec", timeout: 15) { result != nil }
+            return try XCTUnwrap(result).get()
+        }
+
+        let name = try await execute("timeout 5 awk '$1==\"127.0.1.1\"{print $2; exit}' /etc/hosts")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            throw IntegrationError.failed("stable fixture /etc/hosts has no hostname for 127.0.1.1")
+        }
+        let marker = "tessera-through-host-live-\(UUID().uuidString.lowercased())"
+        // The bracket expression matches the server's argv but not this
+        // cleanup exec's own command line. No remote files are created.
+        let pattern = "[t]" + marker.dropFirst()
+        let cleanup = "timeout 8 /bin/sh -c " + shellQuote(
+            "pkill -f \(shellQuote(pattern)) || [ $? -eq 1 ]; "
+                + "for attempt in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do "
+                + "pgrep -f \(shellQuote(pattern)) >/dev/null || break; sleep 0.1; done; "
+                + "if pgrep -f \(shellQuote(pattern)) >/dev/null; then exit 1; fi; "
+                + "printf 'TESSERA_THROUGH_HOST_CLEANED\\n'"
+        )
+        let server = """
+        import http.server
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = ('<title>through-host-live</title><pre>HOST=' + self.headers.get('Host', '') + '</pre>').encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Connection', 'close')
+                self.end_headers()
+                self.wfile.write(body)
+                self.close_connection = True
+            def log_message(self, *args):
+                pass
+        server = http.server.ThreadingHTTPServer(('127.0.1.1', 0), Handler)
+        print(server.server_port, flush=True)
+        server.serve_forever()
+        """
+        // Only the launcher owns the exec's stdio. Its detached child reports
+        // the port through a private pipe, then serves without writing logs.
+        let launcher = """
+        import subprocess
+        child = subprocess.Popen(['timeout', '120', '/usr/bin/python3', '-u', '-c', \(String(reflecting: server)), '\(marker)'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+        print(child.stdout.readline().decode().strip(), flush=True)
+        child.stdout.close()
+        """
+        var proxy: ArtifactThroughHostProxy?
+        var model: ArtifactWebViewModel?
+        var port: UInt16 = 0
+        var primaryError: Error?
+        do {
+            let output = try await execute("timeout 12 /usr/bin/python3 -c \(shellQuote(launcher))")
+            guard let assigned = UInt16(output.trimmingCharacters(in: .whitespacesAndNewlines)),
+                  assigned > 0, assigned < UInt16.max else {
+                throw IntegrationError.failed("loopback HTTP server did not report a usable port: \(output.debugDescription)")
+            }
+            port = assigned
+            let approved = ArtifactsSOCKSEndpoint(host: name, port: port)
+            var tunnelOpens: [ArtifactsSOCKSEndpoint] = []
+            let carrier = ArtifactThroughHostProxy(hostID: host.id.uuidString) { endpoint in
+                tunnelOpens.append(endpoint)
+                return try await session.portForwarderManager.openArtifactTunnel(endpoint)
+            }
+            proxy = carrier
+            carrier.setAllowed([approved])
+            var startResult: Result<Void, Error>?
+            let start = Task { @MainActor in
+                do { try await carrier.start(); startResult = .success(()) }
+                catch { startResult = .failure(error) }
+            }
+            defer { start.cancel() }
+            try await waitUntil("authenticated SOCKS listener", timeout: 8) { startResult != nil }
+            try XCTUnwrap(startResult).get()
+
+            let address = try XCTUnwrap(URL(string: "http://\(name):\(port)/"))
+            let page = ArtifactWebViewModel(url: address, throughHostProxy: carrier)
+            model = page
+            // Production construction submits the initial URL exactly once.
+            var leftTab = false
+            let view = page.makeWebView(openExternalURL: { url in
+                leftTab = true
+                XCTFail("through-host page unexpectedly left its tab: \(url)")
+            })
+            view.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+            try await waitUntil("through-host WebKit navigation", timeout: 25) {
+                page.failure != nil || (!view.isLoading && view.title == "through-host-live")
+            }
+            XCTAssertNil(page.failure)
+            XCTAssertEqual(view.url?.host, name)
+            XCTAssertEqual(view.title, "through-host-live")
+            guard page.failure == nil, view.url?.host == name, view.title == "through-host-live" else {
+                throw IntegrationError.failed("through-host navigation did not preserve the original origin")
+            }
+
+            func evaluate(_ script: String) async throws -> String {
+                var result: Result<String, Error>?
+                view.evaluateJavaScript(script) { value, error in
+                    if let error { result = .failure(error) }
+                    else { result = .success(value as? String ?? "") }
+                }
+                try await waitUntil("through-host JavaScript evaluation", timeout: 5) { result != nil }
+                return try XCTUnwrap(result).get()
+            }
+            let text = try await evaluate("document.body.innerText")
+            XCTAssertTrue(text.contains("HOST=\(name):\(port)"), text)
+            guard text.contains("HOST=\(name):\(port)"), !tunnelOpens.isEmpty,
+                  tunnelOpens.allSatisfy({ $0 == approved }) else {
+                throw IntegrationError.failed("original Host header or production SSH tunnel evidence missing")
+            }
+            let opensBeforeFetch = tunnelOpens.count
+            // no-cors avoids treating a CORS rejection as network failure.
+            // An abort is a timeout failure, never evidence of device DNS failure.
+            func fetchOutcome(_ target: String) async throws -> String {
+                _ = try await evaluate("""
+                (() => {
+                    window.__throughHostFetch = 'pending';
+                    const controller = new AbortController();
+                    const timer = setTimeout(() => {
+                        window.__throughHostFetch = 'timed-out'; controller.abort();
+                    }, 20000);
+                    fetch('\(target)', {mode: 'no-cors', cache: 'no-store', signal: controller.signal})
+                        .then(() => { window.__throughHostFetch = 'succeeded'; })
+                        .catch(() => {
+                            if (window.__throughHostFetch === 'pending') window.__throughHostFetch = 'failed';
+                        }).finally(() => clearTimeout(timer));
+                    return 'started';
+                })()
+                """)
+                let deadline = Date().addingTimeInterval(25)
+                var outcome = "pending"
+                while outcome == "pending", Date() < deadline {
+                    outcome = try await evaluate("window.__throughHostFetch")
+                    if outcome == "pending" { try await Task.sleep(for: .milliseconds(50)) }
+                }
+                return outcome
+            }
+            let fetchResult = try await fetchOutcome("http://\(name):\(port + 1)/")
+            XCTAssertEqual(fetchResult, "failed", "unapproved pair must fail on the device, without timing out")
+            XCTAssertEqual(tunnelOpens.count, opensBeforeFetch, "unapproved port opened another SSH channel")
+
+            // Positive control for the check above: an unapproved destination
+            // the device can reach must load directly, still with no SSH channel.
+            // Without it, a proxy that refused every unapproved pair would pass.
+            let deviceServer = ArtifactEphemeralListener()
+            let deviceBound = try await deviceServer.listen(preferredPort: 0)
+            var deviceRequests = 0
+            let deviceTask = Task { @MainActor in
+                for try await accepted in deviceBound.connections {
+                    defer { accepted.connection.cancel() }
+                    try await ArtifactProxyIO.ready(accepted.connection)
+                    var header = Data()
+                    while header.range(of: Data("\r\n\r\n".utf8)) == nil {
+                        let input = try await ArtifactProxyIO.receive(accepted.connection)
+                        header.append(input.data)
+                        if input.complete { break }
+                    }
+                    if String(decoding: header, as: UTF8.self).hasPrefix("GET /device-direct ") { deviceRequests += 1 }
+                    let body = "device-direct"
+                    try await ArtifactProxyIO.send(accepted.connection, Data("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)".utf8))
+                    try await ArtifactProxyIO.send(accepted.connection, nil, complete: true)
+                }
+            }
+            defer { deviceServer.stop(); deviceTask.cancel() }
+            let directResult = try await fetchOutcome("http://127.0.0.1:\(deviceBound.port)/device-direct")
+            XCTAssertEqual(directResult, "succeeded", "a device-reachable unapproved destination must load directly")
+            XCTAssertGreaterThanOrEqual(deviceRequests, 1, "the device-direct request did not reach the device server")
+            XCTAssertEqual(tunnelOpens.count, opensBeforeFetch, "a device-direct destination opened an SSH channel")
+            guard !leftTab, fetchResult == "failed", directResult == "succeeded", deviceRequests >= 1,
+                  tunnelOpens.count == opensBeforeFetch, tunnelOpens.allSatisfy({ $0 == approved }) else {
+                throw IntegrationError.failed("unapproved host/port was not confined to the device")
+            }
+        } catch { primaryError = error }
+
+        // Await cleanup on success and every throwing path before disconnect.
+        proxy?.stop()
+        model?.discard()
+        model = nil
+        // Its own task: a cancelled test must still remove the server, and
+        // `execute`'s waits would throw at once under the test's cancellation.
+        // `execute` bounds the exec itself, so this await is bounded too.
+        let cleanupTask = Task { @MainActor () async throws -> String in try await execute(cleanup) }
+        do {
+            let output = try await cleanupTask.value
+            guard output.contains("TESSERA_THROUGH_HOST_CLEANED") else {
+                throw IntegrationError.failed("server cleanup was not confirmed: \(output.debugDescription)")
+            }
+        } catch {
+            throw IntegrationError.failed("through-host server cleanup failed: \(error); primary error: \(String(describing: primaryError))")
+        }
+        if let primaryError { throw primaryError }
+        print("TESSERA_THROUGH_HOST_LIVE_OK host=\(name) port=\(port)")
     }
 
     /// The top-bar glyph's question, asked of a real sshd: a forward whose

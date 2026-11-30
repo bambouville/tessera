@@ -35,6 +35,7 @@ public struct AgentABICommand: Codable, Equatable, Sendable {
         case action
         case armOutgoing
         case outgoingDispatched
+        case outgoingWillSubmit
         /// Before each of an answer's writes: whether the prompt its lease was
         /// granted for still waits. Replies "promptCurrent" or "promptChanged".
         case promptAnswerCurrent
@@ -350,7 +351,7 @@ public struct AgentABICommand: Codable, Equatable, Sendable {
             // after token resolution in `apply`.
         case .armOutgoing:
             guard lease != nil, (projection != nil) != (frontier != nil), bindingToken != nil, binding == nil else { throw AgentABIError.missingField }
-        case .outgoingDispatched, .promptAnswerCurrent:
+        case .outgoingDispatched, .outgoingWillSubmit, .promptAnswerCurrent:
             guard lease != nil, bindingToken != nil, binding == nil, frontier == nil, projection == nil else { throw AgentABIError.missingField }
         case .launch:
             guard threadID != nil, launch != nil, bindingToken != nil, binding == nil else { throw AgentABIError.missingField }
@@ -420,6 +421,9 @@ public struct AgentABIEvent: Codable, Equatable, Sendable {
     public let list: AgentCenterListSnapshot?
     public let thread: AgentThreadSnapshot?
     public let toolRuns: [AgentTranscriptGrouping.ToolRunDescriptor]?
+    /// The prompts among the thread's messages, for the prompt bar (shared
+    /// rule: `AgentUserPromptIndex.entry(for:)`).
+    public let prompts: [AgentUserPrompt]?
     public let lease: AgentActionLease?
     public let actionPayload: AgentABIActionPayload?
     public let launchPlan: AgentLaunchPlan?
@@ -438,13 +442,14 @@ public struct AgentABIEvent: Codable, Equatable, Sendable {
     /// proof survives. Absence, clearing and unbinding name no successor.
     public let retirements: [AgentABIRouteRetirement]?
 
-    public init(version: Int = currentVersion, kind: Kind, generation: UInt64, list: AgentCenterListSnapshot? = nil, thread: AgentThreadSnapshot? = nil, lease: AgentActionLease? = nil, actionPayload: AgentABIActionPayload? = nil, launchPlan: AgentLaunchPlan? = nil, search: AgentSearchSnapshot? = nil, promptObservation: AgentPromptObservationResult? = nil, promptAnswerPlan: AgentPromptAnswerPlan? = nil, promptRequestID: String? = nil, launchReceipt: AgentLaunchReceipt? = nil, code: String? = nil, ingestion: AgentIngestionRange? = nil, receiptBoundary: AgentProjectionPage? = nil, ingestionRequestID: String? = nil, retirements: [AgentABIRouteRetirement]? = nil) {
+    public init(version: Int = currentVersion, kind: Kind, generation: UInt64, list: AgentCenterListSnapshot? = nil, thread: AgentThreadSnapshot? = nil, lease: AgentActionLease? = nil, actionPayload: AgentABIActionPayload? = nil, launchPlan: AgentLaunchPlan? = nil, search: AgentSearchSnapshot? = nil, promptObservation: AgentPromptObservationResult? = nil, promptAnswerPlan: AgentPromptAnswerPlan? = nil, promptRequestID: String? = nil, launchReceipt: AgentLaunchReceipt? = nil, code: String? = nil, ingestion: AgentIngestionRange? = nil, receiptBoundary: AgentProjectionPage? = nil, ingestionRequestID: String? = nil, retirements: [AgentABIRouteRetirement]? = nil, prompts: [AgentUserPrompt]? = nil) {
         self.version = version
         self.kind = kind
         self.generation = generation
         self.list = list
         self.thread = thread
         self.toolRuns = thread.map { AgentTranscriptGrouping.toolRunDescriptors($0.messages) }
+        self.prompts = prompts ?? thread.map { AgentUserPromptIndex.entries(in: $0.messages) }
         self.lease = lease
         self.actionPayload = actionPayload
         self.launchPlan = launchPlan
@@ -459,9 +464,21 @@ public struct AgentABIEvent: Codable, Equatable, Sendable {
         self.retirements = retirements
     }
 
+    fileprivate init(kind: Kind, generation: UInt64, promptSnapshot: (thread: AgentThreadSnapshot, prompts: [AgentUserPrompt])?, lease: AgentActionLease? = nil, actionPayload: AgentABIActionPayload? = nil, code: String? = nil, ingestion: AgentIngestionRange? = nil, receiptBoundary: AgentProjectionPage? = nil, ingestionRequestID: String? = nil) {
+        self.init(kind: kind, generation: generation, thread: promptSnapshot?.thread, lease: lease, actionPayload: actionPayload,
+                  code: code, ingestion: ingestion, receiptBoundary: receiptBoundary, ingestionRequestID: ingestionRequestID,
+                  prompts: promptSnapshot?.prompts)
+    }
+
     private init(copying event: Self, thread: AgentThreadSnapshot, toolRuns: [AgentTranscriptGrouping.ToolRunDescriptor]?) {
         version = event.version; kind = event.kind; generation = event.generation; list = event.list
         self.thread = thread; self.toolRuns = toolRuns
+        if thread.messages.count == event.thread?.messages.count {
+            prompts = event.prompts
+        } else {
+            let retained = Set(thread.messages.map(\.recordID))
+            prompts = event.prompts?.filter { retained.contains($0.recordID) }
+        }
         lease = event.lease; actionPayload = event.actionPayload; launchPlan = event.launchPlan; search = event.search
         promptObservation = event.promptObservation; promptAnswerPlan = event.promptAnswerPlan
         promptRequestID = event.promptRequestID
@@ -519,7 +536,7 @@ public struct AgentABIEvent: Codable, Equatable, Sendable {
                 outgoingMessages: thread.outgoingMessages, livePreview: thread.livePreview, ingestionWindow: thread.ingestionWindow,
                 attentionEpoch: thread.attentionEpoch, unreadCompletionKey: thread.unreadCompletionKey,
                 acknowledgedCompletionKey: thread.acknowledgedCompletionKey,
-                conversationEnded: thread.conversationEnded
+                conversationEnded: thread.conversationEnded, attentionReason: thread.attentionReason
             )
             // Descriptors depend only on messages; reuse them until halving.
             let runs = messages.count == thread.messages.count ? toolRuns :
@@ -816,6 +833,8 @@ public final class AgentABIRuntime: @unchecked Sendable {
     private let center: AgentCenterRuntime
     private let eventSink: EventSink
     private var tail = Task<Void, Never> {}
+    private var outgoingPresentationTasks: [UUID: Task<Void, Never>] = [:]
+    var outgoingReceiptPresentationTaskCount: Int { lock.withLock { outgoingPresentationTasks.count } }
     private var destroyed = false
     private var callbacksSuppressed = false
     private var generation: UInt64 = 0
@@ -880,10 +899,21 @@ public final class AgentABIRuntime: @unchecked Sendable {
     /// receipt boundary beside the thread snapshot.
     static let eventOverheadReserveBytes = 262_144
 
-    public init(registry: AgentProviderRegistry = .builtIn, eventSink: @escaping EventSink) {
+    public init(registry: AgentProviderRegistry = .builtIn,
+                outgoingReceiptPresentationWindow: Duration = AgentCenterRuntime.outgoingReceiptPresentationWindow,
+                outgoingReceiptPresentationLimit: Duration = AgentCenterRuntime.outgoingReceiptPresentationLimit,
+                outgoingReceiptPresentationNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now },
+                outgoingReceiptPresentationWait: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = {
+                    try await ContinuousClock().sleep(until: $0)
+                },
+                eventSink: @escaping EventSink) {
         self.registry = registry
         self.center = AgentCenterRuntime(registry: registry,
-            presentationLimitBytes: AgentABICommand.maximumPayloadBytes - Self.eventOverheadReserveBytes)
+            presentationLimitBytes: AgentABICommand.maximumPayloadBytes - Self.eventOverheadReserveBytes,
+            outgoingReceiptPresentationWindow: outgoingReceiptPresentationWindow,
+            outgoingReceiptPresentationLimit: outgoingReceiptPresentationLimit,
+            outgoingReceiptPresentationNow: outgoingReceiptPresentationNow,
+            outgoingReceiptPresentationWait: outgoingReceiptPresentationWait)
         self.eventSink = eventSink
     }
 
@@ -1161,7 +1191,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
         }
         emitRetirements(retirements)
         for (id, _) in bindings {
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: id)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: id)))
         }
         emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
     }
@@ -1189,7 +1219,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 if command.kind == .result { resultLease = command.lease }
                 try await apply(command)
                 for id in await center.takeIngestionEvictions() {
-                    emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: id), code: "cacheEvicted"))
+                    emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: id), code: "cacheEvicted"))
                 }
             } catch {
                 // `decode` validates before returning, so a rejected command
@@ -1211,6 +1241,8 @@ public final class AgentABIRuntime: @unchecked Sendable {
         lock.lock()
         guard !destroyed else { lock.unlock(); return }
         destroyed = true
+        let expiryTasks = Array(outgoingPresentationTasks.values)
+        outgoingPresentationTasks.removeAll()
         platformProofs.removeAll(keepingCapacity: false)
         platformBindings.removeAll(keepingCapacity: false)
         activeBindingTokenByThread.removeAll(keepingCapacity: false)
@@ -1229,11 +1261,38 @@ public final class AgentABIRuntime: @unchecked Sendable {
         tail = Task { [self] in
             await previous.value
             issuedActionLeases.removeAll(keepingCapacity: false)
+            await center.setEnabled(false)
         }
         lock.unlock()
+        expiryTasks.forEach { $0.cancel() }
         // Android disables Agent Center by destroying its runtime; parsed
         // Markdown is process-wide, so it goes with the handle.
         AgentMarkdownDocument.purgeCache()
+    }
+
+    private func scheduleOutgoingPresentationExpiry(_ lease: AgentActionLease) {
+        let center = self.center
+        lock.lock()
+        guard !destroyed, outgoingPresentationTasks[lease.token] == nil else { lock.unlock(); return }
+        // A repeated result must not overwrite another sleeper's cancel handle.
+        // Insert while holding the same lock completion uses, so an immediate
+        // expiry cannot finish before its task is registered.
+        outgoingPresentationTasks[lease.token] = Task { [weak self] in
+            defer {
+                if let self { self.lock.withLock { _ = self.outgoingPresentationTasks.removeValue(forKey: lease.token) } }
+            }
+            let graceExpired = await center.awaitOutgoingReceiptPresentationExpiry(lease)
+            let expired = graceExpired ? true : await center.awaitOutgoingReceiptPresentationLimit(lease)
+            guard expired, !Task.isCancelled, let self else { return }
+            self.enqueue { [self] in
+                guard !self.lock.withLock({ self.destroyed }),
+                      let read = await center.outgoingReceiptPresentationExpirySnapshot(lease),
+                      let snapshot = read.snapshot,
+                      !self.lock.withLock({ self.destroyed }) else { return }
+                self.emit(.init(kind: .threadSnapshot, generation: self.nextGeneration(), thread: snapshot))
+            }
+        }
+        lock.unlock()
     }
 
     private func enqueue(_ operation: @escaping @Sendable () async -> Void) {
@@ -1260,7 +1319,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                     if let id = UUID(uuidString: entry.key) { values[id] = entry.value }
                 }
                 for id in await center.updateHostDisplayLabels(named) {
-                    emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: id)))
+                    emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: id)))
                 }
             }
             emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
@@ -1307,7 +1366,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
             let registration = await center.register(.init(id: threadID, providerName: manifest?.displayName ?? "Unknown",
                 hostDisplayLabel: command.hostDisplayLabel ?? "", availability: availability), binding: binding)
             if case .liveElsewhere = registration {
-                emit(.init(kind: .commandRejected, generation: nextGeneration(), thread: await center.snapshot(for: threadID),
+                emit(.init(kind: .commandRejected, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID),
                            code: "bind_liveElsewhere"))
                 break
             }
@@ -1320,7 +1379,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 return retired.map { [$0] } ?? []
             }
             emitRetirements(retirements)
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
             // `bind` is what admits a thread to the centre, so the list must be
             // re-emitted here. Only `select`/`filter`/`configure` used to emit
             // one, and a client patches existing rows from thread snapshots --
@@ -1359,7 +1418,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
             if let successor { keepsSuccessorBinding = (await center.snapshot(for: threadID))?.binding == successor.binding }
             if !keepsSuccessorBinding { await center.replaceBinding(nil, for: threadID) }
             emitRetirements(retirements)
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
             emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
         case .lifecycle:
             guard let threadID = command.threadID else { throw AgentABIError.missingField }
@@ -1395,13 +1454,13 @@ public final class AgentABIRuntime: @unchecked Sendable {
             emitRetirements(retirements)
             switch acceptance {
             case .accepted(let threadID):
-                let snapshot: AgentThreadSnapshot?
+                let snapshot: (thread: AgentThreadSnapshot, prompts: [AgentUserPrompt])?
                 if let threadID {
-                    snapshot = await center.snapshot(for: threadID)
+                    snapshot = await center.snapshotWithPrompts(for: threadID)
                 } else {
                     snapshot = nil
                 }
-                emit(.init(kind: .lifecycleAccepted, generation: nextGeneration(), thread: snapshot))
+                emit(.init(kind: .lifecycleAccepted, generation: nextGeneration(), promptSnapshot: snapshot))
                 // An accepted frame can re-key a thread onto its provider
                 // session ID, which changes who is in the list.
                 emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
@@ -1440,7 +1499,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 let hook = try AgentIngestionHook.decode(bytes, epoch: epoch, thread: thread)
                 guard hook.requestID == command.ingestionRequestID else { throw AgentABIError.invalidField }
                 let accepted = await center.apply(hook: hook, to: threadID)
-                emit(.init(kind: .projectionApplied, generation: nextGeneration(), thread: await center.snapshot(for: threadID),
+                emit(.init(kind: .projectionApplied, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID),
                     code: accepted ? "hookApplied" : "hookIgnored", ingestionRequestID: command.ingestionRequestID))
                 break
             }
@@ -1478,7 +1537,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 let result = await center.apply(page: projection, to: threadID)
                 let boundary = command.ingestionReceipt == true && result.accepted
                     ? try? await center.nativeReceiptBoundary(for: threadID, after: projection) : nil
-                emit(.init(kind: .projectionApplied, generation: nextGeneration(), thread: await center.snapshot(for: threadID),
+                emit(.init(kind: .projectionApplied, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID),
                     code: String(describing: result), ingestion: projection.ingestion, receiptBoundary: boundary,
                     ingestionRequestID: command.ingestionRequestID))
             } else if let error = command.projectionError {
@@ -1504,7 +1563,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
         case .releaseIngestionWindow:
             guard let threadID = command.threadID else { throw AgentABIError.missingField }
             await center.releaseIngestionWindow(for: threadID)
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
         case .filter:
             if let grouping = command.grouping { await center.setGrouping(grouping) }
             if let listFilter = command.listFilter { await center.setFilter(listFilter) }
@@ -1548,7 +1607,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 observedGeneration: command.observedGeneration,
                 observedLifecycleSequence: command.observedLifecycleSequence,
                 onDisplay: command.onDisplay == true) else { break }
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
             emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
         case .terminalVisible:
             guard let threadID = command.threadID, let generation = command.observedGeneration else { throw AgentABIError.invalidField }
@@ -1557,7 +1616,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 break
             }
             _ = await center.acknowledgeTerminal(threadID: threadID, binding: authority.binding, observedGeneration: generation)
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
             emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
         case .memoryWarning:
             await center.memoryWarning()
@@ -1571,7 +1630,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 // one the agent wrote, or moved on to a different opening
                 // prompt. Emitting nothing keeps a stale answer invisible.
                 guard await center.applyGeneratedTitle(title, for: threadID, seed: seed) else { break }
-                emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+                emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
                 emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
             }
         case .action:
@@ -1585,20 +1644,22 @@ public final class AgentABIRuntime: @unchecked Sendable {
             if let bindingToken = command.bindingToken, action == .send || action == .queue {
                 issuedActionLeases[lease.token] = .init(lease: lease, bindingToken: bindingToken)
             }
-            emit(.init(kind: .actionPlan, generation: nextGeneration(), thread: await center.snapshot(for: threadID), lease: lease, actionPayload: command.actionPayload))
-        case .armOutgoing, .outgoingDispatched:
+            emit(.init(kind: .actionPlan, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID), lease: lease, actionPayload: command.actionPayload))
+        case .armOutgoing, .outgoingDispatched, .outgoingWillSubmit:
             guard let lease = command.lease,
                   let authority = platformBinding(token: command.bindingToken, threadID: lease.threadID),
                   authority.mode == .actionable, authority.binding == lease.binding else { throw AgentABIError.invalidField }
             if command.kind == .outgoingDispatched {
                 try await center.markOutgoingDispatched(lease)
+            } else if command.kind == .outgoingWillSubmit {
+                try await center.markOutgoingWillSubmit(lease)
             } else if let frontier = command.frontier {
                 try await center.armOutgoing(lease, frontier: frontier)
             } else if let page = command.projection {
                 try await center.armOutgoing(lease, freshPage: page)
             } else { throw AgentABIError.invalidField }
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: lease.threadID), lease: lease,
-                code: command.kind == .outgoingDispatched ? "outgoingDispatched" : "outgoingArmed"))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: lease.threadID), lease: lease,
+                code: command.kind == .armOutgoing ? "outgoingArmed" : command.kind.rawValue))
         case .promptAnswerCurrent:
             // Every refusal is a reply, so a write waits on no timeout.
             guard let lease = command.lease else { throw AgentABIError.missingField }
@@ -1607,7 +1668,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
                authority.mode == .actionable, authority.binding == lease.binding {
                 current = (try? await center.requirePromptCurrent(lease)) != nil
             }
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: lease.threadID), lease: lease,
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: lease.threadID), lease: lease,
                 code: current ? "promptCurrent" : "promptChanged"))
         case .launch:
             guard let threadID = command.threadID, let intent = command.launch else { throw AgentABIError.missingField }
@@ -1653,7 +1714,9 @@ public final class AgentABIRuntime: @unchecked Sendable {
                 }
                 issuedActionLeases.removeValue(forKey: lease.token)
                 await center.releaseLease(lease, result: outcome.status)
-                emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: lease.threadID), code: outcome.status.rawValue))
+                emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: lease.threadID), code: outcome.status.rawValue))
+                // An acknowledged key without screen proof keeps the reader window too.
+                if outcome.status == .verified || outcome.status == .submissionAcknowledged { scheduleOutgoingPresentationExpiry(lease) }
             } else if let receipt = command.launchReceipt,
                       let requestID = receipt.requestID,
                       let pending = pendingLaunchPlans[requestID],
@@ -1671,15 +1734,16 @@ public final class AgentABIRuntime: @unchecked Sendable {
             guard let threadID = command.threadID, let recordID = command.recordID else { throw AgentABIError.missingField }
             // A repeated read of the same newest row changes nothing.
             guard await center.acknowledge(threadID: threadID, visibleRecordID: recordID) else { break }
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
         case .acknowledgeCompletion:
             guard let threadID = command.threadID, let epoch = command.attentionEpoch else { throw AgentABIError.missingField }
             // A stale or repeated read changes nothing and emits nothing.
             guard await center.acknowledgeCompletion(threadID: threadID, observedEpoch: epoch) else { break }
-            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), thread: await center.snapshot(for: threadID)))
+            emit(.init(kind: .threadSnapshot, generation: nextGeneration(), promptSnapshot: await center.snapshotWithPrompts(for: threadID)))
             emit(.init(kind: .listSnapshot, generation: nextGeneration(), list: await center.listSnapshot()))
         case .destroy:
             destroyFromOperation()
+            await center.setEnabled(false)
         }
     }
 
@@ -1687,6 +1751,8 @@ public final class AgentABIRuntime: @unchecked Sendable {
         lock.lock()
         guard !destroyed else { lock.unlock(); return }
         destroyed = true
+        let expiryTasks = Array(outgoingPresentationTasks.values)
+        outgoingPresentationTasks.removeAll()
         platformProofs.removeAll(keepingCapacity: false)
         platformBindings.removeAll(keepingCapacity: false)
         activeBindingTokenByThread.removeAll(keepingCapacity: false)
@@ -1698,6 +1764,7 @@ public final class AgentABIRuntime: @unchecked Sendable {
         retiredTokenOrder.removeAll(keepingCapacity: false)
         issuedActionLeases.removeAll(keepingCapacity: false)
         lock.unlock()
+        expiryTasks.forEach { $0.cancel() }
         emit(.init(kind: .destroyed, generation: nextGeneration()))
     }
 

@@ -73,9 +73,10 @@ public enum ArtifactsAction: Codable, Equatable, Sendable {
     case pin(tabID: String, pinned: Bool, nowMillis: Int64)
     case setFilter(ArtifactsFilter, nowMillis: Int64)
     case titleLearned(tabID: String, title: String, nowMillis: Int64)
+    case webNavigationCommitted(tabID: String, url: String, nowMillis: Int64)
     case fetched(tabID: String, cache: ArtifactsCacheMetadata, nowMillis: Int64)
     case remoteStatObserved(tabID: String, remoteMTime: Int64?, size: Int64?, visible: Bool, nowMillis: Int64)
-    case agentEditObserved(hostID: String, path: String, nowMillis: Int64)
+    case agentEditObserved(hostID: String, path: String, nowMillis: Int64, editedAtMillis: Int64? = nil)
     case hostRemoved(hostID: String, nowMillis: Int64)
     case hostRelabelled(hostID: String, label: String, nowMillis: Int64)
 
@@ -95,6 +96,7 @@ public enum ArtifactsAction: Codable, Equatable, Sendable {
         var path: String?
         var label: String?
         var target: ArtifactsTarget?
+        var editedAtMillis: Int64?
     }
 
     public init(from decoder: Decoder) throws {
@@ -103,7 +105,7 @@ public enum ArtifactsAction: Codable, Equatable, Sendable {
         case "open":
             guard let v = w.open else { throw ArtifactsCoding.invalid(decoder, "missing open") }
             self = .open(v, nowMillis: w.nowMillis)
-        case "select", "close", "pin", "titleLearned", "fetched", "remoteStatObserved", "navigate":
+        case "select", "close", "pin", "titleLearned", "fetched", "remoteStatObserved", "navigate", "webNavigationCommitted":
             guard let id = w.tabID else { throw ArtifactsCoding.invalid(decoder, "missing tabID") }
             switch w.type {
             case "select": self = .select(tabID: id, nowMillis: w.nowMillis)
@@ -114,6 +116,9 @@ public enum ArtifactsAction: Codable, Equatable, Sendable {
             case "pin":
                 guard let v = w.pinned else { throw ArtifactsCoding.invalid(decoder, "missing pinned") }
                 self = .pin(tabID: id, pinned: v, nowMillis: w.nowMillis)
+            case "webNavigationCommitted":
+                guard let url = w.path else { throw ArtifactsCoding.invalid(decoder, "missing URL") }
+                self = .webNavigationCommitted(tabID: id, url: url, nowMillis: w.nowMillis)
             case "titleLearned":
                 guard let v = w.title else { throw ArtifactsCoding.invalid(decoder, "missing title") }
                 self = .titleLearned(tabID: id, title: v, nowMillis: w.nowMillis)
@@ -140,7 +145,7 @@ public enum ArtifactsAction: Codable, Equatable, Sendable {
                 self = .hostRelabelled(hostID: host, label: v, nowMillis: w.nowMillis)
             default:
                 guard let v = w.path else { throw ArtifactsCoding.invalid(decoder, "missing path") }
-                self = .agentEditObserved(hostID: host, path: v, nowMillis: w.nowMillis)
+                self = .agentEditObserved(hostID: host, path: v, nowMillis: w.nowMillis, editedAtMillis: w.editedAtMillis)
             }
         default: throw ArtifactsCoding.invalid(decoder, "unknown action type")
         }
@@ -157,13 +162,14 @@ public enum ArtifactsAction: Codable, Equatable, Sendable {
         case let .closeAll(host, now): w = Wire(type: "closeAll", nowMillis: now, hostID: host)
         case let .pin(id, pinned, now): w = Wire(type: "pin", nowMillis: now, tabID: id, pinned: pinned)
         case let .setFilter(v, now): w = Wire(type: "setFilter", nowMillis: now, filter: v)
+        case let .webNavigationCommitted(id, url, now): w = Wire(type: "webNavigationCommitted", nowMillis: now, tabID: id, path: url)
         case let .titleLearned(id, title, now): w = Wire(type: "titleLearned", nowMillis: now, tabID: id, title: title)
         case let .fetched(id, cache, now): w = Wire(type: "fetched", nowMillis: now, tabID: id, cache: cache)
         case let .remoteStatObserved(id, mtime, size, visible, now):
             w = Wire(type: "remoteStatObserved", nowMillis: now, tabID: id,
                      remoteMTime: mtime, size: size, visible: visible)
-        case let .agentEditObserved(host, path, now):
-            w = Wire(type: "agentEditObserved", nowMillis: now, hostID: host, path: path)
+        case let .agentEditObserved(host, path, now, editedAt):
+            w = Wire(type: "agentEditObserved", nowMillis: now, hostID: host, path: path, editedAtMillis: editedAt)
         case let .hostRemoved(host, now): w = Wire(type: "hostRemoved", nowMillis: now, hostID: host)
         case let .hostRelabelled(host, label, now):
             w = Wire(type: "hostRelabelled", nowMillis: now, hostID: host, label: label)
@@ -176,9 +182,9 @@ public struct ArtifactsReduction: Codable, Equatable, Sendable {
     public var state: ArtifactsState
     public var focusedTabID: String?
     public var evictedTabIDs: [String]
-    /// Present on page opens, including a reused port tab, and on page
-    /// navigations. Includes query and fragment so the platform navigates to
-    /// the caller's exact location.
+    /// Present when a page/web view must navigate (new tab, explicit address,
+    /// or a fragment-only move in an existing tab). Nil on an automatic open
+    /// of the exact committed location: focus it without reloading its reader.
     public var navigatedPath: String?
 }
 
@@ -194,7 +200,13 @@ public enum ArtifactsReducer {
                 state.tabs[i].viewedAt = now
                 state.tabs[i].unseenChange = false
                 state.tabs[i].hostLabel = request.hostLabel
-                if case .page = target { state.tabs[i].target = target }
+                // Preserve the viewer and its committed address on an exact
+                // match. Only a different fragment needs a navigation.
+                if target.viewer == .web, state.tabs[i].displayedTarget.locationIdentity != target.locationIdentity {
+                    navigation = target.path
+                    state.tabs[i].target = target
+                    state.tabs[i].currentURL = nil
+                }
                 state.selectedID = state.tabs[i].id
             } else if !state.tabs.contains(where: { $0.id == request.id }) {
                 var tab = ArtifactTab(
@@ -205,8 +217,8 @@ public enum ArtifactsReducer {
                 tab.cache = sharedCache(for: target, hostID: request.hostID, in: state)
                 state.tabs.append(tab)
                 state.selectedID = request.id
+                if target.viewer == .web { navigation = target.path }
             } else { break }
-            if case let .page(_, _, path) = target { navigation = path }
         case let .navigate(id, requested, title, now):
             let target = ArtifactsPersistence.capped(requested.normalized)
             guard target.isValid, let i = state.tabs.firstIndex(where: { $0.id == id }) else { break }
@@ -224,10 +236,12 @@ public enum ArtifactsReducer {
                 state.tabs[i].origin = "quickOpen"
                 state.tabs[i].sessionHint = nil
             }
+            state.tabs[i].currentURL = nil
             state.tabs[i].viewedAt = now
             state.tabs[i].unseenChange = false
             state.selectedID = id
             if case let .page(_, _, path) = target { navigation = path }
+            if case let .web(url, _) = target { navigation = url }
         case let .select(id, now):
             if let i = state.tabs.firstIndex(where: { $0.id == id }) {
                 state.selectedID = id
@@ -245,6 +259,10 @@ public enum ArtifactsReducer {
         case let .pin(id, pinned, _):
             if let i = state.tabs.firstIndex(where: { $0.id == id }) { state.tabs[i].pinned = pinned }
         case let .setFilter(filter, _): state.filter = filter
+        case let .webNavigationCommitted(id, url, _):
+            guard let i = state.tabs.firstIndex(where: { $0.id == id }),
+                  state.tabs[i].target.acceptsWebNavigation(url) else { break }
+            state.tabs[i].currentURL = url
         case let .titleLearned(id, title, _):
             if let i = state.tabs.firstIndex(where: { $0.id == id }), !title.isEmpty { state.tabs[i].title = title }
         case let .fetched(id, metadata, now):
@@ -264,7 +282,7 @@ public enum ArtifactsReducer {
             guard moved || resized else { return .init(state: state, focusedTabID: state.selectedID, evictedTabIDs: []) }
             state.tabs[i].cache?.isStale = true
             state.tabs[i].unseenChange = !(state.selectedID == id && visible)
-        case let .agentEditObserved(host, path, now):
+        case let .agentEditObserved(host, path, now, editedAt):
             let path = ArtifactsPaths.normalize(path)
             let matches = state.tabs.indices.filter {
                 guard state.tabs[$0].hostID == host, case let .file(tabPath) = state.tabs[$0].target else { return false }
@@ -272,7 +290,8 @@ public enum ArtifactsReducer {
             }
             guard !matches.isEmpty else { return .init(state: state, focusedTabID: state.selectedID, evictedTabIDs: []) }
             for i in matches {
-                state.tabs[i].agentEditedAt = now
+                if let editedAt, let fetchedAt = state.tabs[i].cache?.fetchedAt, fetchedAt >= editedAt { continue }
+                state.tabs[i].agentEditedAt = editedAt ?? now
                 state.tabs[i].unseenChange = true
                 state.tabs[i].cache?.isStale = true
             }
@@ -328,16 +347,18 @@ public enum ArtifactsReducer {
             .compactMap(\.cache).max { $0.fetchedAt < $1.fetchedAt }
     }
 
-    /// The tab an automatic open focuses instead of adding one. Several tabs
-    /// can share a page's scheme and port: the one at the exact location
-    /// wins, then the port's most recently viewed tab, which navigates.
+    /// Automatic opens compare what each tab currently shows, not its original
+    /// address or just its forwarded port. Prefer an exact fragment match, then
+    /// the most recently viewed copy of the same document.
     private static func reusableTab(for target: ArtifactsTarget, hostID: String, in state: ArtifactsState) -> Int? {
         let identity = target.identity
         let matches = state.tabs.indices.filter {
-            state.tabs[$0].hostID == hostID && state.tabs[$0].target.identity == identity
+            state.tabs[$0].hostID == hostID && state.tabs[$0].displayedTarget.identity == identity
         }
-        guard case .page = target else { return matches.first }
-        return matches.first(where: { state.tabs[$0].target == target })
+        if case .file = target { return matches.first }
+        if case .change = target { return matches.first }
+        return matches.filter { state.tabs[$0].displayedTarget.locationIdentity == target.locationIdentity }
+            .max(by: { oldestFirst(state.tabs[$0], state.tabs[$1]) })
             ?? matches.max(by: { oldestFirst(state.tabs[$0], state.tabs[$1]) })
     }
 

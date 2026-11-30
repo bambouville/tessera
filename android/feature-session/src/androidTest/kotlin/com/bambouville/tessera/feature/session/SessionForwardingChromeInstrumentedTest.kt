@@ -93,7 +93,8 @@ class SessionForwardingChromeInstrumentedTest {
             }
         }
 
-        compose.onNodeWithTag(TAG).assertIsDisplayed().performClick()
+        openMoreIfPresent()
+        tunnelNode().assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, toggles) }
     }
 
@@ -103,7 +104,7 @@ class SessionForwardingChromeInstrumentedTest {
             forwarding = ForwardingChromePresentation(visible = true, activeCount = 2, servingCount = 1),
         )
 
-        compose.onNodeWithTag(TAG).assertContentDescriptionEquals("2 active tunnels, 1 serving")
+        tunnelNode().assertContentDescriptionEquals("2 active tunnels, 1 serving")
         assertTrue("the serving glyph is not green", greenGlyphPixels() > 0)
     }
 
@@ -113,7 +114,7 @@ class SessionForwardingChromeInstrumentedTest {
             forwarding = ForwardingChromePresentation(visible = true, activeCount = 1, servingCount = 1),
         )
 
-        compose.onNodeWithTag(TAG).assertContentDescriptionEquals("1 active tunnel, 1 serving")
+        tunnelNode().assertContentDescriptionEquals("1 active tunnel, 1 serving")
         assertTrue("the serving glyph is not green", greenGlyphPixels() > 0)
     }
 
@@ -129,7 +130,7 @@ class SessionForwardingChromeInstrumentedTest {
             forwarding = ForwardingChromePresentation(visible = true, activeCount = 2),
         )
 
-        compose.onNodeWithTag(TAG).assertContentDescriptionEquals("2 active tunnels")
+        tunnelNode().assertContentDescriptionEquals("2 active tunnels")
         assertEquals(0, greenGlyphPixels())
     }
 
@@ -139,9 +140,16 @@ class SessionForwardingChromeInstrumentedTest {
             forwarding = ForwardingChromePresentation(visible = true, activeCount = 1),
         )
 
-        compose.onNodeWithTag(TAG).assertContentDescriptionEquals("1 active tunnel")
+        tunnelNode().assertContentDescriptionEquals("1 active tunnel")
         assertEquals(0, greenGlyphPixels())
     }
+
+    private fun openMoreIfPresent() {
+        if (compose.onAllNodesWithTag("session-more").fetchSemanticsNodes().isNotEmpty())
+            compose.onNodeWithTag("session-more").performClick()
+    }
+    private fun tunnelNode() = if (compose.onAllNodesWithTag("session-more-tunnels").fetchSemanticsNodes().isNotEmpty())
+        compose.onNodeWithTag("session-more-tunnels") else compose.onNodeWithTag(TAG)
 
     private var green: Color = Color.Unspecified
 
@@ -168,8 +176,10 @@ class SessionForwardingChromeInstrumentedTest {
                 )
             }
         }
+        openMoreIfPresent()
         compose.waitUntil(timeoutMillis = 15_000) {
-            compose.onAllNodesWithTag(TAG).fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
+            compose.onAllNodesWithTag(TAG).fetchSemanticsNodes(atLeastOneRootRequired = false).size +
+                compose.onAllNodesWithTag("session-more-tunnels").fetchSemanticsNodes(atLeastOneRootRequired = false).size == 1
         }
     }
 
@@ -178,7 +188,7 @@ class SessionForwardingChromeInstrumentedTest {
      * only: the connection dot beside it is the same green while connected.
      */
     private fun greenGlyphPixels(): Int {
-        val shot = compose.onNodeWithTag(TAG).captureToImage().asAndroidBitmap()
+        val shot = tunnelNode().captureToImage().asAndroidBitmap()
         val target = green.toArgb()
         val red = (target shr 16) and 0xFF
         val greenChannel = (target shr 8) and 0xFF

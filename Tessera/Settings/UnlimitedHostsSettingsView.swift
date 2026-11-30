@@ -14,12 +14,26 @@ struct UnlimitedHostsSettingsView: View {
     init() {}
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            SettingsH("unlimited hosts")
-
-            planCard
+        Form {
+            Section("Your Access") {
+                planTitleRow
+                if let copy = planCopy { Text(copy).foregroundStyle(.secondary) }
+            }
+            Section("Unlimited Hosts") {
+                featureRow("Features on Every Allowed Host", value: "Included")
+                featureRow("iPhone + iPad", value: "Included")
+                featureRow("Subscription or Tessera Account", value: "Never")
+            }
+            Section {
+                switch store.accessState {
+                case .checking: recoveryBlock
+                case .free: purchaseBlock
+                case .unlimited(let source): Text(statusCopy(for: source))
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .formStyle(.grouped)
+        .stackBoundary()
         .onAppear {
             // store.start() runs app-side; this only recovers a page opened
             // while the product is in the unavailable state.
@@ -31,48 +45,6 @@ struct UnlimitedHostsSettingsView: View {
 
     // MARK: - Plan card
 
-    private var planCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("your access")
-                .font(Typography.kicker)
-                .tracking(0.6)
-                .foregroundStyle(T.fgDim)
-                .textCase(.uppercase)
-
-            planTitleRow
-                .padding(.top, 10)
-
-            if let copy = planCopy {
-                Text(copy)
-                    .font(Typography.tesseraMono(size: 12))
-                    .foregroundStyle(T.fgMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 10)
-            }
-
-            featureList
-                .padding(.top, 17)
-
-            switch store.accessState {
-            case .checking:
-                recoveryBlock
-                    .padding(.top, 17)
-            case .free:
-                purchaseBlock
-                    .padding(.top, 17)
-            case .unlimited(let source):
-                statusBox(copy: statusCopy(for: source))
-                    .padding(.top, 14)
-            }
-        }
-        .padding(18)
-        .background(T.panelBg)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(T.border, lineWidth: 1)
-        )
-    }
 
     private var planTitleRow: some View {
         ViewThatFits(in: .horizontal) {
@@ -91,7 +63,7 @@ struct UnlimitedHostsSettingsView: View {
 
     private var planTitleText: some View {
         Text(planTitle)
-            .font(Typography.tesseraMono(size: 16, weight: .medium))
+            .font(.body)
             .foregroundStyle(T.fg)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -100,7 +72,7 @@ struct UnlimitedHostsSettingsView: View {
     private var planStatusText: some View {
         if let status = planStatus {
             Text(status)
-                .font(Typography.tesseraMono(size: 11, weight: .semibold))
+                .font(.body)
                 .foregroundStyle(T.accent)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -109,11 +81,11 @@ struct UnlimitedHostsSettingsView: View {
     private var planTitle: LocalizedStringResource {
         switch store.accessState {
         case .checking:
-            return "checking…"
+            return "Checking…"
         case .free:
-            return "free · 1 saved host"
+            return "Free · 1 Saved Host"
         case .unlimited:
-            return "unlimited hosts"
+            return "Unlimited Hosts"
         }
     }
 
@@ -125,8 +97,8 @@ struct UnlimitedHostsSettingsView: View {
             return "\(hosts.count) of 1 saved"
         case .unlimited(let source):
             switch source {
-            case .legacyPaid: return "included"
-            case .purchasedIAP: return "active"
+            case .legacyPaid: return "Included"
+            case .purchasedIAP: return "Active"
             }
         }
     }
@@ -136,9 +108,9 @@ struct UnlimitedHostsSettingsView: View {
     private var planCopy: LocalizedStringResource? {
         switch store.accessState {
         case .checking:
-            return "checking the app store for product and purchase status…"
+            return "Checking the App Store for product and purchase status…"
         case .free:
-            return "ssh, mosh, tmux, files, forwarding, and every other tessera feature are included. the one-time purchase changes only how many hosts tessera remembers."
+            return "SSH, Mosh, tmux, files, forwarding, and every other Tessera feature are included. The one-time purchase changes only how many hosts Tessera remembers."
         case .unlimited:
             return nil
         }
@@ -147,74 +119,22 @@ struct UnlimitedHostsSettingsView: View {
     private func statusCopy(for source: HostUnlimitedSource) -> LocalizedStringResource {
         switch source {
         case .legacyPaid:
-            return "unlimited hosts are included with your original paid tessera purchase. thank you for supporting the app early."
+            return "Unlimited hosts are included with your original paid Tessera purchase. Thank you for supporting the app early."
         case .purchasedIAP:
-            return "unlimited saved hosts are active on this apple account and available on your iphone and ipad."
+            return "Unlimited saved hosts are active on this Apple Account and available on your iPhone and iPad."
         }
     }
 
-    private var featureList: some View {
-        VStack(spacing: 0) {
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 0.5)
-
-            VStack(alignment: .leading, spacing: 8) {
-                featureRow("features on every allowed host", value: "included")
-                featureRow("iphone + ipad", value: "included")
-                featureRow("subscription or tessera account", value: "never")
-            }
-            .padding(.vertical, 14)
-
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 0.5)
-        }
-    }
 
     private func featureRow(_ title: LocalizedStringKey, value: LocalizedStringKey) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                featureTitle(title)
-                Spacer(minLength: 8)
-                featureValue(value)
-            }
-
-            VStack(alignment: .leading, spacing: 3) {
-                featureTitle(title)
-                featureValue(value)
-            }
-        }
+        LabeledContent { Text(value) } label: { Text(title) }
     }
 
-    private func featureTitle(_ title: LocalizedStringKey) -> some View {
-        Text(title)
-            .font(Typography.tesseraMono(size: 11))
-            .foregroundStyle(T.fg)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func featureValue(_ value: LocalizedStringKey) -> some View {
-        Text(value)
-            .font(Typography.tesseraMono(size: 11))
-            .foregroundStyle(T.green)
-    }
-
-    private func statusBox(copy: LocalizedStringResource) -> some View {
-        Text(copy)
-            .font(Typography.tesseraMono(size: 11))
-            .foregroundStyle(T.fgMuted)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(T.accentSoft)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
 
     // MARK: - Purchase block (free state only)
 
     private var recoveryBlock: some View {
-        VStack(spacing: 12) {
+        Group {
             if let noteKind = UnlimitedHostsStateNote.kind(for: store) {
                 UnlimitedHostsStateNote(
                     kind: noteKind,
@@ -228,7 +148,7 @@ struct UnlimitedHostsSettingsView: View {
     }
 
     private var purchaseBlock: some View {
-        VStack(spacing: 12) {
+        Group {
             if let noteKind = UnlimitedHostsStateNote.kind(for: store) {
                 UnlimitedHostsStateNote(
                     kind: noteKind,

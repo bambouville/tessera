@@ -120,7 +120,8 @@ public func tesseraArtifactsQuickOpenSuggestions(
 /// {"urlString":"http://127.0.0.2:3000/x?y#z"}
 public struct ArtifactsClassifyLinkABIRequest: Codable, Equatable, Sendable {
     public var urlString: String
-    public init(urlString: String) { self.urlString = urlString }
+    public var includeWebPolicy: Bool?
+    public init(urlString: String, includeWebPolicy: Bool? = nil) { self.urlString = urlString; self.includeWebPolicy = includeWebPolicy }
 }
 
 /// Response is ArtifactsLinkClass, e.g. {"type":"remoteLoopback","scheme":"http",
@@ -133,7 +134,7 @@ public func tesseraArtifactsClassifyLink(
     outputBytes: UnsafeMutablePointer<UInt8>?, outputCapacity: Int
 ) -> Int32 {
     ArtifactsABI.perform(ArtifactsClassifyLinkABIRequest.self, requestBytes, requestCount, outputBytes, outputCapacity) {
-        ArtifactsLinkClassifier.classify($0.urlString)
+        ArtifactsWebLinkABIResponse(url: $0.urlString, includeWebPolicy: $0.includeWebPolicy == true)
     }
 }
 
@@ -458,5 +459,22 @@ private enum ArtifactsABI {
               let request = SharedABI.decode(type, bytes, count, maximum: maximumInputBytes),
               let value = response(request) else { return -1 }
         return SharedABI.copyOutJSON(value, output, capacity)
+    }
+}
+
+
+/// Additive fields keep existing classification consumers wire-compatible.
+private struct ArtifactsWebLinkABIResponse: Encodable {
+    let url: String
+    let includeWebPolicy: Bool
+    private enum Keys: String, CodingKey { case valid, privateNetwork, destination, loopback }
+    func encode(to encoder: Encoder) throws {
+        try ArtifactsLinkClassifier.classify(url).encode(to: encoder)
+        guard includeWebPolicy else { return }
+        var fields = encoder.container(keyedBy: Keys.self)
+        try fields.encode(ArtifactsWebPolicy.valid(url), forKey: .valid)
+        try fields.encode(ArtifactsWebPolicy.isPrivate(url), forKey: .privateNetwork)
+        try fields.encode(ArtifactsWebPolicy.isLoopback(url), forKey: .loopback)
+        try fields.encodeIfPresent(ArtifactsWebPolicy.destination(url), forKey: .destination)
     }
 }

@@ -779,6 +779,7 @@ private struct SessionRailActionPublisher: ViewModifier {
 }
 
 private struct SessionTerminalDropFailure: ViewModifier {
+    @Environment(AppearancePreferences.self) private var appearance
     let T: DesignTokens
     @Binding var message: String?
 
@@ -791,13 +792,13 @@ private struct SessionTerminalDropFailure: ViewModifier {
                             .font(.system(size: 12, weight: .light))
                             .foregroundStyle(T.red)
                         Text(verbatim: message)
-                            .font(Typography.tesseraMono(size: 11.5))
+                            .font(Typography.ui(size: 11.5))
                             .foregroundStyle(T.fg)
                             .lineLimit(2)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
-                    .background(T.bg.opacity(0.92), in: Capsule())
+                    .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg, in: Capsule())
                     .overlay(Capsule().stroke(T.red, lineWidth: 1))
                     .frame(maxWidth: 420)
                     .padding(.top, 54)
@@ -900,6 +901,7 @@ struct SessionView: View {
     /// SIGWINCH to background TUIs when the sidebar toggles or the
     /// device rotates.
     var isActive: Bool
+    var waitForConnectAdmission: (@MainActor () async -> Bool)? = nil
     /// Other sessions still awaiting a verdict in the same restore window.
     var reconnectingElsewhere: Int = 0
     /// The user closed this session on purpose. Distinct from
@@ -936,7 +938,7 @@ struct SessionView: View {
     /// Cross-device actions for the focused session. The terminal bar owns
     /// their hit target so continuity never floats over another control.
     var continuityActions: SessionContinuityActions? = nil
-    /// Reports auto-tmux degrading to the already-connected plain shell.
+    /// Reports the effective mode of the connected SSH terminal.
     var onEffectiveLaunchModeChanged: (HostLaunchMode) -> Void = { _ in }
 
     /// Terminal view reference captured via `onMade` so we can feed it
@@ -969,6 +971,7 @@ struct SessionView: View {
     @State private var swipePadOutputActivityToken = 0
     @State private var swipePadOutputActivityTask: Task<Void, Never>?
     @State private var swipePadSessionIsActive = false
+    @State private var agentLaunch = TerminalLaunchReadiness()
     @State private var agentSourceRegistrationID: UUID?
     /// Presentation state arrives through the portable SessionEvent contract.
     /// The concrete ObservableObject remains only the Apple transport adapter.
@@ -1026,6 +1029,7 @@ struct SessionView: View {
     @State private var noTmuxBannerVisible = false
     @State private var noTmuxBannerReason: TmuxLaunchDegradeReason = .unavailable
     @State private var noTmuxScanner = AutoTmuxSentinelScanner()
+    @State private var typedLaunchSequencer: TypedLaunchSequencer?
     @State private var dismissedWSLTailscaleMTUWarning = false
 
     /// Number of pre-control-mode output chunks already traced into the
@@ -1155,7 +1159,7 @@ struct SessionView: View {
     /// The fold's top, globally, while a context takes this session's desk:
     /// floating chrome keeps above it.
     @State private var deskFloor: CGFloat?
-    @State private var compactFilesDetent: PresentationDetent = .medium
+    @State private var compactFilesDetent: PresentationDetent = .large
     @State private var filesOpenedDocked = false
     /// The panel is opening where the context shows files already.
     @State private var filesOpeningInPlace = false
@@ -1691,6 +1695,7 @@ struct SessionView: View {
         ) ?? ""
         switch session.host.launchMode {
         case .autoTmux, .pinnedTmux:
+            guard session.readyPTYGeneration != nil else { return }
             sentAutoTmuxCommand = true
             tmux.suppressPassthroughOutputUntilControlMode = true
             noTmuxScanner.reset()
@@ -1698,28 +1703,109 @@ struct SessionView: View {
             let name = resolvedTmuxSessionName
                 ?? HostRuntimeStateStore.sessionName(for: session.host)
             resolvedTmuxSessionName = name
-            let cmd = prologue + AutoTmuxScript.command(sessionName: name)
-            autoTmuxSentAt = Date()
-            lastAutoTmuxCommand = cmd
-            logLaunch(
-                "auto-tmux-send",
-                "bytes=\(cmd.utf8.count) prologueBytes=\(prologue.utf8.count) resolvedFrom=\(resolvedFrom)"
+            let agentForwarding = session.ptyAgentForwardingAccepted
+            // Only this launch's output carries the socket marker; the
+            // controller stops scanning at control mode or launch failure.
+            if agentForwarding == true {
+                tmux.expectAgentSocketDiagnostic { outcome in
+                    DiagnosticLogStore.appendSSH("agent-socket result=\(outcome)")
+                }
+            }
+            let cmd = AutoTmuxScript.command(
+                sessionName: name,
+                agentForwarding: agentForwarding, prologue: prologue
             )
-            session.sessionCommands.sendInput(Array(cmd.utf8))
-            armTmuxLaunchWatchdog(sessionName: name, command: cmd)
+            autoTmuxSentAt = Date()
+            lastAutoTmuxCommand = nil
+            logLaunch("auto-tmux-send", "bytes=\(cmd.utf8.count) prologueBytes=\(prologue.utf8.count) resolvedFrom=\(resolvedFrom)")
+            startTmuxLaunch(cmd, sessionName: name)
         case .customCommand:
             let raw = session.host.launchCommand ?? ""
-            let trimmed = raw.trimmingCharacters(in: .whitespaces)
-            if !trimmed.isEmpty {
-                sentAutoTmuxCommand = true
-                var cmd = prologue + raw
+            var cmd = prologue
+            if !raw.trimmingCharacters(in: .whitespaces).isEmpty {
+                cmd += raw
                 if !cmd.hasSuffix("\n") { cmd += "\n" }
-                session.sessionCommands.sendInput(Array(cmd.utf8))
-            } else if !prologue.isEmpty {
-                sentAutoTmuxCommand = true
-                session.sessionCommands.sendInput(Array(prologue.utf8))
             }
+            let admitted = dispatchInitialLaunch {
+                cmd.isEmpty || session.sessionCommands.dispatch(.sendInput(Data(cmd.utf8))) == .handled
+            }
+            sentAutoTmuxCommand = admitted && !cmd.isEmpty
         }
+    }
+
+    struct TerminalLaunchReadiness {
+        var queuedGeneration: Int?
+
+        mutating func dispatch(connected: Bool, generation: Int, enqueue: () -> Bool) -> Bool {
+            guard connected, enqueue() else { return false }
+            queuedGeneration = generation
+            return true
+        }
+
+        func isReady(_ ptyGeneration: Int?) -> Bool {
+            ptyGeneration != nil && queuedGeneration == ptyGeneration
+        }
+    }
+
+    @discardableResult
+    private func dispatchInitialLaunch(_ enqueue: () -> Bool) -> Bool {
+        guard agentLaunch.dispatch(connected: presentationSessionState == .connected, generation: session.interactivePTYGeneration,
+                                   enqueue: enqueue) else { return false }
+        publishAgentCarrierIfReady()
+        return true
+    }
+
+    private func publishAgentCarrierIfReady() {
+        if agentLaunch.isReady(session.readyPTYGeneration), let agentSourceRegistrationID {
+            agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID, connected: true)
+        }
+    }
+
+    private func startTmuxLaunch(_ command: String, sessionName: String) {
+        tmuxLaunchWatchdog?.cancel()
+        let generation = session.interactivePTYGeneration
+        let attempt = session.appleActiveSessionAttemptID
+        tmuxLaunchWatchdog = Task { @MainActor in
+            @MainActor func isCurrent() -> Bool {
+                !Task.isCancelled && session.state == .connected && tmux.mode == .passthrough
+                    && session.interactivePTYGeneration == generation && session.appleActiveSessionAttemptID == attempt
+            }
+            guard isCurrent() else { return }
+            if TmuxLaunchUpload.isNeeded(for: command) {
+                do {
+                    try await session.withUploadedTmuxLaunch(command) { launch in
+                        guard isCurrent() else { return }
+                        logLaunch("auto-tmux-upload", "result=ready handoffWrites=\(launch.chunks.count)")
+                        await sendAndWatchTmuxLaunch(launch, sessionName: sessionName)
+                    }
+                    return
+                } catch {
+                    // Restricted accounts may allow only the interactive shell.
+                    // Once the handoff was sent, the snippet may already be running.
+                    guard isCurrent() else { return }
+                    logLaunch("auto-tmux-upload", "result=typed-fallback")
+                }
+            }
+            let staged = !session.host.startupSnippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let launch = await Task.detached(priority: .userInitiated) {
+                TypedLaunchSequencer(text: command, staged: staged)
+            }.value
+            guard isCurrent() else { return }
+            await sendAndWatchTmuxLaunch(launch, sessionName: sessionName)
+        }
+    }
+
+    @discardableResult
+    private func sendTypedTmuxLaunch(_ launch: TypedLaunchSequencer) -> Bool {
+        typedLaunchSequencer = launch.isComplete ? nil : launch
+        lastAutoTmuxCommand = String(decoding: launch.first, as: UTF8.self)
+        return sendTypedTmuxLaunchChunk(launch.first)
+    }
+
+    @discardableResult
+    private func sendTypedTmuxLaunchChunk(_ bytes: [UInt8]) -> Bool {
+        terminalBox.noteOutOfBandInput()
+        return session.sessionCommands.dispatch(.sendInput(Data(bytes))) == .handled
     }
 
     private func beginInlineTmuxPTYRecovery(recovery: Int) {
@@ -1734,6 +1820,7 @@ struct SessionView: View {
             return
         }
         inlineTmuxPTYRecoveryInProgress = true
+        typedLaunchSequencer = nil
         launchOverlayVisible = true
         terminalBox.dismissTransientInteractions()
         tmuxLaunchWatchdog?.cancel()
@@ -1749,6 +1836,7 @@ struct SessionView: View {
     private func relaunchAfterInlineTmuxPTYRecovery(generation: Int) {
         guard inlineTmuxPTYRecoveryInProgress else { return }
         tmux.reset()
+        typedLaunchSequencer = nil
         noTmuxScanner.reset()
         noTmuxBannerVisible = false
         launchChunkTraceCount = 0
@@ -1790,51 +1878,54 @@ struct SessionView: View {
         )
         launchOverlayVisible = false
         tmux.suppressPassthroughOutputUntilControlMode = false
+        if typedLaunchSequencer != nil {
+            // Each assembler write is a complete command ending in Enter, so
+            // discard its prefix at the shell prompt. No late acknowledgment
+            // may resume this failed launch. Avoid Ctrl-C, which can flush the
+            // cleanup command from a shell's queued input.
+            typedLaunchSequencer = nil
+            sendTypedTmuxLaunchChunk(Array("unset tessera_launch_s\n".utf8))
+        }
         noTmuxScanner.reset()
         noTmuxBannerReason = reason
         noTmuxBannerVisible = true
         onEffectiveLaunchModeChanged(.customCommand)
     }
 
-    /// Arm the launch watchdog after writing the tmux one-liner.
-    ///
-    /// Stage 1 (`tmuxLaunchProbeDelay`): still no DCS. Ask the host over a
-    /// side channel whether the session exists. If it does, tmux is simply
-    /// slow — keep waiting rather than typing into a live client. If it
-    /// doesn't, the command never ran (a login shell that was still
-    /// starting when the bytes arrived and dropped them, a dotfile that
-    /// took over the terminal first), so re-send it now that the shell is
-    /// certainly reading.
-    ///
-    /// Stage 2 (`tmuxLaunchGiveUpDelay`): still nothing — stop hiding the
-    /// terminal and let the user see the host's own error text.
-    private func armTmuxLaunchWatchdog(sessionName: String, command: String) {
-        tmuxLaunchWatchdog?.cancel()
-        tmuxLaunchWatchdog = Task { @MainActor in
-            try? await Task.sleep(for: Self.tmuxLaunchProbeDelay)
-            guard !Task.isCancelled, tmux.mode == .passthrough else { return }
-            guard case .connected = presentationSessionState else { return }
+    /// Retry a dropped first write once, then reveal the shell if tmux stays silent.
+    private func sendAndWatchTmuxLaunch(_ launch: TypedLaunchSequencer, sessionName: String) async {
+        dispatchInitialLaunch { sendTypedTmuxLaunch(launch) }
+        // Allow two seconds per acknowledgment in addition to cold-start time.
+        // This is a finite deadline even if an incompatible login shell never
+        // prints a marker; progress does not postpone the watchdog indefinitely.
+        let probeDelay = Self.tmuxLaunchProbeDelay + .seconds(2 * (launch.chunks.count - 1))
+        try? await Task.sleep(for: probeDelay)
+        guard !Task.isCancelled, tmux.mode == .passthrough else { return }
+        guard case .connected = presentationSessionState else { return }
 
+        // A staged first write only assigns a string. A fresh nonce makes it
+        // safe to retry without another exec slot, even if its ACK is in flight.
+        // Once eval was released, a slow user snippet must never receive a retry.
+        let retry: TypedLaunchSequencer?
+        if let pending = typedLaunchSequencer, pending.isAwaitingFirstAcknowledgment {
+            retry = pending.restarted()
+        } else if launch.isComplete {
             let exists = await remoteTmuxSessionExists(named: sessionName)
-            logLaunch(
-                "watchdog",
-                "stage=probe remoteSessionExists=\(exists.map(String.init) ?? "unknown") sinceSendMs=\(sinceAutoTmuxSend) chunks=\(launchChunkTraceCount)"
-            )
-            guard !Task.isCancelled, tmux.mode == .passthrough else { return }
-
-            if exists == false {
-                logLaunch(
-                    "auto-tmux-resend",
-                    "bytes=\(command.utf8.count)"
-                )
-                session.sessionCommands.sendInput(Array(command.utf8))
-            }
-
-            try? await Task.sleep(for: Self.tmuxLaunchGiveUpDelay)
-            guard !Task.isCancelled, tmux.mode == .passthrough else { return }
-            guard case .connected = presentationSessionState else { return }
-            degradeTmuxLaunchToPlainShell(reason: .noHandshake)
+            logLaunch("watchdog", "stage=probe remoteSessionExists=\(exists.map(String.init) ?? "unknown") sinceSendMs=\(sinceAutoTmuxSend)")
+            retry = exists == false ? launch : nil
+        } else {
+            retry = nil
         }
+        guard !Task.isCancelled, tmux.mode == .passthrough, presentationSessionState == .connected else { return }
+        if let retry {
+            logLaunch("auto-tmux-resend", "chunks=\(retry.chunks.count)")
+            dispatchInitialLaunch { sendTypedTmuxLaunch(retry) }
+        }
+
+        try? await Task.sleep(for: probeDelay - Self.tmuxLaunchProbeDelay + Self.tmuxLaunchGiveUpDelay)
+        guard !Task.isCancelled, tmux.mode == .passthrough else { return }
+        guard case .connected = presentationSessionState else { return }
+        degradeTmuxLaunchToPlainShell(reason: .noHandshake)
     }
 
     /// How long attach hydration may stay silent after the DCS before the
@@ -2121,6 +2212,22 @@ struct SessionView: View {
         }
     }
 
+    private func openSSHTerminalLink(_ link: String) -> Bool {
+        ArtifactTerminalLinkRouting.handle(link, openArtifact: {
+            guard let openArtifact,
+                  let savedHostID = sessionRegistry.session(for: liveSessionID)?.persistedHostID,
+                  let request = ArtifactTerminalLinkRouting.request(
+                      for: link,
+                      hostID: filesPanel.bridge?.key.hostID ?? savedHostID,
+                      sessionID: liveSessionID,
+                      canOpenArtifact: true
+                  ) else { return false }
+            _ = terminalBox.view?.resignFirstResponder()
+            openArtifact(request)
+            return true
+        }, showFailure: { terminalDropFailure = $0 })
+    }
+
     /// §3 selection menu: resolve the selected text over the file
     /// bridge — file → Artifacts (Quick Look without an installed action),
     /// directory → the panel opens there. Misses land on the same
@@ -2131,20 +2238,8 @@ struct SessionView: View {
         guard presentationSessionState == .connected, !showsLaunchOverlay else { return }
         appLockController.notifyUserActivity()
         let selection = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if action == .quickLook, case .remoteLoopback = ArtifactsLinkClassifier.classify(selection) {
-            if let openArtifact,
-               let savedHostID = sessionRegistry.session(for: liveSessionID)?.persistedHostID,
-               let request = ArtifactTerminalLinkRouting.request(
-                   for: selection,
-                   hostID: filesPanel.bridge?.key.hostID ?? savedHostID,
-                   sessionID: liveSessionID,
-                   canOpenArtifact: true
-               ) {
-                _ = terminalBox.view?.resignFirstResponder()
-                openArtifact(request)
-            } else if let url = URL(string: selection) {
-                UIApplication.shared.open(url)
-            }
+        if action == .quickLook, ArtifactsWebPolicy.valid(selection) {
+            ArtifactTerminalLinkRouting.open(selection, onOpenLink: openSSHTerminalLink) { UIApplication.shared.open($0) }
             return
         }
         configureFilesPanelIfNeeded()
@@ -2329,21 +2424,7 @@ struct SessionView: View {
                         paneTitle: currentTerminalTitle
                     )
                 },
-                onOpenLink: { link in
-                    ArtifactTerminalLinkRouting.handle(link, openArtifact: {
-                        guard let openArtifact,
-                              let savedHostID = sessionRegistry.session(for: liveSessionID)?.persistedHostID,
-                              let request = ArtifactTerminalLinkRouting.request(
-                                  for: link,
-                                  hostID: filesPanel.bridge?.key.hostID ?? savedHostID,
-                                  sessionID: liveSessionID,
-                                  canOpenArtifact: true
-                              ) else { return false }
-                        _ = terminalBox.view?.resignFirstResponder()
-                        openArtifact(request)
-                        return true
-                    }, showFailure: { terminalDropFailure = $0 })
-                },
+                onOpenLink: openSSHTerminalLink,
                 // Trackpad/wheel/inertia frames: the coordinator reports
                 // the PROPOSED offset before clamping, so a negative
                 // value is the gesture genuinely crossing the oldest
@@ -2507,6 +2588,8 @@ struct SessionView: View {
                     tmux: tmux,
                     renderDropSummary: renderDropSummary,
                     sessionCommands: session.sessionCommands(tmux: tmux),
+                    sessionID: liveSessionID,
+                    sessionIsActive: isActive,
                     cellSize: terminalCellSize,
                     chrome: themeChromeTokens,
                     backgroundColor: activeTheme.bg,
@@ -2535,21 +2618,7 @@ struct SessionView: View {
                             action()
                         }
                     },
-                    onOpenLink: { link in
-                        ArtifactTerminalLinkRouting.handle(link, openArtifact: {
-                            guard let openArtifact,
-                                  let savedHostID = sessionRegistry.session(for: liveSessionID)?.persistedHostID,
-                                  let request = ArtifactTerminalLinkRouting.request(
-                                      for: link,
-                                      hostID: filesPanel.bridge?.key.hostID ?? savedHostID,
-                                      sessionID: liveSessionID,
-                                      canOpenArtifact: true
-                                  ) else { return false }
-                            _ = terminalBox.view?.resignFirstResponder()
-                            openArtifact(request)
-                            return true
-                        }, showFailure: { terminalDropFailure = $0 })
-                    },
+                    onOpenLink: openSSHTerminalLink,
                     onSelectionPathAction: { action, text in
                         handleSelectionPathAction(action, text: text)
                     },
@@ -2750,16 +2819,16 @@ struct SessionView: View {
             get: { filesPanel.isOpen ? nil : filesPanel.presentedPreview },
             set: { filesPanel.presentedPreview = $0 }
         ))
-        .sheet(isPresented: compactFilesBinding, onDismiss: { compactFilesDetent = .medium }) {
+        .sheet(isPresented: compactFilesBinding, onDismiss: { compactFilesDetent = .large }) {
             FilesPanelView(
                 controller: filesPanel,
                 T: filesPanelTokens,
                 sessionIsActive: isActive,
                 // The compact card sits over its own app-themed sheet,
                 // not directly over the terminal canvas.
-                terminalBackground: nil
+                terminalBackground: nil, sheetPresentation: true
             )
-            .presentationDetents([.medium, .large], selection: $compactFilesDetent)
+            .presentationDetents([.large], selection: $compactFilesDetent)
             .presentationDragIndicator(.visible)
             .presentationBackground(filesPanelTokens.presentationBg)
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
@@ -2963,6 +3032,7 @@ struct SessionView: View {
                     if noTmuxBannerVisible {
                         NoTmuxBanner(
                             reason: noTmuxBannerReason,
+                            T: themeChromeTokens,
                             onDismiss: { noTmuxBannerVisible = false }
                         )
                     }
@@ -3460,9 +3530,9 @@ struct SessionView: View {
             // hash on the fallback path, cheap but worth caching).
             //
             // R6.7: `.pinnedTmux` mode uses the user-supplied name when
-            // it passes the shell-safety check; otherwise we fall back
-            // to the SHA default rather than corrupting the shell
-            // one-liner, since `AutoTmuxScript.command` does not escape.
+            // it passes the tmux target grammar; otherwise we fall back
+            // to the SHA default. Shell quoting alone cannot make an
+            // arbitrary name safe as tmux target syntax.
             // `.customCommand` skips the whole resolution — no tmux
             // command is going to be sent.
             if resolvedTmuxSessionName == nil {
@@ -3556,6 +3626,10 @@ struct SessionView: View {
                 agentSource,
                 hostID: session.host.id,
                 hostDisplayLabel: session.host.name.isEmpty ? session.host.address : session.host.name,
+                existingExec: { binding, current in
+                    guard agentLaunch.isReady(session.readyPTYGeneration) else { return .unavailable(.staleCarrier) }
+                    return session.agentProjectorExecAvailability(binding: binding, isBindingCurrent: current)
+                },
                 profiles: { swipePadStore.profiles }
             )
             let sourceRegistrationID = agentSource.registrationID
@@ -3582,6 +3656,7 @@ struct SessionView: View {
             terminalBox.bindLatencyDiagnostics(host: session.host.id)
             DiagnosticLogStore.appendSSH("latency-surface-v3 host=\(session.host.id.uuidString.prefix(8)) active=\(isActive) transport=ssh")
             let sessionEvents = sessionCommands.events(diagnostics: eventDiagnostics)
+            if let waitForConnectAdmission, !(await waitForConnectAdmission()) { return }
             sessionCommands.connect()
             let eventIterator = sessionEvents.mainActorDelivery(diagnostics: eventDiagnostics).makeAsyncIterator()
             while let event = await eventIterator.next() {
@@ -3613,6 +3688,7 @@ struct SessionView: View {
                 }
                 guard case .terminalBytes(_, let bytes, _) = event else { continue }
                 let chunk = Array(bytes)
+                let launchPTYGeneration = session.interactivePTYGeneration
                 // Launch-path forensics: while the overlay is still up and we
                 // haven't reached control mode, record what the remote sent so
                 // a stuck "starting tmux" can be diagnosed from a user's log.
@@ -3650,6 +3726,17 @@ struct SessionView: View {
                         registrationID: sourceRegistrationID,
                         data: chunk[...]
                     )
+                }
+
+                // The same unfiltered PTY bytes used by the launch failure
+                // scanner acknowledge each bounded write. Store progress before
+                // sending so the next output event sees the next expected index.
+                if tmux.mode == .passthrough, presentationSessionState == .connected,
+                   session.interactivePTYGeneration == launchPTYGeneration,
+                   var launch = typedLaunchSequencer {
+                    let next = launch.feed(chunk)
+                    typedLaunchSequencer = launch.isComplete ? nil : launch
+                    if let next { sendTypedTmuxLaunchChunk(next) }
                 }
 
                 // Auto-tmux failure detection: the shell snippet we
@@ -3706,6 +3793,11 @@ struct SessionView: View {
             // without an error banner. .failed stays put so the user
             // can read the reason before tapping back.
             if newState != .connected {
+                typedLaunchSequencer = nil
+                tmuxLaunchWatchdog?.cancel()
+                tmuxLaunchWatchdog = nil
+                sentAutoTmuxCommand = false
+                noTmuxScanner.reset()
                 // A lost transport clears every inline history record: the
                 // ledger's surfaces go with it, and a reconnect re-credits
                 // depth from its own first `.deep` fill.
@@ -3720,7 +3812,7 @@ struct SessionView: View {
                 launchOverlayVisible = false
                 tmux.suppressPassthroughOutputUntilControlMode = false
                 noTmuxScanner.reset()
-                onSessionEnded()
+                if session.reconnectFailure == nil { onSessionEnded() }
             }
             if case .failed = newState {
                 preservePendingPathAfterConnectionFailure()
@@ -3749,7 +3841,13 @@ struct SessionView: View {
                 launchOverlayVisible = false
             }
 
-            if case .connected = newState { sendConfiguredLaunchIfNeeded() }
+            if newState == .connected { sendConfiguredLaunchIfNeeded() }
+            else {
+                agentLaunch.queuedGeneration = nil
+                if let agentSourceRegistrationID {
+                    agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID, connected: false)
+                }
+            }
         }
         .stackBoundary()
     }
@@ -3760,9 +3858,14 @@ struct SessionView: View {
     /// connection + lifecycle chain as one expression.
     private var sessionDecoratedPTYRecovery: some View {
         sessionDecoratedConnection
-        .onChange(of: session.interactivePTYGeneration) { oldGeneration, newGeneration in
-            guard newGeneration > oldGeneration else { return }
-            relaunchAfterInlineTmuxPTYRecovery(generation: newGeneration)
+        .onChange(of: session.readyPTYGeneration) { previous, generation in
+            if previous != nil, let agentSourceRegistrationID {
+                agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID, connected: false)
+            }
+            guard let generation else { agentLaunch.queuedGeneration = nil; return }
+            if inlineTmuxPTYRecoveryInProgress { relaunchAfterInlineTmuxPTYRecovery(generation: generation) }
+            else if agentLaunch.isReady(generation) { publishAgentCarrierIfReady() }
+            else { sendConfiguredLaunchIfNeeded() }
         }
         .stackBoundary()
     }
@@ -3821,12 +3924,14 @@ struct SessionView: View {
 
     private var sessionDecoratedLifecycle: some View {
         sessionAuthorityInput
+        .onAppear { session.setAgentSessionVisible(isActive) }
         .onChange(of: sharedChallenge != nil) { _, presented in
             // A password/OTP prompt is the user's step in progress: the
             // pending show or tap must not expire under it (R3).
             showEdges?.setChallengePresented(presented, for: liveSessionID)
         }
         .onDisappear {
+            session.setAgentSessionVisible(false)
             showEdges?.unregister(tmux, for: liveSessionID)
             // Appearing again measures afresh.
             forgetCompactPublication()
@@ -3842,6 +3947,7 @@ struct SessionView: View {
             )
         }
         .onChange(of: isActive) { _, nowActive in
+            session.setAgentSessionVisible(nowActive)
             DiagnosticLogStore.appendSSH("latency-surface-v3 host=\(session.host.id.uuidString.prefix(8)) active=\(nowActive) transport=ssh")
             // A grid still settling was measured under the old activity;
             // it is this session's size now, replayed below if active.
@@ -3978,10 +4084,15 @@ struct SessionView: View {
                 )
                 tmuxLaunchWatchdog?.cancel()
                 tmuxLaunchWatchdog = nil
+                typedLaunchSequencer = nil
                 // The DCS is not the finish line: hand the wait over to the
                 // hydration watchdog so a stalled attach cannot strand the
                 // overlay in the gap the launch watchdog just vacated.
                 armTmuxHydrationWatchdog()
+                // A late handshake supersedes the watchdog's plain-shell restore snapshot.
+                if session.state == .connected, session.readyPTYGeneration != nil, !inlineTmuxPTYRecoveryInProgress {
+                    onEffectiveLaunchModeChanged(session.host.launchMode)
+                }
                 if noTmuxBannerVisible, noTmuxBannerReason != .unavailable {
                     noTmuxBannerVisible = false
                 }
@@ -4914,6 +5025,7 @@ struct MoshSessionView: View {
     @StateObject var session: MoshSession
     var liveSessionID: UUID
     var isActive: Bool
+    var waitForConnectAdmission: (@MainActor () async -> Bool)? = nil
     /// Other sessions still awaiting a verdict in the same restore window.
     var reconnectingElsewhere: Int = 0
     /// The user closed this session on purpose. Distinct from
@@ -5133,7 +5245,7 @@ struct MoshSessionView: View {
     /// The fold's top, globally, while a context takes this session's desk:
     /// floating chrome keeps above it.
     @State private var deskFloor: CGFloat?
-    @State private var compactFilesDetent: PresentationDetent = .medium
+    @State private var compactFilesDetent: PresentationDetent = .large
     @State private var filesOpenedDocked = false
     /// The panel is opening where the context shows files already.
     @State private var filesOpeningInPlace = false
@@ -5528,20 +5640,8 @@ struct MoshSessionView: View {
         guard presentationSessionState == .connected, !showsLaunchOverlay else { return }
         appLockController.notifyUserActivity()
         let selection = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if action == .quickLook, case .remoteLoopback = ArtifactsLinkClassifier.classify(selection) {
-            if let openArtifact,
-               let savedHostID = sessionRegistry.session(for: liveSessionID)?.persistedHostID,
-               let request = ArtifactTerminalLinkRouting.request(
-                   for: selection,
-                   hostID: filesPanel.bridge?.key.hostID ?? savedHostID,
-                   sessionID: liveSessionID,
-                   canOpenArtifact: true
-               ) {
-                _ = terminalBox.view?.resignFirstResponder()
-                openArtifact(request)
-            } else if let url = URL(string: selection) {
-                UIApplication.shared.open(url)
-            }
+        if action == .quickLook, ArtifactsWebPolicy.valid(selection) {
+            ArtifactTerminalLinkRouting.open(selection, onOpenLink: openMoshTerminalLink) { UIApplication.shared.open($0) }
             return
         }
         configureFilesPanelIfNeeded()
@@ -5717,20 +5817,12 @@ struct MoshSessionView: View {
         Group {
             if needsNativeMoshOutageBanner, !showsLaunchOverlay,
                let timing = session.outageTiming {
-                Text(timing.kind == .contact
-                     ? LocalizedStringKey("last contact \(timing.seconds) s ago")
-                     : LocalizedStringKey("last reply \(timing.seconds) s ago"))
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(activeTheme.chromeTokens(applying: appearance).fg)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .frame(maxWidth: .infinity)
-                    .background(.ultraThinMaterial)
-                    .overlay(alignment: .bottom) {
-                        Rectangle()
-                            .fill(activeTheme.chromeTokens(applying: appearance).border)
-                            .frame(height: 0.5)
-                    }
+                NativeMoshOutageNotice(
+                    message: timing.kind == .contact
+                        ? LocalizedStringKey("Last contact \(timing.seconds) s ago")
+                        : LocalizedStringKey("Last reply \(timing.seconds) s ago"),
+                    T: activeTheme.chromeTokens(applying: appearance)
+                )
                     .allowsHitTesting(false)
             }
         }
@@ -5785,6 +5877,7 @@ struct MoshSessionView: View {
                                     surfaceID: moshOverlaySurfaceID(overlay.paneId)
                                 )
                             },
+                            onOpenLink: openMoshTerminalLink,
                             onTerminalScrolled: handleMoshPaneScrollbackOverlayScrolled,
                             onReaderScrolled: handleMoshPaneScrollbackOverlayReaderMoved,
                             onScrollDiagnostic: { message in
@@ -5875,7 +5968,9 @@ struct MoshSessionView: View {
                     chrome: activeTheme.chromeTokens(applying: appearance),
                     backgroundColor: activeTheme.bg,
                     terminalBackground: resolvedTerminalBackground,
-                    backdropBleed: moshOverlayBackdropBleed
+                    backdropBleed: moshOverlayBackdropBleed,
+                    sessionID: liveSessionID,
+                    sessionIsActive: isActive
                 )
             }
 
@@ -6006,14 +6101,14 @@ struct MoshSessionView: View {
             get: { filesPanel.isOpen ? nil : filesPanel.presentedPreview },
             set: { filesPanel.presentedPreview = $0 }
         ))
-        .sheet(isPresented: compactMoshFilesBinding, onDismiss: { compactFilesDetent = .medium }) {
+        .sheet(isPresented: compactMoshFilesBinding, onDismiss: { compactFilesDetent = .large }) {
             FilesPanelView(
                 controller: filesPanel,
                 T: filesPanelTokens,
                 sessionIsActive: isActive,
-                terminalBackground: nil
+                terminalBackground: nil, sheetPresentation: true
             )
-            .presentationDetents([.medium, .large], selection: $compactFilesDetent)
+            .presentationDetents([.large], selection: $compactFilesDetent)
             .presentationDragIndicator(.visible)
             .presentationBackground(filesPanelTokens.presentationBg)
             .presentationBackgroundInteraction(.enabled(upThrough: .medium))
@@ -6189,7 +6284,7 @@ struct MoshSessionView: View {
             }
 
             if tmuxShortcutToastVisible {
-                MoshTmuxShortcutBlockedToast()
+                MoshTmuxShortcutBlockedToast(T: activeTheme.chromeTokens(applying: appearance))
                     .padding(.top, isRailMode ? sessionTopBarHeight + 44 : appearance.topBarHeight + 44)
                     .padding(.leading, SessionView.cornerInset + 8)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -6671,9 +6766,22 @@ struct MoshSessionView: View {
                 agentSource,
                 hostID: session.host.id,
                 hostDisplayLabel: session.host.name.isEmpty ? session.host.address : session.host.name,
+                existingExec: { binding, current in
+                    guard session.state == .connected, session.transportState == .connected,
+                          session.host.launchMode == .customCommand || tmux.mode == .tmuxControl else {
+                        return .unavailable(.sideChannelUnavailable)
+                    }
+                    return AppleAgentLiveRouteFactory.execAvailability(binding: binding, moshSession: session,
+                        moshControlChannel: tmuxControlBox.channel, existingOnly: true, isBindingCurrent: current)
+                },
                 profiles: { swipePadStore.profiles }
             )
             let sourceRegistrationID = agentSource.registrationID
+            let sourceSessionID = agentSource.sessionID
+            session.onAgentReadCarrierChange = { [weak agentCenterV2] ready in
+                agentCenterV2?.agentCarrierChanged(sessionID: sourceSessionID, registrationID: sourceRegistrationID,
+                                                   connected: ready, transport: .mosh)
+            }
             tmux.paneOutputObserver = { paneID, data in
                 agentCenterV2.noteOutput(
                     sessionID: liveSessionID,
@@ -6698,6 +6806,7 @@ struct MoshSessionView: View {
             terminalBox.bindLatencyDiagnostics(host: session.host.id)
             DiagnosticLogStore.appendSSH("latency-surface-v3 host=\(session.host.id.uuidString.prefix(8)) active=\(isActive) transport=mosh")
             let sessionEvents = sessionCommands.events(diagnostics: eventDiagnostics)
+            if let waitForConnectAdmission, !(await waitForConnectAdmission()) { return }
             sessionCommands.connect()
             let eventIterator = sessionEvents.mainActorDelivery(diagnostics: eventDiagnostics).makeAsyncIterator()
             while let event = await eventIterator.next() {
@@ -6854,6 +6963,9 @@ struct MoshSessionView: View {
             // tmux control mode` (see `.onChange(of: tmux.mode)` below
             // and `maybeDismissLaunchOverlay`).
             maybeDismissLaunchOverlay(reason: "state=\(MoshDiagnostics.stateDescription(newState))")
+            if let agentSourceRegistrationID {
+                agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID, connected: newState == .connected)
+            }
         }
         .stackBoundary()
     }
@@ -6876,6 +6988,10 @@ struct MoshSessionView: View {
             MoshDiagnostics.log(
                 "mosh view transport state=\(newState.logDescription)"
             )
+            if let agentSourceRegistrationID, newState == .disconnected || newState == .connected {
+                agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID,
+                                                  connected: newState == .connected && session.state == .connected)
+            }
             if newState != .connected {
                 deactivateMoshScrollbackCapture(reason: "transport-\(newState.logDescription)")
             }
@@ -7635,6 +7751,9 @@ struct MoshSessionView: View {
                     lastReason = nil
                     if tmuxControlBox.channel === channel {
                         tmuxSideChannelState = .connected
+                        if let agentSourceRegistrationID {
+                            agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID, connected: true)
+                        }
                     }
                     MoshDiagnostics.log(
                         "mosh tmux sidechannel reconnect control-mode-entered generation=\(generation) session=\(sessionName)"
@@ -7650,6 +7769,9 @@ struct MoshSessionView: View {
 
             if tmuxControlBox.channel === channel {
                 tmuxControlBox.channel = nil
+                if let agentSourceRegistrationID {
+                    agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID, connected: false)
+                }
                 // Drain BEFORE the exit guards below: pending command
                 // completions die with this stream. Breaking out on
                 // cancel / generation-swap / degraded without draining
@@ -7727,6 +7849,9 @@ struct MoshSessionView: View {
         tmuxControlGeneration += 1
         tmuxControlTask?.cancel()
         tmuxControlTask = nil
+        if tmuxControlBox.channel != nil, let agentSourceRegistrationID {
+            agentCenterV2.agentCarrierChanged(sessionID: liveSessionID, registrationID: agentSourceRegistrationID, connected: false)
+        }
         tmuxControlBox.channel?.disconnect()
         tmuxControlBox.channel = nil
         tmuxShortcutToastTask?.cancel()
@@ -10024,6 +10149,48 @@ struct MoshSessionView: View {
         )
     }
 
+    private func moshLongPressCommands(in view: TerminalView, at position: Position) -> [UICommand] {
+        guard let overlay = moshPaneScrollbackOverlay,
+              overlay.id == moshOverlayContentReadyId,
+              let reader = overlay.box.view,
+              let window = view.window, reader.window === window,
+              let press = view.gestureRecognizers?.first(where: {
+                  $0 is UILongPressGestureRecognizer && $0.state == .began
+              }) else {
+            let terminal = view.getTerminal()
+            let layout = moshRenderLayout
+            let canvasMatches = layout?.root.rect.width == terminal.cols && layout?.root.rect.height == terminal.rows
+            let panes: [TesseraTerminalLinkMenu.Pane] = !moshLiveHistoryRevealed && pendingMoshLiveHistoryPresentation == nil &&
+                !tmux.isHistoryPresentationPending(for: .live) && canvasMatches
+                ? (layout?.leaves ?? []).compactMap { leaf in
+                    guard let rect = moshPaneScrollbackContentRect(for: leaf.paneId) else { return nil }
+                    return .init(x: rect.x, y: rect.y, columns: rect.width, rows: rect.height)
+                } : []
+            return TesseraTerminalLinkMenu.commands(at: position, in: view, panes: panes)
+        }
+        // UIKit converts the existing press to reader content coordinates;
+        // the fork owns renderer placement and scrollback cell lookup.
+        return TesseraTerminalLinkMenu.commands(
+            at: position, in: view, reader: reader, readerPoint: press.location(in: reader)
+        )
+    }
+
+    private func openMoshTerminalLink(_ link: String) -> Bool {
+        ArtifactTerminalLinkRouting.handle(link, openArtifact: {
+            guard let openArtifact,
+                  let savedHostID = sessionRegistry.session(for: liveSessionID)?.persistedHostID,
+                  let request = ArtifactTerminalLinkRouting.request(
+                      for: link,
+                      hostID: filesPanel.bridge?.key.hostID ?? savedHostID,
+                      sessionID: liveSessionID,
+                      canOpenArtifact: true
+                  ) else { return false }
+            _ = terminalBox.view?.resignFirstResponder()
+            openArtifact(request)
+            return true
+        }, showFailure: { terminalDropFailure = $0 })
+    }
+
     /// The mosh shared terminal surface. Extracted from `body` as a concrete
     /// `TerminalSurfaceBound` (not `some View`) so the SwiftUI body stays under
     /// the type-checker's complexity budget — the full inline call plus its many
@@ -10031,7 +10198,13 @@ struct MoshSessionView: View {
     private var moshTerminalSurface: TerminalSurfaceBound {
         TerminalSurfaceBound(
             initialData: [],
-            onMade: { view in terminalBox.attach(view) },
+            onMade: { view in
+                terminalBox.attach(view)
+                view.menuCommandsForLongPress = { [weak view] position in
+                    guard let view else { return [] }
+                    return moshLongPressCommands(in: view, at: position)
+                }
+            },
             onReady: {
                 terminalBox.markRenderReady()
                 if let pending = pendingMoshLiveHistoryPresentation {
@@ -10102,21 +10275,7 @@ struct MoshSessionView: View {
                     paneTitle: currentTerminalTitle
                 )
             },
-            onOpenLink: { link in
-                ArtifactTerminalLinkRouting.handle(link, openArtifact: {
-                    guard let openArtifact,
-                          let savedHostID = sessionRegistry.session(for: liveSessionID)?.persistedHostID,
-                          let request = ArtifactTerminalLinkRouting.request(
-                              for: link,
-                              hostID: filesPanel.bridge?.key.hostID ?? savedHostID,
-                              sessionID: liveSessionID,
-                              canOpenArtifact: true
-                          ) else { return false }
-                    _ = terminalBox.view?.resignFirstResponder()
-                    openArtifact(request)
-                    return true
-                }, showFailure: { terminalDropFailure = $0 })
-            },
+            onOpenLink: openMoshTerminalLink,
             onPrimaryScrollbackDelta: handleMoshPrimaryScrollbackDelta,
             primaryScrollPaneAtLocation: moshScrollPaneAtLocation,
             // A split pages within the pane being read, not the canvas.
@@ -10541,6 +10700,7 @@ private struct MoshPaneScrollbackOverlay: View {
     let backdropBaseColor: SwiftUI.Color
     let backdropBleed: EdgeInsets
     let onReady: () -> Void
+    let onOpenLink: (String) -> Bool
     let onTerminalScrolled: (TerminalView) -> Void
     let onReaderScrolled: (TerminalView) -> Void
     let onScrollDiagnostic: (String) -> Void
@@ -10570,7 +10730,7 @@ private struct MoshPaneScrollbackOverlay: View {
                 onTitle: { _ in },
                 onUserActivity: nil,
                 onBell: nil,
-                onOpenLink: nil,
+                onOpenLink: onOpenLink,
                 agentScrollBlockingActive: agentScrollBlockingActive,
                 onAgentScrollBlocked: onAgentScrollBlocked,
                 mouseReportingImpliesAltScreen: false,
@@ -13821,7 +13981,11 @@ final class TerminalKeyboardHandoff {
     // expire so a later, unrelated text field keeps its first responder.
     nonisolated static let validityDuration: TimeInterval = 1.0
 
-    private(set) var isSpent = false
+    enum Spend { case consumed, revokedByEditing, expired }
+    /// Why the handoff ended (the first reason wins), so tests can tell a
+    /// revocation from an expiry without racing the 1 s window on a loaded simulator.
+    private(set) var spentBy: Spend?
+    var isSpent: Bool { spentBy != nil }
     private var editingObservers: [NSObjectProtocol] = []
 
     var isLive: Bool {
@@ -13832,7 +13996,7 @@ final class TerminalKeyboardHandoff {
          validity: TimeInterval = TerminalKeyboardHandoff.validityDuration) {
         self.issuedAt = issuedAt
         self.validity = validity
-        guard isLive else { spend(); return }
+        guard isLive else { spend(.expired); return }
 
         // The palette field is already editing. A new editing session means
         // another input has taken ownership and must revoke this handoff.
@@ -13840,17 +14004,17 @@ final class TerminalKeyboardHandoff {
             editingObservers.append(NotificationCenter.default.addObserver(
                 forName: name, object: nil, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.spend() }
+                MainActor.assumeIsolated { self?.spend(.revokedByEditing) }
             })
         }
         let remaining = validity - (ProcessInfo.processInfo.systemUptime - issuedAt)
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, remaining)) { [weak self] in
-            self?.spend()
+            self?.spend(.expired)
         }
     }
 
-    func spend() {
-        isSpent = true
+    func spend(_ reason: Spend = .consumed) {
+        if spentBy == nil { spentBy = reason }
         for observer in editingObservers {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -13910,12 +14074,16 @@ enum ArtifactTerminalLinkRouting {
         openArtifact: () -> Bool,
         showFailure: (String) -> Void
     ) -> Bool {
-        if case .refused = ArtifactsLinkClassifier.classify(link) {
-            showFailure(String(localized: "this link could not be opened"))
+        if !ArtifactsWebPolicy.valid(link) {
+            showFailure(String(localized: "This link could not be opened"))
             // Pane callers resign terminal focus only when an artifact opened.
             return false
         }
-        return openArtifact()
+        if openArtifact() { return true }
+        if case .remoteLoopback = ArtifactsLinkClassifier.classify(link) {
+            showFailure(String(localized: "Opening a remote localhost link requires a saved host with Artifacts available."))
+        }
+        return false
     }
 
     static func open(
@@ -13923,10 +14091,15 @@ enum ArtifactTerminalLinkRouting {
         onOpenLink: ((String) -> Bool)?,
         openExternal: (URL) -> Void
     ) {
+        guard ArtifactsWebPolicy.valid(link) else { return }
         if onOpenLink?(link) == true { return }
         // A surface without an artifact callback must still refuse device loopback.
-        guard ArtifactsLinkClassifier.classify(link) != .refused,
-              let url = URL(string: link) else { return }
+        // Pointer clicks hand the system what the touch menu would offer: web
+        // links only (no mailto:, file: or app schemes), none whose address
+        // hides its host behind userinfo or a non-ASCII name.
+        guard ArtifactsLinkClassifier.classify(link) == .external,
+              let target = TerminalLinkDetector.validate(link)?.target,
+              let url = URL(string: target) else { return }
         openExternal(url)
     }
 
@@ -13938,15 +14111,15 @@ enum ArtifactTerminalLinkRouting {
         sessionID: UUID?,
         canOpenArtifact: Bool
     ) -> ArtifactOpenRequest? {
-        guard canOpenArtifact, let hostID,
-              case let .remoteLoopback(scheme, port, path) = ArtifactsLinkClassifier.classify(link)
-        else { return nil }
-        return ArtifactOpenRequest(
-            hostID: hostID,
-            target: .page(scheme: scheme, port: Int(port), path: path),
-            origin: .terminalLink,
-            sessionID: sessionID
-        )
+        let link = link.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canOpenArtifact, let hostID, ArtifactsWebPolicy.valid(link) else { return nil }
+        let target: ArtifactOpenRequest.Target
+        switch ArtifactsLinkClassifier.classify(link) {
+        case let .remoteLoopback(scheme, port, path): target = .page(scheme: scheme, port: Int(port), path: path)
+        case .external: target = .web(url: link)
+        case .refused, .unsupported: return nil
+        }
+        return ArtifactOpenRequest(hostID: hostID, target: target, origin: .terminalLink, sessionID: sessionID)
     }
 }
 
@@ -16277,7 +16450,7 @@ struct TerminalSurfaceBound: UIViewRepresentable {
                 count = now - last.at < pageKeyCountPause || last.count == 1 ? last.count + 1 : 1
             }
             lastPageKey = (key, count, now)
-            let name = key == .pageUp ? String(localized: "Page up") : String(localized: "Page down")
+            let name = key == .pageUp ? String(localized: "Page Up") : String(localized: "Page Down")
             return count == 1 ? name : "\(name) \(count.formatted())"
         }
 
@@ -16649,11 +16822,33 @@ final class AgentScrollPreventionNoticeController {
     }
 }
 
+/// Native outage chrome used where Mosh's framebuffer banner is not visible.
+private struct NativeMoshOutageNotice: View {
+    let message: LocalizedStringKey
+    let T: DesignTokens
+    @Environment(AppearancePreferences.self) private var appearance
+
+    var body: some View {
+        Text(message)
+            .font(Typography.ui(size: 11))
+            .foregroundStyle(T.fg)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity)
+            .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                           in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .chromeBorder(appearance.chromeMaterial, color: T.border,
+                          in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .padding(.horizontal, 10)
+    }
+}
+
 /// Top-of-terminal in-app notice shown only after a blocked physical scroll
 /// attempt. The provider name makes the source of the behavior explicit so a
 /// user does not interpret the terminal staying at the live tail as a Tessera
 /// scrolling failure.
 struct AgentScrollPreventionNotice: View {
+    @Environment(AppearancePreferences.self) private var appearance
     let agentName: String
     let T: DesignTokens
 
@@ -16664,21 +16859,17 @@ struct AgentScrollPreventionNotice: View {
                 .foregroundStyle(T.amber)
 
             Text("\(agentName) is working — scrolling is temporarily disabled")
-                .font(Typography.tesseraMono(size: 12, weight: .medium))
+                .font(Typography.ui(size: 12, weight: .medium))
                 .foregroundStyle(T.fg)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(T.panelBg)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .strokeBorder(T.amber.opacity(0.55), lineWidth: 0.5)
-                )
-        )
+        .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                       in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .strokeBorder(T.amber.opacity(0.55), lineWidth: 0.5))
         .shadow(color: .black.opacity(0.24), radius: 10, y: 4)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("agent-scroll-prevention-notice")
@@ -16720,7 +16911,7 @@ enum TmuxLaunchDegradeReason: Equatable {
         case .noHandshake:
             return "tmux never started — showing the plain shell (the terminal below has the details)"
         case .nested:
-            return "this host starts its own tmux at login — showing that session as a plain terminal"
+            return "This host starts its own tmux at login — showing that session as a plain terminal"
         case .hydrationStalled:
             return "tmux is attached but the screen has not painted — press any key to wake it"
         }
@@ -16738,18 +16929,20 @@ enum TmuxLaunchDegradeReason: Equatable {
 }
 
 private struct NoTmuxBanner: View {
+    @Environment(AppearancePreferences.self) private var appearance
     var reason: TmuxLaunchDegradeReason = .unavailable
+    let T: DesignTokens
     let onDismiss: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 12))
-                .foregroundStyle(.yellow.opacity(0.85))
+                .foregroundStyle(T.amber)
 
             Text(reason.bannerText)
-                .font(Typography.tesseraMono(size: 13))
-                .foregroundStyle(.white.opacity(0.85))
+                .font(Typography.ui(size: 13))
+                .foregroundStyle(T.fg)
                 .lineLimit(2)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
@@ -16759,53 +16952,50 @@ private struct NoTmuxBanner: View {
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(T.fgMuted)
                     .padding(6)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Dismiss banner")
+            .accessibilityLabel("Dismiss Banner")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: 540)
-        .background(
-            RoundedRectangle(cornerRadius: 8)
-                .fill(SwiftUI.Color.black.opacity(0.92))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(SwiftUI.Color.yellow.opacity(0.25), lineWidth: 0.5)
-                )
-        )
+        .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                       in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .strokeBorder(T.amber.opacity(0.25), lineWidth: 0.5))
     }
 }
 
 private struct MoshTmuxShortcutBlockedToast: View {
+    @Environment(AppearancePreferences.self) private var appearance
+    let T: DesignTokens
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 11))
-                .foregroundStyle(.yellow.opacity(0.95))
+                .foregroundStyle(T.amber)
 
             Text("tmux control reconnecting - shortcut not sent")
-                .font(Typography.tesseraMono(size: 11, weight: .medium))
-                .foregroundStyle(.white.opacity(0.9))
+                .font(Typography.ui(size: 11, weight: .medium))
+                .foregroundStyle(T.fg)
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 6)
-                .fill(SwiftUI.Color.black.opacity(0.90))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(SwiftUI.Color.yellow.opacity(0.35), lineWidth: 0.5)
-                )
-        )
+        .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                       in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .strokeBorder(T.amber.opacity(0.35), lineWidth: 0.5))
     }
 }
 
 struct ConnectionStatusBreakdownView: View {
+    @Environment(AppearancePreferences.self) private var appearance
+    @Environment(\.designTokens) private var environmentTokens
+    private var T: DesignTokens { programs?.T ?? environmentTokens }
     let status: SessionConnectionStatus
     /// Appends the session's reported program status, when it has any.
     var programs: (sessionID: UUID, T: DesignTokens, onOpen: (ProgramStatusTerminalKey) -> Void)?
@@ -16816,8 +17006,8 @@ struct ConnectionStatusBreakdownView: View {
         let content = VStack(alignment: .leading, spacing: 7) {
             ForEach(status.lines, id: \.self) { line in
                 Text(line)
-                    .font(Typography.tesseraMono(size: 12, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.9))
+                    .font(Typography.ui(size: 12, weight: .medium))
+                    .foregroundStyle(T.fg)
                     .lineLimit(1)
             }
             if let programs {
@@ -16839,11 +17029,73 @@ struct ConnectionStatusBreakdownView: View {
             }
         }
         .frame(minWidth: 210, alignment: .leading)
-        .background(SwiftUI.Color.black.opacity(0.94))
-        .presentationBackground(SwiftUI.Color.black.opacity(0.94))
+        .chromePresentationBackground(appearance.chromeMaterial, solidFill: T.chromeSolidBg)
         .presentationCornerRadius(8)
     }
 }
+
+#if DEBUG
+/// Capture-only surface selector mounted by the existing host-free session rig.
+/// Every case uses the production component and never opens a transport.
+struct SessionChromeSweepCapture: View {
+    let T: DesignTokens
+    let surface: String
+    @State private var dropFailure: String? = "Capture fixture: drop could not be completed."
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            switch surface {
+            case "scroll":
+                AgentScrollPreventionNotice(agentName: "Codex", T: T).padding(16)
+            case "pane":
+                PaneCommandToast(message: "Capture fixture: pane is too small to split.", T: T).padding(.top, 16)
+            case "no-tmux":
+                NoTmuxBanner(T: T, onDismiss: {}).padding(16)
+            case "shortcut":
+                MoshTmuxShortcutBlockedToast(T: T).padding(16)
+            case "outage":
+                NativeMoshOutageNotice(message: "Last contact \(12) s ago", T: T).padding(.top, 8)
+            case "drop-failure":
+                Color.clear.modifier(SessionTerminalDropFailure(T: T, message: $dropFailure))
+            case "drop-files":
+                TerminalDropChromePreview(preview: .files, T: T)
+            case "drop-text":
+                TerminalDropChromePreview(preview: .text(lines: 3), T: T)
+            case "network":
+                WSLTailscaleMTUWarningView(warning: .init(defaultInterfaceMTU: 1280, tailscaleInterfaceMTU: 1280), T: T)
+                    .padding(16)
+            case "resolving", "attached", "failed":
+                ContinuationOverlayView(presentation: .init(
+                    descriptor: SessionActivityDescriptor(
+                        endpoint: .init(hostID: UUID(), name: "capture fixture", user: "dev",
+                                        address: "capture.invalid", port: 22, transport: .ssh),
+                        launchMode: .autoTmux, tmuxSessionName: nil),
+                    phase: surface == "attached" ? .attached
+                        : (surface == "failed" ? .failed("Capture fixture: continuation failed.") : .resolving)
+                ), onDismiss: {})
+            case "elsewhere":
+                ContinuedElsewhereOverlay(T: T, peerDisplayName: "iPhone", isReclaiming: false,
+                    capturesKeys: false, animatesMotion: false, onTakeBack: {}, onCancel: nil)
+            case "resuming":
+                GridAuthorityResumingIndicator(T: T, awaitingConnection: true, onCancel: {})
+            case "help":
+                HStack(spacing: 20) {
+                    AgentStatusHelpButton(compact: false)
+                    Text(verbatim: "hover for pane help")
+                        .foregroundStyle(T.fg)
+                        .padding(12)
+                        .paneThreadHoverHelp(provider: "Codex", state: "working", focused: true)
+                }.padding(16)
+            default:
+                EmptyView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .environment(\.designTokens, T)
+        .stackBoundary()
+    }
+}
+#endif
 
 #if DEBUG
 /// Host-free reproduction of focus + layout notifications sharing one read.
@@ -16869,9 +17121,9 @@ struct SplitBatchHarnessView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Text("\(phase) | panes=\(window?.layout?.paneCount ?? 0) | focus=\(controller.activePaneId?.description ?? "nil")")
+            Typography.uiText("\(phase) | panes=\(window?.layout?.paneCount ?? 0) | focus=\(controller.activePaneId?.description ?? "nil")", size: 14, codeTokens: [controller.activePaneId?.description ?? ""])
                 .accessibilityIdentifier("split-batch-status")
-                .font(.system(size: 14, design: .monospaced))
+                .font(Typography.ui(size: 14).monospacedDigit())
                 .foregroundStyle(.white).frame(height: 28)
             ZStack {
                 TerminalSurfaceBound(

@@ -200,6 +200,9 @@ shot "$UDID" ipad-agents-before
 "$axe" key-combo --modifiers 227,225 --key 4 --udid "$UDID" >>"$CASE_DIR/axe.log" 2>&1
 sleep 1.5
 shot "$UDID" ipad-agents-open
+hold_command "$UDID" ipad-agents-context
+expect_show_then_hide "$UDID" "ipad Agent Center context hold"
+step "ipad: Agent Center local shortcuts captured during a real hold"
 "$axe" key-combo --modifiers 227,225 --key 4 --udid "$UDID" >>"$CASE_DIR/axe.log" 2>&1
 sleep 1.5
 shot "$UDID" ipad-agents-closed

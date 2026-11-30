@@ -101,14 +101,14 @@ final class ArtifactAddressEntry {
         let selected = selectedIndex.flatMap { suggestions.indices.contains($0) ? suggestions[$0] : nil }
         perform(ArtifactsBrowserPresentation.addressAction(
             input: input, request: request, selected: selected, tabExists: { store.tab($0) != nil }
-        ), store: store, onOpened: onOpened, onKeep: onKeep)
+        ), picked: selected != nil, store: store, onOpened: onOpened, onKeep: onKeep)
     }
 
     func submit(_ suggestion: ArtifactsSuggestion, store: any ArtifactsBrowserStore,
                 onOpened: @escaping (String) -> Void, onKeep: @escaping () -> Void) {
         perform(ArtifactsBrowserPresentation.addressAction(
             input: input, request: request, selected: suggestion, tabExists: { store.tab($0) != nil }
-        ), store: store, onOpened: onOpened, onKeep: onKeep)
+        ), picked: true, store: store, onOpened: onOpened, onKeep: onKeep)
     }
 
     func cancel() {
@@ -117,7 +117,7 @@ final class ArtifactAddressEntry {
         suggestionSnapshot.stopObserving()
     }
 
-    private func perform(_ action: ArtifactAddressAction, store: any ArtifactsBrowserStore,
+    private func perform(_ action: ArtifactAddressAction, picked: Bool, store: any ArtifactsBrowserStore,
                          onOpened: @escaping (String) -> Void, onKeep: @escaping () -> Void) {
         guard !isOpening else { return }
         switch action {
@@ -130,7 +130,7 @@ final class ArtifactAddressEntry {
             let resolved = ArtifactsBrowserPresentation.unambiguousAddress(
                 value, hostID: hostID, hosts: store.quickOpenHosts
             )
-            let placement = request.placement
+            let placement: ArtifactOpenPlacement = picked && request.placement == .newTab ? .automatic : request.placement
             isOpening = true
             message = nil
             openTask = Task { @MainActor [weak self] in
@@ -142,7 +142,7 @@ final class ArtifactAddressEntry {
                     if store.state.selectedID != tabID { store.select(tabID) }
                     onOpened(tabID)
                 case let .directory(_, path):
-                    self.message = String(localized: "browse \(path) in Files. directory navigation from quick open is not available yet.")
+                    self.message = String(localized: "Browse \(path) in Files. Directory navigation from quick open is not available yet.")
                 case let .failed(reason):
                     self.message = reason
                 }
@@ -243,11 +243,24 @@ struct ArtifactAddressField: UIViewRepresentable {
 final class ArtifactAddressTextField: UITextField {
     var onEscape: (() -> Void)?
     var onMove: ((Int) -> Void)?
+    private let shortcutContextID = UUID()
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted { ScreenShortcutContexts.shared.activate(shortcutContextID, anchor: self, context: .standard(.address)) }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted { ScreenShortcutContexts.shared.remove(shortcutContextID) }
+        return accepted
+    }
 
     override var keyCommands: [UIKeyCommand]? {
-        let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))
-        let up = UIKeyCommand(input: UIKeyCommand.inputUpArrow, modifierFlags: [], action: #selector(upPressed))
-        let down = UIKeyCommand(input: UIKeyCommand.inputDownArrow, modifierFlags: [], action: #selector(downPressed))
+        let escape = UIKeyCommand(input: ScreenShortcut.dismiss.bindings[0].key.keyCommandInput, modifierFlags: [], action: #selector(escapePressed))
+        let up = UIKeyCommand(input: ScreenShortcut.previousItem.bindings[0].key.keyCommandInput, modifierFlags: [], action: #selector(upPressed))
+        let down = UIKeyCommand(input: ScreenShortcut.nextItem.bindings[0].key.keyCommandInput, modifierFlags: [], action: #selector(downPressed))
         for command in [escape, up, down] { command.wantsPriorityOverSystemBehavior = true }
         return [escape, up, down] + (super.keyCommands ?? [])
     }
@@ -270,6 +283,8 @@ final class ArtifactAddressTextField: UITextField {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         focusIfPossible()
+        if window == nil { ScreenShortcutContexts.shared.remove(shortcutContextID) }
+        else if isFirstResponder { ScreenShortcutContexts.shared.activate(shortcutContextID, anchor: self, context: .standard(.address)) }
     }
 
     private func focusIfPossible() {
@@ -304,15 +319,15 @@ struct ArtifactAddressSuggestionList: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let message = entry.message {
                         Text(verbatim: message)
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(T.fgMuted)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(16)
                             .accessibilityIdentifier("artifacts-quick-open-message")
                     }
                     if suggestions.isEmpty, showsHint {
-                        Text("enter a remote path or a localhost port; an open tab also works offline")
-                            .font(Typography.tesseraMono(size: 11))
+                        Text("Enter a remote path or a localhost port; an open tab also works offline")
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(T.fgDim)
                             .padding(16)
                     }
@@ -321,7 +336,6 @@ struct ArtifactAddressSuggestionList: View {
                         if !indices.isEmpty {
                             Text(verbatim: ArtifactsBrowserPresentation.suggestionHeading(kind))
                                 .font(Typography.kicker)
-                                .textCase(.uppercase)
                                 .tracking(0.6)
                                 .foregroundStyle(T.fgDim)
                                 .padding(.horizontal, 16)
@@ -337,6 +351,7 @@ struct ArtifactAddressSuggestionList: View {
                     }
                 }
                 .padding(.bottom, 12)
+                .preventHiddenStatusBarScrollToTop()
             }
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: entry.selectedIndex) { _, index in
@@ -349,6 +364,7 @@ struct ArtifactAddressSuggestionList: View {
 @MainActor
 private struct ArtifactAddressSuggestionRow: View {
     @Environment(\.designTokens) private var T
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let store: any ArtifactsBrowserStore
     let suggestion: ArtifactsSuggestion
     let index: Int
@@ -365,37 +381,76 @@ private struct ArtifactAddressSuggestionRow: View {
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: suggestion.title)
-                        .font(Typography.tesseraMono(size: 12))
+                        .font(titleUsesCode ? Typography.code(size: 12) : Typography.ui(size: 12))
                         .foregroundStyle(T.fg)
-                        .lineLimit(1)
-                    Text(verbatim: suggestion.subtitle)
-                        .font(Typography.tesseraMono(size: 10))
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    Typography.uiText(suggestion.subtitle, size: 10, codeTokens: subtitleCodeTokens)
+                        .font(Typography.ui(size: 10))
                         .foregroundStyle(T.fgDim)
-                        .lineLimit(2)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 2)
+                    if dynamicTypeSize.isAccessibilitySize, suggestion.tabID != nil || isSelected {
+                        HStack(spacing: 8) { rowAction }
+                    }
                 }
                 Spacer(minLength: 0)
-                if suggestion.tabID != nil {
-                    Text("switch to tab")
-                        .font(Typography.tesseraMono(size: 10))
-                        .foregroundStyle(T.fgMuted)
-                        .lineLimit(1)
-                }
-                if isSelected {
-                    Image(systemName: "arrow.turn.down.left")
-                        .font(.system(size: 10))
-                        .foregroundStyle(T.fgMuted)
-                }
+                if !dynamicTypeSize.isAccessibilitySize { rowAction }
             }
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
-            .background(isSelected ? T.inputBg : T.presentationBg)
+            .background(isSelected ? T.inputBg : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
         .accessibilityIdentifier("artifacts-suggestion-\(index)")
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var titleUsesCode: Bool {
+        if suggestion.kind == .hostPrefix { return true }
+        if let id = suggestion.tabID, let tab = store.tab(id) {
+            return ArtifactsBrowserPresentation.titleUsesCode(tab)
+        }
+        switch suggestion.intent {
+        case .file, .directory: return true
+        case let .page(_, _, port, _):
+            return suggestion.title == "localhost:\(port)" || suggestion.title == ":\(port)"
+        case .search, .invalid: return suggestion.kind == .hostPrefix
+        }
+    }
+
+    private var subtitleCodeTokens: [String] {
+        switch suggestion.kind {
+        case .openTab, .recent:
+            // Preserve the host display label while styling the destination suffix.
+            switch suggestion.intent {
+            case let .file(_, path), let .directory(_, path), let .page(_, _, _, path): return [path]
+            default: return []
+            }
+        case .listeningPort:
+            // With no process name the core supplies the listener's bind address.
+            let value = suggestion.subtitle
+            let ipv4 = value.contains(".") && value.allSatisfy { $0.isNumber || $0 == "." }
+            let ipv6 = value.contains(":") && value.allSatisfy { $0.isHexDigit || ":[]".contains($0) }
+            return ipv4 || ipv6 || value == "*" || value == "localhost" ? [value] : []
+        default: return []
+        }
+    }
+
+    @ViewBuilder
+    private var rowAction: some View {
+        if suggestion.tabID != nil {
+            Text("Switch to Tab")
+                .font(Typography.ui(size: 10))
+                .foregroundStyle(T.fgMuted)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
+        }
+        if isSelected {
+            Image(systemName: "arrow.turn.down.left")
+                .font(.system(size: 10))
+                .foregroundStyle(T.fgMuted)
+        }
     }
 
     private var symbol: String {
@@ -413,6 +468,8 @@ private struct ArtifactAddressSuggestionRow: View {
 /// the page, and a tap anywhere else puts the address back.
 @MainActor
 struct ArtifactAddressDropdown: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(\.designTokens) private var T
     let store: any ArtifactsBrowserStore
     let entry: ArtifactAddressEntry
@@ -449,8 +506,16 @@ struct ArtifactAddressDropdown: View {
 
     private var suggestionList: some View {
         ArtifactAddressSuggestionList(store: store, entry: entry, showsHint: false, onPick: onPick)
-            .background(T.presentationBg)
-            .overlay(alignment: .bottom) { Rectangle().fill(T.border).frame(height: 0.5) }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg,
+                           solidFill: T.opaquePanelBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                if reduceTransparency || (appearance?.chromeMaterial ?? .highestSupported).resolved != .liquidGlass {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(T.border, lineWidth: 0.5)
+                }
+            }
+            .padding(.horizontal, 8)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("artifacts-address-suggestions")
     }
 }

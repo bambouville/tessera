@@ -1,0 +1,42 @@
+{
+  "External": {
+    "de": "Extern",
+    "es": "Externa",
+    "fr": "Externe",
+    "ja": "外部",
+    "zh-Hans": "外部",
+    "zh-Hant": "外部"
+  },
+  "External · not secure": {
+    "de": "Extern · nicht sicher",
+    "es": "Externa · no segura",
+    "fr": "Externe · non sécurisé",
+    "ja": "外部 · 安全ではありません",
+    "zh-Hans": "外部 · 不安全",
+    "zh-Hant": "外部 · 不安全"
+  },
+  "Through %@": {
+    "de": "Über %@",
+    "es": "A través de %@",
+    "fr": "Via %@",
+    "ja": "%@ 経由",
+    "zh-Hans": "通过 %@",
+    "zh-Hant": "透過 %@"
+  },
+  "Load Through %@": {
+    "de": "Über %@ laden",
+    "es": "Cargar a través de %@",
+    "fr": "Charger via %@",
+    "ja": "%@ 経由で読み込む",
+    "zh-Hans": "通过 %@ 加载",
+    "zh-Hant": "透過 %@ 載入"
+  },
+  "This form opens a new window. Open this page in Safari to submit it.": {
+    "de": "Dieses Formular öffnet ein neues Fenster. Öffne diese Seite in Safari, um es abzusenden.",
+    "es": "Este formulario abre una ventana nueva. Abre esta página en Safari para enviarlo.",
+    "fr": "Ce formulaire ouvre une nouvelle fenêtre. Ouvre cette page dans Safari pour l’envoyer.",
+    "ja": "このフォームは新しいウインドウを開きます。送信するには、このページをSafariで開いてください。",
+    "zh-Hans": "此表单会打开新窗口。请在 Safari 中打开此页面以提交。",
+    "zh-Hant": "此表單會開啟新視窗。請在 Safari 中開啟此頁面以提交。"
+  }
+}

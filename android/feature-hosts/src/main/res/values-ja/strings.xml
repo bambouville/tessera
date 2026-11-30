@@ -7,6 +7,7 @@
     <string name="host_add_compact">新しいホスト</string>
     <string name="host_import_compact">読み込む</string>
     <string name="host_import_failed">ホストのインポートに失敗しました</string>
+    <string name="host_save_failed">このホストを保存できませんでした。</string>
     <string name="host_export">ホストを書き出す</string>
     <string name="host_export_title">Tessera ホストを書き出す</string>
     <string name="host_search">ホストを検索</string>
@@ -58,7 +59,7 @@
     <string name="host_tmux_label">セッションモード</string>
     <string name="host_transport_label">トランスポート</string>
     <string name="host_transport_ssh">SSH 接続は 1 本で、tmux のタブはメインセッション上に留まります。</string>
-    <string name="host_transport_mosh">UDP 上の mosh ターミナル。tmux のタブは 2 本目の SSH サイドチャネルを使います。</string>
+    <string name="host_transport_mosh">UDP 上の Mosh ターミナル。tmux のタブは 2 本目の SSH サイドチャネルを使います。</string>
     <string name="host_tmux_automatic">tmux 自動</string>
     <string name="host_tmux_pinned">固定の tmux セッション</string>
     <string name="host_tmux_target">tmux セッション名</string>
@@ -121,7 +122,7 @@
     <string name="hosts_known_import_failed">インポートに失敗しました</string>
     <string name="hosts_known_import_result_title">インポート</string>
     <string name="hosts_known_file_unavailable">選択した known hosts ファイルを利用できません</string>
-    <string name="hosts_known_import_too_large">known hosts のインポートデータが大きすぎます</string>
+    <string name="hosts_known_import_too_large">Known hosts のインポートデータが大きすぎます</string>
     <string name="hosts_known_import_no_keys">そのファイルにはホストキーが含まれていませんでした。</string>
     <string name="hosts_known_import_failed_fallback">既知のホストをインポートできませんでした</string>
     <string name="hosts_known_review_title">読み込みを確認</string>
@@ -135,7 +136,7 @@
     <string name="hosts_known_reject_empty_host">ホスト一覧に空のホストがあります</string>
     <string name="hosts_known_reject_hashed">ハッシュ化されたホストはエンドポイントに戻せません</string>
     <string name="hosts_known_reject_pattern">パターンや否定は厳密なピンではありません</string>
-    <string name="hosts_known_reject_bracketed">[host]:port の形式が不正です</string>
+    <string name="hosts_known_reject_bracketed">[Host]:port の形式が不正です</string>
     <string name="hosts_known_reject_out_of_range">ホストまたはポートが範囲外です</string>
     <string name="hosts_known_reject_ambiguous">同じエンドポイントに異なる 2 つのキーがあります</string>
     <string name="hosts_known_reject_unnormalizable">ホスト名を使える形式にできません</string>
@@ -167,4 +168,7 @@
     <plurals name="hosts_known_import_skipped">
         <item quantity="other">計画の作成後に保存済みのキーが変更されたため、%d 件をスキップしました。</item>
     </plurals>
+    <string name="hosts_known_forget_body">%1$s の保存済み信頼情報を削除しますか？次回、このホストの確認を再度求められます。</string>
+
+    <string name="host_disconnect">切断</string>
 </resources>

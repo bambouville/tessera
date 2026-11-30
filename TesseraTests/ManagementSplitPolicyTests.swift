@@ -65,6 +65,16 @@ final class ManagementSplitPolicyTests: XCTestCase {
         XCTAssertEqual(ManagementSplitPolicy.detailFrame(roomy), roomy.detail)
     }
 
+    func testTypingInCategorySearchLeavesTheListAboveTheFold() throws {
+        for height in [373.5, 413.5, 653.0] {
+            let split = try XCTUnwrap(ManagementSplitPolicy.foldSplit(
+                container: CGSize(width: tall.width, height: height), fold: laptop))
+            let detail = ManagementSplitPolicy.detailFrame(split, listOwnsFocus: true)
+            XCTAssertEqual(detail, split.detail)
+            XCTAssertGreaterThanOrEqual(detail.minY, split.list.maxY)
+        }
+    }
+
     func testInnerTallWithoutAFoldUsesThePhoneStackEvenIfRailModeIsEnabled() {
         XCTAssertEqual(arrangement(tall), .single)
     }

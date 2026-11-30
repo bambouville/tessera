@@ -328,6 +328,8 @@ public struct AgentTranscriptNormalizer: Sendable {
 
     private func normalizeObject(providerID: AgentProviderID, record: AgentProjectionRecord, object: [String: AgentJSONValue]) -> AgentNormalizedRecord {
         let type = object["type"]?.stringValue ?? "unknown"
+        if let shell = shellMessage(record: record, object: object, providerID: providerID) { return shell }
+        if let command = slashCommandMessage(record: record, object: object, providerID: providerID) { return command }
         switch type {
         case "ai-title", "session-title":
             // Claude writes the session title as `aiTitle`; `session-title` is
@@ -415,7 +417,7 @@ public struct AgentTranscriptNormalizer: Sendable {
             let original = text(object)
             return .init(message: .init(recordID: record.recordID, role: .tool, displayTime: displayTime(object), blocks: [.toolResult(preview: clipped(original, limit: 16_384), truncated: original.utf8.count > 16_384, callID: toolCallID(object))]), activity: activity(record, kind: .tool, title: object["name"]?.stringValue ?? "Tool"))
         case "edit", "file_edit":
-            let edit = AgentEditRecord(id: record.recordID, path: object["path"]?.stringValue, additions: decimalInt(object["additions"]?.numberValue), deletions: decimalInt(object["deletions"]?.numberValue), diff: object["diff"]?.stringValue)
+            let edit = AgentEditRecord(id: record.recordID, path: object["path"]?.stringValue, additions: decimalInt(object["additions"]?.numberValue), deletions: decimalInt(object["deletions"]?.numberValue), diff: object["diff"]?.stringValue, editedAt: displayTime(object))
             return .init(message: .init(recordID: record.recordID, role: .tool, displayTime: displayTime(object), blocks: [.edit(path: edit.path, diff: edit.diff)]), activity: activity(record, kind: .tool, title: "Edit", detail: edit.path), edit: edit)
         case "permission", "permission_request", "question":
             let options = (object["options"]?.arrayValue ?? []).prefix(9).enumerated().compactMap { index, value -> AgentPromptOption? in
@@ -463,10 +465,167 @@ public struct AgentTranscriptNormalizer: Sendable {
         }
     }
 
+    /// Reader summaries can carry the first raw user record as metadata,
+    /// bounded to 4 KB. A shell wrapper there is never an authored prompt,
+    /// even when that bound cut off its closing markers.
+    func authoredOpeningPrompt(providerID: AgentProviderID, text: String) -> String? {
+        shellBlock(providerID: providerID, raw: text, clipped: true) == nil ? text : nil
+    }
+
+    /// A command the human ran through the provider's `!` shell mode. Codex
+    /// annotates its record as non-human context, which the host projects as
+    /// system; the exact wrapper shape is what identifies it.
+    private func shellMessage(record: AgentProjectionRecord, object: [String: AgentJSONValue], providerID: AgentProviderID) -> AgentNormalizedRecord? {
+        guard providerID == .claude || providerID == .codex,
+              let type = object["type"]?.stringValue, type == "message" || type == "user",
+              let blocks = object["blocks"]?.arrayValue, blocks.count == 1,
+              let block = blocks[0].objectValue, block["type"]?.stringValue == "text",
+              let raw = block["text"]?.stringValue else { return nil }
+        let role = object["role"]?.stringValue ?? (type == "user" ? "user" : "assistant")
+        guard role == "user" || (providerID == .codex && role == "system") else { return nil }
+        // The host clips text to 16 KB and marks the record. A clipped wrapper
+        // keeps its command and an output prefix; only its tail is missing.
+        let clipped = object["truncated"]?.boolValue == true || block["truncated"]?.boolValue == true
+        guard let (shellRole, content) = shellBlock(providerID: providerID, raw: raw, clipped: clipped) else { return nil }
+        return .init(message: .init(recordID: record.recordID, role: shellRole, displayTime: displayTime(object), blocks: [content]))
+    }
+
+    /// A Claude slash command the person typed (`/review api`). Claude records
+    /// it as tags, and the host gives it the system role, so it used to show
+    /// nowhere; it is the person's input, shown on their side in monospace.
+    /// Its output (`<local-command-stdout>`) and expansion (isMeta) stay out.
+    private func slashCommandMessage(record: AgentProjectionRecord, object: [String: AgentJSONValue], providerID: AgentProviderID) -> AgentNormalizedRecord? {
+        guard providerID == .claude, let type = object["type"]?.stringValue, type == "message" || type == "user" else { return nil }
+        let role = object["role"]?.stringValue ?? (type == "user" ? "user" : "assistant")
+        guard role == "user" || role == "system" else { return nil }
+        let raw: String
+        if let blocks = object["blocks"]?.arrayValue {
+            guard blocks.count == 1, let block = blocks[0].objectValue, block["type"]?.stringValue == "text",
+                  let text = block["text"]?.stringValue else { return nil }
+            raw = text
+        } else if let text = object["text"]?.stringValue { raw = text }
+        else { return nil }
+        guard raw.contains("<command-name>"), let line = AgentSlashCommand.parse(raw) else { return nil }
+        return .init(message: .init(recordID: record.recordID, role: .user, displayTime: displayTime(object),
+                                    blocks: [.text(AgentSlashCommand.markdown(line))], slashCommandLine: line))
+    }
+
+    /// Plain prefix/suffix parsing: no regular expressions over 16 KB of
+    /// provider output. Without `clipped`, the whole wrapper must be present.
+    private func shellBlock(providerID: AgentProviderID, raw: String, clipped isClipped: Bool) -> (AgentRole, AgentBlock)? {
+        // A clip can end inside a closing marker; drop that fragment.
+        func withoutPartial(_ value: Substring, of marker: String) -> Substring {
+            for length in stride(from: min(marker.count, value.count), to: 0, by: -1) where value.hasSuffix(marker.prefix(length)) {
+                return value.dropLast(length)
+            }
+            return value
+        }
+        if providerID == .claude {
+            if raw.hasPrefix("<bash-input>") {
+                let body = raw.dropFirst("<bash-input>".count)
+                let command: Substring
+                if body.hasSuffix("</bash-input>") { command = body.dropLast("</bash-input>".count) }
+                else if isClipped { command = withoutPartial(body, of: "</bash-input>") }
+                else { return nil }
+                return (.user, .shellCommand(command: AgentDisplayText.sanitize(String(command)), output: nil, exitCode: nil, outputTruncated: false))
+            }
+            if raw.hasPrefix("<bash-stdout>") {
+                let body = raw.dropFirst("<bash-stdout>".count)
+                var stdout: Substring, stderr: Substring = "", cut = false
+                if let split = body.range(of: "</bash-stdout><bash-stderr>") {
+                    stdout = body[..<split.lowerBound]
+                    let rest = body[split.upperBound...]
+                    if rest.hasSuffix("</bash-stderr>") { stderr = rest.dropLast("</bash-stderr>".count) }
+                    else if isClipped { stderr = withoutPartial(rest, of: "</bash-stderr>"); cut = true }
+                    else { return nil }
+                } else if isClipped {
+                    stdout = withoutPartial(body, of: "</bash-stdout><bash-stderr></bash-stderr>"); cut = true
+                } else { return nil }
+                let output = AgentDisplayText.sanitize([stdout, stderr].filter { !$0.isEmpty }.joined(separator: "\n"))
+                return (.tool, .toolResult(preview: clipped(output, limit: 16_384), truncated: cut || output.utf8.count > 16_384, callID: nil))
+            }
+            return nil
+        }
+        // Most Codex user/system records are not shell wrappers: reject them
+        // before copying up to 16 KB to normalize line endings.
+        guard raw.hasPrefix("<user_shell_command>") else { return nil }
+        let value = raw.replacingOccurrences(of: "\r\n", with: "\n")
+        let head = "<user_shell_command>\n<command>\n"
+        guard value.hasPrefix(head) else { return nil }
+        let rest = value.dropFirst(head.count)
+        guard let commandEnd = rest.range(of: "\n</command>\n<result>\nExit code: ") else { return nil }
+        let command = rest[..<commandEnd.lowerBound]
+        let afterCommand = rest[commandEnd.upperBound...]
+        guard let exitEnd = afterCommand.range(of: "\n"), let exit = Int(afterCommand[..<exitEnd.lowerBound]) else { return nil }
+        let afterExit = afterCommand[exitEnd.upperBound...]
+        // Search for the end marker only after the label, so a malformed
+        // "Duration: seconds" line can never produce an inverted range.
+        guard afterExit.hasPrefix("Duration: ") else { return nil }
+        let duration = afterExit.dropFirst("Duration: ".count)
+        guard let durationEnd = duration.range(of: " seconds\nOutput:\n"), Double(duration[..<durationEnd.lowerBound]) != nil
+        else { return nil }
+        let body = duration[durationEnd.upperBound...]
+        let tail = "\n</result>\n</user_shell_command>"
+        let rawOutput: Substring, cut: Bool
+        if body.hasSuffix(tail) { rawOutput = body.dropLast(tail.count); cut = false }
+        else if body.hasSuffix(tail + "\n") { rawOutput = body.dropLast(tail.count + 1); cut = false }
+        else if isClipped { rawOutput = withoutPartial(body, of: tail); cut = true }
+        else { return nil }
+        let output = AgentDisplayText.sanitize(String(rawOutput))
+        return (.user, .shellCommand(command: AgentDisplayText.sanitize(String(command)), output: clipped(output, limit: 16_384),
+                                     exitCode: exit, outputTruncated: cut || output.utf8.count > 16_384))
+    }
+
+    /// Claude delimits pasted text inside an otherwise ordinary user block.
+    /// Keep the authored Markdown and whitespace inside each paste.
+    private static func claudePastedText(_ text: String, truncated: Bool) -> String {
+        let opening = "<pasted_content id="
+        let closing = "</pasted_content>"
+        guard text.contains(opening) else { return text }
+        var rest = text[...]
+        var result = ""
+        while let start = rest.range(of: opening) {
+            result += rest[..<start.lowerBound]
+            let tail = rest[start.upperBound...]
+            guard let end = tail.firstIndex(of: ">") else { return result + rest[start.lowerBound...] }
+            var id = tail[..<end]
+            if let first = id.first, first == "\"" || first == "'" {
+                guard id.count > 2, id.last == first else { return result + rest[start.lowerBound...] }
+                id = id.dropFirst().dropLast()
+            }
+            guard !id.isEmpty, id.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") })
+            else { return result + rest[start.lowerBound...] }
+            var body = tail[tail.index(after: end)...]
+            if let close = body.range(of: closing) {
+                var paste = body[..<close.lowerBound]
+                if paste.first?.isNewline == true, paste.last?.isNewline == true {
+                    paste = paste.dropFirst().dropLast()
+                }
+                result += paste
+                rest = body[close.upperBound...]
+            } else {
+                guard truncated else { return result + rest[start.lowerBound...] }
+                if body.first?.isNewline == true { body = body.dropFirst() }
+                for length in (1..<closing.count).reversed() where body.hasSuffix(closing.prefix(length)) {
+                    body = body.dropLast(length)
+                    break
+                }
+                return result + body
+            }
+        }
+        return result + rest
+    }
+
     private func message(recordID: String, role: AgentRole, object: [String: AgentJSONValue], providerID: AgentProviderID) -> AgentNormalizedRecord {
         func prose(_ text: String, truncated: Bool) -> AgentBlock? {
-            let cleaned = providerID == .codex && role == .assistant
-                ? AgentCodexTranscriptContent.assistantText(text, truncated: truncated) : text
+            let cleaned: String
+            if providerID == .codex && role == .assistant {
+                cleaned = AgentCodexTranscriptContent.assistantText(text, truncated: truncated)
+            } else if providerID == .claude && role == .user {
+                cleaned = Self.claudePastedText(text, truncated: truncated || object["truncated"]?.boolValue == true)
+            } else {
+                cleaned = text
+            }
             let value = clipped(cleaned, limit: 16_384)
             guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return .text(value)
@@ -489,7 +648,7 @@ public struct AgentTranscriptNormalizer: Sendable {
         if providerID == .claude {
             blocks = blocks.flatMap { block -> [AgentBlock] in
                 guard edit == nil, case .toolCall(let name, let preview, _) = block,
-                      let derived = AgentClaudeEdit.edit(name: name, preview: preview, recordID: recordID) else { return [block] }
+                      let derived = AgentClaudeEdit.edit(name: name, preview: preview, recordID: recordID, editedAt: displayTime(object)) else { return [block] }
                 edit = derived
                 return [block, .edit(path: derived.path, diff: derived.diff)]
             }

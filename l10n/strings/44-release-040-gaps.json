@@ -1,11 +1,43 @@
 {
-  "%@ | panes=%lld | focus=%@": {
-    "de": "%@ | panes=%lld | focus=%@",
-    "es": "%@ | panes=%lld | focus=%@",
-    "fr": "%@ | panes=%lld | focus=%@",
-    "ja": "%@ | panes=%lld | focus=%@",
-    "zh-Hans": "%@ | panes=%lld | focus=%@",
-    "zh-Hant": "%@ | panes=%lld | focus=%@"
+  "Hosts": {
+    "de": "Hosts",
+    "es": "Hosts",
+    "fr": "Hôtes",
+    "ja": "ホスト",
+    "zh-Hans": "主机",
+    "zh-Hant": "主機"
+  },
+  "Agent Center": {
+    "de": "Agent Center",
+    "es": "Agent Center",
+    "fr": "Agent Center",
+    "ja": "Agent Center",
+    "zh-Hans": "Agent Center",
+    "zh-Hant": "Agent Center"
+  },
+  "Skip": {
+    "de": "Überspringen",
+    "es": "Omitir",
+    "fr": "Passer",
+    "ja": "スキップ",
+    "zh-Hans": "跳过",
+    "zh-Hant": "跳過"
+  },
+  "Dismiss": {
+    "de": "Schließen",
+    "es": "Cerrar",
+    "fr": "Fermer",
+    "ja": "閉じる",
+    "zh-Hans": "关闭",
+    "zh-Hant": "關閉"
+  },
+  "Next": {
+    "de": "Weiter",
+    "es": "Siguiente",
+    "fr": "Suivant",
+    "ja": "次へ",
+    "zh-Hans": "下一步",
+    "zh-Hant": "下一步"
   },
   "%@ · %@": {
     "de": "%@ · %@",
@@ -15,14 +47,6 @@
     "zh-Hans": "%@ · %@",
     "zh-Hant": "%@ · %@"
   },
-  "%lld": {
-    "de": "%lld",
-    "es": "%lld",
-    "fr": "%lld",
-    "ja": "%lld",
-    "zh-Hans": "%lld",
-    "zh-Hant": "%lld"
-  },
   "%lld queued": {
     "de": "%lld eingereiht",
     "es": "%lld en cola",
@@ -30,14 +54,6 @@
     "ja": "%lld 件待機中",
     "zh-Hans": "%lld 条排队中",
     "zh-Hant": "%lld 則排入佇列"
-  },
-  "%lld%%": {
-    "de": "%lld%%",
-    "es": "%lld%%",
-    "fr": "%lld%%",
-    "ja": "%lld%%",
-    "zh-Hans": "%lld%%",
-    "zh-Hant": "%lld%%"
   },
   "+%lld": {
     "de": "+%lld",
@@ -79,14 +95,6 @@
     "zh-Hans": "推进测试场景",
     "zh-Hant": "推進測試情境"
   },
-  "Agent Center": {
-    "de": "Agent Center",
-    "es": "Agent Center",
-    "fr": "Agent Center",
-    "ja": "Agent Center",
-    "zh-Hans": "Agent Center",
-    "zh-Hant": "Agent Center"
-  },
   "Agent lifecycle not yet confirmed": {
     "de": "Agenten-Lebenszyklus noch nicht bestätigt",
     "es": "Ciclo de vida del agente aún sin confirmar",
@@ -111,7 +119,7 @@
     "zh-Hans": "回答",
     "zh-Hant": "回答"
   },
-  "Approve setup transfer to this paired device": {
+  "Approve Setup Transfer to This Paired Device": {
     "de": "Übertragung der Einrichtung an dieses gekoppelte Gerät genehmigen",
     "es": "Aprobar la transferencia de configuración a este dispositivo emparejado",
     "fr": "Approuver le transfert de configuration vers cet appareil associé",
@@ -135,10 +143,10 @@
     "zh-Hans": "后台清理",
     "zh-Hant": "背景清理"
   },
-  "COPIED TO THE PAIRED DEVICE": {
-    "de": "AUF DAS GEKOPPELTE GERÄT KOPIERT",
-    "es": "COPIADO AL DISPOSITIVO EMPAREJADO",
-    "fr": "COPIÉ VERS L'APPAREIL ASSOCIÉ",
+  "Copied to the Paired Device": {
+    "de": "Auf das gekoppelte gerät kopiert",
+    "es": "Copiado al dispositivo emparejado",
+    "fr": "Copié vers l'appareil associé",
     "ja": "ペアリング済みデバイスにコピー済み",
     "zh-Hans": "已复制到配对设备",
     "zh-Hant": "已複製到配對裝置"
@@ -151,7 +159,7 @@
     "zh-Hans": "无法使用相机？请改为粘贴配对码。",
     "zh-Hant": "無法使用相機？請改為貼上配對碼。"
   },
-  "Choose on the sending device": {
+  "Choose on the Sending Device": {
     "de": "Auf dem sendenden Gerät auswählen",
     "es": "Elegir en el dispositivo emisor",
     "fr": "Choisir sur l'appareil émetteur",
@@ -167,7 +175,7 @@
     "zh-Hans": "选择要复制的主机。所需的跳板主机及其路由会一并包含。",
     "zh-Hant": "選擇要複製的主機。所需的跳板主機及其路由會一併包含。"
   },
-  "Choose your hosts": {
+  "Choose Your Hosts": {
     "de": "Hosts auswählen",
     "es": "Elige tus hosts",
     "fr": "Choisissez vos hôtes",
@@ -215,7 +223,7 @@
     "zh-Hans": "在此设备上确认认证",
     "zh-Hant": "在此裝置上確認驗證"
   },
-  "Confirm on your other device": {
+  "Confirm on Your Other Device": {
     "de": "Auf dem anderen Gerät bestätigen",
     "es": "Confirma en tu otro dispositivo",
     "fr": "Confirmez sur votre autre appareil",
@@ -231,7 +239,7 @@
     "zh-Hans": "此处显示具有智能体会话记录的已连接主机。",
     "zh-Hant": "此處顯示具有智慧體對話記錄的已連線主機。"
   },
-  "Connecting your devices": {
+  "Connecting Your Devices": {
     "de": "Deine Geräte werden verbunden",
     "es": "Conectando tus dispositivos",
     "fr": "Connexion de vos appareils",
@@ -239,7 +247,7 @@
     "zh-Hans": "正在连接设备",
     "zh-Hant": "正在連接裝置"
   },
-  "Continue on another device": {
+  "Continue on Another Device": {
     "de": "Auf einem anderen Gerät fortsetzen",
     "es": "Continuar en otro dispositivo",
     "fr": "Continuer sur un autre appareil",
@@ -279,7 +287,7 @@
     "zh-Hans": "已复制。密码绝不会离开此设备，首次连接时会要求输入。",
     "zh-Hant": "已複製。密碼絕不會離開此裝置，首次連線時會要求輸入。"
   },
-  "Copy code": {
+  "Copy Code": {
     "de": "Code kopieren",
     "es": "Copiar código",
     "fr": "Copier le code",
@@ -295,15 +303,7 @@
     "zh-Hans": "尚未配置跨设备配对。",
     "zh-Hant": "尚未設定跨裝置配對。"
   },
-  "Dismiss": {
-    "de": "Schließen",
-    "es": "Cerrar",
-    "fr": "Fermer",
-    "ja": "閉じる",
-    "zh-Hans": "关闭",
-    "zh-Hant": "關閉"
-  },
-  "Do the codes match?": {
+  "Do the Codes Match?": {
     "de": "Stimmen die Codes überein?",
     "es": "¿Coinciden los códigos?",
     "fr": "Les codes correspondent-ils ?",
@@ -311,7 +311,7 @@
     "zh-Hans": "配对码是否一致？",
     "zh-Hant": "配對碼是否一致？"
   },
-  "Enable here": {
+  "Enable Here": {
     "de": "Hier aktivieren",
     "es": "Activar aquí",
     "fr": "Activer ici",
@@ -327,7 +327,7 @@
     "zh-Hans": "注册授权已失效。",
     "zh-Hant": "註冊授權已失效。"
   },
-  "Enter a pairing code instead": {
+  "Enter a Pairing Code Instead": {
     "de": "Stattdessen einen Kopplungscode eingeben",
     "es": "Introducir un código de emparejamiento",
     "fr": "Saisir un code d'association à la place",
@@ -351,18 +351,18 @@
     "zh-Hans": "请按下方当前指示操作。传输完成前，两台设备都必须保持打开状态。",
     "zh-Hant": "請依照下方目前的指示操作。傳輸完成前，兩台裝置都必須保持開啟狀態。"
   },
-  "HOSTS BEING IMPORTED": {
-    "de": "HOSTS WERDEN IMPORTIERT",
-    "es": "HOSTS QUE SE ESTÁN IMPORTANDO",
-    "fr": "HÔTES EN COURS D'IMPORT",
+  "Hosts Being Imported": {
+    "de": "Hosts werden importiert",
+    "es": "Hosts que se están importando",
+    "fr": "Hôtes en cours d'import",
     "ja": "読み込み中のホスト",
     "zh-Hans": "正在导入的主机",
     "zh-Hant": "正在輸入的主機"
   },
-  "HOSTS TO COPY": {
-    "de": "ZU KOPIERENDE HOSTS",
-    "es": "HOSTS PARA COPIAR",
-    "fr": "HÔTES À COPIER",
+  "Hosts to Copy": {
+    "de": "Zu kopierende Hosts",
+    "es": "Hosts para copiar",
+    "fr": "Hôtes à copier",
     "ja": "コピーするホスト",
     "zh-Hans": "要复制的主机",
     "zh-Hant": "要複製的主機"
@@ -391,26 +391,10 @@
     "zh-Hans": "已请求主机配置",
     "zh-Hant": "已請求主機設定"
   },
-  "Hosts": {
-    "de": "Hosts",
-    "es": "Hosts",
-    "fr": "Hôtes",
-    "ja": "ホスト",
-    "zh-Hans": "主机",
-    "zh-Hant": "主機"
-  },
-  "Hosts home": {
-    "de": "Host-Übersicht",
-    "es": "Inicio de hosts",
-    "fr": "Accueil des hôtes",
-    "ja": "ホスト一覧",
-    "zh-Hans": "主机主页",
-    "zh-Hant": "主機首頁"
-  },
-  "IMPORTED FROM THE PAIRED DEVICE": {
-    "de": "VOM GEKOPPELTEN GERÄT IMPORTIERT",
-    "es": "IMPORTADO DEL DISPOSITIVO EMPAREJADO",
-    "fr": "IMPORTÉ DEPUIS L'APPAREIL ASSOCIÉ",
+  "Imported from the Paired Device": {
+    "de": "Vom gekoppelten gerät importiert",
+    "es": "Importado del dispositivo emparejado",
+    "fr": "Importé depuis l'appareil associé",
     "ja": "ペアリング済みデバイスから読み込み済み",
     "zh-Hans": "已从配对设备导入",
     "zh-Hant": "已從配對裝置輸入"
@@ -439,7 +423,7 @@
     "zh-Hans": "包含",
     "zh-Hant": "包含"
   },
-  "Install the paired device key": {
+  "Install the Paired Device Key": {
     "de": "Key des gekoppelten Geräts installieren",
     "es": "Instalar la clave del dispositivo emparejado",
     "fr": "Installer la clé de l'appareil associé",
@@ -479,7 +463,7 @@
     "zh-Hans": "请在两台设备上保持 Tessera 打开。加密通道就绪后会显示安全码。",
     "zh-Hant": "請在兩台裝置上保持 Tessera 開啟。加密通道就緒後會顯示安全碼。"
   },
-  "Keep both devices open": {
+  "Keep Both Devices Open": {
     "de": "Beide Geräte geöffnet lassen",
     "es": "Mantén ambos dispositivos abiertos",
     "fr": "Gardez les deux appareils ouverts",
@@ -503,21 +487,13 @@
     "zh-Hans": "本地输入",
     "zh-Hant": "本機輸入"
   },
-  "Make it feel familiar": {
+  "Make It Feel Familiar": {
     "de": "Vertraute Umgebung einrichten",
     "es": "Haz que se sienta familiar",
     "fr": "Retrouvez vos repères",
     "ja": "使い慣れた環境にする",
     "zh-Hans": "延续熟悉的使用体验",
     "zh-Hant": "延續熟悉的使用體驗"
-  },
-  "Next": {
-    "de": "Weiter",
-    "es": "Siguiente",
-    "fr": "Suivant",
-    "ja": "次へ",
-    "zh-Hans": "下一步",
-    "zh-Hant": "下一步"
   },
   "Next, compare a six-digit code on both screens.": {
     "de": "Vergleiche als Nächstes einen sechsstelligen Code auf beiden Bildschirmen.",
@@ -559,7 +535,7 @@
     "zh-Hans": "打开 Markdown",
     "zh-Hant": "開啟 Markdown"
   },
-  "Open Terminal to answer after the live agent binding is verified.": {
+  "Open terminal to answer after the live agent binding is verified.": {
     "de": "Öffne das Terminal zum Antworten, sobald die Live-Agenten-Zuordnung verifiziert ist.",
     "es": "Abre el terminal para responder una vez verificado el vínculo con el agente activo.",
     "fr": "Ouvrez le terminal pour répondre une fois la liaison avec l'agent actif vérifiée.",
@@ -567,7 +543,7 @@
     "zh-Hans": "验证与运行中智能体的绑定后，打开终端以回答。",
     "zh-Hant": "驗證與執行中智慧體的繫結後，開啟終端機以回答。"
   },
-  "Open Tessera → Settings → sync & continuity on the other device. On Apple, tap “scan pairing code.” On Android, tap “pair another device,” then “scan pairing code.” Keep both devices on the same network.": {
+  "Open Tessera → Settings → Sync & Continuity on the other device. On Apple, tap “Scan Pairing Code.” On Android, tap “pair another device,” then “scan pairing code.” Keep both devices on the same network.": {
     "de": "Öffne auf dem anderen Gerät Tessera → Einstellungen → Sync & Continuity. Tippe auf Apple-Geräten auf „Kopplungscode scannen“. Tippe auf Android auf „anderes Gerät koppeln“ und dann auf „Kopplungscode scannen“. Beide Geräte müssen im selben Netzwerk bleiben.",
     "es": "Abre Tessera → Ajustes → sincronización y continuidad en el otro dispositivo. En Apple, toca «escanear código de emparejamiento». En Android, toca «emparejar otro dispositivo» y luego «escanear código de emparejamiento». Mantén ambos dispositivos en la misma red.",
     "fr": "Ouvrez Tessera → Réglages → synchronisation et continuité sur l'autre appareil. Sur Apple, touchez « scanner le code d'association ». Sur Android, touchez « associer un autre appareil », puis « scanner le code d'association ». Gardez les deux appareils sur le même réseau.",
@@ -575,7 +551,7 @@
     "zh-Hans": "在另一台设备上打开 Tessera → 设置 → 同步与接力。在 Apple 设备上，轻点“扫描配对码”。在 Android 上，轻点“配对另一台设备”，再轻点“扫描配对码”。请让两台设备保持在同一网络中。",
     "zh-Hant": "在另一台裝置上開啟 Tessera → 設定 → 同步與接力。在 Apple 裝置上，點一下「掃描配對碼」。在 Android 上，點一下「配對另一台裝置」，再點一下「掃描配對碼」。請讓兩台裝置保持在同一網路中。"
   },
-  "Open terminal to answer": {
+  "Open Terminal to Answer": {
     "de": "Terminal zum Antworten öffnen",
     "es": "Abrir terminal para responder",
     "fr": "Ouvrir le terminal pour répondre",
@@ -583,10 +559,10 @@
     "zh-Hans": "打开终端以回答",
     "zh-Hant": "開啟終端機以回答"
   },
-  "PASSWORD ON FIRST CONNECT": {
-    "de": "PASSWORT BEIM ERSTEN VERBINDEN",
-    "es": "CONTRASEÑA EN LA PRIMERA CONEXIÓN",
-    "fr": "MOT DE PASSE À LA PREMIÈRE CONNEXION",
+  "Password on first connect": {
+    "de": "Passwort beim ersten verbinden",
+    "es": "Contraseña en la primera conexión",
+    "fr": "Mot de passe à la première connexion",
     "ja": "初回接続時にパスワード",
     "zh-Hans": "首次连接时输入密码",
     "zh-Hant": "首次連線時輸入密碼"
@@ -671,7 +647,7 @@
     "zh-Hans": "QR 配对仅在此前台屏幕保持打开时有效。它使用本地 Wi-Fi 地址，比对六位数配对码，绝不传输密码或私钥。",
     "zh-Hant": "QR 配對僅在此前景畫面保持開啟時有效。它使用本機 Wi-Fi 位址，比對六位數配對碼，絕不傳輸密碼或私密金鑰。"
   },
-  "Queue message": {
+  "Queue Message": {
     "de": "Nachricht einreihen",
     "es": "Poner mensaje en cola",
     "fr": "Mettre le message en file",
@@ -679,7 +655,7 @@
     "zh-Hans": "将消息加入队列",
     "zh-Hant": "將訊息加入佇列"
   },
-  "Ready to copy": {
+  "Ready to Copy": {
     "de": "Bereit zum Kopieren",
     "es": "Listo para copiar",
     "fr": "Prêt à copier",
@@ -711,7 +687,7 @@
     "zh-Hans": "释放焦点",
     "zh-Hant": "釋放焦點"
   },
-  "Return to latest": {
+  "Return to Latest": {
     "de": "Zum neuesten Stand zurückkehren",
     "es": "Volver a lo más reciente",
     "fr": "Revenir au plus récent",
@@ -727,7 +703,7 @@
     "zh-Hans": "检查",
     "zh-Hant": "檢查"
   },
-  "Review setup": {
+  "Review Setup": {
     "de": "Einrichtung prüfen",
     "es": "Revisar configuración",
     "fr": "Vérifier la configuration",
@@ -759,15 +735,15 @@
     "zh-Hans": "已发送的字节（最新在前）",
     "zh-Hant": "已傳送的位元組（最新在前）"
   },
-  "SKIPPED": {
-    "de": "ÜBERSPRUNGEN",
-    "es": "OMITIDO",
-    "fr": "IGNORÉ",
+  "Skipped": {
+    "de": "Übersprungen",
+    "es": "Omitido",
+    "fr": "Ignoré",
     "ja": "スキップ済み",
     "zh-Hans": "已跳过",
     "zh-Hant": "已略過"
   },
-  "Scan with your other device": {
+  "Scan with Your Other Device": {
     "de": "Mit deinem anderen Gerät scannen",
     "es": "Escanea con tu otro dispositivo",
     "fr": "Scannez avec votre autre appareil",
@@ -791,7 +767,7 @@
     "zh-Hans": "发送",
     "zh-Hant": "傳送"
   },
-  "Setup copied": {
+  "Setup Copied": {
     "de": "Einrichtung kopiert",
     "es": "Configuración copiada",
     "fr": "Configuration copiée",
@@ -822,14 +798,6 @@
     "ja": "ターミナルを表示",
     "zh-Hans": "显示终端",
     "zh-Hant": "顯示終端機"
-  },
-  "Skip": {
-    "de": "überspringen",
-    "es": "Omitir",
-    "fr": "Passer",
-    "ja": "スキップ",
-    "zh-Hans": "跳过",
-    "zh-Hant": "跳過"
   },
   "Software-backed key. It is not hardware protected.": {
     "de": "Softwarebasierter Key. Er ist nicht durch Hardware geschützt.",
@@ -1143,7 +1111,7 @@
     "zh-Hans": "设备已完成此次传输。请检查下方结果。",
     "zh-Hant": "裝置已完成此次傳輸。請檢查下方結果。"
   },
-  "You’re ready": {
+  "You’re Ready": {
     "de": "Alles bereit",
     "es": "Todo listo",
     "fr": "Tout est prêt",
@@ -1151,61 +1119,53 @@
     "zh-Hans": "一切就绪",
     "zh-Hant": "一切就緒"
   },
-  "answer %@": {
-    "de": "mit %@ antworten",
-    "es": "responder %@",
-    "fr": "répondre %@",
+  "Answer %@": {
+    "de": "Mit %@ antworten",
+    "es": "Responder %@",
+    "fr": "Répondre %@",
     "ja": "%@ と回答",
     "zh-Hans": "回答 %@",
     "zh-Hant": "回答 %@"
   },
-  "agent": {
+  "Agent": {
     "de": "Agent",
-    "es": "agente",
-    "fr": "agent",
+    "es": "Agente",
+    "fr": "Agent",
     "ja": "エージェント",
     "zh-Hans": "智能体",
     "zh-Hant": "智慧體"
   },
-  "approve transfer": {
+  "Approve Transfer": {
     "de": "Übertragung genehmigen",
-    "es": "aprobar transferencia",
-    "fr": "approuver le transfert",
+    "es": "Aprobar transferencia",
+    "fr": "Approuver le transfert",
     "ja": "転送を承認",
     "zh-Hans": "批准传输",
     "zh-Hant": "核准傳輸"
   },
-  "attention": {
+  "Attention": {
     "de": "Aufmerksamkeit",
-    "es": "atención",
-    "fr": "attention",
+    "es": "Atención",
+    "fr": "Attention",
     "ja": "要対応",
     "zh-Hans": "待处理",
     "zh-Hant": "待處理"
   },
-  "automatic": {
-    "de": "automatisch",
-    "es": "automático",
-    "fr": "automatique",
+  "Automatic": {
+    "de": "Automatisch",
+    "es": "Automático",
+    "fr": "Automatique",
     "ja": "自動",
     "zh-Hans": "自动",
     "zh-Hant": "自動"
   },
-  "branch name": {
+  "Branch name": {
     "de": "Branch-Name",
-    "es": "nombre de la rama",
-    "fr": "nom de la branche",
+    "es": "Nombre de la rama",
+    "fr": "Nom de la branche",
     "ja": "ブランチ名",
     "zh-Hans": "分支名称",
     "zh-Hant": "分支名稱"
-  },
-  "bring your setup with you": {
-    "de": "nimm deine Einrichtung mit",
-    "es": "llévate tu configuración contigo",
-    "fr": "emportez votre configuration avec vous",
-    "ja": "セットアップをそのまま引き継ぐ",
-    "zh-Hans": "把你的配置带过来",
-    "zh-Hant": "把你的設定帶過來"
   },
   "clear wire": {
     "de": "Übertragungsanzeige leeren",
@@ -1215,15 +1175,15 @@
     "zh-Hans": "清空传输记录",
     "zh-Hant": "清空傳輸記錄"
   },
-  "collapsed": {
-    "de": "eingeklappt",
-    "es": "contraído",
-    "fr": "réduit",
+  "Collapsed": {
+    "de": "Eingeklappt",
+    "es": "Contraído",
+    "fr": "Réduit",
     "ja": "折りたたみ",
     "zh-Hans": "已折叠",
     "zh-Hant": "已收合"
   },
-  "command return": {
+  "Command return": {
     "de": "Befehlstaste und Return",
     "es": "Comando y Retorno",
     "fr": "Commande et Retour",
@@ -1231,210 +1191,178 @@
     "zh-Hans": "Command 加回车",
     "zh-Hant": "Command 加 Return"
   },
-  "context compacted · tap to expand": {
+  "Context compacted · tap to expand": {
     "de": "Kontext komprimiert · zum Aufklappen tippen",
-    "es": "contexto compactado · toca para expandir",
-    "fr": "contexte compacté · touchez pour développer",
+    "es": "Contexto compactado · toca para expandir",
+    "fr": "Contexte compacté · touchez pour développer",
     "ja": "コンテキストを圧縮済み · タップで展開",
     "zh-Hans": "上下文已压缩 · 轻点展开",
     "zh-Hant": "上下文已壓縮 · 點一下展開"
   },
-  "continue focused session with QR": {
-    "de": "fokussierte Sitzung per QR fortsetzen",
-    "es": "continuar la sesión enfocada con QR",
-    "fr": "continuer la session ciblée avec QR",
+  "Continue Focused Session with QR": {
+    "de": "Fokussierte Sitzung per QR fortsetzen",
+    "es": "Continuar la sesión enfocada con QR",
+    "fr": "Continuer la session ciblée avec QR",
     "ja": "フォーカス中のセッションを QR で続ける",
     "zh-Hans": "通过 QR 继续当前聚焦的会话",
     "zh-Hant": "透過 QR 繼續目前聚焦的工作階段"
   },
-  "continue on another device": {
-    "de": "auf einem anderen Gerät fortsetzen",
-    "es": "continuar en otro dispositivo",
-    "fr": "continuer sur un autre appareil",
-    "ja": "別のデバイスで続ける",
-    "zh-Hans": "在另一台设备上继续",
-    "zh-Hant": "在另一台裝置上繼續"
-  },
-  "copy": {
-    "de": "kopieren",
-    "es": "copiar",
-    "fr": "copier",
-    "ja": "コピー",
-    "zh-Hans": "复制",
-    "zh-Hant": "複製"
-  },
-  "current branch": {
-    "de": "aktueller Branch",
-    "es": "rama actual",
-    "fr": "branche actuelle",
+  "Current Branch": {
+    "de": "Aktueller Branch",
+    "es": "Rama actual",
+    "fr": "Branche actuelle",
     "ja": "現在のブランチ",
     "zh-Hans": "当前分支",
     "zh-Hant": "目前分支"
   },
-  "describe the task…": {
+  "Describe the task…": {
     "de": "Aufgabe beschreiben…",
-    "es": "describe la tarea…",
-    "fr": "décrivez la tâche…",
+    "es": "Describe la tarea…",
+    "fr": "Décrivez la tâche…",
     "ja": "タスクの内容…",
     "zh-Hans": "描述任务…",
     "zh-Hant": "描述任務…"
   },
-  "dictate message": {
+  "Dictate Message": {
     "de": "Nachricht diktieren",
-    "es": "dictar mensaje",
-    "fr": "dicter un message",
+    "es": "Dictar mensaje",
+    "fr": "Dicter un message",
     "ja": "メッセージを音声入力",
     "zh-Hans": "口述消息",
     "zh-Hant": "口述訊息"
   },
-  "diff": {
-    "de": "Diff",
-    "es": "diff",
-    "fr": "diff",
-    "ja": "差分",
-    "zh-Hans": "差异",
-    "zh-Hant": "差異"
-  },
-  "directory · validated remote locations": {
+  "Directory · Validated Remote Locations": {
     "de": "Verzeichnis · geprüfte entfernte Pfade",
-    "es": "directorio · ubicaciones remotas validadas",
-    "fr": "répertoire · emplacements distants validés",
+    "es": "Directorio · ubicaciones remotas validadas",
+    "fr": "Répertoire · emplacements distants validés",
     "ja": "ディレクトリ · 検証済みのリモートパス",
     "zh-Hans": "目录 · 已验证的远程位置",
     "zh-Hant": "目錄 · 已驗證的遠端位置"
   },
-  "dismissed": {
-    "de": "geschlossen",
-    "es": "cerrado",
-    "fr": "fermé",
-    "ja": "閉じた状態",
-    "zh-Hans": "已关闭",
-    "zh-Hant": "已關閉"
-  },
-  "does not match": {
-    "de": "stimmt nicht überein",
-    "es": "no coincide",
-    "fr": "ne correspond pas",
+  "Does Not Match": {
+    "de": "Stimmt nicht überein",
+    "es": "No coincide",
+    "fr": "Ne correspond pas",
     "ja": "一致しない",
     "zh-Hans": "不一致",
     "zh-Hant": "不一致"
   },
-  "expanded": {
-    "de": "aufgeklappt",
-    "es": "expandido",
-    "fr": "développé",
+  "Expanded": {
+    "de": "Aufgeklappt",
+    "es": "Expandido",
+    "fr": "Développé",
     "ja": "展開済み",
     "zh-Hans": "已展开",
     "zh-Hant": "已展開"
   },
-  "finishing the approved transfer": {
-    "de": "genehmigte Übertragung wird abgeschlossen",
-    "es": "finalizando la transferencia aprobada",
-    "fr": "finalisation du transfert approuvé",
+  "Finishing the approved transfer": {
+    "de": "Genehmigte Übertragung wird abgeschlossen",
+    "es": "Finalizando la transferencia aprobada",
+    "fr": "Finalisation du transfert approuvé",
     "ja": "承認済みの転送を完了中",
     "zh-Hans": "正在完成已批准的传输",
     "zh-Hant": "正在完成已核准的傳輸"
   },
-  "fork": {
+  "Fork": {
     "de": "Abzweigung",
-    "es": "bifurcación",
-    "fr": "bifurcation",
+    "es": "Bifurcación",
+    "fr": "Bifurcation",
     "ja": "分岐",
     "zh-Hans": "分支",
     "zh-Hant": "分支"
   },
-  "fork thread": {
+  "Fork Thread": {
     "de": "Thread abzweigen",
-    "es": "bifurcar hilo",
-    "fr": "bifurquer le fil",
+    "es": "Bifurcar hilo",
+    "fr": "Bifurquer le fil",
     "ja": "スレッドを分岐",
     "zh-Hans": "创建对话分支",
     "zh-Hant": "建立對話分支"
   },
-  "group threads": {
+  "Group Threads": {
     "de": "Threads gruppieren",
-    "es": "agrupar hilos",
-    "fr": "regrouper les fils",
+    "es": "Agrupar hilos",
+    "fr": "Regrouper les fils",
     "ja": "スレッドをグループ化",
     "zh-Hans": "分组对话",
     "zh-Hant": "將對話分組"
   },
-  "host · live sessions only": {
+  "Host · Live Sessions Only": {
     "de": "Host · nur aktive Sitzungen",
-    "es": "host · solo sesiones activas",
-    "fr": "hôte · sessions actives uniquement",
+    "es": "Host · solo sesiones activas",
+    "fr": "Hôte · sessions actives uniquement",
     "ja": "ホスト · 接続中のセッションのみ",
     "zh-Hans": "主机 · 仅活动会话",
     "zh-Hant": "主機 · 僅限活動工作階段"
   },
-  "import paired setup": {
-    "de": "gekoppelte Einrichtung importieren",
-    "es": "importar configuración emparejada",
-    "fr": "importer la configuration de l'appareil associé",
+  "Import Paired Setup": {
+    "de": "Gekoppelte Einrichtung importieren",
+    "es": "Importar configuración emparejada",
+    "fr": "Importer la configuration de l'appareil associé",
     "ja": "ペアリング済みデバイスのセットアップを読み込む",
     "zh-Hans": "导入配对设备的设置",
     "zh-Hant": "輸入配對裝置的設定"
   },
-  "import setup": {
+  "Import Setup": {
     "de": "Einrichtung importieren",
-    "es": "importar configuración",
-    "fr": "importer la configuration",
+    "es": "Importar configuración",
+    "fr": "Importer la configuration",
     "ja": "セットアップを読み込む",
     "zh-Hans": "导入设置",
     "zh-Hant": "輸入設定"
   },
-  "isolation": {
+  "Isolation": {
     "de": "Isolierung",
-    "es": "aislamiento",
-    "fr": "isolation",
+    "es": "Aislamiento",
+    "fr": "Isolation",
     "ja": "分離",
     "zh-Hans": "隔离",
     "zh-Hant": "隔離"
   },
-  "less": {
-    "de": "weniger",
-    "es": "menos",
-    "fr": "moins",
+  "Less": {
+    "de": "Weniger",
+    "es": "Menos",
+    "fr": "Moins",
     "ja": "表示を減らす",
     "zh-Hans": "收起",
     "zh-Hant": "收合"
   },
-  "live": {
-    "de": "live",
-    "es": "en directo",
-    "fr": "en direct",
+  "Live": {
+    "de": "Live",
+    "es": "En directo",
+    "fr": "En direct",
     "ja": "ライブ",
     "zh-Hans": "实时",
     "zh-Hant": "即時"
   },
-  "live preview · awaiting missing text": {
+  "Live preview · awaiting missing text": {
     "de": "Live-Vorschau · warte auf fehlenden Text",
-    "es": "vista previa en directo · esperando el texto que falta",
-    "fr": "aperçu en direct · en attente du texte manquant",
+    "es": "Vista previa en directo · esperando el texto que falta",
+    "fr": "Aperçu en direct · en attente du texte manquant",
     "ja": "ライブプレビュー · 不足しているテキストを待機中",
     "zh-Hans": "实时预览 · 等待缺失文本",
     "zh-Hant": "即時預覽 · 等待缺漏文字"
   },
-  "live preview · syncing transcript": {
+  "Live preview · syncing transcript": {
     "de": "Live-Vorschau · Transkript wird synchronisiert",
-    "es": "vista previa en directo · sincronizando la transcripción",
-    "fr": "aperçu en direct · synchronisation de la transcription",
+    "es": "Vista previa en directo · sincronizando la transcripción",
+    "fr": "Aperçu en direct · synchronisation de la transcription",
     "ja": "ライブプレビュー · トランスクリプトを同期中",
     "zh-Hans": "实时预览 · 正在同步会话记录",
     "zh-Hant": "即時預覽 · 正在同步對話記錄"
   },
-  "live terminals": {
+  "Live Terminals": {
     "de": "Live-Terminals",
-    "es": "terminales activos",
-    "fr": "terminaux actifs",
+    "es": "Terminales activos",
+    "fr": "Terminaux actifs",
     "ja": "稼働中のターミナル",
     "zh-Hans": "运行中的终端",
     "zh-Hant": "執行中的終端機"
   },
-  "loading messages": {
+  "Loading messages": {
     "de": "Nachrichten werden geladen",
-    "es": "cargando mensajes",
-    "fr": "chargement des messages",
+    "es": "Cargando mensajes",
+    "fr": "Chargement des messages",
     "ja": "メッセージを読み込み中",
     "zh-Hans": "正在加载消息",
     "zh-Hant": "正在載入訊息"
@@ -1455,146 +1383,114 @@
     "zh-Hans": "mac-mini · build",
     "zh-Hant": "mac-mini · build"
   },
-  "name this fork…": {
+  "Name this fork…": {
     "de": "Abzweigung benennen…",
-    "es": "nombra esta bifurcación…",
-    "fr": "nommez cette bifurcation…",
+    "es": "Nombra esta bifurcación…",
+    "fr": "Nommez cette bifurcation…",
     "ja": "分岐に名前を付ける…",
     "zh-Hans": "为此分支命名…",
     "zh-Hant": "為此分支命名…"
   },
-  "name this thread…": {
+  "Name this thread…": {
     "de": "Thread benennen…",
-    "es": "nombra este hilo…",
-    "fr": "nommez ce fil…",
+    "es": "Nombra este hilo…",
+    "fr": "Nommez ce fil…",
     "ja": "スレッドに名前を付ける…",
     "zh-Hans": "为此对话命名…",
     "zh-Hant": "為此對話命名…"
   },
-  "needs you · transcript identity unavailable": {
-    "de": "braucht dich · Transkriptidentität nicht verfügbar",
-    "es": "te necesita · identidad de la transcripción no disponible",
-    "fr": "a besoin de vous · identité de la transcription indisponible",
+  "Needs you · transcript identity unavailable": {
+    "de": "Braucht dich · Transkriptidentität nicht verfügbar",
+    "es": "Te necesita · identidad de la transcripción no disponible",
+    "fr": "A besoin de vous · identité de la transcription indisponible",
     "ja": "対応が必要 · トランスクリプトの識別情報を取得できません",
     "zh-Hans": "需要你处理 · 会话记录标识不可用",
     "zh-Hant": "需要你處理 · 對話記錄識別資訊無法使用"
   },
-  "new": {
-    "de": "neu",
-    "es": "nuevo",
-    "fr": "nouveau",
-    "ja": "新規",
-    "zh-Hans": "新建",
-    "zh-Hant": "新增"
-  },
-  "name · optional": {
+  "Name · Optional": {
     "de": "Name · optional",
-    "es": "nombre · opcional",
-    "fr": "nom · facultatif",
+    "es": "Nombre · opcional",
+    "fr": "Nom · facultatif",
     "ja": "名前 · 省略可能",
     "zh-Hans": "名称 · 可选",
     "zh-Hant": "名稱 · 選用"
   },
-  "new agent": {
-    "de": "neuer Agent",
-    "es": "nuevo agente",
-    "fr": "nouvel agent",
+  "New Agent": {
+    "de": "Neuer Agent",
+    "es": "Nuevo agente",
+    "fr": "Nouvel agent",
     "ja": "新規エージェント",
     "zh-Hans": "新建智能体",
     "zh-Hant": "新增智慧體"
   },
-  "new pane": {
-    "de": "neuer Bereich",
-    "es": "panel nuevo",
-    "fr": "nouveau volet",
-    "ja": "新規ペイン",
-    "zh-Hans": "新建窗格",
-    "zh-Hant": "新增窗格"
-  },
-  "new worktree + branch": {
-    "de": "neuer Worktree + Branch",
-    "es": "nuevo worktree + rama",
-    "fr": "nouveau worktree + branche",
+  "New Worktree + Branch": {
+    "de": "Neuer Worktree + Branch",
+    "es": "Nuevo worktree + rama",
+    "fr": "Nouveau worktree + branche",
     "ja": "新規 worktree + ブランチ",
     "zh-Hans": "新建 worktree + 分支",
     "zh-Hant": "新增 worktree + 分支"
   },
-  "next: choose data": {
-    "de": "weiter: Daten auswählen",
-    "es": "siguiente: elegir datos",
-    "fr": "suivant : choisir les données",
+  "Next: Choose Data": {
+    "de": "Weiter: Daten auswählen",
+    "es": "Siguiente: elegir datos",
+    "fr": "Suivant : choisir les données",
     "ja": "次へ：データを選択",
     "zh-Hans": "下一步：选择数据",
     "zh-Hant": "下一步：選擇資料"
   },
-  "next: review transfer": {
-    "de": "weiter: Übertragung prüfen",
-    "es": "siguiente: revisar transferencia",
-    "fr": "suivant : vérifier le transfert",
+  "Next: Review Transfer": {
+    "de": "Weiter: Übertragung prüfen",
+    "es": "Siguiente: revisar transferencia",
+    "fr": "Suivant : vérifier le transfert",
     "ja": "次へ：転送内容を確認",
     "zh-Hans": "下一步：检查传输",
     "zh-Hant": "下一步：檢查傳輸"
   },
-  "no file changes in this thread yet.": {
-    "de": "noch keine Dateiänderungen in diesem Thread.",
-    "es": "aún no hay cambios de archivos en este hilo.",
-    "fr": "aucune modification de fichier dans ce fil pour le moment.",
+  "No file changes in this thread yet.": {
+    "de": "Noch keine Dateiänderungen in diesem Thread.",
+    "es": "Aún no hay cambios de archivos en este hilo.",
+    "fr": "Aucune modification de fichier dans ce fil pour le moment.",
     "ja": "このスレッドにはまだファイルの変更がありません。",
     "zh-Hans": "此对话中尚无文件变更。",
     "zh-Hant": "此對話中尚無檔案變更。"
   },
-  "no threads": {
-    "de": "keine Threads",
-    "es": "no hay hilos",
-    "fr": "aucun fil",
-    "ja": "スレッドなし",
-    "zh-Hans": "没有对话",
-    "zh-Hant": "沒有對話"
-  },
-  "no transcript matches on connected sources": {
-    "de": "keine Transkripttreffer auf verbundenen Quellen",
-    "es": "sin coincidencias en las transcripciones de las fuentes conectadas",
-    "fr": "aucune correspondance dans les transcriptions des sources connectées",
+  "No transcript matches on connected sources": {
+    "de": "Keine Transkripttreffer auf verbundenen Quellen",
+    "es": "Sin coincidencias en las transcripciones de las fuentes conectadas",
+    "fr": "Aucune correspondance dans les transcriptions des sources connectées",
     "ja": "接続済みのソースに一致するトランスクリプトがありません",
     "zh-Hans": "已连接的来源中没有匹配的会话记录",
     "zh-Hant": "已連線的來源中沒有相符的對話記錄"
   },
-  "open terminal": {
+  "Open Terminal": {
     "de": "Terminal öffnen",
-    "es": "abrir terminal",
-    "fr": "ouvrir le terminal",
+    "es": "Abrir terminal",
+    "fr": "Ouvrir le terminal",
     "ja": "ターミナルを開く",
     "zh-Hans": "打开终端",
     "zh-Hant": "開啟終端機"
   },
-  "open terminal to answer": {
-    "de": "Terminal zum Antworten öffnen",
-    "es": "abrir terminal para responder",
-    "fr": "ouvrir le terminal pour répondre",
-    "ja": "ターミナルを開いて回答",
-    "zh-Hans": "打开终端以回答",
-    "zh-Hant": "開啟終端機以回答"
-  },
-  "pair with Android or another Apple Account": {
-    "de": "mit Android oder einem anderen Apple Account koppeln",
-    "es": "emparejar con Android u otra cuenta de Apple",
-    "fr": "associer avec Android ou un autre compte Apple",
+  "Pair with Android or Another Apple Account": {
+    "de": "Mit Android oder einem anderen Apple Account koppeln",
+    "es": "Emparejar con Android u otra cuenta de Apple",
+    "fr": "Associer avec Android ou un autre compte Apple",
     "ja": "Android または別の Apple Account とペアリング",
     "zh-Hans": "与 Android 或其他 Apple 账户配对",
     "zh-Hant": "與 Android 或其他 Apple 帳號配對"
   },
-  "pairing stopped": {
+  "Pairing Stopped": {
     "de": "Kopplung gestoppt",
-    "es": "emparejamiento detenido",
-    "fr": "association arrêtée",
+    "es": "Emparejamiento detenido",
+    "fr": "Association arrêtée",
     "ja": "ペアリングを停止しました",
     "zh-Hans": "配对已停止",
     "zh-Hant": "配對已停止"
   },
-  "pane": {
+  "Pane": {
     "de": "Bereich",
-    "es": "panel",
-    "fr": "volet",
+    "es": "Panel",
+    "fr": "Volet",
     "ja": "ペイン",
     "zh-Hans": "窗格",
     "zh-Hant": "窗格"
@@ -1607,189 +1503,133 @@
     "zh-Hans": "粘贴",
     "zh-Hant": "貼上"
   },
-  "paste pairing text": {
+  "Paste pairing text": {
     "de": "Kopplungstext einfügen",
-    "es": "pegar texto de emparejamiento",
-    "fr": "coller le texte d'association",
+    "es": "Pegar texto de emparejamiento",
+    "fr": "Coller le texte d'association",
     "ja": "ペアリングテキストをペースト",
     "zh-Hans": "粘贴配对文本",
     "zh-Hant": "貼上配對文字"
   },
-  "placement": {
+  "Placement": {
     "de": "Platzierung",
-    "es": "ubicación",
-    "fr": "emplacement",
+    "es": "Ubicación",
+    "fr": "Emplacement",
     "ja": "配置",
     "zh-Hans": "放置位置",
     "zh-Hant": "放置位置"
   },
-  "preparing a local pairing channel": {
-    "de": "lokaler Kopplungskanal wird vorbereitet",
-    "es": "preparando un canal local de emparejamiento",
-    "fr": "préparation d'un canal d'association local",
+  "Preparing a local pairing channel": {
+    "de": "Lokaler Kopplungskanal wird vorbereitet",
+    "es": "Preparando un canal local de emparejamiento",
+    "fr": "Préparation d'un canal d'association local",
     "ja": "ローカルのペアリング用チャネルを準備中",
     "zh-Hans": "正在准备本地配对通道",
     "zh-Hant": "正在準備本機配對通道"
   },
-  "provider totals": {
+  "Provider totals": {
     "de": "Gesamtsummen des Anbieters",
-    "es": "totales del proveedor",
-    "fr": "totaux du fournisseur",
+    "es": "Totales del proveedor",
+    "fr": "Totaux du fournisseur",
     "ja": "プロバイダの集計",
     "zh-Hans": "提供方汇总",
     "zh-Hant": "提供者彙總"
   },
-  "scan pairing code": {
+  "Scan Pairing Code": {
     "de": "Kopplungscode scannen",
-    "es": "escanear código de emparejamiento",
-    "fr": "scanner le code d'association",
+    "es": "Escanear código de emparejamiento",
+    "fr": "Scanner le code d'association",
     "ja": "ペアリングコードをスキャン",
     "zh-Hans": "扫描配对码",
     "zh-Hant": "掃描配對碼"
   },
-  "search all transcripts": {
-    "de": "alle Transkripte durchsuchen",
-    "es": "buscar en todas las transcripciones",
-    "fr": "rechercher dans toutes les transcriptions",
+  "Search all transcripts": {
+    "de": "Alle Transkripte durchsuchen",
+    "es": "Buscar en todas las transcripciones",
+    "fr": "Rechercher dans toutes les transcriptions",
     "ja": "すべてのトランスクリプトを検索",
     "zh-Hans": "搜索所有会话记录",
     "zh-Hant": "搜尋所有對話記錄"
   },
-  "select a thread": {
-    "de": "Thread auswählen",
-    "es": "selecciona un hilo",
-    "fr": "sélectionnez un fil",
-    "ja": "スレッドを選択",
-    "zh-Hans": "选择对话",
-    "zh-Hant": "選擇對話"
-  },
-  "send": {
-    "de": "senden",
-    "es": "enviar",
-    "fr": "envoyer",
-    "ja": "送信",
-    "zh-Hans": "发送",
-    "zh-Hant": "傳送"
-  },
-  "send setup and continue focused session": {
+  "Send Setup and Continue Focused Session": {
     "de": "Einrichtung senden und fokussierte Sitzung fortsetzen",
-    "es": "enviar configuración y continuar la sesión enfocada",
-    "fr": "envoyer la configuration et continuer la session ciblée",
+    "es": "Enviar configuración y continuar la sesión enfocada",
+    "fr": "Envoyer la configuration et continuer la session ciblée",
     "ja": "セットアップを送信してフォーカス中のセッションを続ける",
     "zh-Hans": "发送设置并继续当前聚焦的会话",
     "zh-Hant": "傳送設定並繼續目前聚焦的工作階段"
   },
-  "send setup with QR": {
+  "Send Setup with QR": {
     "de": "Einrichtung per QR senden",
-    "es": "enviar configuración con QR",
-    "fr": "envoyer la configuration avec QR",
+    "es": "Enviar configuración con QR",
+    "fr": "Envoyer la configuration avec QR",
     "ja": "QR でセットアップを送信",
     "zh-Hans": "通过 QR 发送设置",
     "zh-Hant": "透過 QR 傳送設定"
   },
-  "sending message": {
+  "Sending Message": {
     "de": "Nachricht wird gesendet",
-    "es": "enviando mensaje",
-    "fr": "envoi du message",
+    "es": "Enviando mensaje",
+    "fr": "Envoi du message",
     "ja": "メッセージを送信中",
     "zh-Hans": "正在发送消息",
     "zh-Hant": "正在傳送訊息"
   },
-  "set up & continue": {
-    "de": "einrichten & fortsetzen",
-    "es": "configurar y continuar",
-    "fr": "configurer et continuer",
+  "Set Up & Continue": {
+    "de": "Einrichten & fortsetzen",
+    "es": "Configurar y continuar",
+    "fr": "Configurer et continuer",
     "ja": "セットアップして続ける",
     "zh-Hans": "设置并继续",
     "zh-Hant": "設定並繼續"
   },
-  "set up and continue": {
-    "de": "einrichten und fortsetzen",
-    "es": "configurar y continuar",
-    "fr": "configurer et continuer",
+  "Set Up and Continue": {
+    "de": "Einrichten und fortsetzen",
+    "es": "Configurar y continuar",
+    "fr": "Configurer et continuer",
     "ja": "セットアップして続ける",
     "zh-Hans": "设置并继续",
     "zh-Hant": "設定並繼續"
   },
-  "shape": {
+  "Shape": {
     "de": "Ausrichtung",
-    "es": "orientación",
-    "fr": "orientation",
+    "es": "Orientación",
+    "fr": "Orientation",
     "ja": "分割方向",
     "zh-Hans": "分割方向",
     "zh-Hant": "分割方向"
   },
-  "split a pane": {
+  "Split a Pane": {
     "de": "Bereich teilen",
-    "es": "dividir un panel",
-    "fr": "diviser un volet",
+    "es": "Dividir un panel",
+    "fr": "Diviser un volet",
     "ja": "ペインを分割",
     "zh-Hans": "分割窗格",
     "zh-Hant": "分割窗格"
   },
-  "split down": {
-    "de": "nach unten teilen",
-    "es": "dividir abajo",
-    "fr": "diviser vers le bas",
-    "ja": "下に分割",
-    "zh-Hans": "向下分割",
-    "zh-Hant": "向下分割"
-  },
-  "split right": {
-    "de": "Rechts teilen",
-    "es": "dividir a la derecha",
-    "fr": "diviser à droite",
-    "ja": "右に分割",
-    "zh-Hans": "向右分割",
-    "zh-Hant": "向右分割"
-  },
-  "status unavailable · transcript identity unavailable": {
+  "Status unavailable · transcript identity unavailable": {
     "de": "Status nicht verfügbar · Transkriptidentität nicht verfügbar",
-    "es": "estado no disponible · identidad de la transcripción no disponible",
-    "fr": "état indisponible · identité de la transcription indisponible",
+    "es": "Estado no disponible · identidad de la transcripción no disponible",
+    "fr": "État indisponible · identité de la transcription indisponible",
     "ja": "状態を取得できません · トランスクリプトの識別情報を取得できません",
     "zh-Hans": "状态不可用 · 会话记录标识不可用",
     "zh-Hant": "狀態無法使用 · 對話記錄識別資訊無法使用"
   },
-  "subagents · %lld": {
-    "de": "Unteragenten · %lld",
-    "es": "subagentes · %lld",
-    "fr": "sous-agents · %lld",
-    "ja": "サブエージェント · %lld",
-    "zh-Hans": "子智能体 · %lld",
-    "zh-Hant": "子智慧體 · %lld"
-  },
-  "summary": {
+  "Summary": {
     "de": "Zusammenfassung",
-    "es": "resumen",
-    "fr": "résumé",
+    "es": "Resumen",
+    "fr": "Résumé",
     "ja": "概要",
     "zh-Hans": "摘要",
     "zh-Hant": "摘要"
   },
-  "switch session": {
+  "Switch session": {
     "de": "Sitzung wechseln",
-    "es": "cambiar sesión",
-    "fr": "changer de session",
+    "es": "Cambiar sesión",
+    "fr": "Changer de session",
     "ja": "セッションを切り替え",
     "zh-Hans": "切换会话",
     "zh-Hant": "切換工作階段"
-  },
-  "thinking · tap to expand": {
-    "de": "denkt nach · zum Aufklappen tippen",
-    "es": "pensando · toca para expandir",
-    "fr": "réflexion · touchez pour développer",
-    "ja": "思考中 · タップで展開",
-    "zh-Hans": "正在思考 · 轻点展开",
-    "zh-Hant": "正在思考 · 點一下展開"
-  },
-  "threads": {
-    "de": "Threads",
-    "es": "hilos",
-    "fr": "fils",
-    "ja": "スレッド",
-    "zh-Hans": "对话",
-    "zh-Hant": "對話"
   },
   "tmux %lld": {
     "de": "tmux %lld",
@@ -1799,10 +1639,10 @@
     "zh-Hans": "tmux %lld",
     "zh-Hant": "tmux %lld"
   },
-  "transcript matches": {
+  "Transcript Matches": {
     "de": "Transkripttreffer",
-    "es": "coincidencias en transcripciones",
-    "fr": "correspondances dans les transcriptions",
+    "es": "Coincidencias en transcripciones",
+    "fr": "Correspondances dans les transcriptions",
     "ja": "トランスクリプトの検索結果",
     "zh-Hans": "会话记录匹配结果",
     "zh-Hant": "對話記錄相符結果"
@@ -1815,58 +1655,58 @@
     "zh-Hans": "ubuntu-prod · dev",
     "zh-Hant": "ubuntu-prod · dev"
   },
-  "use code": {
+  "Use Code": {
     "de": "Code verwenden",
-    "es": "usar código",
-    "fr": "utiliser le code",
+    "es": "Usar código",
+    "fr": "Utiliser le code",
     "ja": "コードを使用",
     "zh-Hans": "使用配对码",
     "zh-Hant": "使用配對碼"
   },
-  "waiting for setup selection": {
-    "de": "warte auf die Auswahl der Einrichtung",
-    "es": "esperando la selección de configuración",
-    "fr": "en attente du choix de configuration",
+  "Waiting for setup selection": {
+    "de": "Warte auf die Auswahl der Einrichtung",
+    "es": "Esperando la selección de configuración",
+    "fr": "En attente du choix de configuration",
     "ja": "セットアップの選択を待機中",
     "zh-Hans": "正在等待选择设置",
     "zh-Hant": "正在等待選擇設定"
   },
-  "waiting for the other device": {
-    "de": "warte auf das andere Gerät",
-    "es": "esperando al otro dispositivo",
-    "fr": "en attente de l'autre appareil",
+  "Waiting for the other device": {
+    "de": "Warte auf das andere Gerät",
+    "es": "Esperando al otro dispositivo",
+    "fr": "En attente de l'autre appareil",
     "ja": "もう一方のデバイスを待っています",
     "zh-Hans": "正在等待另一台设备",
     "zh-Hant": "正在等待另一台裝置"
   },
-  "what should this branch do differently…": {
-    "de": "was soll diese Abzweigung anders machen…",
-    "es": "qué debería hacer diferente esta rama…",
-    "fr": "que doit faire cette branche différemment…",
+  "What should this branch do differently…": {
+    "de": "Was soll diese Abzweigung anders machen…",
+    "es": "Qué debería hacer diferente esta rama…",
+    "fr": "Que doit faire cette branche différemment…",
     "ja": "この分岐では何を変えますか…",
     "zh-Hans": "这个分支应该有哪些不同做法…",
     "zh-Hant": "這個分支應該有哪些不同做法…"
   },
-  "window": {
+  "Window": {
     "de": "Fenster",
-    "es": "ventana",
-    "fr": "fenêtre",
+    "es": "Ventana",
+    "fr": "Fenêtre",
     "ja": "ウインドウ",
     "zh-Hans": "窗口",
     "zh-Hant": "視窗"
   },
-  "window %@ · %@": {
+  "Window %@ · %@": {
     "de": "Fenster %@ · %@",
-    "es": "ventana %@ · %@",
-    "fr": "fenêtre %@ · %@",
+    "es": "Ventana %@ · %@",
+    "fr": "Fenêtre %@ · %@",
     "ja": "ウインドウ %@ · %@",
     "zh-Hans": "窗口 %@ · %@",
     "zh-Hant": "視窗 %@ · %@"
   },
-  "workflow": {
+  "Workflow": {
     "de": "Ablauf",
-    "es": "flujo de trabajo",
-    "fr": "flux de travail",
+    "es": "Flujo de trabajo",
+    "fr": "Flux de travail",
     "ja": "ワークフロー",
     "zh-Hans": "工作流",
     "zh-Hant": "工作流程"
@@ -1886,13 +1726,5 @@
     "ja": "−%lld",
     "zh-Hans": "−%lld",
     "zh-Hant": "−%lld"
-  },
-  "⌘↩︎": {
-    "de": "⌘↩︎",
-    "es": "⌘↩︎",
-    "fr": "⌘↩︎",
-    "ja": "⌘↩︎",
-    "zh-Hans": "⌘↩︎",
-    "zh-Hant": "⌘↩︎"
   }
 }

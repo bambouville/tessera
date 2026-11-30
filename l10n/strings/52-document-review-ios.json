@@ -1,0 +1,130 @@
+{
+  "Comment": {
+    "fr": "Commenter",
+    "de": "Kommentieren",
+    "es": "Comentar",
+    "ja": "コメント",
+    "zh-Hans": "评论",
+    "zh-Hant": "評論"
+  },
+  "Comments": {
+    "fr": "Commentaires",
+    "de": "Kommentare",
+    "es": "Comentarios",
+    "ja": "コメント",
+    "zh-Hans": "评论",
+    "zh-Hant": "評論"
+  },
+  "Mark: on": {
+    "fr": "Marquer : activé",
+    "de": "Markieren: an",
+    "es": "Marcar: activado",
+    "ja": "マーク：オン",
+    "zh-Hans": "标记：开",
+    "zh-Hant": "標記：開"
+  },
+  "Source": {
+    "fr": "Source",
+    "de": "Quelltext",
+    "es": "Fuente",
+    "ja": "ソース",
+    "zh-Hans": "源代码",
+    "zh-Hant": "原始碼"
+  },
+  "Rendered": {
+    "fr": "Rendu",
+    "de": "Darstellung",
+    "es": "Vista renderizada",
+    "ja": "レンダリング",
+    "zh-Hans": "渲染视图",
+    "zh-Hant": "算繪檢視"
+  },
+  "No longer on the page": {
+    "fr": "Plus sur la page",
+    "de": "Nicht mehr auf der Seite",
+    "es": "Ya no está en la página",
+    "ja": "ページに存在しません",
+    "zh-Hans": "已不在页面上",
+    "zh-Hant": "已不在頁面上"
+  },
+  "Select words and choose comment": {
+    "fr": "Sélectionnez des mots et choisissez commenter",
+    "de": "Wörter auswählen und Kommentieren wählen",
+    "es": "Selecciona palabras y elige comentar",
+    "ja": "文字を選択し、コメントを選んでください",
+    "zh-Hans": "选择文字并点按评论",
+    "zh-Hant": "選取文字並點選評論"
+  },
+  "Latest review · %@": {
+    "fr": "Dernière relecture · %@",
+    "de": "Letzte Prüfung · %@",
+    "es": "Última revisión · %@",
+    "ja": "最新のレビュー · %@",
+    "zh-Hans": "最新审阅 · %@",
+    "zh-Hant": "最新審閱 · %@"
+  },
+  "The host path is confirmed after saving": {
+    "fr": "Le chemin sur le host est confirmé après l’enregistrement",
+    "de": "Der Host-Pfad wird nach dem Speichern bestätigt",
+    "es": "La ruta del host se confirma al guardar",
+    "ja": "保存後にhostのパスが確定します",
+    "zh-Hans": "保存后确认 host 路径",
+    "zh-Hant": "儲存後確認 host 路徑"
+  },
+  "Review is not available for this document": {
+    "fr": "La relecture n’est pas disponible pour ce document",
+    "de": "Prüfung für dieses Dokument nicht verfügbar",
+    "es": "La revisión no está disponible para este documento",
+    "ja": "このドキュメントはレビューできません",
+    "zh-Hans": "此文档无法审阅",
+    "zh-Hant": "此文件無法審閱"
+  },
+  "The document changed; open the review again": {
+    "fr": "Le document a changé ; rouvrez la relecture",
+    "de": "Das Dokument wurde geändert; Prüfung erneut öffnen",
+    "es": "El documento cambió; vuelve a abrir la revisión",
+    "ja": "ドキュメントが変更されました。レビューを開き直してください",
+    "zh-Hans": "文档已更改，请重新打开审阅",
+    "zh-Hant": "文件已更改，請重新開啟審閱"
+  },
+  "This document exceeds the review limit": {
+    "fr": "Ce document dépasse la limite de relecture",
+    "de": "Dieses Dokument überschreitet das Prüfungslimit",
+    "es": "Este documento supera el límite de revisión",
+    "ja": "このドキュメントはレビューの上限を超えています",
+    "zh-Hans": "此文档超出审阅限制",
+    "zh-Hant": "此文件超出審閱限制"
+  },
+  "Could not save the device copy": {
+    "fr": "Impossible d’enregistrer la copie sur l’appareil",
+    "de": "Gerätekopie konnte nicht gespeichert werden",
+    "es": "No se pudo guardar la copia en el dispositivo",
+    "ja": "デバイスのコピーを保存できませんでした",
+    "zh-Hans": "无法保存设备副本",
+    "zh-Hant": "無法儲存裝置副本"
+  },
+  "could not save the review on the host": {
+    "fr": "impossible d’enregistrer la relecture sur le host",
+    "de": "Prüfung konnte nicht auf dem Host gespeichert werden",
+    "es": "no se pudo guardar la revisión en el host",
+    "ja": "hostにレビューを保存できませんでした",
+    "zh-Hans": "无法在 host 上保存审阅",
+    "zh-Hant": "無法在 host 上儲存審閱"
+  },
+  "Check the agent queue before sending this review again": {
+    "fr": "Vérifiez la file de l’agent avant de renvoyer cette relecture",
+    "de": "Vor dem erneuten Senden die Agentenwarteschlange prüfen",
+    "es": "Revisa la cola del agente antes de enviar esta revisión de nuevo",
+    "ja": "再送信する前にエージェントのキューを確認してください",
+    "zh-Hans": "再次发送审阅前，请检查代理队列",
+    "zh-Hant": "再次傳送審閱前，請檢查代理程式佇列"
+  },
+  "Changes Since Your Review": {
+    "fr": "Changements depuis votre relecture",
+    "de": "Änderungen seit Ihrer Prüfung",
+    "es": "Cambios desde tu revisión",
+    "ja": "レビュー後の変更",
+    "zh-Hans": "审阅后的更改",
+    "zh-Hant": "審閱後的更改"
+  }
+}

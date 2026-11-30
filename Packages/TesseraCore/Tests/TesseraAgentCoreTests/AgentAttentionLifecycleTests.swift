@@ -40,6 +40,114 @@ final class AgentAttentionLifecycleTests: XCTestCase {
         envelope(id, .stop, .finished, arrival: arrival, timestamp: timestamp)
     }
 
+    func testPaneChipKeepsFinishedAfterAcknowledgementAndShowsRealStopFailure() async throws {
+        let core = AgentCenterRuntime(), id = thread(.claude), target = binding()
+        await core.register(summary(id), binding: target)
+        _ = await core.applyLifecycle(envelope(id, .stop, .idle, arrival: 1, timestamp: 100),
+            proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+        let finishedValue = await core.snapshot(for: id)
+        let finished = try XCTUnwrap(finishedValue)
+        _ = await core.acknowledgeCompletion(threadID: id, observedEpoch: finished.attentionEpoch!)
+        let readValue = await core.snapshot(for: id)
+        let read = try XCTUnwrap(readValue)
+        XCTAssertEqual(read.summary.attention, .none)
+        func chip(_ snapshot: AgentThreadSnapshot) -> PaneThreadChip.Presentation {
+            PaneThreadChip.project(.init(status: snapshot.summary.status.rawValue,
+                attention: snapshot.summary.attention.rawValue,
+                lifecycleEvents: snapshot.activity.filter { $0.id.hasPrefix("lifecycle-") }.map(\.title)))
+        }
+        XCTAssertEqual(chip(read).state, "finished")
+        _ = await core.applyLifecycle(envelope(id, .stopFailure, .unavailable, arrival: 2, timestamp: 200),
+            proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+        let failedValue = await core.snapshot(for: id)
+        let failed = try XCTUnwrap(failedValue)
+        XCTAssertEqual(chip(failed).state, "failed")
+        _ = await core.applyLifecycle(envelope(id, .userPromptSubmit, .working, arrival: 3, timestamp: 300),
+            proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+        let workingValue = await core.snapshot(for: id)
+        let working = try XCTUnwrap(workingValue)
+        XCTAssertEqual(chip(working).state, "working")
+    }
+
+    func testNotificationReasonsFollowLifecycle() async throws {
+        for (event, status, expected) in [
+            (AgentLifecycleEventKind.stop, AgentStatus.finished, AgentAttentionReason.finished),
+            (.stopFailure, .unavailable, .failed), (.permissionRequest, .waitingForInput, .input)
+        ] {
+            let core = AgentCenterRuntime(), id = thread(.claude), target = binding()
+            await core.register(summary(id), binding: target)
+            _ = await core.applyLifecycle(envelope(id, event, status, arrival: 1, timestamp: 100),
+                proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+            let value = await core.attentionEvent(for: id, routeToken: .init())
+            XCTAssertEqual(value?.reason, expected)
+            XCTAssertEqual(value?.attention, expected == .input ? .needsYou : .unreadCompletion)
+            if expected != .input {
+                let snapshot = await core.snapshot(for: id)
+                XCTAssertEqual(snapshot?.unreadCompletionKey?.hasPrefix(expected == .failed ? "f1:" : "c1:"), true)
+            }
+        }
+    }
+
+    func testNewNormalStopDoesNotInheritAnEarlierFailureWhenWorkingHookWasMissed() async {
+        let core = AgentCenterRuntime(), id = thread(.claude), target = binding()
+        await core.register(summary(id), binding: target)
+        _ = await core.applyLifecycle(envelope(id, .stopFailure, .unavailable, arrival: 1, timestamp: 100),
+            proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+        _ = await core.applyLifecycle(envelope(id, .stop, .idle, arrival: 2, timestamp: 200),
+            proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+        let value = await core.attentionEvent(for: id, routeToken: .init())
+        XCTAssertEqual(value?.reason, .finished)
+    }
+
+    func testDistinctFailureStartsNewAlertEpochWhileUnreadAndReplayKeepsIt() async {
+        let core = AgentCenterRuntime(), id = thread(.claude), target = binding()
+        let route = proof(target, route: "route")
+        let token = AgentRouteToken()
+        await core.register(summary(id), binding: target)
+        _ = await core.applyLifecycle(stop(id, arrival: 1), proof: route, expectedSourceIdentity: "route")
+        let success = await core.attentionEvent(for: id, routeToken: token)
+        let failure = envelope(id, .stopFailure, .unavailable, arrival: 2, timestamp: 2_000)
+        _ = await core.applyLifecycle(failure, proof: route, expectedSourceIdentity: "route")
+        let failed = await core.attentionEvent(for: id, routeToken: token)
+        XCTAssertEqual(success?.reason, .finished)
+        XCTAssertEqual(failed?.reason, .failed)
+        XCTAssertEqual(failed?.attentionEpoch, (success?.attentionEpoch ?? 0) + 1)
+        let oldRead = await core.acknowledgeCompletion(threadID: id, observedEpoch: success?.attentionEpoch ?? 0)
+        XCTAssertFalse(oldRead)
+        _ = await core.applyLifecycle(failure, proof: route, expectedSourceIdentity: "route")
+        let replay = await core.attentionEvent(for: id, routeToken: token)
+        XCTAssertEqual(replay?.attentionEpoch, failed?.attentionEpoch)
+    }
+
+    func testFailedCompletionSurvivesNeutralHookAfterRelaunch() async throws {
+        let core = AgentCenterRuntime(), id = thread(.claude), target = binding()
+        await core.register(summary(id), binding: target)
+        _ = await core.applyLifecycle(envelope(id, .stopFailure, .unavailable, arrival: 1, timestamp: 100),
+            proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+        let failed = await core.snapshot(for: id)!
+        let restored = AgentCenterRuntime()
+        await restored.configure(metadata: [.init(threadID: id, unreadCompletionKey: failed.unreadCompletionKey)])
+        await restored.register(summary(id), binding: target)
+        _ = await restored.applyLifecycle(envelope(id, .notification, .idle, arrival: 2, timestamp: 200),
+            proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+        let event = await restored.attentionEvent(for: id, routeToken: .init())
+        XCTAssertEqual(event?.reason, .failed)
+    }
+
+    func testAttentionReasonCodableRoundTripAndLegacyDefault() throws {
+        for reason in AgentAttentionReason.allCases {
+            let event = AgentAttentionEvent(threadID: thread(), routeToken: .init(), attention: .unreadCompletion,
+                deliveryGeneration: 4, attentionEpoch: 2, reason: reason)
+            let data = try JSONEncoder().encode(event)
+            XCTAssertEqual(try JSONDecoder().decode(AgentAttentionEvent.self, from: data), event)
+            var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            legacy.removeValue(forKey: "reason")
+            let old = try JSONDecoder().decode(AgentAttentionEvent.self, from: JSONSerialization.data(withJSONObject: legacy))
+            XCTAssertEqual(old.reason, .finished)
+            XCTAssertEqual(old.attentionEpoch, 2)
+        }
+    }
+
     // MARK: - F1: a retired route rediscovered with the retained payload
 
     /// Transport drop retires the route; the reconnect registers a new binding
@@ -317,6 +425,27 @@ final class AgentAttentionLifecycleTests: XCTestCase {
         XCTAssertEqual(reconciled.summary.status, .idle)
         XCTAssertNil(reconciled.unreadCompletionKey)
         XCTAssertGreaterThan(reconciled.deliveryGeneration, replayed.deliveryGeneration)
+    }
+
+    func testLateStoredAcknowledgementMatchesCompletionIdentityAcrossOutcomes() async {
+        for event in [AgentLifecycleEventKind.stop, .stopFailure] {
+            let core = AgentCenterRuntime(), id = thread(.claude), target = binding()
+            await core.register(summary(id), binding: target)
+            _ = await core.applyLifecycle(envelope(id, event, event == .stop ? .finished : .unavailable,
+                arrival: 1, timestamp: 100), proof: proof(target, route: "route"), expectedSourceIdentity: "route")
+            let replayed = await core.snapshot(for: id)!
+            XCTAssertEqual(replayed.summary.attention, .unreadCompletion)
+            let key = replayed.unreadCompletionKey!
+            let acknowledged = (key.hasPrefix("c1:") ? "f1:" : "c1:") + key.dropFirst(3)
+            await core.configure(metadata: [.init(threadID: id, acknowledgedCompletionKey: acknowledged)])
+            let reconciled = await core.snapshot(for: id)!
+            XCTAssertEqual(reconciled.summary.attention, AgentAttention.none)
+            XCTAssertNil(reconciled.unreadCompletionKey)
+            XCTAssertEqual(reconciled.acknowledgedCompletionKey, acknowledged)
+            XCTAssertGreaterThan(reconciled.deliveryGeneration, replayed.deliveryGeneration)
+            let attention = await core.attentionEvent(for: id, routeToken: .init())
+            XCTAssertNil(attention)
+        }
     }
 
     /// Every read path records the finish as read, not only the new one.

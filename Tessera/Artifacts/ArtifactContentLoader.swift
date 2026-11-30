@@ -62,7 +62,7 @@ final class ArtifactContentLoader {
         try Task.checkCancellation()
         let entry = try await Self.stat(tab.target.path, bridge: bridge)
         guard entry.kind == .file || entry.kind == .symlink else {
-            throw FileBridgeError.remoteOperationFailed(String(localized: "this path is not a regular file"))
+            throw FileBridgeError.remoteOperationFailed(String(localized: "This path is not a regular file"))
         }
         if let size = entry.size, size > UInt64(Self.maximumFileBytes) {
             throw ArtifactContentLoadError.tooLarge(bytes: Int64(clamping: size))

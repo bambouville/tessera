@@ -1,5 +1,6 @@
 import SwiftUI
 import TesseraArtifactsCore
+import TesseraCore
 import UIKit
 import TmuxControl
 
@@ -117,27 +118,19 @@ struct CommandPaletteView: View {
         // for cursor movement / native submit, surrendering first
         // responder back to the terminal. Returning `.handled` keeps
         // focus in the palette.
-        .onKeyPress(keys: [.upArrow, .downArrow, .return], phases: .down) { keyPress in
-            switch keyPress.key {
-            case .upArrow:
-                palette.selectPrevious()
-                return .handled
-            case .downArrow:
-                palette.selectNext()
-                return .handled
-            case .return:
-                commitCurrent()
-                return .handled
-            default:
-                return .ignored
+        .screenShortcutContext(.standard(.palette), active: palette.isOpen)
+        .onKeyPress(keys: ScreenShortcutContext.standard(.palette).routingKeys, phases: .down) { press in
+            switch ScreenShortcutContext.standard(.palette).route(press.key, modifiers: press.modifiers) {
+            case .previousItem: palette.selectPrevious()
+            case .nextItem: palette.selectNext()
+            case .openSelection: commitCurrent()
+            case .dismiss: palette.close()
+            default: return .ignored
             }
-        }
-        .onKeyPress(.escape) {
-            palette.close()
             return .handled
         }
         .alert(
-            "Rename tmux window",
+            "Rename tmux Window",
             isPresented: Binding(
                 get: { pendingRename != nil },
                 set: { if !$0 { pendingRename = nil } }
@@ -191,7 +184,6 @@ struct CommandPaletteView: View {
     private var scrim: some View {
         Rectangle()
             .fill(Color.black.opacity(0.55))
-            .background(.ultraThinMaterial)
             .ignoresSafeArea()
             .contentShape(Rectangle())
             .onTapGesture { palette.close() }
@@ -217,7 +209,7 @@ struct CommandPaletteView: View {
                         .lineLimit(2)
                     Spacer(minLength: 0)
                 }
-                .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+                .font(Typography.ui(size: 10.5, weight: .medium))
                 .foregroundStyle(T.red)
                 .padding(.horizontal, 16)
                 .frame(minHeight: 44)
@@ -232,12 +224,17 @@ struct CommandPaletteView: View {
             footer
         }
         .frame(maxWidth: sections == nil ? 560 : .infinity)
-        .background(T.inputBg)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(T.borderStrong, lineWidth: 1)
-        )
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                       in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        // Opaque floor under the glass. Tmux rows carry context menus, and
+        // UIKit suppresses backdrop materials for the whole menu interaction
+        // (see FilesPanelView's backstop notes); without a floor the rows
+        // would float over the terminal. The palette sits over a dimming
+        // scrim, so see-through adds nothing here.
+        .background(T.chromeSolidBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .chromeBorder(appearance.chromeMaterial, color: T.borderStrong, lineWidth: 1,
+                      in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .shadow(color: Color.black.opacity(0.6), radius: 24, x: 0, y: 12)
         .padding(.horizontal, sections == nil ? 24 : 0)
     }
@@ -300,7 +297,7 @@ struct CommandPaletteView: View {
                     .foregroundStyle(T.amber)
 
                 Text(notice.title)
-                    .font(Typography.tesseraMono(size: 11.5, weight: .medium))
+                    .font(Typography.ui(size: 11.5, weight: .medium))
                     .foregroundStyle(T.fg)
                     .lineLimit(2)
 
@@ -310,7 +307,7 @@ struct CommandPaletteView: View {
                     Button(actionLabel) {
                         palette.performNoticeAction()
                     }
-                    .font(Typography.tesseraMono(size: 10.5, weight: .semibold))
+                    .font(Typography.ui(size: 10.5, weight: .semibold))
                     .foregroundStyle(T.amber)
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
@@ -327,7 +324,7 @@ struct CommandPaletteView: View {
             // The phone has no warning popover: the notice carries the
             // whole explanation, so it is never cut mid-sentence.
             Text(notice.message)
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.ui(size: 10))
                 .foregroundStyle(T.fgDim)
                 .lineLimit(6)
                 .fixedSize(horizontal: false, vertical: true)
@@ -348,12 +345,12 @@ struct CommandPaletteView: View {
 
             TextField(
                 isPhone
-                    ? "switch session, window or agent"
-                    : "switch session",
+                    ? "Switch session, window or agent"
+                    : "Switch session",
                 text: $palette.query
             )
             .textFieldStyle(.plain)
-            .font(Typography.tesseraMono(size: 14))
+            .font(Typography.ui(size: 14))
             .foregroundStyle(T.fg)
             .literalTextInput()
             .focused($queryFocused)
@@ -364,7 +361,7 @@ struct CommandPaletteView: View {
 
             if !isPhone {
                 Text(verbatim: "esc")
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgDim)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
@@ -437,7 +434,7 @@ struct CommandPaletteView: View {
                             .zIndex(isLiftedWindow(entry) ? 1 : 0)
                         }
                         if !palette.results.isEmpty {
-                            sectionHeader("sessions")
+                            sectionHeader("Sessions")
                         }
                         ForEach(Array(palette.results.enumerated()), id: \.element.id) { index, live in
                             let unifiedIndex = palette.homeResults.count
@@ -453,7 +450,7 @@ struct CommandPaletteView: View {
                             .id(CommandPaletteEntry.ID.session(live.id))
                         }
                         if !palette.artifactResults.isEmpty {
-                            sectionHeader("artifacts")
+                            sectionHeader("Artifacts")
                         }
                         ForEach(Array(palette.artifactResults.enumerated()), id: \.element.id) { offset, tab in
                             let index = palette.homeResults.count + palette.tmuxResults.count + palette.results.count + offset
@@ -523,7 +520,6 @@ struct CommandPaletteView: View {
         title
             .font(Typography.kicker)
             .foregroundStyle(T.fgDim)
-            .textCase(.uppercase)
             .tracking(0.6)
             .padding(.horizontal, 16)
             .padding(.top, 9)
@@ -536,9 +532,9 @@ struct CommandPaletteView: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(palette.sessions.isEmpty
                  && palette.tmuxWindows.isEmpty && !palette.includesHome
-                 ? "no active sessions"
-                 : "no matches")
-                .font(Typography.tesseraMono(size: 13))
+                 ? "No active sessions"
+                 : "No matches")
+                .font(Typography.ui(size: 13))
                 .foregroundStyle(T.fgMuted)
                 .padding(.vertical, 16)
                 .padding(.horizontal, 16)
@@ -591,7 +587,28 @@ struct CommandPaletteView: View {
 
     @ViewBuilder
     private func tmuxWindowMenu(_ window: CommandPaletteTmuxWindow) -> some View {
-        Button("Switch to", systemImage: "arrow.right") {
+        if let sessionID = palette.currentSessionID {
+            let threads = window.panes.compactMap { pane in
+                agentCenterV2.paneThread(sessionID: sessionID, paneID: pane.id.rawValue)
+            }
+            if !threads.isEmpty {
+                Section(threads.count > 1 ? String(localized: "Open Thread") : "") {
+                    ForEach(threads, id: \.threadID) { thread in
+                        let pane = window.panes.first { $0.id.rawValue == thread.binding.paneID.flatMap(Int.init) }
+                        Button {
+                            palette.close()
+                            _ = agentCenterV2.openPaneThread(sessionID: sessionID, paneID: thread.binding.paneID.flatMap(Int.init))
+                        } label: {
+                            VStack(alignment: .leading) {
+                                Text(verbatim: threads.count == 1 ? String(localized: "Open Thread") : pane?.title ?? thread.provider)
+                                if threads.count > 1 { Text(verbatim: thread.title) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Button("Switch To", systemImage: "arrow.right") {
             guard let sessionID = palette.currentSessionID else { return }
             palette.close()
             onCommit(.window(sessionID: sessionID, windowID: window.id))
@@ -618,7 +635,7 @@ struct CommandPaletteView: View {
             moveWindow(window, intent: .end)
         }
         .disabled(!canMove(window, to: palette.tmuxWindows.count - 1))
-        Button("Tidy window numbers", systemImage: "number") {
+        Button("Tidy Window Numbers", systemImage: "number") {
             requestRenumberWindows()
         }
         .disabled(!palette.canTidyTmuxWindows)
@@ -630,7 +647,7 @@ struct CommandPaletteView: View {
             palette.close()
             onTmuxClose(.window(sessionID: sessionID, windowID: window.id))
         } label: {
-            Label("Close window", systemImage: "xmark")
+            Label("Close Window", systemImage: "xmark")
         }
         .disabled(!palette.allowsTmuxMutation)
     }
@@ -640,7 +657,14 @@ struct CommandPaletteView: View {
         window: CommandPaletteTmuxWindow,
         pane: CommandPaletteTmuxPane
     ) -> some View {
-        Button("Switch to", systemImage: "arrow.right") {
+        if let sessionID = palette.currentSessionID,
+           agentCenterV2.paneThread(sessionID: sessionID, paneID: pane.id.rawValue) != nil {
+            Button("Open Thread", systemImage: "sparkles") {
+                palette.close()
+                _ = agentCenterV2.openPaneThread(sessionID: sessionID, paneID: pane.id.rawValue)
+            }
+        }
+        Button("Switch To", systemImage: "arrow.right") {
             guard let sessionID = palette.currentSessionID else { return }
             palette.close()
             onCommit(
@@ -663,18 +687,18 @@ struct CommandPaletteView: View {
                 )
             )
         } label: {
-            Label("Close pane", systemImage: "xmark")
+            Label("Close Pane", systemImage: "xmark")
         }
         .disabled(!palette.allowsTmuxMutation)
     }
 
     @ViewBuilder
     private func splitButtons(paneID: PaneId) -> some View {
-        Button("Split left / right", systemImage: "rectangle.split.2x1") {
+        Button("Split Left / Right", systemImage: "rectangle.split.2x1") {
             requestSplit(paneID: paneID, axis: .horizontal)
         }
         .disabled(!palette.allowsTmuxMutation)
-        Button("Split top / bottom", systemImage: "rectangle.split.1x2") {
+        Button("Split Top / Bottom", systemImage: "rectangle.split.1x2") {
             requestSplit(paneID: paneID, axis: .vertical)
         }
         .disabled(!palette.allowsTmuxMutation)
@@ -754,10 +778,10 @@ struct CommandPaletteView: View {
     private func homeRow(isSelected: Bool) -> some View {
         paletteNavigationRow(
             systemName: "house",
-            title: String(localized: "hosts home"),
+            title: String(localized: "Hosts Home"),
             subtitle: sections == nil
-                ? String(localized: "back to the tab bar · session keeps running")
-                : String(localized: "session keeps running"),
+                ? String(localized: "Back to the tab bar · session keeps running")
+                : String(localized: "Session keeps running"),
             indented: false,
             isCurrent: false,
             isSelected: isSelected
@@ -785,7 +809,7 @@ struct CommandPaletteView: View {
         } else if let pane = window.panes.first {
             paneSummary = pane.command ?? pane.title
         } else {
-            paneSummary = String(localized: "tmux window")
+            paneSummary = String(localized: "tmux Window")
         }
         let splitApp = window.panes.count > 1 ? status?.app : nil
         // The current window is being looked at: only input requests tint it,
@@ -800,7 +824,8 @@ struct CommandPaletteView: View {
                  status.tone == .needsInput || !isCurrent ? status.tone : nil)
             },
             titleTone: unreadResult ? cue?.tone : nil,
-            agentTone: cue?.hasAgent == true
+            agentTone: (cue?.hasAgent == true || (appearance.agentCenterEnabled &&
+                AgentIntegrationForegroundClassifier.classify(executables: window.panes.compactMap(\.command)).foreground == .agent))
                 ? .some(cue?.tone == .needsInput || unreadResult ? cue?.tone : nil)
                 : .none,
             indented: false,
@@ -819,7 +844,7 @@ struct CommandPaletteView: View {
         // surface so their text doesn't show through it.
         .background {
             if isLiftedWindow(window.id) {
-                Rectangle().fill(.regularMaterial).overlay(T.inputBg)
+                Rectangle().fill(T.chromeSolidBg)
             }
         }
         .offset(y: paletteDragOffset(for: window.id))
@@ -854,6 +879,7 @@ struct CommandPaletteView: View {
             systemName: nil,
             title: pane.title,
             subtitle: "\(pane.id.description) · \(pane.command ?? window.title)",
+            subtitleCodeTokens: [pane.id.description],
             status: status.map { ($0.text, $0.tone == .needsInput || !isCurrent ? $0.tone : nil) },
             indented: true,
             isCurrent: isCurrent,
@@ -869,6 +895,8 @@ struct CommandPaletteView: View {
         systemName: String?,
         title: String,
         subtitle: String,
+        titleUsesCode: Bool = false,
+        subtitleCodeTokens: [String] = [],
         status: (text: String, tone: ChromeAttentionTone?)? = nil,
         titleTone: ChromeAttentionTone? = nil,
         agentTone: ChromeAttentionTone?? = nil,
@@ -881,7 +909,7 @@ struct CommandPaletteView: View {
         return HStack(spacing: 12) {
             if indented {
                 Text(verbatim: "↳")
-                    .font(Typography.tesseraMono(size: 12))
+                    .font(Typography.ui(size: 12))
                     .foregroundStyle(T.fgDim)
                     .frame(width: 14)
             } else if let agentTone {
@@ -899,11 +927,11 @@ struct CommandPaletteView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(titleUsesCode ? Typography.code(size: 13) : Typography.ui(size: 13))
                     .foregroundStyle(titleTone?.color(T) ?? T.fg)
                     .lineLimit(1)
                 HStack(spacing: 4) {
-                    Text(verbatim: subtitle)
+                    Typography.uiText(subtitle, size: 11, codeTokens: subtitleCodeTokens)
                         .foregroundStyle(T.fgDim)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -915,7 +943,7 @@ struct CommandPaletteView: View {
                             .layoutPriority(1)
                     }
                 }
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
             }
 
             Spacer(minLength: 0)
@@ -936,7 +964,7 @@ struct CommandPaletteView: View {
                     }
             }
             Text(verbatim: isCurrent ? "●" : "↩")
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(isCurrent ? T.green : T.accent)
         }
         .padding(.leading, indented ? 26 : 16)
@@ -949,7 +977,7 @@ struct CommandPaletteView: View {
         // Both halves are already localized where they are produced; this
         // only joins them, so it must not become a translatable key itself.
         .accessibilityLabel(Text(verbatim: "\(title), \(fullSubtitle)"))
-        .accessibilityValue(isCurrent ? "current" : "")
+        .accessibilityValue(isCurrent ? "Current" : "")
         .accessibilityIdentifier(
             reorderWindow.map { "command-palette-window-\($0.id.rawValue)" } ?? ""
         )
@@ -1090,6 +1118,7 @@ struct CommandPaletteView: View {
         case .files: glyph = "doc"
         }
         return paletteNavigationRow(systemName: glyph, title: tab.title, subtitle: tab.hostLabel,
+                                    titleUsesCode: ArtifactsBrowserPresentation.titleUsesCode(tab),
                                     indented: false, isCurrent: false, isSelected: isSelected)
             .frame(minHeight: 44)
             .accessibilityIdentifier("command-palette-artifact-\(tab.id)")
@@ -1109,18 +1138,18 @@ struct CommandPaletteView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.ui(size: 13))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
-                Text(verbatim: subtitle)
-                    .font(Typography.tesseraMono(size: 11))
+                Typography.uiText(subtitle, size: 11, codeTokens: [live.hostKey])
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.fgDim)
                     .lineLimit(1)
                 // Working-only sessions get no line; in raw SSH this is the
                 // switcher's only status surface.
                 if counts.total > 0 {
                     ProgramStatusWords.countText(counts, specificKinds: true, T: T)
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11).monospacedDigit())
                         .lineLimit(1)
                         .accessibilityIdentifier("command-palette-session-status")
                 }
@@ -1130,7 +1159,7 @@ struct CommandPaletteView: View {
 
             if isSelected {
                 Text(verbatim: "↩")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.accent)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
@@ -1147,13 +1176,13 @@ struct CommandPaletteView: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityLabel(counts.total > 0
-            ? Text("session \(title), \(subtitle), \(statusSummary)")
-            : Text("session \(title), \(subtitle)"))
+            ? Text("Session \(title), \(subtitle), \(statusSummary)")
+            : Text("Session \(title), \(subtitle)"))
     }
 
     private var commitGlyph: some View {
         Text(verbatim: "↩")
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.ui(size: 11))
             .foregroundStyle(T.accent)
             .padding(.horizontal, 6)
             .padding(.vertical, 1)
@@ -1166,9 +1195,9 @@ struct CommandPaletteView: View {
     private var footer: some View {
         HStack(spacing: 16) {
             if !isPhone {
-                footerHint(symbol: "↑↓", label: "navigate")
-                footerHint(symbol: KeyToken.return.rendered(appearance.modifierNotation), label: "switch")
-                footerHint(symbol: KeyToken.escape.rendered(appearance.modifierNotation), label: "dismiss")
+                footerHint(symbol: "↑↓", label: "Navigate")
+                footerHint(symbol: KeyToken.return.rendered(appearance.modifierNotation), label: "Switch")
+                footerHint(symbol: KeyToken.escape.rendered(appearance.modifierNotation), label: "Dismiss")
             }
             Spacer(minLength: 0)
             if palette.isTmuxWindowMutationPending {
@@ -1178,7 +1207,7 @@ struct CommandPaletteView: View {
                     .accessibilityIdentifier("command-palette-window-order-pending")
             }
             Text("\(palette.tmuxWindows.count) windows · \(palette.sessions.count) sessions")
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.ui(size: 10).monospacedDigit())
                 .foregroundStyle(T.fgDim)
         }
         .padding(.horizontal, 16)
@@ -1188,7 +1217,7 @@ struct CommandPaletteView: View {
     private func footerHint(symbol: String, label: LocalizedStringKey) -> some View {
         HStack(spacing: 5) {
             Text(verbatim: symbol)
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.ui(size: 10))
                 .foregroundStyle(T.fgMuted)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 1)
@@ -1198,7 +1227,7 @@ struct CommandPaletteView: View {
                         .stroke(T.border, lineWidth: 1)
                 )
             Text(label)
-                .font(Typography.tesseraMono(size: 10))
+                .font(Typography.ui(size: 10))
                 .foregroundStyle(T.fgDim)
         }
     }
@@ -1241,7 +1270,7 @@ private struct TmuxPaletteReorderSurface: UIViewRepresentable {
         view.backgroundColor = .clear
         view.isAccessibilityElement = true
         view.accessibilityTraits = .allowsDirectInteraction
-        view.accessibilityLabel = String(localized: "Reorder tmux window")
+        view.accessibilityLabel = String(localized: "Reorder tmux Window")
         view.accessibilityIdentifier = accessibilityIdentifier
         let press = UILongPressGestureRecognizer(
             target: context.coordinator,

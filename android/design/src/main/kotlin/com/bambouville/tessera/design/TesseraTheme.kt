@@ -1,35 +1,21 @@
 package com.bambouville.tessera.design
 
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
-/**
- * Semantic colour roles, mirroring iOS `Tessera/Design/DesignTokens.swift` so the
- * two platforms share one vocabulary. Material's own `ColorScheme` is derived from
- * these below and stays populated for stock Material components, but Tessera code
- * should reach for the token whose *meaning* it wants (`fgMuted`, `border`) rather
- * than the Material slot that happens to carry the same value today.
- *
- * The one deliberate divergence from iOS: `bg` is opaque in light mode. iOS uses a
- * clear page background so the system material shows through; Android composes over
- * an activity window with no such backdrop.
- */
+/** Semantic aliases for the active Material You palette. */
 @Immutable
 data class TesseraTokens(
     val bg: Color,
@@ -92,136 +78,44 @@ val LocalTesseraTokens: ProvidableCompositionLocal<TesseraTokens> =
     staticCompositionLocalOf { DarkTokens }
 
 private val TesseraMono = FontFamily(Font(R.font.jetbrains_mono))
-private val TesseraSans = FontFamily.SansSerif
 
-/**
- * Semantic text roles, mirroring `Tessera/Design/Typography.swift`.
- *
- * The split is the point: **mono carries identity and structure** — titles,
- * hostnames, fingerprints, values, control labels — and **sans carries prose**,
- * the explanatory copy under a heading or beside a switch. Reproducing that split
- * is what keeps the app from reading as one undifferentiated terminal dump, so
- * pick the role by what the text *is*, never by the size you happen to want.
- */
-object TesseraType {
-    /** Oversized landing header. Hosts landing only, matching iOS `heroTitle`. */
-    val hero = TextStyle(fontFamily = TesseraMono, fontWeight = FontWeight.Medium, fontSize = 28.sp, lineHeight = 34.sp)
-
-    /** Top-level page title: sessions, keys, settings, known hosts, files. */
-    val page = TextStyle(fontFamily = TesseraMono, fontWeight = FontWeight.Medium, fontSize = 24.sp, lineHeight = 30.sp)
-
-    /** Sheet, dialog, and sub-page title. */
-    val sheet = TextStyle(fontFamily = TesseraMono, fontWeight = FontWeight.Medium, fontSize = 18.sp, lineHeight = 24.sp)
-
-    /** Grouping title inside a page or card. */
-    val section = TextStyle(fontFamily = TesseraMono, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 20.sp)
-
-    /** Primary line of a list row: host name, key name, file name. */
-    val rowTitle = TextStyle(fontFamily = TesseraMono, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 20.sp)
-
-    /** Secondary line of a list row: endpoint, algorithm, size. */
-    val rowMeta = TextStyle(fontFamily = TesseraMono, fontSize = 12.sp, lineHeight = 16.sp)
-
-    /** Tertiary row detail and inline status. */
-    val rowMicro = TextStyle(fontFamily = TesseraMono, fontSize = 11.sp, lineHeight = 15.sp)
-
-    /**
-     * Uppercase micro section label. Pair with [TesseraKicker], which applies the
-     * case change and the muted colour so every kicker reads identically.
-     */
-    val kicker = TextStyle(
-        fontFamily = TesseraMono,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 15.sp,
-        letterSpacing = 0.8.sp,
-    )
-
-    /** Button, chip, and accessory-key label. */
-    val button = TextStyle(fontFamily = TesseraMono, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp)
-
-    /** Field label above an input. */
-    val fieldLabel = TextStyle(fontFamily = TesseraMono, fontSize = 12.sp, lineHeight = 16.sp)
-
-    /** Verbatim machine text: fingerprints, public keys, log bodies, paths. */
-    val code = TextStyle(fontFamily = TesseraMono, fontSize = 12.sp, lineHeight = 18.sp)
-
-    /** Supporting prose. Sans, because it is sentences rather than identity. */
-    val body = TextStyle(fontFamily = TesseraSans, fontSize = 15.sp, lineHeight = 21.sp)
-
-    /** Dense supporting prose: row subtitles, helper text under a control. */
-    val bodySmall = TextStyle(fontFamily = TesseraSans, fontSize = 13.sp, lineHeight = 18.sp)
-
-    /** Bottom-navigation caption. Sans so it does not compete with page titles. */
-    val navLabel = TextStyle(fontFamily = TesseraSans, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp)
-}
-
-/**
- * Material slots are populated so stock components (AlertDialog, DropdownMenuItem,
- * TextButton) inherit Tessera's roles without every one of them needing a wrapper.
- * The mapping follows Material 3's own usage: dialog titles read `headlineSmall`,
- * dialog bodies `bodyMedium`, and button labels `labelLarge`.
- */
+// Use the platform face with Material 3's unmodified sizes, weights and tracking.
+private val MaterialType = Typography()
 private val TesseraTypography = Typography(
-    displaySmall = TesseraType.hero,
-    headlineMedium = TesseraType.page,
-    headlineSmall = TesseraType.sheet,
-    titleLarge = TesseraType.sheet,
-    titleMedium = TesseraType.rowTitle,
-    titleSmall = TextStyle(fontFamily = TesseraMono, fontWeight = FontWeight.Medium, fontSize = 13.sp, lineHeight = 18.sp),
-    bodyLarge = TextStyle(fontFamily = TesseraSans, fontSize = 16.sp, lineHeight = 22.sp),
-    bodyMedium = TesseraType.body,
-    bodySmall = TesseraType.bodySmall,
-    labelLarge = TesseraType.button,
-    labelMedium = TesseraType.rowMeta,
-    labelSmall = TesseraType.rowMicro,
+    displayLarge = MaterialType.displayLarge.copy(fontFamily = FontFamily.Default),
+    displayMedium = MaterialType.displayMedium.copy(fontFamily = FontFamily.Default),
+    displaySmall = MaterialType.displaySmall.copy(fontFamily = FontFamily.Default),
+    headlineLarge = MaterialType.headlineLarge.copy(fontFamily = FontFamily.Default),
+    headlineMedium = MaterialType.headlineMedium.copy(fontFamily = FontFamily.Default),
+    headlineSmall = MaterialType.headlineSmall.copy(fontFamily = FontFamily.Default),
+    titleLarge = MaterialType.titleLarge.copy(fontFamily = FontFamily.Default),
+    titleMedium = MaterialType.titleMedium.copy(fontFamily = FontFamily.Default),
+    titleSmall = MaterialType.titleSmall.copy(fontFamily = FontFamily.Default),
+    bodyLarge = MaterialType.bodyLarge.copy(fontFamily = FontFamily.Default),
+    bodyMedium = MaterialType.bodyMedium.copy(fontFamily = FontFamily.Default),
+    bodySmall = MaterialType.bodySmall.copy(fontFamily = FontFamily.Default),
+    labelLarge = MaterialType.labelLarge.copy(fontFamily = FontFamily.Default),
+    labelMedium = MaterialType.labelMedium.copy(fontFamily = FontFamily.Default),
+    labelSmall = MaterialType.labelSmall.copy(fontFamily = FontFamily.Default),
 )
 
-private fun colorSchemeFor(tokens: TesseraTokens) = if (tokens.isLight) {
-    lightColorScheme(
-        primary = tokens.accent,
-        onPrimary = Color.White,
-        primaryContainer = tokens.accentSoft,
-        onPrimaryContainer = tokens.accent,
-        secondary = tokens.fgMuted,
-        onSecondary = Color.White,
-        background = tokens.bg,
-        onBackground = tokens.fg,
-        surface = tokens.panelBg,
-        onSurface = tokens.fg,
-        surfaceVariant = tokens.inputBgSoft,
-        onSurfaceVariant = tokens.fgMuted,
-        // `DropdownMenu` reads `surfaceContainer`, not the High step the
-        // dialogs use. Leaving it unmapped is what rendered every row menu in
-        // Material's own lavender instead of Tessera's panel.
-        surfaceContainer = tokens.panelBg,
-        surfaceContainerHigh = tokens.panelBg,
-        outline = tokens.borderStrong,
-        outlineVariant = tokens.border,
-        error = tokens.red,
-        onError = Color.White,
-    )
-} else {
-    darkColorScheme(
-        primary = tokens.accent,
-        onPrimary = Color.Black,
-        primaryContainer = tokens.accentSoft,
-        onPrimaryContainer = tokens.accent,
-        secondary = tokens.fgMuted,
-        onSecondary = Color.Black,
-        background = tokens.bg,
-        onBackground = tokens.fg,
-        surface = tokens.panelBg,
-        onSurface = tokens.fg,
-        surfaceVariant = tokens.inputBg,
-        onSurfaceVariant = tokens.fgMuted,
-        surfaceContainer = tokens.inputBg,
-        surfaceContainerHigh = tokens.inputBg,
-        outline = tokens.borderStrong,
-        outlineVariant = tokens.border,
-        error = tokens.red,
-        onError = Color.Black,
-    )
+/** Semantic aliases keep existing screens on the Material 3 type scale. */
+object TesseraType {
+    val hero = TesseraTypography.headlineLarge
+    val page = TesseraTypography.headlineMedium
+    val sheet = TesseraTypography.headlineSmall
+    val section = TesseraTypography.titleSmall
+    val rowTitle = TesseraTypography.titleMedium
+    val rowMeta = TesseraTypography.bodyMedium
+    val rowMicro = TesseraTypography.bodySmall
+    val kicker = TesseraTypography.titleSmall
+    val button = TesseraTypography.labelLarge
+    val fieldLabel = TesseraTypography.bodySmall
+    val body = TesseraTypography.bodyLarge
+    val bodySmall = TesseraTypography.bodyMedium
+    val navLabel = TesseraTypography.labelMedium
+    // Only verbatim machine text uses JetBrains Mono. Terminal preferences live separately.
+    val code = TesseraTypography.bodySmall.copy(fontFamily = TesseraMono)
 }
 
 @Composable
@@ -229,18 +123,18 @@ fun TesseraTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit,
 ) {
-    val tokens = if (darkTheme) DarkTokens else LightTokens
+    val scheme = if (darkTheme) dynamicDarkColorScheme(LocalContext.current)
+        else dynamicLightColorScheme(LocalContext.current)
+    val base = if (darkTheme) DarkTokens else LightTokens
+    val tokens = base.copy(
+        bg = scheme.background, panelBg = scheme.surface, inputBg = scheme.surfaceContainer,
+        inputBgSoft = scheme.surfaceContainerHigh, fg = scheme.onSurface,
+        fgMuted = scheme.onSurfaceVariant, fgDim = scheme.onSurfaceVariant,
+        fgFaint = scheme.onSurface.copy(alpha = 0.38f), accent = scheme.primary,
+        accentSoft = scheme.primaryContainer, red = scheme.error,
+        border = scheme.outlineVariant, borderStrong = scheme.outline,
+    )
     CompositionLocalProvider(LocalTesseraTokens provides tokens) {
-        MaterialTheme(
-            colorScheme = colorSchemeFor(tokens),
-            typography = TesseraTypography,
-            shapes = MaterialTheme.shapes.copy(
-                extraSmall = RoundedCornerShape(6.dp),
-                small = RoundedCornerShape(8.dp),
-                medium = RoundedCornerShape(12.dp),
-                large = RoundedCornerShape(16.dp),
-            ),
-            content = content,
-        )
+        MaterialTheme(colorScheme = scheme, typography = TesseraTypography, content = content)
     }
 }

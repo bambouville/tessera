@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:tessera:document-review-page:v1",
+  "title": "Tessera document review page reports v1",
+  "description": "Root validates page-to-native reports. Native-to-page pins use $defs/pins. Bounds are additionally enforced in UTF-8 bytes, not just Unicode character counts. Native normalization accepts mixed-case tags and emits lowercase. Preview is ignored on input. No comments or private native metadata may cross this contract.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "requestID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "type": {
+          "const": "selection"
+        },
+        "blocks": {
+          "type": "array",
+          "maxItems": 1024,
+          "items": {
+            "$ref": "#/$defs/block"
+          }
+        },
+        "selection": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "start": {
+              "$ref": "#/$defs/point"
+            },
+            "end": {
+              "$ref": "#/$defs/point"
+            }
+          },
+          "required": [
+            "start",
+            "end"
+          ]
+        },
+        "quote": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16384
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "requestID",
+        "blocks",
+        "selection",
+        "quote"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "requestID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "type": {
+          "const": "element"
+        },
+        "element": {
+          "$ref": "#/$defs/element"
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "requestID",
+        "element"
+      ]
+    }
+  ],
+  "$defs": {
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "blockID": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 262144
+        }
+      },
+      "required": [
+        "blockID",
+        "offset"
+      ]
+    },
+    "reviewBytes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "string",
+          "contentEncoding": "base64",
+          "maxLength": 349528
+        },
+        "preview": {
+          "type": "string",
+          "maxLength": 1024
+        }
+      },
+      "required": [
+        "bytes"
+      ]
+    },
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "text": {
+          "$ref": "#/$defs/reviewBytes"
+        },
+        "headingPath": {
+          "type": "array",
+          "maxItems": 0
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ]
+    },
+    "box": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "y": {
+          "type": "number",
+          "minimum": -1000000,
+          "maximum": 1000000
+        },
+        "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "height": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000
+        },
+        "unit": {
+          "const": "css_px"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "width",
+        "height",
+        "unit"
+      ]
+    },
+    "element": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "locator": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "tag": {
+          "type": "string",
+          "enum": [
+            "img",
+            "table",
+            "pre",
+            "button",
+            "a",
+            "input",
+            "textarea",
+            "select",
+            "svg",
+            "canvas"
+          ]
+        },
+        "alt": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "src": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "excerpt": {
+          "type": "string",
+          "maxLength": 2048
+        },
+        "box": {
+          "$ref": "#/$defs/box"
+        }
+      },
+      "required": [
+        "locator",
+        "tag",
+        "box"
+      ]
+    },
+    "pins": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "type": {
+          "const": "pins"
+        },
+        "pins": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 128
+                  },
+                  "quote": {
+                    "$ref": "#/$defs/reviewBytes"
+                  },
+                  "position": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 263168
+                  }
+                },
+                "required": [
+                  "token",
+                  "quote",
+                  "position"
+                ]
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "token": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 128
+                  },
+                  "locator": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 2048
+                  }
+                },
+                "required": [
+                  "token",
+                  "locator"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "required": [
+        "version",
+        "type",
+        "pins"
+      ]
+    }
+  }
+}

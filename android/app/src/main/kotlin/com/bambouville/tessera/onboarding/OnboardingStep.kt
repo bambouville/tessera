@@ -5,7 +5,7 @@ import com.bambouville.tessera.R
 
 enum class OnboardingTarget { AddHost, Hosts, Sessions, Agents, Artifacts, Settings }
 
-internal const val WHATS_NEW_VERSION = "0.4.1"
+internal const val WHATS_NEW_VERSION = "0.4.2"
 
 internal enum class OnboardingPresentation { None, Welcome, WhatsNew }
 
@@ -18,15 +18,15 @@ internal fun onboardingPresentation(
 ): OnboardingPresentation = when {
     blocked || hostCount < 0 -> OnboardingPresentation.None
     !hasSeenWelcome && hostCount == 0 -> OnboardingPresentation.Welcome
-    hasSeenArtifactsRelease(lastSeenWhatsNewVersion) -> OnboardingPresentation.None
+    hasSeenCurrentRelease(lastSeenWhatsNewVersion) -> OnboardingPresentation.None
     else -> OnboardingPresentation.WhatsNew
 }
 
 /** An older app must not replace a receipt from a newer release with its own card. */
-private fun hasSeenArtifactsRelease(version: String?): Boolean {
+private fun hasSeenCurrentRelease(version: String?): Boolean {
     val parts = version?.split('.')?.map { it.toIntOrNull() ?: return false } ?: return false
     if (parts.size != 3 || parts.any { it < 0 }) return false
-    return parts[0] > 0 || parts[1] > 4 || (parts[1] == 4 && parts[2] >= 1)
+    return parts[0] > 0 || parts[1] > 4 || (parts[1] == 4 && parts[2] >= 2)
 }
 
 internal enum class OnboardingStepID {
@@ -116,9 +116,19 @@ internal fun onboardingSteps(agentCenterEnabled: Boolean): List<OnboardingStep> 
     ),
 )
 
-internal fun whatsNewSteps(agentCenterEnabled: Boolean): List<OnboardingStep> =
-    onboardingSteps(agentCenterEnabled).filter { it.id in WhatsNewStepIDs }
+internal data class WhatsNewFeature(
+    val id: String,
+    @param:StringRes val title: Int,
+    @param:StringRes val body: Int,
+)
 
-private val WhatsNewStepIDs = setOf(
-    OnboardingStepID.Keys, OnboardingStepID.Files, OnboardingStepID.Artifacts, OnboardingStepID.OpenInArtifacts,
+internal val whatsNewFeatures = listOf(
+    WhatsNewFeature("look", R.string.app_whats_new_look_title, R.string.app_whats_new_look_body),
+    WhatsNewFeature("changes", R.string.app_whats_new_changes_title, R.string.app_whats_new_changes_body),
+    WhatsNewFeature("comments", R.string.app_whats_new_comments_title, R.string.app_whats_new_comments_body),
+    WhatsNewFeature("links", R.string.app_whats_new_links_title, R.string.app_whats_new_links_body),
+    WhatsNewFeature("forwarding", R.string.app_whats_new_forwarding_title, R.string.app_whats_new_forwarding_body),
+    WhatsNewFeature("threads", R.string.app_whats_new_threads_title, R.string.app_whats_new_threads_body),
+    WhatsNewFeature("prompts", R.string.app_whats_new_prompts_title, R.string.app_whats_new_prompts_body),
+    WhatsNewFeature("fonts", R.string.app_whats_new_fonts_title, R.string.app_whats_new_fonts_body),
 )

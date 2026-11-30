@@ -6,6 +6,7 @@ import com.bambouville.tessera.core.bridge.SharedAgentIntegrationInstallOutcome
 import com.bambouville.tessera.core.bridge.SharedAgentRuntimeEvent
 import com.bambouville.tessera.core.bridge.SharedAgentSnapshotKind
 import com.bambouville.tessera.core.bridge.SharedAgentValue
+import com.bambouville.tessera.core.bridge.SharedAgentEventDecoder
 import com.bambouville.tessera.data.AndroidAgentCenterViewPreferences
 import com.bambouville.tessera.data.AndroidAgentMetadataRepository
 import java.lang.reflect.Proxy
@@ -22,6 +23,162 @@ import sun.misc.Unsafe
 
 /** Real shared action plans and receipts; fake endpoints never connect to a host. */
 class AgentSendAnywayTest {
+    @Test fun settledSharedSnapshotUpdatesIdleDetailAndRetirementDropsDeadDetail() = runBlocking<Unit> {
+        for (retires in listOf(false, true)) {
+            val rig = Rig(provider = "claude")
+            try {
+                val detail = rig.start()
+                rig.frame(rig.endpoint, event = "UserPromptSubmit", state = "working")
+                rig.await { it.projectedDetails[detail.row.key]?.row?.status == "working" }
+                rig.request(rig.detail(), "waiting for receipt")
+                rig.awaitFinished()
+                rig.await { it.projectedDetails[detail.row.key]?.outgoingMessages?.singleOrNull()?.status == "sentUnconfirmed" }
+                if (retires) {
+                    val stale = JSONObject(requireNotNull(rig.lastThreadWire).toString())
+                    rig.unbind(detail)
+                    rig.await { detail.row.key !in it.projectedDetails && it.selectedThreadKey != detail.row.key &&
+                        it.detail?.row?.key != detail.row.key }
+                    rig.replayThread(stale)
+                    assertFalse(rig.presenter.state.value.projectedDetails.containsKey(detail.row.key))
+                    assertNotEquals(detail.row.key, rig.presenter.state.value.selectedThreadKey)
+                    continue
+                }
+                rig.frame(rig.endpoint, event = "Notification", state = "idle")
+                rig.await { it.projectedDetails[detail.row.key]?.row?.status == "idle" }
+                // Timing and retirement emission are exercised by the real
+                // Swift ABI regressions with a short grace. Replay the settled
+                // thread shape through Android's production decoder/presenter;
+                // there is no Kotlin timer or settlement rule to duplicate.
+                rig.replaySettledThread()
+                rig.await { it.projectedDetails[detail.row.key]?.outgoingMessages?.isEmpty() == true &&
+                    it.detail?.outgoingMessages?.isEmpty() == true }
+            } finally { rig.close() }
+        }
+    }
+
+    @Test fun promptObservedDuringFinalProofIsNotClaimedByPreKeyMarker() = runBlocking<Unit> {
+        val rig = Rig(provider = "claude")
+        try {
+            val detail = rig.start()
+            val text = "show me the fixture paths so I can open them n"
+            rig.endpoint.onInspectionAfterInsertion = { rig.projectReceipt(detail, text) }
+            rig.request(detail, text)
+            rig.awaitFinished()
+            rig.await { it.projectedDetails[detail.row.key]?.outgoingMessages?.singleOrNull()?.status == "sentUnconfirmed" }
+            assertEquals(1, rig.keysAtWillSubmit.size)
+            assertEquals(listOf(AgentSemanticKey.RETURN), rig.endpoint.keys.toList())
+        } finally { rig.close() }
+    }
+
+    @Test fun rejectedOptionalMarkerAfterKeyPreservesNoticeAndPendingSend() = runBlocking<Unit> {
+        val rig = Rig(provider = "claude")
+        try {
+            val detail = rig.start()
+            val notice = rig.presenter.state.value.notice
+            rig.endpoint.onKeyAdmitted = {
+                rig.rejectOptionalMarker(detail)
+                assertEquals(notice, rig.presenter.state.value.notice)
+                assertTrue(rig.presenter.state.value.sendingThreads.contains(detail.row.key))
+                assertTrue(rig.logs.none { (event, _) -> event.startsWith("agent_send_not_sent") })
+            }
+            rig.request(detail, "already delivered")
+            rig.awaitFinished()
+            assertEquals(notice, rig.presenter.state.value.notice)
+            assertTrue(rig.logs.any { (event, fields) -> event == "agent_action_finished" && fields["result"] == "success" })
+            assertEquals(listOf(AgentSemanticKey.RETURN), rig.endpoint.keys.toList())
+        } finally { rig.close() }
+    }
+
+    @Test fun onlyTheExactOptionalCommandRejectionIsQuiet() = runBlocking<Unit> {
+        for ((code, quiet) in listOf(
+            "staleBinding@outgoingWillSubmit" to true,
+            "abi_invalidField@outgoingWillSubmit" to true,
+            "staleBinding@outgoingDispatched" to false,
+            "staleBinding@result" to false,
+            "staleBinding@action@outgoingWillSubmit" to false,
+            "staleBinding@outgoingWillSubmitExtra" to false,
+            "outgoingWillSubmit" to false,
+            "abi_event_too_large" to false,
+        )) assertEquals(code, quiet, agentIsOptionalSubmissionRejection(code))
+    }
+
+    @Test fun willSubmitReplyIsNotRequiredForPlainImageOrSendAnyway() = runBlocking<Unit> {
+        for (override in listOf(false, true)) {
+            for (image in listOf(false, true)) {
+                val rig = Rig(provider = "claude")
+                try {
+                    val detail = rig.start()
+                    rig.dropWillSubmitAcknowledgments = true
+                    val keyWritten = CompletableDeferred<Unit>()
+                    if (image) rig.endpoint.imageProviderAfterInsertion = "claude"
+                    rig.endpoint.onKeyAdmitted = {
+                        keyWritten.complete(Unit)
+                        if (image) {
+                            rig.endpoint.attachedImageProvider = null
+                            rig.endpoint.terminalDraft = ""
+                        }
+                    }
+                    if (override) rig.endpoint.captureUnavailable = true
+                    rig.request(detail, if (image) "\"/tmp/receipt-image.png\"" else "already delivered")
+                    if (override) {
+                        rig.awaitRetry()
+                        rig.endpoint.captureUnavailable = false
+                        assertTrue(rig.onPresenter { it.sendAnyway() })
+                    }
+                    withTimeout(8_000) { rig.willSubmitSeen.await() }
+                    withTimeout(1_000) { keyWritten.await() }
+                    rig.awaitFinished()
+                    rig.await { it.projectedDetails[detail.row.key]?.outgoingMessages?.singleOrNull()?.status == "sentUnconfirmed" }
+                    assertTrue(rig.logs.any { (event, fields) -> event == "agent_action_finished" && fields["result"] == "success" })
+                    assertEquals(1, rig.keysAtWillSubmit.size)
+                    assertEquals(1, rig.endpoint.writes.size)
+                    assertEquals(listOf(AgentSemanticKey.RETURN), rig.endpoint.keys.toList())
+                    assertEquals("", rig.presenter.state.value.drafts[detail.row.key].orEmpty())
+                    assertNull(rig.presenter.state.value.sendAnywayNotice)
+                } finally { rig.close() }
+            }
+        }
+    }
+
+    @Test fun queuedReceiptDuringKeyAcknowledgmentSettlesOnEveryTransport() = runBlocking<Unit> {
+        for (transport in AgentEndpointTransport.entries) {
+            for (override in listOf(false, true)) {
+                val rig = Rig(transport, provider = "claude")
+                try {
+                    val detail = rig.start()
+                    val text = "show me the fixture paths so I can open them n"
+                    rig.endpoint.onKeyAdmitted = { rig.projectReceipt(detail, text) }
+                    if (override) rig.endpoint.captureUnavailable = true
+                    rig.request(detail, text)
+                    if (override) {
+                        rig.awaitRetry()
+                        rig.endpoint.captureUnavailable = false
+                        assertTrue(rig.onPresenter { it.sendAnyway() })
+                    }
+                    rig.awaitFinished()
+                    rig.await { it.projectedDetails[detail.row.key]?.outgoingMessages?.singleOrNull()?.status == "observed" }
+                    assertEquals(1, rig.keysAtWillSubmit.size)
+                    assertEquals(listOf(AgentSemanticKey.RETURN), rig.endpoint.keys.toList())
+                    assertEquals(1, rig.endpoint.writes.size)
+                } finally { rig.close() }
+            }
+        }
+    }
+
+    @Test fun failedSubmitKeyNeverClaimsAnEarlyReceipt() = runBlocking<Unit> {
+        val rig = Rig(provider = "claude")
+        try {
+            val detail = rig.start()
+            rig.endpoint.keyFailure = AgentEndpointResult.Failed("verificationFailed")
+            rig.endpoint.onKeyAttempt = { rig.projectReceipt(detail, "keep the uncertain write") }
+            rig.request(detail, "keep the uncertain write")
+            rig.awaitFinished()
+            assertEquals(1, rig.keysAtWillSubmit.size)
+            assertTrue(rig.endpoint.keys.isEmpty())
+            rig.await { it.projectedDetails[detail.row.key]?.outgoingMessages?.singleOrNull()?.status == "unconfirmed" }
+        } finally { rig.close() }
+    }
+
     @Test fun occupiedComposerOffersOneExplicitRetryOnEveryTransport() = runBlocking {
         for (transport in AgentEndpointTransport.entries) {
             val rig = Rig(transport)
@@ -376,6 +533,22 @@ class AgentSendAnywayTest {
         } finally { rig.close() }
     }
 
+    /** A `!` command puts Codex's prompt in shell mode, where no key queues it. */
+    @Test fun codexQueuedShellCommandIsRefusedBeforeAnyWrite() = runBlocking {
+        val rig = Rig(provider = "codex")
+        try {
+            val detail = rig.start()
+            rig.request(detail, "!ls -la", kind = "queue")
+            val state = rig.await { it.sendingThreads.isEmpty() && it.notice != null }
+            assertTrue(rig.endpoint.writes.isEmpty())
+            assertTrue(rig.endpoint.keys.isEmpty())
+            assertNull(state.sendAnywayNotice)
+            assertTrue(state.notice!!, state.notice!!.contains("can't be typed"))
+            assertTrue(rig.logs.toString(), rig.logs.any { (event, fields) -> event == "agent_send_not_sent" &&
+                fields["action"] == "queue" && fields["reason"] == AgentNotSentReason.UNSUPPORTED_INPUT.code && fields["written"] == "false" })
+        } finally { rig.close() }
+    }
+
     @Test fun delayedWithdrawalOffersRetryOnlyAfterTheLateSnapshotProvesNothingWasSent() = runBlocking {
         val rig = Rig()
         val release = CompletableDeferred<Unit>()
@@ -440,6 +613,10 @@ class AgentSendAnywayTest {
         private val endpoints = mutableListOf(endpoint)
         private val registrations = mutableListOf(registry.register(endpoint))
         val logs = CopyOnWriteArrayList<Pair<String, Map<String, String>>>()
+        val keysAtWillSubmit = CopyOnWriteArrayList<Int>()
+        val willSubmitSeen = CompletableDeferred<Unit>()
+        @Volatile var lastThreadWire: JSONObject? = null
+        @Volatile var dropWillSubmitAcknowledgments = false
         @Volatile var actionPlanGate: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
         @Volatile var notSentSnapshotGate: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
         @Volatile var lastActionLease: SharedAgentValue.ObjectValue? = null
@@ -451,6 +628,16 @@ class AgentSendAnywayTest {
             // No display watcher may consume captures intended for the action.
             field("applicationForeground").setBoolean(presenter, false)
             scope.launch { runtime.events.collect { event ->
+                if (event is SharedAgentRuntimeEvent.Snapshot && event.snapshot.payload.obj("thread") != null) {
+                    lastThreadWire = event.snapshot.payload.toJson()
+                }
+                if (event is SharedAgentRuntimeEvent.Snapshot && event.snapshot.payload.string("code") == "outgoingWillSubmit") {
+                    keysAtWillSubmit.add(endpoint.keys.size)
+                    willSubmitSeen.complete(Unit)
+                    // Marker admission is ordered before the key; its reply
+                    // is never a gate for delivering that key.
+                    if (dropWillSubmitAcknowledgments) return@collect
+                }
                 if (event is SharedAgentRuntimeEvent.Snapshot && event.snapshot.kind == SharedAgentSnapshotKind.ActionPlan) {
                     lastActionLease = event.snapshot.payload.obj("lease")
                     actionPlanGate?.let { (entered, release) -> actionPlanGate = null; entered.complete(Unit); release.await() }
@@ -469,12 +656,24 @@ class AgentSendAnywayTest {
             onPresenter { it.select(detail.row.key) }
             return detail
         }
-        suspend fun frame(endpoint: Endpoint) = withContext(dispatcher) {
+        suspend fun frame(endpoint: Endpoint, event: String = "SessionStart", state: String = "idle") = withContext(dispatcher) {
             val transcript = Base64.getUrlEncoder().withoutPadding().encodeToString("/fixture/send-anyway".encodeToByteArray())
             presenter.consumeLifecycle(endpoint, AgentLifecycleFrame(endpoint.binding.value, JSONObject()
-                .put("version", 9).put("provider", provider).put("event", "SessionStart").put("state", "idle")
+                .put("version", 9).put("provider", provider).put("event", event).put("state", state)
                 .put("timestampNs", "${System.nanoTime()}").put("sessionId", "send-anyway").put("agentPid", 42)
                 .put("transcriptRef", transcript).toString().encodeToByteArray()))
+        }
+        suspend fun replaySettledThread() = withContext(dispatcher) {
+            val wire = JSONObject(requireNotNull(lastThreadWire).toString())
+                .put("kind", "threadSnapshot")
+            wire.put("generation", wire.getLong("generation") + 1)
+            wire.getJSONObject("thread").put("outgoingMessages", org.json.JSONArray())
+            replayThread(wire, kind = "lifecycleAccepted")
+        }
+        suspend fun replayThread(input: JSONObject, kind: String = "threadSnapshot") = withContext(dispatcher) {
+            val wire = JSONObject(input.toString()).put("kind", kind)
+            wire.put("generation", maxOf(wire.getLong("generation"), lastThreadWire?.optLong("generation") ?: 0) + 1)
+            presenter.consume(SharedAgentEventDecoder.decode(wire.toString().encodeToByteArray()))
         }
         fun detail() = presenter.state.value.projectedDetails.getValue(
             canonicalAgentThreadKey(endpoint.binding.value.hostID, provider, "send-anyway"))
@@ -486,6 +685,30 @@ class AgentSendAnywayTest {
         }
         suspend fun request(detail: AgentThreadDetail, text: String, kind: String = "send") {
             assertTrue(onPresenter { it.setDraft(detail.row.key, text); it.requestAction(detail, kind, text) })
+        }
+        suspend fun rejectOptionalMarker(detail: AgentThreadDetail) = withContext(dispatcher) {
+            val bad = requireNotNull(lastActionLease).toJson().put("token", UUID.randomUUID().toString())
+            assertEquals(CoreCallResult.Accepted, runtime.sendCanonical(JSONObject().put("v", 1).put("kind", "outgoingWillSubmit")
+                .put("bindingToken", bindingToken(detail)).put("lease", bad).toString().encodeToByteArray()))
+            await { logs.any { (event, fields) -> event == "agent_send_will_submit_unavailable" && fields["command"] == "outgoingWillSubmit" } }
+            assertTrue(logs.filter { it.first == "agent_send_will_submit_unavailable" }.all { (event, fields) ->
+                '@' !in event && fields.values.none { '@' in it }
+            })
+        }
+        suspend fun projectReceipt(detail: AgentThreadDetail, text: String) = withContext(dispatcher) {
+            val record = JSONObject().put("sequence", 0).put("recordID", "queued-human")
+                .put("receiptSourceIdentity", "jsonl:fixture").put("receiptSourceOffset", 150)
+                .put("record", JSONObject().put("type", "message").put("provider", "claude").put("role", "user")
+                    .put("timestamp", "2026-11-13T19:15:18.921Z")
+                    .put("blocks", org.json.JSONArray().put(JSONObject().put("type", "text").put("text", text))))
+            val page = JSONObject().put("sourceIdentity", "claude-chain:fixture").put("hasMore", false)
+                .put("records", org.json.JSONArray().put(record))
+                .put("ingestion", JSONObject().put("epoch", "fixture").put("requestID", "receipt")
+                    .put("operation", "bootstrap").put("liveCursor", "receipt").put("sourceEnd", 200))
+            assertEquals(CoreCallResult.Accepted, runtime.sendCanonical(JSONObject().put("v", 1).put("kind", "projection")
+                .put("threadID", detail.row.threadIDJson()).put("bindingToken", bindingToken(detail))
+                .put("projection", page).toString().encodeToByteArray()))
+            await { it.projectedDetails[detail.row.key]?.live?.isNotEmpty() == true }
         }
         suspend fun awaitRetry() = await { it.sendAnywayNotice != null && it.sendAnywayNotice == it.notice && it.sendingThreads.isEmpty() }
         suspend fun awaitFinished() = await { it.sendingThreads.isEmpty() &&
@@ -527,7 +750,12 @@ class AgentSendAnywayTest {
         @Volatile var inspections = 0
         @Volatile var inspectionGate: Pair<CompletableDeferred<Unit>, CompletableDeferred<Unit>>? = null
         @Volatile var attachedImageProvider: String? = null
+        var imageProviderAfterInsertion: String? = null
         @Volatile var inspectionDelayMillis = 0L
+        var onKeyAdmitted: (suspend () -> Unit)? = null
+        var onKeyAttempt: (suspend () -> Unit)? = null
+        var onInspectionAfterInsertion: (suspend () -> Unit)? = null
+        var keyFailure: AgentEndpointResult.Failed? = null
         val writes = CopyOnWriteArrayList<String>()
         val keys = CopyOnWriteArrayList<AgentSemanticKey>()
         val inspectionsAtKey = CopyOnWriteArrayList<Int>()
@@ -544,6 +772,10 @@ class AgentSendAnywayTest {
             if (writes.isNotEmpty() && inspectionDelayMillis > 0) delay(inspectionDelayMillis)
             if (!isCurrentRoute(binding)) return AgentEndpointResult.StaleBinding
             if (captureUnavailable || captureUnavailableAfterInsertion && writes.isNotEmpty()) return unavailable()
+            if (writes.isNotEmpty()) onInspectionAfterInsertion?.let { callback ->
+                onInspectionAfterInsertion = null
+                callback()
+            }
             val imageProvider = attachedImageProvider
             val line = if (imageProvider == null) "❯ $terminalDraft" else
                 "${if (imageProvider == "codex") "›" else "❯"} [Image #1]"
@@ -555,14 +787,18 @@ class AgentSendAnywayTest {
             if (!isCurrentRoute(binding)) return AgentEndpointResult.Failed("staleBinding", inputNotAdmitted = true)
             writes.add(bytes.decodeToString())
             terminalDraft = bytes.decodeToString().removePrefix("\u001b[200~").removeSuffix("\u001b[201~")
+            imageProviderAfterInsertion?.let { attachedImageProvider = it }
             if (processChangedAfterInsertion) foregroundProofFailure =
                 AgentEndpointResult.Failed("proof_exit_1", proofReason = "backgroundProcess")
             return AgentEndpointResult.Success(Unit)
         }
         override suspend fun sendSemanticKey(binding: AgentEndpointBinding, key: AgentSemanticKey): AgentEndpointResult<Unit> {
             if (!isCurrentRoute(binding)) return AgentEndpointResult.StaleBinding
+            onKeyAttempt?.invoke()
+            keyFailure?.let { return it }
             inspectionsAtKey.add(inspections)
             keys.add(key)
+            onKeyAdmitted?.invoke()
             return AgentEndpointResult.Success(Unit)
         }
         private fun unavailable() = AgentEndpointResult.Unavailable("host-free send-anyway fixture")

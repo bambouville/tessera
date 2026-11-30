@@ -1,0 +1,194 @@
+{
+  "Notifications": {
+    "de": "Benachrichtigungen",
+    "es": "Notificaciones",
+    "fr": "Notifications",
+    "ja": "通知",
+    "zh-Hans": "通知",
+    "zh-Hant": "通知"
+  },
+  "Cursor": {
+    "de": "Cursor",
+    "es": "Cursor",
+    "fr": "Curseur",
+    "ja": "カーソル",
+    "zh-Hans": "光标",
+    "zh-Hant": "游標"
+  },
+  "Scrollback Lines": {
+    "de": "Scrollback-Zeilen",
+    "es": "Líneas del historial",
+    "fr": "Lignes d’historique",
+    "ja": "スクロールバック行数",
+    "zh-Hans": "回滚行数",
+    "zh-Hant": "捲動歷史行數"
+  },
+  "Scrollback": {
+    "de": "Scrollback",
+    "es": "Historial",
+    "fr": "Historique",
+    "ja": "スクロールバック",
+    "zh-Hans": "回滚",
+    "zh-Hant": "捲動歷史"
+  },
+  "Build": {
+    "de": "Build",
+    "es": "Compilación",
+    "fr": "Compilation",
+    "ja": "ビルド",
+    "zh-Hans": "构建",
+    "zh-Hant": "組建"
+  },
+  "Version": {
+    "de": "Version",
+    "es": "Versión",
+    "fr": "Version",
+    "ja": "バージョン",
+    "zh-Hans": "版本",
+    "zh-Hant": "版本"
+  },
+  "Auto-Lock": {
+    "de": "Automatische Sperre",
+    "es": "Bloqueo automático",
+    "fr": "Verrouillage automatique",
+    "ja": "自動ロック",
+    "zh-Hans": "自动锁定",
+    "zh-Hant": "自動鎖定"
+  },
+  "Group": {
+    "de": "Gruppe",
+    "es": "Grupo",
+    "fr": "Groupe",
+    "ja": "グループ",
+    "zh-Hans": "分组",
+    "zh-Hant": "群組"
+  },
+  "Sent to the Shell": {
+    "de": "An die Shell gesendet",
+    "es": "Enviado al shell",
+    "fr": "Envoyé au shell",
+    "ja": "シェルに送信",
+    "zh-Hans": "发送到 Shell",
+    "zh-Hant": "傳送至 Shell"
+  },
+  "Chrome": {
+    "de": "Oberfläche",
+    "es": "Interfaz",
+    "fr": "Interface",
+    "ja": "インターフェイス",
+    "zh-Hans": "界面",
+    "zh-Hant": "介面"
+  },
+  "Font": {
+    "de": "Schrift",
+    "es": "Fuente",
+    "fr": "Police",
+    "ja": "フォント",
+    "zh-Hans": "字体",
+    "zh-Hant": "字體"
+  },
+  "Size": {
+    "de": "Größe",
+    "es": "Tamaño",
+    "fr": "Taille",
+    "ja": "サイズ",
+    "zh-Hans": "大小",
+    "zh-Hant": "大小"
+  },
+  "Top Bar Height": {
+    "de": "Höhe der oberen Leiste",
+    "es": "Altura de la barra superior",
+    "fr": "Hauteur de la barre supérieure",
+    "ja": "上部バーの高さ",
+    "zh-Hans": "顶部栏高度",
+    "zh-Hant": "頂端列高度"
+  },
+  "Top Bar": {
+    "de": "Obere Leiste",
+    "es": "Barra superior",
+    "fr": "Barre supérieure",
+    "ja": "上部バー",
+    "zh-Hans": "顶部栏",
+    "zh-Hant": "頂端列"
+  },
+  "Sidebar, toolbars and keyboard bar. Materials this iPad can't draw are hidden.": {
+    "de": "Seitenleiste, Symbolleisten und Tastaturleiste. Materialien, die dieses iPad nicht darstellen kann, sind ausgeblendet.",
+    "es": "Barra lateral, barras de herramientas y barra del teclado. Se ocultan los materiales que este iPad no puede mostrar.",
+    "fr": "Barre latérale, barres d’outils et barre du clavier. Les matériaux que cet iPad ne peut pas afficher sont masqués.",
+    "ja": "サイドバー、ツールバー、キーボードバーに適用します。このiPadで描画できないマテリアルは表示されません。",
+    "zh-Hans": "用于侧边栏、工具栏和键盘栏。此 iPad 无法渲染的材质会被隐藏。",
+    "zh-Hant": "用於側邊欄、工具列和鍵盤列。此 iPad 無法繪製的材質會隱藏。"
+  },
+  "Sidebar, toolbars and keyboard bar. Materials this iPhone can't draw are hidden.": {
+    "de": "Seitenleiste, Symbolleisten und Tastaturleiste. Materialien, die dieses iPhone nicht darstellen kann, sind ausgeblendet.",
+    "es": "Barra lateral, barras de herramientas y barra del teclado. Se ocultan los materiales que este iPhone no puede mostrar.",
+    "fr": "Barre latérale, barres d’outils et barre du clavier. Les matériaux que cet iPhone ne peut pas afficher sont masqués.",
+    "ja": "サイドバー、ツールバー、キーボードバーに適用します。このiPhoneで描画できないマテリアルは表示されません。",
+    "zh-Hans": "用于侧边栏、工具栏和键盘栏。此 iPhone 无法渲染的材质会被隐藏。",
+    "zh-Hant": "用於側邊欄、工具列和鍵盤列。此 iPhone 無法繪製的材質會隱藏。"
+  },
+  "Cleanup": {
+    "de": "Bereinigung",
+    "es": "Limpieza",
+    "fr": "Nettoyage",
+    "ja": "クリーンアップ",
+    "zh-Hans": "清理",
+    "zh-Hant": "清理"
+  },
+  "Uploads": {
+    "de": "Uploads",
+    "es": "Subidas",
+    "fr": "Envois",
+    "ja": "アップロード",
+    "zh-Hans": "上传",
+    "zh-Hant": "上傳"
+  },
+  "Accessory Bar": {
+    "de": "Tastaturleiste",
+    "es": "Barra de accesorios",
+    "fr": "Barre d’accessoires",
+    "ja": "アクセサリバー",
+    "zh-Hans": "辅助栏",
+    "zh-Hant": "輔助列"
+  },
+  "Used By": {
+    "de": "Verwendet von",
+    "es": "Usada por",
+    "fr": "Utilisée par",
+    "ja": "使用先",
+    "zh-Hans": "使用此密钥的主机",
+    "zh-Hant": "使用此金鑰的主機"
+  },
+  "Macro Spec": {
+    "de": "Makrodefinition",
+    "es": "Definición de macro",
+    "fr": "Définition de macro",
+    "ja": "マクロ定義",
+    "zh-Hans": "宏定义",
+    "zh-Hant": "巨集定義"
+  },
+  "Press Return Afterwards": {
+    "de": "Danach Eingabetaste drücken",
+    "es": "Pulsar Intro después",
+    "fr": "Appuyer sur Retour ensuite",
+    "ja": "後でReturnを送信",
+    "zh-Hans": "随后按回车键",
+    "zh-Hant": "隨後按 Return"
+  },
+  "These Hosts": {
+    "de": "Diese Hosts",
+    "es": "Estos hosts",
+    "fr": "Ces hôtes",
+    "ja": "指定したホスト",
+    "zh-Hans": "这些主机",
+    "zh-Hant": "這些主機"
+  },
+  "This Program": {
+    "de": "Dieses Programm",
+    "es": "Este programa",
+    "fr": "Ce programme",
+    "ja": "このプログラム",
+    "zh-Hans": "此程序",
+    "zh-Hant": "此程式"
+  }
+}

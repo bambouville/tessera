@@ -40,12 +40,16 @@ inline bool codexAuxiliary(simdjson::dom::element source, const std::string& kin
     if (!raw && json::text(payload, "type") != kind) return false;
     if (kind == "task_started" || kind == "turn_started")
         return codexFields(payload, {{"type", 's'}, {"turn_id", 's'}, {"started_at", 'n', true},
-            {"trace_id", 's', true}, {"model_context_window", 'n', true}, {"collaboration_mode_kind", 's', true}});
+            {"trace_id", 's', true}, {"model_context_window", 'n', true}, {"collaboration_mode_kind", 's', true},
+            // codex-cli 0.167+ names the root turn and who started it (observed; not
+            // in the pinned protocol). Neither is shown.
+            {"root_turn_id", 's', true}, {"turn_attribution", 'o', true}});
     if (kind == "turn_aborted") {
         const auto reason = json::text(payload, "reason");
         return (reason == "interrupted" || reason == "replaced" || reason == "review_ended" || reason == "budget_limited") &&
             codexFields(payload, {{"type", 's'}, {"turn_id", 's', true}, {"reason", 's'},
-                {"started_at", 'n', true}, {"completed_at", 'n', true}, {"duration_ms", 'n', true}});
+                {"started_at", 'n', true}, {"completed_at", 'n', true}, {"duration_ms", 'n', true},
+                {"root_turn_id", 's', true}});
     }
     if (kind == "thread_settings_applied")
         return codexFields(payload, {{"type", 's'}, {"thread_id", 's', true}, {"thread_settings", 'o'}}) &&

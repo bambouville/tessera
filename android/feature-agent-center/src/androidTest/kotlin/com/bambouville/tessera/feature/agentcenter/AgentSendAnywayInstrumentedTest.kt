@@ -39,14 +39,14 @@ class AgentSendAnywayInstrumentedTest {
             }
         } }
         compose.onNodeWithText("Send anyway").assertIsDisplayed().assertIsEnabled()
-        compose.onNodeWithText("ok").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("OK").assertIsDisplayed().assertIsEnabled()
         compose.runOnIdle { assertEquals(0, sends); assertEquals(0, dismissals) }
         capture("eligible")
         compose.onNodeWithText("Send anyway").performClick()
         compose.runOnIdle { assertEquals(1, sends); assertEquals(0, dismissals) }
         compose.onAllNodesWithText("Send anyway").assertCountEquals(0)
         compose.runOnIdle { visible = true }
-        compose.onNodeWithText("ok").performClick()
+        compose.onNodeWithText("OK").performClick()
         compose.runOnIdle { assertEquals(1, sends); assertEquals(1, dismissals) }
         compose.onAllNodesWithText("Send anyway").assertCountEquals(0)
     }
@@ -60,7 +60,7 @@ class AgentSendAnywayInstrumentedTest {
                 )
             }
         } }
-        compose.onNodeWithText("ok").assertIsDisplayed().assertIsEnabled()
+        compose.onNodeWithText("OK").assertIsDisplayed().assertIsEnabled()
         compose.onAllNodesWithText("Send anyway").assertCountEquals(0)
         capture("unavailable")
     }

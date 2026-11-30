@@ -1,0 +1,31 @@
+{
+  "%lld serving": {
+    "en": {
+      "one": "%lld serving",
+      "other": "%lld serving"
+    },
+    "de": {
+      "one": "%lld aktiv",
+      "other": "%lld aktiv"
+    },
+    "es": {
+      "one": "%lld en servicio",
+      "other": "%lld en servicio",
+      "many": "%lld en servicio"
+    },
+    "fr": {
+      "one": "%lld en service",
+      "other": "%lld en service",
+      "many": "%lld en service"
+    },
+    "ja": {
+      "other": "%lld 件が稼働中"
+    },
+    "zh-Hans": {
+      "other": "%lld 个正在服务"
+    },
+    "zh-Hant": {
+      "other": "%lld 個正在服務"
+    }
+  }
+}

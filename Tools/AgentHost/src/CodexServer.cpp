@@ -97,10 +97,21 @@ bool readMethod(const std::string& method) {
 CodexServer::CodexServer(std::function<bool()> cancelled) : cancelled_(std::move(cancelled)) {}
 CodexServer::~CodexServer() { stop(); }
 void CodexServer::supervise() {
-    if (process_ < 0) return;
-    try { checkResources(true); } catch (...) { stop(); }
+#ifdef TESSERA_CONTINUATION_TESTING
+    ++testSupervisions;
+#endif
+    if (process_ < 0 || terminating()) return;
+    try {
+#ifdef TESSERA_CONTINUATION_TESTING
+        if (testIdleSample) testIdleSample();
+#endif
+        checkResources(true);
+    } catch (...) { beginTermination(); }
 }
 void CodexServer::start(Clock::time_point operationDeadline, bool verifiedVersion) {
+#ifdef TESSERA_CONTINUATION_TESTING
+    ++testStarts;
+#endif
     if (!verifiedVersion) executable_ = resolveCodex();
     if (!safeExecutablePath(executable_)) throw std::runtime_error("codexUnsafeExecutable");
     int input[2]{-1, -1}, output[2]{-1, -1};
@@ -180,25 +191,37 @@ void CodexServer::start(Clock::time_point operationDeadline, bool verifiedVersio
         else { pollfd item{input_, POLLOUT, 0}; ::poll(&item, 1, 20); }
     }
 }
-void CodexServer::stop() {
+void CodexServer::beginTermination() {
+    if (terminating()) return;
+    if (process_ > 0) {
+        ::kill(-process_, SIGTERM);
+        terminateAt_ = Clock::now() + terminationGrace;
+    }
     invalidateCachedReads();
     if (input_ >= 0) ::close(input_);
     if (output_ >= 0) ::close(output_);
     input_ = output_ = -1; pending_.clear();
-    if (process_ <= 0) return;
-    const auto owned = process_; process_ = -1;
-    int status{};
+}
+void CodexServer::advanceTermination() {
+    if (!terminating()) return;
     // Keep the leader unreaped until its group has been killed: its PID
     // cannot be recycled into an unrelated process group during cleanup.
-    ::kill(-owned, SIGTERM);
-    const auto deadline = Clock::now() + std::chrono::milliseconds(250);
-    while (Clock::now() < deadline && ::kill(-owned, 0) == 0) {
-        siginfo_t exited{};
-        if (!::waitid(P_PID, owned, &exited, WEXITED | WNOHANG | WNOWAIT) && exited.si_pid == owned) break;
-        ::poll(nullptr, 0, 5);
+    siginfo_t exited{};
+    if (::waitid(P_PID, process_, &exited, WEXITED | WNOHANG | WNOWAIT)) {
+        if (errno == ECHILD) { process_ = -1; terminateAt_ = {}; }
+        return;
     }
-    ::kill(-owned, SIGKILL);
-    while (::waitpid(owned, &status, 0) < 0 && errno == EINTR) {}
+    if (exited.si_pid != process_ && Clock::now() < terminateAt_) return;
+    ::kill(-process_, SIGKILL);
+    const auto reaped = ::waitpid(process_, nullptr, WNOHANG);
+    if (reaped == process_ || (reaped < 0 && errno == ECHILD)) { process_ = -1; terminateAt_ = {}; }
+}
+void CodexServer::stop() {
+    beginTermination();
+    while (terminating()) {
+        advanceTermination();
+        if (terminating()) ::poll(nullptr, 0, 5);
+    }
 }
 void CodexServer::checkResources(bool idle) {
     if (cancelled_ && cancelled_()) throw std::runtime_error("cancelled");
@@ -257,6 +280,8 @@ void CodexServer::checkResources(bool idle) {
 }
 std::string CodexServer::call(const std::string& method, const std::string& params, Clock::time_point operationDeadline, size_t maximumBytes, bool allowCached) {
     if (!readMethod(method) || params.size() > 32768) throw std::runtime_error("invalidRequest");
+    advanceTermination();
+    if (terminating()) throw std::runtime_error("codexUnavailable");
     try {
         if (Clock::now() >= operationDeadline) throw std::runtime_error("codexReadDeadlineExceeded");
         if (process_ < 0) start(operationDeadline);
@@ -349,7 +374,9 @@ std::string CodexServer::call(const std::string& method, const std::string& para
         // A supported RPC returning a capability/read error does not corrupt
         // its transport. Keep the child for other paginated threads.
         const auto reason = std::string(error.what());
-        if (reason != "codexPaginationUnavailable" && reason != "codexReadFailed") stop();
+        if (reason == "codexMemoryBudgetExceeded" || reason == "codexProcessBudgetExceeded" || reason == "codexResourceMonitorUnavailable")
+            beginTermination();
+        else if (reason != "codexPaginationUnavailable" && reason != "codexReadFailed") stop();
         throw;
     } catch (...) { stop(); throw; }
 }

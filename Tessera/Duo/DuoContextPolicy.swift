@@ -161,6 +161,7 @@ enum DuoContextPolicy {
         guard let hostID = UUID(uuidString: tab.hostID) else { return nil }
         let target: ArtifactOpenRequest.Target
         switch tab.target {
+        case let .web(url, _): target = .web(url: url)
         case let .file(path): target = .file(path: path)
         case let .page(scheme, port, path): target = .page(scheme: scheme, port: Int(port), path: path)
         case let .change(path, diff, summary): target = .change(path: path, diff: diff, summary: summary)

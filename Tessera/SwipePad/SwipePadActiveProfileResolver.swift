@@ -593,14 +593,25 @@ enum SwipePadPlainSSHProcessProbe {
         let attachedProcesses: [Process]
         let truncated: Bool
         let complete: Bool
+        /// Shells among `processIDs`, each true when it sits at a prompt and
+        /// false when it runs a script or a `-c` command
+        /// (`AgentIntegrationForegroundClassifier.isInteractiveShellInvocation`).
+        let shellInvocations: [Int: Bool]
 
         init(processNames: [String], processIDs: Set<Int>, attachedProcesses: [Process] = [],
-             truncated: Bool = false, complete: Bool = false) {
+             truncated: Bool = false, complete: Bool = false, shellInvocations: [Int: Bool] = [:]) {
             self.processNames = processNames
             self.processIDs = processIDs
             self.attachedProcesses = attachedProcesses
             self.truncated = truncated
             self.complete = complete
+            self.shellInvocations = shellInvocations
+        }
+
+        /// True when shells hold the foreground but none of them is at a
+        /// prompt: the foreground is a script, not a shell.
+        var shellsOnlyRunPrograms: Bool {
+            !shellInvocations.isEmpty && !shellInvocations.values.contains(true)
         }
     }
     /// Side-channel process snapshot used when the terminal is plain SSH
@@ -622,8 +633,19 @@ enum SwipePadPlainSSHProcessProbe {
 
     static var command: String { makeCommand(rootPID: nil) }
 
+    #if DEBUG
+    /// Shell text run before the probe. Live tests define a `ps` function
+    /// that never returns, as `ps` can hang on a loaded host.
+    nonisolated(unsafe) static var commandPrefixForTesting = ""
+    #endif
+
     static func makeCommand(rootPID: Int?, expectedPID: Int? = nil) -> String {
-        AgentProcessSnapshotCommand.makeCommand(rootPID: rootPID, expectedPID: expectedPID)
+        let command = AgentProcessSnapshotCommand.makeCommand(rootPID: rootPID, expectedPID: expectedPID)
+        #if DEBUG
+        return commandPrefixForTesting + command
+        #else
+        return command
+        #endif
     }
 
     static func processNames(from psOutput: String) -> [String] {
@@ -659,7 +681,12 @@ enum SwipePadPlainSSHProcessProbe {
                 .init(pid: $0.pid, processNames: SwipePadProcessNameExtractor.executableNames(comm: $0.comm, args: $0.args))
             },
             truncated: truncated,
-            complete: !truncated && !lines.isEmpty && parsed.count == lines.count
+            complete: !truncated && !lines.isEmpty && parsed.count == lines.count,
+            shellInvocations: activeRecords.reduce(into: [:]) { result, record in
+                if let interactive = SwipePadProcessNameExtractor.shellIsInteractive(comm: record.comm, args: record.args) {
+                    result[record.pid] = interactive
+                }
+            }
         )
     }
 
@@ -759,6 +786,20 @@ enum SwipePadProcessNameExtractor {
             }
         }
         return deduplicated(names)
+    }
+
+    /// nil unless the process is a shell; then whether it sits at a prompt
+    /// rather than running a script or a `-c` command. Unreadable arguments
+    /// leave it nil.
+    static func shellIsInteractive(comm: String, args: String) -> Bool? {
+        let tokens = argumentTokens(args)
+        guard let first = tokens.first else { return nil }
+        let names = [comm, first]
+        guard names.contains(where: {
+            AgentIntegrationForegroundClassifier.isSupportedShell($0)
+                || AgentIntegrationForegroundClassifier.isUnsupportedShell($0)
+        }) else { return nil }
+        return AgentIntegrationForegroundClassifier.isInteractiveShellInvocation(arguments: Array(tokens.dropFirst()))
     }
 
     static func processNames(fromCommandLine commandLine: String) -> [String] {

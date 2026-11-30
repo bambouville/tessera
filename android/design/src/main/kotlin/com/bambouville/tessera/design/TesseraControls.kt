@@ -22,6 +22,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -89,6 +90,7 @@ fun TesseraTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     leading: ImageVector? = null,
     trailing: (@Composable () -> Unit)? = null,
+    textStyle: androidx.compose.ui.text.TextStyle = TesseraType.body,
 ) {
     val tokens = LocalTesseraTokens.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -123,7 +125,7 @@ fun TesseraTextField(
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty() && placeholder != null) {
-                    Text(placeholder, style = TesseraType.rowTitle, color = tokens.fgDim, maxLines = 1)
+                    Text(placeholder, style = textStyle, color = tokens.fgDim, maxLines = 1)
                 }
                 BasicTextField(
                     value = value,
@@ -134,7 +136,7 @@ fun TesseraTextField(
                         .then(inputModifier)
                         .then(if (inputTestTag == null) Modifier else Modifier.testTag(inputTestTag)),
                     enabled = enabled,
-                    textStyle = TesseraType.rowTitle.copy(color = tokens.fg),
+                    textStyle = textStyle.copy(color = tokens.fg),
                     singleLine = singleLine,
                     cursorBrush = SolidColor(tokens.accent),
                     keyboardOptions = keyboardOptions,
@@ -156,7 +158,11 @@ fun TesseraTextField(
     }
 }
 
-/** Search input: the text field with a leading magnifier and a clear affordance. */
+/**
+ * Material 3 search bar: a full-rounded field on the container colour, with a
+ * leading magnifier and a clear button once there is text. Same contract as
+ * before, so the editable node keeps [inputTestTag] and takes text input.
+ */
 @Composable
 fun TesseraSearchField(
     value: String,
@@ -167,25 +173,46 @@ fun TesseraSearchField(
     inputModifier: Modifier = Modifier,
     inputTestTag: String? = null,
 ) {
-    TesseraTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        inputModifier = inputModifier,
-        placeholder = placeholder,
-        inputTestTag = inputTestTag,
-        leading = TesseraIcons.Search,
-        trailing = if (value.isEmpty()) null else {
-            {
-                TesseraIconButton(
-                    icon = TesseraIcons.Close,
-                    contentDescription = clearContentDescription,
-                    onClick = { onValueChange("") },
-                    modifier = Modifier.size(36.dp),
-                )
+    val tokens = LocalTesseraTokens.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(tokens.inputBgSoft)
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(TesseraIcons.Search, contentDescription = null, tint = tokens.fgMuted, modifier = Modifier.size(24.dp))
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(placeholder, style = TesseraType.body, color = tokens.fgMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-        },
-    )
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 16.dp)
+                    .then(inputModifier)
+                    .then(if (inputTestTag == null) Modifier else Modifier.testTag(inputTestTag)),
+                textStyle = TesseraType.body.copy(color = tokens.fg),
+                singleLine = true,
+                cursorBrush = SolidColor(tokens.accent),
+            )
+        }
+        if (value.isNotEmpty()) {
+            TesseraIconButton(
+                icon = TesseraIcons.Close,
+                contentDescription = clearContentDescription,
+                onClick = { onValueChange("") },
+            )
+        } else {
+            // Keeps the field's height and text start fixed as the clear button comes and goes.
+            Box(Modifier.size(48.dp))
+        }
+    }
 }
 
 /**
@@ -213,32 +240,13 @@ fun TesseraSelectField(
             style = TesseraType.fieldLabel,
             color = tokens.fgMuted,
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .then(if (inputTestTag == null) Modifier else Modifier.testTag(inputTestTag))
-                .clip(RoundedCornerShape(8.dp))
-                .background(tokens.inputBg)
-                .border(1.dp, tokens.borderStrong, RoundedCornerShape(8.dp))
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        androidx.compose.material3.OutlinedButton(
+            onClick = onClick, enabled = enabled,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .then(if (inputTestTag == null) Modifier else Modifier.testTag(inputTestTag)),
         ) {
-            Text(
-                value,
-                modifier = Modifier.weight(1f),
-                style = TesseraType.rowTitle,
-                color = if (enabled) tokens.fg else tokens.fgDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(
-                TesseraIcons.ChevronDown,
-                contentDescription = null,
-                tint = tokens.fgDim,
-                modifier = Modifier.size(18.dp),
-            )
+            Text(value, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Icon(TesseraIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -247,6 +255,7 @@ fun TesseraSelectField(
  * Equal-width choice strip for two to four mutually exclusive options that are
  * short enough to read at a glance (a session mode, a transport).
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun TesseraSegmented(
     options: List<String>,
@@ -254,50 +263,19 @@ fun TesseraSegmented(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalTesseraTokens.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(tokens.inputBgSoft)
-            .border(1.dp, tokens.border, RoundedCornerShape(8.dp))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
+    androidx.compose.material3.SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
         options.forEachIndexed { index, option ->
-            val selected = index == selectedIndex
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .heightIn(min = 38.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(if (selected) tokens.accentSoft else Color.Transparent)
-                    .border(
-                        1.dp,
-                        if (selected) tokens.accent.copy(alpha = 0.45f) else Color.Transparent,
-                        RoundedCornerShape(6.dp),
-                    )
-                    .selectableRole(selected) { onSelect(index) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    option,
-                    style = TesseraType.button,
-                    color = if (selected) tokens.accent else tokens.fgMuted,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            SegmentedButton(
+                selected = index == selectedIndex,
+                onClick = { onSelect(index) },
+                shape = androidx.compose.material3.SegmentedButtonDefaults.itemShape(index, options.size),
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(option) }
         }
     }
 }
 
-private fun Modifier.selectableRole(selected: Boolean, onClick: () -> Unit): Modifier =
-    this.semantics { this.role = Role.RadioButton }.clickable(onClick = onClick)
-
-/** Switch row: mono title, sans explanation, accent switch. */
+/** Material list item with one merged switch target for TalkBack. */
 @Composable
 fun TesseraToggleRow(
     title: String,
@@ -306,51 +284,24 @@ fun TesseraToggleRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     enabled: Boolean = true,
-    /**
-     * Settings rows carry the page gutter; a row nested inside a card must not, or
-     * its title hangs indented from the fields above and below it.
-     */
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
 ) {
-    val tokens = LocalTesseraTokens.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            // One switch for TalkBack, named by the title and subtitle text it merges.
+    val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+    androidx.compose.material3.ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = subtitle?.let { { Text(it) } },
+        trailingContent = {
+            Switch(checked = checked, onCheckedChange = null, enabled = enabled,
+                modifier = Modifier.minimumInteractiveComponentSize().clearAndSetSemantics {})
+        },
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp)
             .toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(contentPadding),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 14.dp)) {
-            Text(title, style = TesseraType.rowTitle, color = tokens.fg)
-            subtitle?.let {
-                Text(
-                    it,
-                    modifier = Modifier.padding(top = 3.dp),
-                    style = TesseraType.bodySmall,
-                    color = tokens.fgMuted,
-                )
-            }
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            enabled = enabled,
-            modifier = Modifier.minimumInteractiveComponentSize().clearAndSetSemantics {},
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = if (tokens.isLight) Color.White else Color.Black,
-                checkedTrackColor = tokens.accent,
-                checkedBorderColor = tokens.accent,
-                uncheckedThumbColor = tokens.fgDim,
-                uncheckedTrackColor = tokens.inputBgSoft,
-                uncheckedBorderColor = tokens.borderStrong,
-            ),
-        )
-    }
+            .padding(start = (contentPadding.calculateLeftPadding(direction) - 16.dp).coerceAtLeast(0.dp),
+                end = (contentPadding.calculateRightPadding(direction) - 16.dp).coerceAtLeast(0.dp)),
+    )
 }
 
-/** Row that navigates to a sub-page. */
+/** Material list item that drills into a settings page. */
 @Composable
 fun TesseraNavigationRow(
     title: String,
@@ -359,37 +310,13 @@ fun TesseraNavigationRow(
     subtitle: String? = null,
     icon: ImageVector? = null,
 ) {
-    val tokens = LocalTesseraTokens.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        icon?.let {
-            Icon(it, contentDescription = null, tint = tokens.fgMuted, modifier = Modifier.size(20.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = TesseraType.rowTitle, color = tokens.fg)
-            subtitle?.let {
-                Text(
-                    it,
-                    modifier = Modifier.padding(top = 3.dp),
-                    style = TesseraType.bodySmall,
-                    color = tokens.fgMuted,
-                )
-            }
-        }
-        Icon(
-            TesseraIcons.ChevronRight,
-            contentDescription = null,
-            tint = tokens.fgDim,
-            modifier = Modifier.size(18.dp),
-        )
-    }
+    androidx.compose.material3.ListItem(
+        headlineContent = { Text(title) },
+        supportingContent = subtitle?.let { { Text(it) } },
+        leadingContent = icon?.let { { Icon(it, contentDescription = null) } },
+        trailingContent = { Icon(TesseraIcons.ChevronRight, contentDescription = null) },
+        modifier = modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick),
+    )
 }
 
 /**

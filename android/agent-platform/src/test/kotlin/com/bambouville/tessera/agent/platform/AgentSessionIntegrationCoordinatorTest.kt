@@ -1,11 +1,11 @@
 package com.bambouville.tessera.agent.platform
 
 import com.bambouville.tessera.core.bridge.SharedAgentIntegrationInstallOutcome
+import com.bambouville.tessera.core.bridge.SharedAgentIntegrationForeground
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -94,12 +94,79 @@ class AgentSessionIntegrationCoordinatorTest {
         coordinator.close()
     }
 
+    @Test fun currentInstallationIsPublishedBeforePaneDiscoveryAndFencedByRegistration() = runTest {
+        val endpoint = ProbeCountingEndpoint(paneA).also { it.installed = true }
+        var registered: AgentSessionEndpoint? = endpoint
+        val directory = object : AgentSessionDirectory {
+            override val sessions = MutableStateFlow(listOf(paneA))
+            override fun resolve(key: AgentSessionKey) = registered
+        }
+        val coordinator = AgentSessionIntegrationCoordinator(directory, backgroundScope)
+        coordinator.setEnabled(true)
+        runCurrent()
+        assertEquals(endpoint, coordinator.currentInstallations.value[key])
+        assertEquals(AgentSessionIntegrationKind.Unavailable, coordinator.statuses.value[key]?.kind)
+        assertEquals(1, endpoint.discoveryScopes)
+        coordinator.requestAction(AgentSessionIntegrationActionRequest(paneA, AgentSessionIntegrationAction.Retry))
+        runCurrent()
+        assertEquals("Explicit retry takes fresh proof inside the unattended interval", 2, endpoint.discoveryScopes)
+        coordinator.setApplicationForeground(false)
+        assertTrue(coordinator.currentInstallations.value.isEmpty())
+        registered = ProbeCountingEndpoint(paneA)
+        coordinator.setApplicationForeground(true)
+        runCurrent()
+        assertTrue(coordinator.currentInstallations.value.isEmpty())
+        coordinator.close()
+    }
+
+    @Test fun hiddenPeriodicCheckKeepsTheNewerLifecycleOrExplicitObservation() = runTest {
+        for (hook in listOf(true, false)) {
+            val endpoint = ProbeCountingEndpoint(paneA).also { it.installed = true }
+            val directory = object : AgentSessionDirectory {
+                override val sessions = MutableStateFlow(listOf(paneA))
+                override fun resolve(key: AgentSessionKey) = endpoint.takeIf { it.key == key }
+            }
+            val coordinator = AgentSessionIntegrationCoordinator(directory, backgroundScope,
+                monotonicNanos = { testScheduler.currentTime * 1_000_000L })
+            try {
+                endpoint.discovery = AgentProcessDiscoverySnapshot(listOf(AgentDiscoveredProcess(7, 1, "bash", true)),
+                    SharedAgentIntegrationForeground.Shell, setOf(7), emptySet(), emptySet(), false)
+                coordinator.setEnabled(true)
+                runCurrent()
+                assertEquals(AgentSessionIntegrationForeground.Shell, coordinator.statuses.value[key]?.foreground)
+                assertEquals(1, endpoint.discoveryScopes)
+                endpoint.discovery = AgentProcessDiscoverySnapshot(listOf(AgentDiscoveredProcess(8, 7, "claude", true)),
+                    SharedAgentIntegrationForeground.Agent, emptySet(), setOf(8), setOf(8), true)
+                if (hook) {
+                    endpoint.lifecycleFrames.emit(AgentLifecycleFrame(paneA, org.json.JSONObject()
+                        .put("version", 9).put("provider", "claude").put("event", "SessionStart").put("state", "idle")
+                        .put("timestampNs", "1").put("sessionId", "A").put("agentPid", 8).put("transcriptRef", "L2ZpeHR1cmUvQQ")
+                        .toString().encodeToByteArray()))
+                } else {
+                    coordinator.requestAction(AgentSessionIntegrationActionRequest(paneA, AgentSessionIntegrationAction.Retry))
+                }
+                runCurrent()
+                val fresh = coordinator.statuses.value[key]
+                assertEquals(AgentSessionIntegrationForeground.Agent, fresh?.foreground)
+                assertEquals(if (hook) AgentSessionIntegrationKind.Ready else AgentSessionIntegrationKind.InsideAgent, fresh?.kind)
+                assertEquals(2, endpoint.discoveryScopes)
+                advanceTimeBy(4_001)
+                runCurrent()
+                assertEquals(fresh, coordinator.statuses.value[key])
+                assertEquals(2, endpoint.discoveryScopes)
+            } finally { coordinator.close() }
+        }
+    }
+
     private class ProbeCountingEndpoint(initial: AgentEndpointBinding) : AgentSessionEndpoint {
         override val key = initial.key
         override val binding = MutableStateFlow(initial)
         override val capabilities = MutableStateFlow(AgentEndpointCapabilities())
-        override val lifecycleFrames: Flow<AgentLifecycleFrame> = emptyFlow()
+        override val lifecycleFrames = MutableSharedFlow<AgentLifecycleFrame>()
+        var discovery: AgentProcessDiscoverySnapshot? = null
         var probes = 0
+        var discoveryScopes = 0
+        var installed = false
         var onProbe: (Int) -> Unit = {}
 
         override suspend fun probeIntegration(
@@ -108,7 +175,8 @@ class AgentSessionIntegrationCoordinatorTest {
         ): AgentEndpointResult<AgentIntegrationStatus> {
             probes += 1
             onProbe(probes)
-            return AgentEndpointResult.Unavailable("probe_unavailable")
+            return if (installed) AgentEndpointResult.Success(AgentIntegrationStatus.Current)
+                else AgentEndpointResult.Unavailable("probe_unavailable")
         }
 
         override suspend fun inspect(binding: AgentEndpointBinding): AgentEndpointResult<AgentTerminalObservation> =
@@ -119,10 +187,13 @@ class AgentSessionIntegrationCoordinatorTest {
             claimedPID: Int,
             provider: AgentProofProvider,
             requireForeground: Boolean,
-        ): AgentEndpointResult<AgentProcessProof> = AgentEndpointResult.Unavailable("fake")
+        ): AgentEndpointResult<AgentProcessProof> = if (claimedPID == 8 && provider == AgentProofProvider.CLAUDE)
+            AgentEndpointResult.Success(AgentProcessProof(setOf(8), provider, "start-8")) else AgentEndpointResult.Unavailable("fake")
 
-        override suspend fun processDiscoveryScope(binding: AgentEndpointBinding): AgentEndpointResult<AgentProcessDiscoveryScope> =
-            AgentEndpointResult.Unavailable("fake")
+        override suspend fun processDiscoveryScope(binding: AgentEndpointBinding): AgentEndpointResult<AgentProcessDiscoveryScope> {
+            discoveryScopes++
+            return if (discovery != null) AgentEndpointResult.Success(AgentProcessDiscoveryScope.RootProcess(7)) else AgentEndpointResult.Unavailable("fake")
+        }
 
         override suspend fun installIntegration(
             binding: AgentEndpointBinding,
@@ -142,7 +213,7 @@ class AgentSessionIntegrationCoordinatorTest {
         override suspend fun discoverProcesses(
             binding: AgentEndpointBinding,
             command: AgentIntegrationCommand,
-        ): AgentEndpointResult<AgentProcessDiscoverySnapshot> = AgentEndpointResult.Unavailable("fake")
+        ): AgentEndpointResult<AgentProcessDiscoverySnapshot> = discovery?.let { AgentEndpointResult.Success(it) } ?: AgentEndpointResult.Unavailable("fake")
 
         override suspend fun activateCurrentShell(
             binding: AgentEndpointBinding,

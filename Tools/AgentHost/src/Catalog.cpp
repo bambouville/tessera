@@ -24,8 +24,10 @@ namespace {
 // Walk from / using directory descriptors. No ancestor symlink or '..' can
 // redirect an authorized source open, even during a concurrent rename.
 // Takes `current`, the directory holding `path`'s component at `start`.
-int walkComponents(int current, const std::string& path, size_t start, bool directory) {
+int walkComponents(int current, const std::string& path, size_t start, bool directory, JsonlContinuation* warm = nullptr) {
     for (; current >= 0 && start < path.size();) {
+        try { if (warm) warm->check(0, false); }
+        catch (...) { ::close(current); throw; }
         auto end = path.find('/', start);
         auto part = path.substr(start, end == std::string::npos ? path.size() - start : end - start);
         if (part.empty() || part == "." || part == "..") { ::close(current); return -1; }
@@ -40,10 +42,10 @@ int walkComponents(int current, const std::string& path, size_t start, bool dire
     }
     return current;
 }
-int openComponents(const std::string& path, bool directory = false) {
+int openComponents(const std::string& path, bool directory = false, JsonlContinuation* warm = nullptr) {
     if (path.empty() || path[0] != '/' || path.size() > 2048 || path.back() == '/' ||
         path.find('\0') != std::string::npos) { errno = EINVAL; return -1; }
-    return walkComponents(::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC), path, 1, directory);
+    return walkComponents(::open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC), path, 1, directory, warm);
 }
 // The entry is gone, replaced, or not this user's to read. Anything else
 // (EMFILE, EIO) is the host's trouble, not the file's.
@@ -193,30 +195,52 @@ std::string Catalog::scopeIdentity() const {
 #endif
     return value;
 }
+bool Catalog::underRoot(const std::string& provider, const std::string& path) const {
+    return std::any_of(roots_.begin(), roots_.end(), [&](const Root& root) {
+        return root.provider == provider && path.size() > root.path.size() && path[root.path.size()] == '/' &&
+            path.compare(0, root.path.size(), root.path) == 0;
+    });
+}
 int Catalog::open(const Source& source) const {
     if (source.path.find('\0') != std::string::npos || !simdjson::validate_utf8(source.path))
         throw std::runtime_error("sourceNotAuthorized");
-    const bool allowed = std::any_of(roots_.begin(), roots_.end(), [&](const Root& root) {
-        return root.provider == source.provider && source.path.compare(0, root.path.size() + 1, root.path + "/") == 0;
-    });
-    if (!allowed || (source.provider == "opencode" ? source.path != openCodePath() :
+    if (!underRoot(source.provider, source.path) || (source.provider == "opencode" ? source.path != openCodePath() :
         source.path.size() < 6 || source.path.substr(source.path.size() - 6) != ".jsonl"))
         throw std::runtime_error("sourceNotAuthorized");
     if (source.provider == "kimi") {
         const auto identity = kimiIdentity(source.path);
         if (!source.sessionID.empty() && identity != source.sessionID) throw std::runtime_error("kimiIdentityConflict");
     }
-    int descriptor = openComponents(source.path);
+    int descriptor = openComponents(source.path, false, JsonlContinuation::warmContext());
     struct stat info{};
     if (descriptor < 0 || ::fstat(descriptor, &info) || !S_ISREG(info.st_mode)) {
         if (descriptor >= 0) ::close(descriptor);
         throw std::runtime_error("sourceMissing");
+    }
+    // Warm slots and ordinary cache entries use the authorized pathname.
+    if (JsonlContinuation::warmContext() && info.st_nlink != 1) {
+        ::close(descriptor); throw std::runtime_error("warmHardLink");
     }
     return descriptor;
 }
 bool Catalog::plainAbsolutePath(const std::string& path) {
     return !path.empty() && path.front() == '/' && path.size() <= 2048 && path.find('\0') == std::string::npos &&
         simdjson::validate_utf8(path) && path.find("/../") == std::string::npos && path.find("/./") == std::string::npos;
+}
+bool Catalog::allowsWarmPath(const std::string& provider, const std::string& path) const {
+    return supportsWarm(provider) && plainAbsolutePath(path) && path.find("//") == std::string::npos &&
+        path.size() >= 6 && path.compare(path.size() - 6, 6, ".jsonl") == 0 && underRoot(provider, path);
+}
+Source Catalog::warmSource(const std::string& provider, const std::string& path) const {
+    if (!allowsWarmPath(provider, path)) throw std::runtime_error("sourceNotAuthorized");
+    const auto found = handles_.find(provider + ":" + path);
+    if (found != handles_.end()) return sources_.at(found->second);
+    Source source; source.provider = provider; source.path = path;
+    if (provider == "claude") {
+        const auto start = path.rfind('/') + 1;
+        source.sessionID = path.substr(start, path.size() - start - 6);
+    }
+    return source;
 }
 Source Catalog::remember(const std::string& provider, const std::string& requestedPath) {
     if (!plainAbsolutePath(requestedPath)) throw std::runtime_error("sourceNotAuthorized");
@@ -330,6 +354,9 @@ Source Catalog::record(Source source, const struct stat& info, const std::functi
         }
         if (existing && source.sessionID != existing->sessionID) throw std::runtime_error(provider + "IdentityConflict");
     }
+    // A file name is only a discovery hint. Keep an identity confirmed by App Server.
+    if (provider == "codex" && existing && handles_.count("codex-native:" + existing->sessionID))
+        source.sessionID = existing->sessionID;
     if (found == handles_.end()) {
         // Reserve a fixed bound for each optional Pi stat witness, so the
         // continuation-friendly header cache remains inside catalog limits.
@@ -339,12 +366,6 @@ Source Catalog::record(Source source, const struct stat& info, const std::functi
         source.handle = randomID(); handles_[key] = source.handle; pathBytes_ += cost;
     } else {
         source.handle = found->second;
-        const auto existing = sources_.find(source.handle);
-        // A file name is only a discovery hint. Refreshing file size/mtime
-        // must not replace an identity previously confirmed by App Server.
-        if (provider == "codex" && existing != sources_.end() &&
-            handles_.count("codex-native:" + existing->second.sessionID))
-            source.sessionID = existing->second.sessionID;
     }
     sources_[source.handle] = source;
     return source;
@@ -493,6 +514,7 @@ const std::map<std::string, std::string>& Catalog::kimiSessions() const {
     if (witness == kimiIndexWitness_) { ::close(descriptor); return kimiSessions_; }
     // The parse keeps no partial state and the index is bounded, so a read
     // slice would only restart it (see ReadWorker::inventory).
+    JsonlContinuation::IndexTimer timer;
     JsonlContinuation::Suspend unsliced;
     JsonlReader reader(path, "kimi", descriptor, cancelled, [](simdjson::dom::element value, bool cut) {
         NormalizedRecord record; record.json = simdjson::minify(value); record.chainUnproven = cut; return record;
@@ -531,6 +553,9 @@ std::string Catalog::kimiIdentity(const std::string& path) const {
     return kimiIdentityIn(path, [this]() -> const KimiSessions& { return kimiSessions(); });
 }
 std::vector<Source> Catalog::inventory(const std::string& provider) {
+#ifdef TESSERA_CONTINUATION_TESTING
+    ++testInventoryWalks;
+#endif
     std::vector<Source> result;
     size_t visited = 0;
     skippedSources_ = 0; skipReason_.clear(); inventoryIncomplete_ = false;

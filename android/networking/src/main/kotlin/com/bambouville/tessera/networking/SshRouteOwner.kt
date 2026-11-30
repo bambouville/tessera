@@ -2,10 +2,17 @@ package com.bambouville.tessera.networking
 
 import java.io.Closeable
 import java.io.InputStream
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -21,6 +28,38 @@ import net.schmizz.sshj.connection.channel.TesseraChannelCancellation
 import net.schmizz.sshj.connection.channel.OpenFailException
 import net.schmizz.sshj.connection.ConnectionException
 import net.schmizz.sshj.transport.TransportException
+
+private const val RAW_COMMAND_WORKER_MILLIS = 30_000L
+private const val RAW_COMMAND_CLEANUP_MILLIS = 3_000L
+
+/** Keep the caller's single-flight lane until both the child and I/O worker finish.
+ * A broken SSH close may outlive the bounded fence; it must not block all future reads.
+ */
+internal suspend fun <T> awaitRawCommandCleanup(
+    worker: Deferred<T>,
+    cleanupScope: CoroutineScope,
+    timeoutMillis: Long = RAW_COMMAND_CLEANUP_MILLIS,
+    workerTimeoutMillis: Long = RAW_COMMAND_WORKER_MILLIS,
+    close: suspend (cancelled: Boolean) -> Unit,
+): T {
+    var completed = false
+    try {
+        // join's deadline does not cover stream EOF or a stuck SSHJ worker.
+        // Convert our deadline to an ordinary read failure so polling can retry.
+        val result = withTimeoutOrNull(workerTimeoutMillis) { Result.success(worker.await()) }
+            ?: throw IOException("SSH command timed out")
+        completed = true
+        return result.getOrThrow()
+    } finally {
+        val cleanup = cleanupScope.async(Dispatchers.IO) { runCatching { close(!completed) } }
+        withContext(NonCancellable) {
+            withTimeoutOrNull(timeoutMillis) {
+                cleanup.await()
+                worker.join()
+            }
+        }
+    }
+}
 
 /**
  * One authenticated final SSH route and the bounded channels opened through it.
@@ -42,6 +81,7 @@ class SshRouteOwner internal constructor(
     private val lifecycleLock = Any()
     private val children = linkedSetOf<Closeable>()
     private var closed = false
+    @Volatile private var shellAgentForwarding: SSHAgentForwarding? = null
 
     // Sessions forward over the route they run on. Without this, every SSH and
     // SSH+tmux session refused forwarding as a "shared SSH route"; the
@@ -50,7 +90,7 @@ class SshRouteOwner internal constructor(
 
     /** Live child count, unlike the endpoint's lifetime count of open attempts. */
     val activeExecChannels: Int
-        get() = synchronized(lifecycleLock) { children.count { it is SshExecStream } }
+        get() = synchronized(lifecycleLock) { children.count { it is SshExecStream || it is RawCommandChannel } }
 
     val isConnected: Boolean
         get() = synchronized(lifecycleLock) { !closed && finalClient.isConnected && finalClient.isAuthenticated }
@@ -60,10 +100,13 @@ class SshRouteOwner internal constructor(
         rows: Int,
         closeRouteOnClose: Boolean = false,
         routeMarker: String? = null,
+        agentForwarding: SSHAgentForwarding? = null,
     ): SshTerminalConnection = acquireSshResource {
         require(columns >= 4 && rows >= 4)
         require(routeMarker == null || ROUTE_MARKER.matches(routeMarker))
-        val session = finalClient.startSession()
+        shellAgentForwarding?.close()
+        shellAgentForwarding = agentForwarding
+        val session = agentForwarding?.openSession(finalClient.connection, ::abortAgentRoute) ?: finalClient.startSession()
         try {
             // LC_* is accepted by the common OpenSSH AcceptEnv policy. Servers
             // that reject it simply leave raw-PTY Agent actions unavailable;
@@ -88,9 +131,11 @@ class SshRouteOwner internal constructor(
                     forwardingRuntimeFactory = forwardingRuntimeFactory,
                     closeRouteOnClose = closeRouteOnClose,
                     routeMarker = acceptedRouteMarker,
+                    agentForwarding = agentForwarding,
                 ),
             )
         } catch (failure: Throwable) {
+            agentForwarding?.close()
             runCatching { session.close() }
             throw failure
         }
@@ -102,33 +147,31 @@ class SshRouteOwner internal constructor(
         closeRouteOnClose: Boolean = false,
         moshViewSession: Boolean = false,
         commandTransform: (String) -> String = { it },
+        agentForwarding: SSHAgentForwarding? = null,
     ): SshTmuxConnection = acquireSshResource {
-        openTmuxControlCommand(
-            commandTransform(tmuxControlCommand(sessionTarget, preserveInitialGeometry, moshViewSession)),
-            closeRouteOnClose,
-        )
-    }
-
-    private fun openTmuxControlCommand(
-        commandText: String,
-        closeRouteOnClose: Boolean = false,
-    ): SshTmuxConnection {
-        require(commandText.isNotBlank() && commandText.length <= MAX_REMOTE_COMMAND_LENGTH)
-        val session = finalClient.startSession()
+        val forwarding = agentForwarding.takeUnless { moshViewSession }
+        shellAgentForwarding?.close()
+        shellAgentForwarding = forwarding
+        val session = forwarding?.openSession(finalClient.connection, ::abortAgentRoute) ?: finalClient.startSession()
         try {
+            val commandText = tmuxControlCommand(sessionTarget, preserveInitialGeometry, moshViewSession,
+                forwarding?.isAccepted, commandTransform)
+            require(commandText.isNotBlank() && commandText.length <= MAX_REMOTE_COMMAND_LENGTH)
             // tmux -CC calls tcgetattr and therefore refuses a non-PTY channel.
             session.allocatePTY("xterm-256color", 80, 24, 0, 0, emptyMap<PTYMode, Int>())
             val command = session.exec(commandText)
-            return register(
+            register(
                 SshTmuxConnection(
-                    owner = this,
+                    owner = this@SshRouteOwner,
                     session = session,
                     command = command,
                     forwardingRuntimeFactory = forwardingRuntimeFactory,
                     closeRouteOnClose = closeRouteOnClose,
+                    agentForwarding = forwarding,
                 ),
             )
         } catch (failure: Throwable) {
+            forwarding?.close()
             runCatching { session.close() }
             throw failure
         }
@@ -185,6 +228,105 @@ class SshRouteOwner internal constructor(
             }
         }
 
+    /** Raw stdout for framed binary protocols; stderr is drained independently. Never dials. */
+    suspend fun executeRawCommand(commandText: String, maximumBytes: Int, stdin: ByteArray? = null): SshRawCommandResult {
+        require(commandText.isNotBlank() && commandText.length <= MAX_BOUND_COMMAND_LENGTH)
+        require(maximumBytes in 1..524288) // bounded document snapshot/load frames (up to 262149 bytes)
+        require(stdin == null || stdin.size <= 1048576)
+        currentCoroutineContext().ensureActive()
+        val child = register(RawCommandChannel())
+        // SSHJ waits separately for OPEN and exec acknowledgements. Run them
+        // inside the same deadline as I/O and publish the session before exec.
+        val worker = rawCommandCleanup.async {
+            val session = finalClient.startSession()
+            if (!child.attach(session)) {
+                runCatching { session.close() }
+                throw CancellationException("SSH command no longer admitted")
+            }
+            val command = session.exec(commandText)
+            if (!child.attachCommand(command)) {
+                if (command !== session) runCatching { command.close() }
+                throw CancellationException("SSH command no longer admitted")
+            }
+            coroutineScope {
+                val output = async(Dispatchers.IO) { command.inputStream.readRawBounded(maximumBytes) }
+                val error = async(Dispatchers.IO) { command.errorStream.readRawBounded(16384) }
+                val input = async(Dispatchers.IO) {
+                    if (stdin != null) command.outputStream.use { it.write(stdin); it.flush() }
+                }
+                input.await()
+                val stdout = output.await()
+                val stderr = error.await()
+                command.join()
+                SshRawCommandResult(stdout.first, stderr.first, command.exitStatus, stdout.second)
+            }
+        }
+        return awaitRawCommandCleanup(worker, rawCommandCleanup) { cancelled -> child.finish(cancelled) }
+    }
+
+    private inner class RawCommandChannel : Closeable {
+        private var closed = false
+        private var session: Session? = null
+        private var command: Session.Command? = null
+        private val finished = CompletableDeferred<Unit>()
+
+        @Synchronized fun attach(value: Session): Boolean {
+            if (closed) return false
+            session = value
+            return true
+        }
+
+        @Synchronized fun attachCommand(value: Session.Command): Boolean {
+            if (closed) return false
+            command = value
+            return true
+        }
+
+        suspend fun finish(cancelled: Boolean) {
+            close(cancelled)
+            finished.await()
+        }
+
+        override fun close() = close(terminate = false)
+
+        private fun close(terminate: Boolean) {
+            val (opened, exec) = synchronized(this) {
+                if (closed) return
+                closed = true
+                session to command
+            }
+            try {
+                // SSHJ's SessionChannel also implements Command while exec is
+                // awaiting its acknowledgement. Signals stay on this channel.
+                val active = exec ?: opened as? Session.Command
+                if (terminate && active != null) {
+                    runCatching { TesseraChannelCancellation.terminate(active, false) }
+                    runCatching { active.join(250, TimeUnit.MILLISECONDS) }
+                    runCatching { TesseraChannelCancellation.terminate(active, true) }
+                }
+                if (exec != null && exec !== opened) runCatching { exec.close() }
+                runCatching { opened?.close() }
+            } finally {
+                release(this)
+                finished.complete(Unit)
+            }
+        }
+    }
+
+    private fun InputStream.readRawBounded(limit: Int): Pair<ByteArray, Boolean> {
+        val output = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(4096)
+        var capped = false
+        while (true) {
+            val count = read(buffer)
+            if (count < 0) break
+            val remaining = limit - output.size()
+            if (remaining > 0) output.write(buffer, 0, minOf(count, remaining))
+            if (count > remaining) capped = true
+        }
+        return output.toByteArray() to capped
+    }
+
     /**
      * Opens a non-PTY exec channel on this authenticated route. The command is
      * intentionally a single safe executable token; structured projector
@@ -205,7 +347,18 @@ class SshRouteOwner internal constructor(
         synchronized(lifecycleLock) { children.remove(child) }
     }
 
+    internal fun abortAgentRoute() {
+        // A final client can be tunneled. Closing the outer real socket first
+        // avoids SSHJ graceful-close locks and wakes every hop's transport.
+        routeResources.filterIsInstance<SSHClient>().forEach { client ->
+            runCatching { client.socket?.close() }
+        }
+        agentRouteCleanup.launch { close() }
+    }
+
     override fun close() {
+        shellAgentForwarding?.close()
+        shellAgentForwarding = null
         val toClose = synchronized(lifecycleLock) {
             if (closed) return
             closed = true
@@ -250,6 +403,7 @@ class SshRouteOwner internal constructor(
     private data class BoundedCommandOutput(val text: String, val overflowed: Boolean)
 
     private companion object {
+        val rawCommandCleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         // Up to three 64 KiB optional shell fields, including nested quote expansion.
         const val MAX_REMOTE_COMMAND_LENGTH = 4 * 1_024 * 1_024
         const val MAX_BOUND_COMMAND_LENGTH = MAX_REMOTE_COMMAND_LENGTH
@@ -350,6 +504,7 @@ class SshExecStream internal constructor(
     private val request: SshExecRequest,
 ) : Closeable {
     private val isClosed = AtomicBoolean(false)
+    private val closeFinished = CompletableDeferred<Unit>()
     private var writtenStdinBytes = 0
 
     fun stdout(): Flow<ByteArray> = boundedChunks(command.inputStream, request.maxStdoutBytes, "stdout")
@@ -382,22 +537,26 @@ class SshExecStream internal constructor(
 
     override fun close() = close(terminate = false)
 
+    internal suspend fun awaitClosed() = closeFinished.await()
+
     private fun close(terminate: Boolean) {
         if (!isClosed.compareAndSet(false, true)) return
-        // Closing an exec channel does not terminate a silent remote child.
-        // Request termination on this channel before waiting for its close;
-        // no signal targets a PID supplied by the host or another channel.
-        if (terminate) {
-            runCatching { TesseraChannelCancellation.terminate(command, false) }
-            // Give cooperative helpers a brief chance to clean up. Keep the
-            // channel open until escalation: after CLOSE a later signal would
-            // address a retired channel. KILL remains scoped to this exec.
-            runCatching { command.join(CANCEL_GRACE_MILLIS, TimeUnit.MILLISECONDS) }
-            runCatching { TesseraChannelCancellation.terminate(command, true) }
-        }
-        runCatching { command.close() }
-        runCatching { session.close() }
-        owner.release(this)
+        try {
+            // Closing an exec channel does not terminate a silent remote child.
+            // Request termination on this channel before waiting for its close;
+            // no signal targets a PID supplied by the host or another channel.
+            if (terminate) {
+                runCatching { TesseraChannelCancellation.terminate(command, false) }
+                // Give cooperative helpers a brief chance to clean up. Keep the
+                // channel open until escalation: after CLOSE a later signal would
+                // address a retired channel. KILL remains scoped to this exec.
+                runCatching { command.join(CANCEL_GRACE_MILLIS, TimeUnit.MILLISECONDS) }
+                runCatching { TesseraChannelCancellation.terminate(command, true) }
+            }
+            runCatching { command.close() }
+            runCatching { session.close() }
+            owner.release(this)
+        } finally { closeFinished.complete(Unit) }
     }
 
     private fun boundedChunks(input: InputStream, limit: Int, stream: String): Flow<ByteArray> = flow {
@@ -432,3 +591,8 @@ class SshExecStream internal constructor(
         const val CANCEL_GRACE_MILLIS = 250L
     }
 }
+
+private val agentRouteCleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+/** Byte-preserving result; no UTF-8 conversion or stream merging. */
+data class SshRawCommandResult(val stdout: ByteArray, val stderr: ByteArray, val exitStatus: Int?, val capped: Boolean)

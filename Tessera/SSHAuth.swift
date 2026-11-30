@@ -263,6 +263,7 @@ final class SSHAuthenticationPolicyStore {
     /// disrupting connections for unrelated model/defaults writes, while a
     /// saved A→B→A sequence is observed at B and cannot reuse A's grant.
     func refreshCurrentPolicies() {
+        SSHAgentAdmission.shared.refreshAuthorities()
         guard let provider else { return }
 
         var invalidated = false
@@ -328,6 +329,7 @@ final class SSHAuthenticationPolicyStore {
     }
 
     func lock() {
+        SSHAgentAdmission.shared.cancelAll()
         isAppLocked = true
         revokeKeyUseAuthorizations()
     }
@@ -336,6 +338,7 @@ final class SSHAuthenticationPolicyStore {
     /// handshakes without presenting or enabling the app lock screen. Scene
     /// backgrounding uses this even when the user explicitly disabled app lock.
     func revokeKeyUseAuthorizations() {
+        SSHAgentAdmission.shared.cancelAll()
         _ = allocateGeneration()
         policies.removeAll()
         BiometricSessionCache.shared.revokeAll()

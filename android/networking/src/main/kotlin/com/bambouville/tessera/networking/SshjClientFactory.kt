@@ -238,6 +238,11 @@ private object AndroidHostKeyAlgorithms {
     ) {
         override fun encode(signature: ByteArray): ByteArray = signature
 
+        // Host keys arrive as SshEd25519PublicKey; Conscrypt verifies with its own key.
+        override fun initVerify(publicKey: PublicKey) {
+            super.initVerify(SshEd25519PublicKey.unwrap(publicKey) as PublicKey)
+        }
+
         override fun verify(signature: ByteArray): Boolean =
             this.signature.verify(extractSig(signature, "ssh-ed25519"))
     }

@@ -40,8 +40,8 @@ extension ModifierNotation {
     /// terminals and editors write it everywhere.
     var label: String {
         switch self {
-        case .glyph: return String(localized: "glyphs")
-        case .words: return String(localized: "words")
+        case .glyph: return String(localized: "Glyphs")
+        case .words: return String(localized: "Words")
         }
     }
 }

@@ -11,9 +11,9 @@
     <string name="program_status_unavailable">estado no disponible</string>
     <string name="program_status_program">programa</string>
     <string name="program_status_programs">programas</string>
-    <string name="program_status_needs_attention">necesita atención</string>
-    <string name="program_status_visit_checks">visitar un panel lo marca como revisado</string>
-    <string name="program_status_open_pane">abrir panel</string>
+    <string name="program_status_needs_attention">Necesita atención</string>
+    <string name="program_status_visit_checks">Visitar un panel lo marca como revisado</string>
+    <string name="program_status_open_pane">Abrir panel</string>
     <plurals name="program_status_count_need_input">
         <item quantity="one">%d necesita entrada</item>
         <item quantity="other">%d necesitan entrada</item>
@@ -44,13 +44,13 @@
         <item quantity="other">%d terminados</item>
         <item quantity="many">%d terminados</item>
     </plurals>
-    <string name="program_status_open_agent_center">abrir el centro de agentes</string>
+    <string name="program_status_open_agent_center">Abrir el centro de agentes</string>
     <string name="program_status_raw_session">sesión simple</string>
     <string name="program_status_window">ventana %1$d</string>
     <string name="program_status_named_window">ventana %1$d «%2$s»</string>
     <string name="program_status_pane">panel %1$s</string>
     <string name="program_status_pane_unavailable">panel no disponible</string>
-    <string name="program_status_all_caught_up">todo al día</string>
+    <string name="program_status_all_caught_up">Todo al día</string>
     <plurals name="program_status_pane_count">
         <item quantity="one">%d panel</item>
         <item quantity="many">%d paneles</item>

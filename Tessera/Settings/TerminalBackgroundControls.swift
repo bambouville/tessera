@@ -28,6 +28,7 @@ struct TerminalBackgroundImageControls: View {
     /// backdrop swaps to a ready file.
     let onBlurChanged: (Double) -> Void
     let onFillModeChanged: (TerminalBackgroundFillMode) -> Void
+    var usesFormRows = false
 
     @State private var photoItem: PhotosPickerItem? = nil
     @State private var showFileImporter = false
@@ -43,6 +44,36 @@ struct TerminalBackgroundImageControls: View {
     private static let previewBlurScale: Double = 0.25
 
     var body: some View {
+        Group {
+            if usesFormRows { formRows }
+            else { inlineControls }
+        }
+    }
+
+    private func loadPhoto(_ newItem: PhotosPickerItem?) {
+        guard let newItem else { return }
+        Task { @MainActor in
+            defer { photoItem = nil }
+            guard let data = try? await newItem.loadTransferable(type: Data.self) else {
+                NSLog("[TerminalBackground] photo pick: loadTransferable failed")
+                return
+            }
+            onImport(data)
+        }
+    }
+
+    private func importFile(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            NSLog("[TerminalBackground] file pick: unreadable %@", url.lastPathComponent)
+            return
+        }
+        onImport(data)
+    }
+
+    private var inlineControls: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let imageID, let image = TerminalBackgroundImageStore.image(id: imageID) {
                 previewCard(imageID: imageID, image: image)
@@ -50,22 +81,24 @@ struct TerminalBackgroundImageControls: View {
 
             HStack(spacing: 8) {
                 PhotosPicker(selection: $photoItem, matching: .images) {
-                    pickerLabel("choose photo")
+                    pickerLabel("Choose Photo")
                 }
                 .buttonStyle(.plain)
+                .onChange(of: photoItem) { _, item in loadPhoto(item) }
 
-                Btn("choose file", style: .default, compact: true) {
+                Btn("Choose File", style: .default, compact: true) {
                     showFileImporter = true
                 }
+                .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.image], onCompletion: importFile)
 
                 if imageID != nil {
-                    Btn("remove", style: .danger, compact: true, action: onRemove)
+                    Btn("Remove", style: .danger, compact: true, action: onRemove)
                 }
             }
 
             if imageID == nil {
-                Text("pick a picture from photos or files — it's downsampled and stored inside the app; the original is never referenced again.")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Pick a picture from photos or files — it's downsampled and stored inside the app; the original is never referenced again.")
+                    .font(.body)
                     .foregroundStyle(T.fgDim)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -74,29 +107,30 @@ struct TerminalBackgroundImageControls: View {
                 fillRow
             }
         }
-        .onChange(of: photoItem) { _, newItem in
-            guard let newItem else { return }
-            Task { @MainActor in
-                defer { photoItem = nil }
-                guard let data = try? await newItem.loadTransferable(type: Data.self) else {
-                    NSLog("[TerminalBackground] photo pick: loadTransferable failed")
-                    return
+    }
+
+    private var formRows: some View {
+        Group {
+            if let imageID, let image = TerminalBackgroundImageStore.image(id: imageID) {
+                previewCard(imageID: imageID, image: image)
+            }
+            PhotosPicker("Choose Photo", selection: $photoItem, matching: .images)
+                .onChange(of: photoItem) { _, item in loadPhoto(item) }
+            Button("Choose File") { showFileImporter = true }
+                .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.image], onCompletion: importFile)
+            if imageID != nil {
+                Button("Remove", role: .destructive, action: onRemove)
+                dimRow
+                blurRow
+                Picker("Fill", selection: Binding(get: { fillMode }, set: onFillModeChanged)) {
+                    Text("Fill").tag(TerminalBackgroundFillMode.fill)
+                    Text("Fit").tag(TerminalBackgroundFillMode.fit)
                 }
-                onImport(data)
+                .pickerStyle(.menu)
+            } else {
+                Text("Pick a picture from photos or files — it's downsampled and stored inside the app; the original is never referenced again.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-        }
-        .fileImporter(
-            isPresented: $showFileImporter,
-            allowedContentTypes: [.image]
-        ) { result in
-            guard case .success(let url) = result else { return }
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            guard let data = try? Data(contentsOf: url) else {
-                NSLog("[TerminalBackground] file pick: unreadable %@", url.lastPathComponent)
-                return
-            }
-            onImport(data)
         }
     }
 
@@ -106,7 +140,7 @@ struct TerminalBackgroundImageControls: View {
     /// label view, not a Button.
     private func pickerLabel(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(Typography.tesseraMono(size: 13))
+            .font(Typography.ui(size: 13))
             .foregroundStyle(T.fg)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -140,7 +174,7 @@ struct TerminalBackgroundImageControls: View {
                     Text(verbatim: "-rw-r--r--  readme.md")
                         .foregroundStyle(theme.fg.opacity(0.6))
                 }
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.code(size: 11))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(12)
             }
@@ -156,7 +190,7 @@ struct TerminalBackgroundImageControls: View {
                         .foregroundStyle(T.fgDim)
                 }
             }
-            .font(Typography.tesseraMono(size: 11))
+            .font(.body.monospacedDigit())
             .padding(.vertical, 8)
             .padding(.horizontal, 12)
             .background(T.panelBg)
@@ -176,12 +210,12 @@ struct TerminalBackgroundImageControls: View {
     private var dimRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("dim")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Dim")
+                    .font(.body)
                     .foregroundStyle(T.fgMuted)
                 Spacer()
                 Text(verbatim: "\(Int((dim * 100).rounded()))%")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body.monospacedDigit())
                     .foregroundStyle(T.fgMuted)
             }
             Slider(
@@ -189,8 +223,8 @@ struct TerminalBackgroundImageControls: View {
                 in: 0...0.85
             )
             .tint(T.accent)
-            Text("higher keeps text readable; 0% shows the photo untouched.")
-                .font(Typography.tesseraMono(size: 11))
+            Text("Higher keeps text readable; 0% shows the photo untouched.")
+                .font(.body)
                 .foregroundStyle(T.fgDim)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -199,12 +233,12 @@ struct TerminalBackgroundImageControls: View {
     private var blurRow: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("blur")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Blur")
+                    .font(.body)
                     .foregroundStyle(T.fgMuted)
                 Spacer()
                 Text("\(Int((draggingBlur ?? blur).rounded())) pt")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(.body.monospacedDigit())
                     .foregroundStyle(T.fgMuted)
             }
             Slider(
@@ -245,12 +279,12 @@ struct TerminalBackgroundImageControls: View {
 
     private var fillRow: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("fill")
-                .font(Typography.tesseraMono(size: 11))
+            Text("Fill")
+                .font(.body)
                 .foregroundStyle(T.fgMuted)
             HStack(spacing: 8) {
-                fillButton(.fill, label: "fill")
-                fillButton(.fit, label: "fit")
+                fillButton(.fill, label: "Fill")
+                fillButton(.fit, label: "Fit")
             }
             .frame(maxWidth: 220)
         }
@@ -264,7 +298,7 @@ struct TerminalBackgroundImageControls: View {
             action: { onFillModeChanged(mode) }
         ) {
             Text(label)
-                .font(Typography.tesseraMono(size: 13, weight: isSelected ? .semibold : .regular))
+                .font(Typography.ui(size: 13, weight: isSelected ? .semibold : .regular))
         }
     }
 }

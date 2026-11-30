@@ -272,8 +272,7 @@ final class TerminalKeyboardHandoffTests: XCTestCase {
 
         XCTAssertTrue(fixture.state.handoff === handoff)
         XCTAssertTrue(handoff.isSpent)
-        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - handoff.issuedAt, handoff.validity,
-                          "this case must exercise consumption before the handoff expires")
+        XCTAssertEqual(handoff.spentBy, .consumed, "this case must exercise consumption, not expiry")
         XCTAssertEqual(fixture.state.mountCount, 1)
     }
 
@@ -286,9 +285,8 @@ final class TerminalKeyboardHandoffTests: XCTestCase {
         XCTAssertTrue(fixture.state.suppressed)
         assertFieldKeepsFocus(fixture)
         let handoff = try XCTUnwrap(fixture.state.handoff)
+        // isLive already proves the window hadn't expired when suppression held.
         XCTAssertTrue(handoff.isLive, "suppression must block an otherwise live handoff")
-        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - handoff.issuedAt, handoff.validity,
-                          "this case must exercise suppression before the handoff expires")
     }
 
     func testCoveringSheetYieldsFocusOnceAndReturnsItOnClose() throws {
@@ -429,8 +427,7 @@ final class TerminalKeyboardHandoffTests: XCTestCase {
         XCTAssertFalse(firstTerminal.isFirstResponder)
         XCTAssertFalse(secondTerminal.isFirstResponder,
                        "surface B must not replay a handoff consumed by surface A")
-        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - handoff.issuedAt, handoff.validity,
-                          "this case must exercise shared consumption before expiry")
+        XCTAssertEqual(handoff.spentBy, .consumed, "this case must exercise shared consumption, not expiry")
     }
 
     func testNewTextInputRevokesPaletteHandoffBeforeTerminalReclaim() throws {
@@ -450,10 +447,9 @@ final class TerminalKeyboardHandoffTests: XCTestCase {
         XCTAssertTrue(fixture.secondField.isFirstResponder)
         XCTAssertTrue(handoff.isSpent, "a new text input must revoke the palette handoff")
         XCTAssertFalse(handoff.isLive)
-        // The palette's own window: measured where revocation is checked, since
-        // the settle below can outlast it on a loaded simulator.
-        XCTAssertLessThan(ProcessInfo.processInfo.systemUptime - handoff.issuedAt, handoff.validity,
-                          "this case must exercise editing revocation before expiry")
+        // The reason, not the clock: becoming first responder took 1.8 s on a
+        // loaded simulator (gate33), past the 1 s window.
+        XCTAssertEqual(handoff.spentBy, .revokedByEditing, "this case must exercise editing revocation, not expiry")
 
         fixture.state.suppressed = false
         fixture.state.updateID += 1

@@ -1,5 +1,13 @@
 {
-  "Back — session keeps running": {
+  "Retry": {
+    "de": "Wiederholen",
+    "es": "Reintentar",
+    "fr": "Réessayer",
+    "ja": "再試行",
+    "zh-Hans": "重试",
+    "zh-Hant": "重試"
+  },
+  "Back — Session Keeps Running": {
     "de": "Zurück – die Sitzung läuft weiter",
     "es": "Atrás: la sesión sigue en marcha",
     "fr": "Retour — la session continue de tourner",
@@ -7,15 +15,16 @@
     "zh-Hans": "返回 —— 会话继续运行",
     "zh-Hant": "返回 —— 工作階段繼續執行"
   },
-  "Find in terminal": {
+  "Find in Terminal": {
     "de": "Im Terminal suchen",
     "es": "Buscar en el terminal",
     "fr": "Rechercher dans le terminal",
     "ja": "ターミナル内を検索",
     "zh-Hans": "在终端中查找",
-    "zh-Hant": "在終端機中尋找"
+    "zh-Hant": "在終端機中尋找",
+    "en": "Find in Terminal"
   },
-  "Switch session, window, or pane": {
+  "Switch Session, Window, or Pane": {
     "de": "Sitzung, Fenster oder Bereich wechseln",
     "es": "Cambiar de sesión, ventana o panel",
     "fr": "Changer de session, de fenêtre ou de volet",
@@ -87,7 +96,7 @@
     "zh-Hans": "正在安装 shell 集成…",
     "zh-Hant": "正在安裝 shell 整合…"
   },
-  "Agent integration": {
+  "Agent Integration": {
     "de": "Agenten-Integration",
     "es": "Integración del agente",
     "fr": "Intégration de l'agent",
@@ -95,7 +104,7 @@
     "zh-Hans": "智能体集成",
     "zh-Hant": "智慧體整合"
   },
-  "Install and enable integration?": {
+  "Install and Enable Integration?": {
     "de": "Integration installieren und aktivieren?",
     "es": "¿Instalar y activar la integración?",
     "fr": "Installer et activer l'intégration ?",
@@ -103,7 +112,7 @@
     "zh-Hans": "要安装并启用集成吗？",
     "zh-Hant": "要安裝並啟用整合嗎？"
   },
-  "Install agent integration?": {
+  "Install Agent Integration?": {
     "de": "Agenten-Integration installieren?",
     "es": "¿Instalar la integración del agente?",
     "fr": "Installer l'intégration de l'agent ?",
@@ -111,7 +120,7 @@
     "zh-Hans": "要安装智能体集成吗？",
     "zh-Hant": "要安裝智慧體整合嗎？"
   },
-  "Enable integration here?": {
+  "Enable Integration Here?": {
     "de": "Integration hier aktivieren?",
     "es": "¿Activar la integración aquí?",
     "fr": "Activer l'intégration ici ?",
@@ -119,7 +128,7 @@
     "zh-Hans": "要在这里启用集成吗？",
     "zh-Hant": "要在這裡啟用整合嗎？"
   },
-  "Enable integration automatically?": {
+  "Enable Integration Automatically?": {
     "de": "Integration automatisch aktivieren?",
     "es": "¿Activar la integración automáticamente?",
     "fr": "Activer l'intégration automatiquement ?",
@@ -127,7 +136,7 @@
     "zh-Hans": "要自动启用集成吗？",
     "zh-Hant": "要自動啟用整合嗎？"
   },
-  "Check agent integration?": {
+  "Check Agent Integration?": {
     "de": "Agenten-Integration prüfen?",
     "es": "¿Comprobar la integración del agente?",
     "fr": "Vérifier l'intégration de l'agent ?",
@@ -135,7 +144,7 @@
     "zh-Hans": "要检查智能体集成吗？",
     "zh-Hant": "要檢查智慧體整合嗎？"
   },
-  "Retry integration check?": {
+  "Retry Integration Check?": {
     "de": "Prüfung der Integration wiederholen?",
     "es": "¿Reintentar la comprobación de la integración?",
     "fr": "Refaire la vérification de l'intégration ?",
@@ -143,7 +152,7 @@
     "zh-Hans": "要重试集成检查吗？",
     "zh-Hant": "要重試整合檢查嗎？"
   },
-  "Install and enable": {
+  "Install and Enable": {
     "de": "Installieren und aktivieren",
     "es": "Instalar y activar",
     "fr": "Installer et activer",
@@ -151,7 +160,7 @@
     "zh-Hans": "安装并启用",
     "zh-Hant": "安裝並啟用"
   },
-  "Enable automatically": {
+  "Enable Automatically": {
     "de": "Automatisch aktivieren",
     "es": "Activar automáticamente",
     "fr": "Activer automatiquement",
@@ -166,14 +175,6 @@
     "ja": "確認",
     "zh-Hans": "检查",
     "zh-Hant": "檢查"
-  },
-  "Retry": {
-    "de": "Wiederholen",
-    "es": "Reintentar",
-    "fr": "Réessayer",
-    "ja": "再試行",
-    "zh-Hans": "重试",
-    "zh-Hant": "重試"
   },
   "tmux not available on remote host — multi-window features disabled": {
     "de": "tmux ist auf dem entfernten Host nicht verfügbar – Mehrfenster-Funktionen deaktiviert",
@@ -199,10 +200,10 @@
     "zh-Hans": "tmux 始终没有启动 —— 显示纯 shell（详情见下方终端）",
     "zh-Hant": "tmux 始終沒有啟動 —— 顯示純 shell（詳細資訊見下方終端機）"
   },
-  "this host starts its own tmux at login — showing that session as a plain terminal": {
+  "This host starts its own tmux at login — showing that session as a plain terminal": {
     "de": "Dieser Host startet beim Login sein eigenes tmux – diese Sitzung wird als einfaches Terminal angezeigt",
-    "es": "este host arranca su propio tmux al iniciar sesión: se muestra esa sesión como un terminal simple",
-    "fr": "cet hôte démarre son propre tmux à la connexion — cette session est affichée comme un terminal simple",
+    "es": "Este host arranca su propio tmux al iniciar sesión: se muestra esa sesión como un terminal simple",
+    "fr": "Cet hôte démarre son propre tmux à la connexion — cette session est affichée comme un terminal simple",
     "ja": "このホストはログイン時に独自の tmux を起動します — そのセッションを素のターミナルとして表示します",
     "zh-Hans": "此主机在登录时会自行启动 tmux —— 将该会话作为纯终端显示",
     "zh-Hant": "此主機在登入時會自行啟動 tmux —— 將該工作階段作為純終端機顯示"

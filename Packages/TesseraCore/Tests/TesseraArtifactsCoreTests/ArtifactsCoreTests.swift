@@ -17,14 +17,15 @@ final class TesseraArtifactsCoreTests: XCTestCase {
         XCTAssertEqual(reduce(reduction.state, .open(anotherHost, nowMillis: 21)).state.tabs.count, 3)
     }
 
-    func testPagesDeduplicateBySchemeAndPortAndReturnNavigation() {
+    func testDifferentPathsQueriesAndSchemesOpenSeparatePageTabs() {
         let state = open("a", .page(scheme: "HTTP", port: 5173, path: "/a#old"), now: 1)
         let reduction = reduce(state, .open(request("b", .page(scheme: "http", port: 5173, path: "/b?q#new")), nowMillis: 2))
-        XCTAssertEqual(reduction.state.tabs.count, 1)
-        XCTAssertEqual(reduction.focusedTabID, "a")
+        XCTAssertEqual(reduction.state.tabs.count, 2)
+        XCTAssertEqual(reduction.focusedTabID, "b")
         XCTAssertEqual(reduction.navigatedPath, "/b?q#new")
-        XCTAssertEqual(reduction.state.tabs[0].target.path, "/b?q#new")
-        XCTAssertEqual(open("c", .page(scheme: "https", port: 5173, path: "/b"), now: 3, state: reduction.state).tabs.count, 2)
+        XCTAssertEqual(reduction.state.tabs[0].target.path, "/a#old")
+        XCTAssertEqual(open("c", .page(scheme: "https", port: 5173, path: "/b"), now: 3, state: reduction.state).tabs.count, 3)
+        XCTAssertEqual(open("query", .page(scheme: "http", port: 5173, path: "/b?other#new"), now: 3, state: reduction.state).tabs.count, 3)
     }
 
     func testNewTabsAreAlwaysNewEvenBesideTheSamePortOrTheIdenticalLocation() {
@@ -43,19 +44,118 @@ final class TesseraArtifactsCoreTests: XCTestCase {
         XCTAssertEqual(reduce(state, .open(request("file", .file(path: "/b"), newTab: true), nowMillis: 6)).state, state)
     }
 
-    func testAutomaticOpensFocusTheExactLocationThenTheMostRecentPortTab() {
+    func testAutomaticPageOpensFocusWithoutNavigationOrMoveOnlyTheFragment() {
         var state = open("root", .page(scheme: "http", port: 8001, path: "/"), now: 1)
-        state = reduce(state, .open(request("laptop", .page(scheme: "http", port: 8001, path: "/laptop.html"), newTab: true), nowMillis: 2)).state
+        state = open("laptop", .page(scheme: "http", port: 8001, path: "/laptop.html?q#one"), now: 2, state: state)
         state = reduce(state, .select(tabID: "root", nowMillis: 3)).state
-        let exact = reduce(state, .open(request("ignored", .page(scheme: "http", port: 8001, path: "/laptop.html")), nowMillis: 4))
+        let exact = reduce(state, .open(request("ignored", .page(scheme: "http", port: 8001, path: "/laptop.html?q#one")), nowMillis: 4))
         XCTAssertEqual(exact.focusedTabID, "laptop")
         XCTAssertEqual(exact.state.tabs.count, 2)
-        XCTAssertEqual(exact.navigatedPath, "/laptop.html")
-        // Another route on the port navigates the port tab viewed last.
-        let other = reduce(exact.state, .open(request("ignored", .page(scheme: "http", port: 8001, path: "/other")), nowMillis: 5))
-        XCTAssertEqual(other.focusedTabID, "laptop")
-        XCTAssertEqual(other.state.tabs.map(\.target.path), ["/", "/other"])
-        XCTAssertEqual(open("ignored", .file(path: "/a"), now: 6, state: open("a", .file(path: "/a"), now: 5)).tabs.count, 1)
+        XCTAssertNil(exact.navigatedPath, "preserve the live reader and scroll position")
+        let fragment = reduce(exact.state, .open(request("ignored", .page(scheme: "http", port: 8001, path: "/laptop.html?q#two")), nowMillis: 5))
+        XCTAssertEqual(fragment.focusedTabID, "laptop")
+        XCTAssertEqual(fragment.state.tabs.count, 2)
+        XCTAssertEqual(fragment.navigatedPath, "/laptop.html?q#two")
+        let other = reduce(fragment.state, .open(request("other", .page(scheme: "http", port: 8001, path: "/other")), nowMillis: 6))
+        XCTAssertEqual(other.focusedTabID, "other")
+        XCTAssertEqual(other.state.tabs.map(\.target.path), ["/", "/laptop.html?q#two", "/other"])
+    }
+
+    func testAutomaticOpensMatchCommittedPageAndWebLocationsAndKeepHostIsolation() throws {
+        for isPage in [true, false] {
+            func target(_ path: String) -> ArtifactsTarget {
+                isPage ? .page(scheme: "http", port: 8001, path: path)
+                    : .web(url: "http://localhost:8001" + path, throughHost: false)
+            }
+            var state = open("a", target("/a"), now: 1)
+            state = reduce(state, .webNavigationCommitted(tabID: "a", url: "http://localhost:8001/b?q#one", nowMillis: 2)).state
+            XCTAssertEqual(state.tabs[0].target, target("/a"), "a commit must not retarget or reload its native viewer")
+            state = ArtifactsPersistence.decode(ArtifactsPersistence.encode(state))
+            let exact = reduce(state, .open(request("ignored", target("/b?q#one")), nowMillis: 3))
+            XCTAssertEqual(exact.focusedTabID, "a")
+            XCTAssertNil(exact.navigatedPath)
+            XCTAssertEqual(exact.state.tabs[0].currentURL, "http://localhost:8001/b?q#one")
+            let old = reduce(exact.state, .open(request("old", target("/a")), nowMillis: 4))
+            XCTAssertEqual(old.state.tabs.count, 2)
+            XCTAssertEqual(old.focusedTabID, "old")
+            let fragment = reduce(old.state, .open(request("ignored", target("/b?q#two")), nowMillis: 5))
+            XCTAssertEqual(fragment.focusedTabID, "a")
+            XCTAssertEqual(fragment.navigatedPath, target("/b?q#two").path)
+            XCTAssertEqual(reduce(fragment.state, .open(request("host2", target("/b?q#two"), host: "h2"), nowMillis: 6)).state.tabs.count, 3)
+            let explicit = reduce(state, .open(request("explicit", target("/b?q#one"), newTab: true), nowMillis: 7))
+            XCTAssertEqual(explicit.focusedTabID, "explicit")
+            XCTAssertNotNil(explicit.navigatedPath)
+        }
+    }
+
+    func testAutomaticWebOpensCanonicalizeBrowserCommittedLocations() {
+        for (requested, committed) in [
+            ("https://example.org", "https://example.org/"),
+            ("HTTPS://EXAMPLE.ORG/docs?q=%2F#one", "https://example.org/docs?q=%2F#one"),
+            ("https://example.org:443", "https://example.org/"),
+            ("http://EXAMPLE.ORG:80?x=1#one", "http://example.org/?x=1#one"),
+        ] {
+            for useCommit in [false, true] {
+                var state = open("root", .web(url: useCommit ? requested : committed, throughHost: false), now: 1)
+                if useCommit { state = reduce(state, .webNavigationCommitted(tabID: "root", url: committed, nowMillis: 2)).state }
+                let exact = reduce(state, .open(request("ignored", .web(url: requested, throughHost: false)), nowMillis: 3))
+                XCTAssertEqual(exact.state.tabs.count, 1, requested)
+                XCTAssertEqual(exact.focusedTabID, "root", requested)
+                XCTAssertNil(exact.navigatedPath, "equivalent browser spellings must preserve reading place: " + requested)
+                let destination = ArtifactsPaths.withoutFragment(requested) + "#two"
+                let anchor = reduce(exact.state, .open(request("ignored", .web(url: destination, throughHost: false)), nowMillis: 4))
+                XCTAssertEqual(anchor.state.tabs.count, 1, requested)
+                XCTAssertEqual(anchor.focusedTabID, "root", requested)
+                XCTAssertEqual(anchor.navigatedPath, ArtifactsTarget.web(url: destination, throughHost: false).normalized.path)
+            }
+        }
+    }
+
+    func testCanonicalWebIdentityKeepsPathsQueriesPortsSchemesAndHostModeDistinct() {
+        let state = open("doc", .web(url: "https://example.org/docs?q=1#one", throughHost: false), now: 1)
+        for url in ["https://example.org/docs/?q=1", "https://example.org/docs?q=2", "https://example.org/docs",
+                    "https://example.org/d%6Fcs?q=1", "https://example.org/docs?q=%31",
+                    "https://example.org:8443/docs?q=1", "http://example.org/docs?q=1", "https://other.org/docs?q=1"] {
+            XCTAssertEqual(open("other", .web(url: url, throughHost: false), now: 2, state: state).tabs.count, 2, url)
+        }
+        let privateState = open("direct", .web(url: "http://box.internal", throughHost: false), now: 1)
+        XCTAssertEqual(open("host", .web(url: "http://BOX.internal:80/", throughHost: true), now: 2, state: privateState).tabs.count, 2)
+        // Exact-fragment preference must use the canonical location too.
+        let copies = reduce(state, .open(request("recent", .web(url: "https://example.org/docs?q=1#two", throughHost: false), newTab: true), nowMillis: 2)).state
+        XCTAssertEqual(copies.tabs.count, 2)
+        let exact = reduce(copies, .open(request("ignored", .web(url: "HTTPS://EXAMPLE.ORG:443/docs?q=1#one", throughHost: false)), nowMillis: 3))
+        XCTAssertEqual(exact.focusedTabID, "doc")
+        XCTAssertNil(exact.navigatedPath)
+    }
+
+    func testAutomaticPageOpensTreatAnEmptyRootPathAsSlash() {
+        for path in ["", "?q=1", "#one", "?q=1#one"] {
+            var state = open("root", .page(scheme: "http", port: 8001, path: path), now: 1)
+            state = reduce(state, .webNavigationCommitted(tabID: "root", url: "http://localhost:8001/" + path, nowMillis: 2)).state
+            let exact = reduce(state, .open(request("ignored", .page(scheme: "http", port: 8001, path: path)), nowMillis: 3))
+            XCTAssertEqual(exact.state.tabs.count, 1)
+            XCTAssertNil(exact.navigatedPath)
+            let anchor = reduce(exact.state, .open(request("ignored", .page(scheme: "http", port: 8001, path: ArtifactsPaths.withoutFragment(path) + "#two")), nowMillis: 4))
+            XCTAssertEqual(anchor.focusedTabID, "root")
+            XCTAssertEqual(anchor.navigatedPath, "/" + ArtifactsPaths.withoutFragment(path) + "#two")
+        }
+        let state = open("doc", .page(scheme: "http", port: 8001, path: "/docs"), now: 1)
+        for path in ["/docs/", "/docs?q=1"] {
+            XCTAssertEqual(open("other", .page(scheme: "http", port: 8001, path: path), now: 2, state: state).tabs.count, 2)
+        }
+    }
+
+    func testPageCommitsRejectOtherOriginsAndLegacyStateStillDecodes() throws {
+        let legacy = #"{"version":1,"tabs":[{"id":"a","hostID":"h1","hostLabel":"dev","target":{"type":"page","scheme":"http","port":8001,"path":"/a"},"kind":"pages","title":"page","origin":"terminalLink","openedAt":1,"viewedAt":1,"pinned":false,"unseenChange":false}],"selectedID":"a","filter":"all","tabCap":64}"#
+        let state = ArtifactsPersistence.decode(Data(legacy.utf8))
+        XCTAssertEqual(state.tabs.count, 1)
+        XCTAssertNil(state.tabs[0].currentURL)
+        for address in ["http://localhost:8002/b", "https://localhost:8001/b", "http://example.com:8001/b", "file:///b"] {
+            XCTAssertEqual(reduce(state, .webNavigationCommitted(tabID: "a", url: address, nowMillis: 2)).state, state)
+        }
+        for address in ["http://localhost:8001/b", "http://127.0.0.1:8001/b", "http://[::1]:8001/b"] {
+            XCTAssertEqual(reduce(state, .webNavigationCommitted(tabID: "a", url: address, nowMillis: 2)).state.tabs[0].currentURL, address)
+        }
     }
 
     func testNavigateRetargetsAPageOrFileTabInPlaceButNeverAChange() {
@@ -413,7 +513,7 @@ final class TesseraArtifactsCoreTests: XCTestCase {
         XCTAssertEqual(ArtifactsQuickOpen.suggestions("?cafe", state: .init(), context: context, recents: unicode).count, 2)
     }
 
-    func testSuggestionsRetainDistinctSnapshotsAndNavigateExistingPort() {
+    func testSuggestionsRetainDistinctSnapshotsAndOpenAnotherPageOnThePort() {
         var state = open("file", .file(path: "/a.md"), now: 1)
         state = open("edit1", .change(path: "/a.md", diff: "+a", summary: "first"), now: 2, state: state)
         state = open("edit2", .change(path: "/a.md", diff: "+b", summary: "second"), now: 3, state: state)
@@ -426,6 +526,11 @@ final class TesseraArtifactsCoreTests: XCTestCase {
         XCTAssertEqual(pages.count, 1)
         XCTAssertEqual(pages.first?.kind, .openTab)
         XCTAssertEqual(pages.first?.intent, .page(hostID: "h1", scheme: "http", port: 5173, path: "/new?q#z"))
+        XCTAssertNil(pages.first?.tabID, "a different document must go through automatic open, not switch blindly")
+        state = reduce(state, .webNavigationCommitted(tabID: "page", url: "http://localhost:5173/new?q#z", nowMillis: 5)).state
+        XCTAssertEqual(ArtifactsQuickOpen.suggestions(":5173/new?q#z", state: state, context: context, recents: []).first?.tabID, "page")
+        XCTAssertNil(ArtifactsQuickOpen.suggestions(":5173/old", state: state, context: context, recents: []).first?.tabID)
+        XCTAssertNil(ArtifactsQuickOpen.suggestions(":5173/new?q#other", state: state, context: context, recents: []).first?.tabID)
     }
 
     func testEmptyQuickOpenOffersEveryRunningWebForwardAheadOfTabs() {

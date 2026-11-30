@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_sign_in">以 %1$s 身份登录</string>
+    <string name="agent_sign_data">签署数据（%1$s）</string>
+    <string name="agent_sign_unknown">签署无法识别的数据</string>
+    <string name="agent_approval_description">%1$s\n主机：%2$s（%3$s）\n密钥：%4$s</string>
+    <string name="agent_approval_title">批准 SSH 签名</string>
+    <string name="agent_prompt_host">主机：%1$s（%2$s）</string>
+    <string name="agent_prompt_key">密钥：%1$s</string>
+    <string name="agent_prompt_claim">主机请求：%1$s</string>
+</resources>

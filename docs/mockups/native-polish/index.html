@@ -1,0 +1,973 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera — native polish</title>
+<style>
+  @font-face{font-family:"JetBrains Mono";
+    src:url("../../../SharedAssets/fonts/font/jetbrains_mono.ttf") format("truetype");
+    font-weight:100 800;font-display:swap}
+  :root{
+    /* DesignTokens dark */
+    --bg:#000; --panel:#0A0A0A; --input:#141414; --input-soft:#1C1C1E; --chrome-solid:#1C1C1E;
+    --fg:#FFF; --fg-muted:rgba(235,235,245,.60); --fg-dim:rgba(235,235,245,.35); --fg-faint:rgba(235,235,245,.18);
+    --accent:#5B9FFF; --accent-soft:rgba(91,159,255,.14);
+    --green:#30D158; --red:#FF453A; --amber:#FF9F0A;
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.14);
+    --sidebar-tint:rgba(210,210,214,.18);
+    /* system fills used by the proposal */
+    --fill:rgba(118,118,128,.24); --fill2:rgba(118,118,128,.16); --row:#2C2C2E; --grouped:#1C1C1E;
+    --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro","Helvetica Neue",sans-serif;
+    --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro","Helvetica Neue",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:#17181b;color:var(--fg);font-family:var(--sans);-webkit-font-smoothing:antialiased}
+  svg.i{width:1em;height:1em;display:inline-block;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+  svg.i.f{fill:currentColor;stroke:none}
+
+  /* ---------- page ---------- */
+  .page{max-width:1780px;margin:0 auto;padding:36px 28px 80px}
+  .mast h1{font:600 26px/1.2 var(--display);letter-spacing:-.2px}
+  .mast p{color:var(--fg-muted);font-size:14px;line-height:1.6;margin-top:6px;max-width:980px}
+  .specbar{display:grid;grid-template-columns:repeat(5,1fr);gap:1px;margin-top:20px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--border)}
+  .specbar>div{background:#111214;padding:12px 14px}
+  .specbar .k{font-size:11px;color:var(--fg-dim);letter-spacing:.3px}
+  .specbar .v{font-size:13.5px;margin-top:4px;line-height:1.4}
+  .specbar .n{font-size:11.5px;color:var(--fg-dim);margin-top:4px;line-height:1.5}
+  .oq{margin-top:18px;border:1px solid rgba(255,159,10,.35);border-radius:12px;background:rgba(255,159,10,.05);padding:14px 16px}
+  .oq h2{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:var(--amber);font-weight:600}
+  .oq ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:12px 28px}
+  .oq li{font-size:13px;line-height:1.55;color:#d5d5dc;padding-left:28px;position:relative}
+  .oq li .qn{position:absolute;left:0;top:1px;width:19px;height:19px;border-radius:10px;border:1px dashed var(--amber);color:var(--amber);font-size:11px;display:flex;align-items:center;justify-content:center}
+  .oq li span.o{display:block;color:#9a9aa2;font-size:12px;margin-top:3px}
+  .oq li span.o b{color:var(--amber);font-weight:500}
+  nav.toc{display:flex;gap:8px;flex-wrap:wrap;margin-top:18px}
+  nav.toc a{color:var(--fg-muted);text-decoration:none;font-size:12.5px;border:1px solid var(--border-strong);border-radius:999px;padding:5px 12px}
+  nav.toc a:hover{color:var(--fg);background:var(--fill2)}
+  .modes{display:inline-flex;margin-left:auto;border:1px solid var(--border-strong);border-radius:999px;overflow:hidden}
+  .modes button{background:none;border:0;color:var(--fg-muted);font:500 12.5px var(--sans);padding:5px 12px;cursor:pointer}
+  .modes button.on{background:var(--fill);color:var(--fg)}
+
+  section.board{margin-top:46px}
+  section.board>h2{font:600 19px/1.3 var(--display)}
+  section.board>h2 .num{color:var(--fg-dim);font-weight:500;margin-right:8px}
+  section.board>.lede{color:var(--fg-muted);font-size:13.5px;margin-top:4px;line-height:1.55;max-width:1100px}
+  .pair{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:14px;align-items:start}
+  body.only-before .pair figure.after, body.only-after .pair figure.before{display:none}
+  body.only-before .pair, body.only-after .pair{grid-template-columns:1fr}
+  figure{min-width:0}
+  figure>.cap{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg-dim);margin-bottom:8px}
+  figure>.cap b{font-weight:600;color:var(--fg-muted);letter-spacing:.4px;text-transform:uppercase;font-size:11px}
+  figure.after>.cap b{color:var(--accent)}
+  .shot{border-radius:14px;overflow:hidden;background:#000;box-shadow:0 0 0 1px var(--border-strong)}
+  .shot img{display:block;width:100%;height:auto}
+  .shot.missing{aspect-ratio:1376/1032;display:flex;align-items:center;justify-content:center;color:var(--fg-dim);font-size:13px}
+  .stage{position:relative;border-radius:14px;overflow:hidden;box-shadow:0 0 0 1px var(--border-strong);background:#000;width:fit-content;max-width:100%}
+  .changes{list-style:none;margin-top:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px 26px}
+  .changes li{font-size:13px;line-height:1.5;color:#d8d8de;padding-left:26px;position:relative}
+  .changes li .m{position:absolute;left:0;top:1px}
+  .changes li .apple{display:block;color:var(--fg-dim);font-size:12px}
+  .m{width:18px;height:18px;border-radius:9px;background:var(--accent);color:#000;font:700 11px/18px var(--sans);text-align:center;display:inline-block}
+  .mk{position:absolute;z-index:40;width:30px;height:30px;border-radius:15px;background:var(--accent);color:#000;font:700 17px/30px var(--sans);text-align:center;box-shadow:0 0 0 3px rgba(0,0,0,.55)}
+  .qmark{position:absolute;z-index:41;border:2px dashed var(--amber);border-radius:16px;pointer-events:none}
+  .qmark span{position:absolute;top:-14px;left:-14px;width:28px;height:28px;border-radius:14px;background:#17181b;border:2px dashed var(--amber);color:var(--amber);font:700 14px/24px var(--sans);text-align:center}
+
+  /* ---------- device frames (logical points, zoomed) ---------- */
+  .ipad{position:relative;width:1376px;height:1032px;background:#000;overflow:hidden;font-family:var(--sans);color:var(--fg)}
+  .phone{position:relative;width:402px;height:874px;background:#000;overflow:hidden;border-radius:56px;font-family:var(--sans);color:var(--fg)}
+  .z60{zoom:.6}.z62{zoom:.62}.z80{zoom:.8}.z90{zoom:.9}
+  .status{position:absolute;left:0;right:0;top:0;height:24px;display:flex;justify-content:space-between;align-items:center;padding:0 24px 0 30px;font:600 15px var(--sans);z-index:30}
+  .phone .status{height:54px;padding:0 34px 0 46px;font-size:17px}
+  .phone .island{position:absolute;top:11px;left:50%;transform:translateX(-50%);width:124px;height:36px;border-radius:18px;background:#000;z-index:31}
+  .batt{width:27px;height:13px;border-radius:4px;border:1.5px solid rgba(255,255,255,.45);position:relative}
+  .batt::after{content:"";position:absolute;inset:1.5px;border-radius:2px;background:#fff}
+  .home{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:140px;height:5px;border-radius:3px;background:rgba(255,255,255,.85);z-index:31}
+
+  /* Liquid Glass approximation */
+  .g{background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.035)),rgba(38,38,42,.40);
+     -webkit-backdrop-filter:blur(18px) saturate(1.8);backdrop-filter:blur(18px) saturate(1.8);
+     box-shadow:inset 0 1px 0 rgba(255,255,255,.24),inset 0 -.5px 0 rgba(255,255,255,.06),inset 0 0 0 .5px rgba(255,255,255,.12),0 8px 24px rgba(0,0,0,.38)}
+  .gp{background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,0)),var(--accent);color:#fff;
+     box-shadow:inset 0 1px 0 rgba(255,255,255,.35),inset 0 0 0 .5px rgba(255,255,255,.25),0 8px 22px rgba(0,0,0,.35)}
+  .grp{display:flex;align-items:center;border-radius:999px;height:44px;padding:0 4px;position:absolute;z-index:20}
+  .grp .b{width:40px;height:44px;display:flex;align-items:center;justify-content:center;font-size:21px;color:var(--fg);position:relative}
+  .circle{width:44px;height:44px;border-radius:22px;display:flex;align-items:center;justify-content:center;font-size:20px;position:absolute;z-index:20}
+  .badge{position:absolute;top:6px;right:3px;min-width:16px;height:16px;border-radius:8px;background:var(--red);color:#fff;font:600 10.5px/16px var(--sans);text-align:center;padding:0 4px}
+  .edge-top{position:absolute;left:0;right:0;top:0;height:110px;z-index:10;pointer-events:none;
+     background:linear-gradient(#000 0%,rgba(0,0,0,.82) 38%,rgba(0,0,0,0) 100%)}
+  .edge-bottom{position:absolute;left:0;right:0;bottom:0;height:120px;z-index:10;pointer-events:none;
+     background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.85) 62%,#000)}
+
+  /* sidebar */
+  .sidebar{position:absolute;left:8px;top:8px;bottom:8px;width:300px;border-radius:26px;z-index:15;padding:66px 10px 12px}
+  .sb-row{display:flex;align-items:center;gap:12px;height:44px;border-radius:12px;padding:0 12px;font-size:17px}
+  .sb-row .ic{font-size:21px;color:var(--accent);width:24px;display:flex;justify-content:center}
+  .sb-row.sel{background:var(--fill)}
+  .sb-row .cnt{margin-left:auto;color:var(--fg-muted);font-size:15px}
+  .sb-row.two{height:56px}
+  .sb-row .t{display:flex;flex-direction:column;min-width:0}
+  .sb-row .t small{font-size:13px;color:var(--fg-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sb-h{display:flex;align-items:center;gap:6px;font:600 17px var(--sans);padding:16px 12px 6px}
+  .sb-h svg{font-size:13px;color:var(--accent)}
+  .dot{width:9px;height:9px;border-radius:5px;flex:none}
+
+  /* lists */
+  .ltitle{font:700 34px/1.15 var(--display);letter-spacing:.2px}
+  .search{height:36px;border-radius:12px;background:var(--fill2);display:flex;align-items:center;gap:7px;padding:0 10px;color:var(--fg-muted);font-size:17px}
+  .lh{font:600 15px var(--sans);color:var(--fg-muted);padding:14px 16px 6px}
+  .trow{border-radius:14px;padding:11px 14px 12px 30px;position:relative}
+  .trow.sel{background:var(--fill)}
+  .trow .dot{position:absolute;left:12px;top:18px}
+  .trow .l1{display:flex;align-items:baseline;gap:8px}
+  .trow .l1 b{font:600 17px var(--sans);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .trow .l1 span{font-size:15px;color:var(--fg-muted)}
+  .trow .l2{font-size:15px;color:var(--fg-muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .trow .l3{font-size:15px;color:var(--fg-muted);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .mono{font-family:var(--mono)}
+
+  /* transcript */
+  .bubble{background:var(--fill);border-radius:20px;padding:10px 15px;font-size:17px;line-height:1.35;max-width:440px;margin-left:auto}
+  .para{font-size:17px;line-height:1.45}
+  .meta{font-size:13px;color:var(--fg-dim)}
+  .disc{display:flex;align-items:center;gap:7px;color:var(--fg-muted);font-size:15px}
+  .disc svg{font-size:12px}
+  .card{background:var(--grouped);border-radius:16px;overflow:hidden}
+  .card .r{display:flex;align-items:center;gap:12px;min-height:44px;padding:0 16px;font-size:15px;border-bottom:.5px solid rgba(84,84,88,.6)}
+  .card .r:last-child{border-bottom:0}
+  .card .r .ic{font-size:18px;color:var(--fg-muted);width:20px;display:flex;justify-content:center}
+  .card .r .tail{margin-left:auto;color:var(--fg-muted);display:flex;align-items:center;gap:8px}
+  .pill{height:44px;border-radius:22px;display:inline-flex;align-items:center;justify-content:center;padding:0 20px;font:600 17px var(--sans)}
+
+  /* forms */
+  .sheet{position:absolute;border-radius:34px;background:#1C1C1E;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 .5px rgba(255,255,255,.12)}
+  .fsec{margin:0 20px}
+  .fh{font-size:13px;color:var(--fg-muted);padding:20px 16px 7px}
+  .ff{font-size:13px;color:var(--fg-muted);padding:7px 16px 0;line-height:1.4}
+  .fgroup{background:var(--row);border-radius:14px;overflow:hidden}
+  .frow{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 16px;font-size:17px;border-bottom:.5px solid rgba(84,84,88,.6)}
+  .frow:last-child{border-bottom:0}
+  .frow .v{margin-left:auto;color:var(--fg-muted);display:flex;align-items:center;gap:6px}
+
+  /* doc */
+  .doc{position:absolute;color:#f2f2f7}
+  .doc h1{font:700 30px/1.2 var(--display);margin-bottom:12px}
+  .doc h2{font:700 22px/1.3 var(--display);margin:24px 0 8px}
+  .doc p,.doc li{font-size:17px;line-height:1.5;color:rgba(255,255,255,.86)}
+  .doc ol{padding-left:24px}
+  .doc mark{background:none;color:inherit;box-shadow:inset 0 -2px 0 var(--accent);}
+  .gut{position:absolute;left:-34px;width:22px;height:22px;border-radius:11px;background:var(--accent);color:#000;font:700 12px/22px var(--sans);text-align:center}
+
+  /* terminal */
+  .term{position:absolute;font:14px/1.45 var(--mono);color:#d7d7d7;white-space:pre}
+  .term .p{color:var(--green)} .term .d{color:#6f6f78} .term .y{color:#e5c07b} .term .c{color:#56b6c2} .term .r{color:#e06c75}
+
+  /* tab bar (iPhone) */
+  .tabbar{position:absolute;left:16px;right:16px;bottom:22px;height:64px;border-radius:32px;display:flex;align-items:center;justify-content:space-around;padding:0 6px;z-index:20}
+  .tab{display:flex;flex-direction:column;align-items:center;gap:3px;font:500 10px var(--sans);color:var(--fg);width:68px;height:54px;justify-content:center;border-radius:27px}
+  .tab svg{font-size:23px}
+  .tab.sel{color:var(--accent);background:rgba(255,255,255,.10)}
+
+  /* foundations specimens */
+  .spec{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:14px}
+  .spec .cell{border:1px solid var(--border-strong);border-radius:14px;overflow:hidden;background:#000}
+  .spec .cell h3{font:600 12px var(--sans);color:var(--fg-muted);padding:10px 14px;border-bottom:1px solid var(--border);background:#0c0c0e;letter-spacing:.2px}
+  .spec .half{padding:14px;position:relative;min-height:150px}
+  .spec .half+.half{border-top:1px dashed var(--border-strong)}
+  .spec .tag{position:absolute;top:8px;right:10px;font:600 10px var(--sans);letter-spacing:.5px;text-transform:uppercase;color:var(--fg-dim)}
+  .spec .half.after .tag{color:var(--accent)}
+  @media (max-width:1300px){ .pair{grid-template-columns:1fr} .spec{grid-template-columns:1fr 1fr} .oq ol,.changes{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="sidebar" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M9.5 4.5v15M5.5 8h2M5.5 11h2"/></symbol>
+    <symbol id="sidebarR" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M14.5 4.5v15M16.5 8h2M16.5 11h2"/></symbol>
+    <symbol id="chevL" viewBox="0 0 24 24"><path d="M15 4.5 7.5 12l7.5 7.5"/></symbol>
+    <symbol id="chevR" viewBox="0 0 24 24"><path d="M9 4.5 16.5 12 9 19.5"/></symbol>
+    <symbol id="chevD" viewBox="0 0 24 24"><path d="M5.5 9 12 15.5 18.5 9"/></symbol>
+    <symbol id="chevUD" viewBox="0 0 24 24"><path d="M8 9.5 12 5.5l4 4M8 14.5l4 4 4-4"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4.5v15M4.5 12h15"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.2"/><path d="m15.2 15.2 5 5"/></symbol>
+    <symbol id="filter" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M7.5 9.5h9M9.5 12.5h5M11 15.5h2"/></symbol>
+    <symbol id="compose" viewBox="0 0 24 24"><path d="M11 4.5H6.5a2.5 2.5 0 0 0-2.5 2.5v10.5A2.5 2.5 0 0 0 6.5 20H17a2.5 2.5 0 0 0 2.5-2.5V13"/><path d="m17.6 3.6 2.8 2.8-8.6 8.6-3.6.8.8-3.6z"/></symbol>
+    <symbol id="ellipsis" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.7" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4"/></symbol>
+    <symbol id="sparkles" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10 3.5c.5 3.6 2 5.6 6 6.5-4 .9-5.5 2.9-6 6.5-.5-3.6-2-5.6-6-6.5 4-.9 5.5-2.9 6-6.5zM18 13.5c.3 1.9 1 2.8 3 3.2-2 .4-2.7 1.3-3 3.2-.3-1.9-1-2.8-3-3.2 2-.4 2.7-1.3 3-3.2z"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><rect x="3.5" y="9" width="14" height="11" rx="2.5"/><path d="M7 6h11a2.5 2.5 0 0 1 2.5 2.5V16"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.9 1.9M16.6 16.6l1.9 1.9M5.5 18.5l1.9-1.9M16.6 7.4l1.9-1.9"/><circle cx="12" cy="12" r="6.6"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+    <symbol id="desktop" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2.5"/><path d="M9 20h6M12 16v4"/></symbol>
+    <symbol id="bubble" viewBox="0 0 24 24"><path d="M5.5 4.5h13A2.5 2.5 0 0 1 21 7v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 3.5v-3.5h-1A2.5 2.5 0 0 1 3 15V7a2.5 2.5 0 0 1 2.5-2.5z"/></symbol>
+    <symbol id="share" viewBox="0 0 24 24"><path d="M12 3.5v11M8 7.5l4-4 4 4M8.5 10.5H6.5A1.5 1.5 0 0 0 5 12v7a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-7a1.5 1.5 0 0 0-1.5-1.5h-2"/></symbol>
+    <symbol id="tabs" viewBox="0 0 24 24"><rect x="8" y="8" width="12.5" height="12.5" rx="2.5"/><path d="M16 4.5H6A2.5 2.5 0 0 0 3.5 7v10"/></symbol>
+    <symbol id="reload" viewBox="0 0 24 24"><path d="M19 12.5a7 7 0 1 1-2-5M19.5 3.8v4.4h-4.4"/></symbol>
+    <symbol id="xmark" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
+    <symbol id="arrowUp" viewBox="0 0 24 24"><path d="M12 19.5v-15M6 10.5l6-6 6 6"/></symbol>
+    <symbol id="arrowDown" viewBox="0 0 24 24"><path d="M12 4.5v15M6 13.5l6 6 6-6"/></symbol>
+    <symbol id="mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11.5" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5"/></symbol>
+    <symbol id="doc" viewBox="0 0 24 24"><path d="M7 3h6.8L19 8.2V19a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M13.5 3v5.5H19"/></symbol>
+    <symbol id="pencil" viewBox="0 0 24 24"><path d="m4.5 19.5 1-4.2L16.2 4.6l3.2 3.2L8.7 18.5z"/></symbol>
+    <symbol id="checkc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8 12.3 2.7 2.7L16.2 9.5" stroke="#000" stroke-width="2"/></symbol>
+    <symbol id="dashc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" stroke-dasharray="3 3"/></symbol>
+    <symbol id="warn" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M10.3 4.2a2 2 0 0 1 3.4 0l7.6 13.3A2 2 0 0 1 19.6 20.5H4.4a2 2 0 0 1-1.7-3L10.3 4.2z"/><path d="M12 9.5v4.5M12 17h.01" stroke="#1C1C1E" stroke-width="2"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M3 7.5A2.5 2.5 0 0 1 5.5 5h3.7l2 2h7.3A2.5 2.5 0 0 1 21 9.5v8a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/></symbol>
+    <symbol id="viewfinder" viewBox="0 0 24 24"><path d="M4 9V6.5A2.5 2.5 0 0 1 6.5 4H9M15 4h2.5A2.5 2.5 0 0 1 20 6.5V9M20 15v2.5a2.5 2.5 0 0 1-2.5 2.5H15M9 20H6.5A2.5 2.5 0 0 1 4 17.5V15"/></symbol>
+    <symbol id="windows" viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="3.5"/><path d="M12 4.5v15"/></symbol>
+    <symbol id="arrows" viewBox="0 0 24 24"><path d="M4 8.5h14.5M15 5l3.5 3.5L15 12M20 15.5H5.5M9 12l-3.5 3.5L9 19"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M4.5 6.5h15M9.5 6.5V4.5h5v2M6.5 6.5l1 13a1.5 1.5 0 0 0 1.5 1.4h6a1.5 1.5 0 0 0 1.5-1.4l1-13"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1"/></symbol>
+    <symbol id="halfc" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/></symbol>
+    <symbol id="kbd" viewBox="0 0 24 24"><rect x="2.8" y="6" width="18.4" height="12" rx="2.2"/><path d="M6.5 9.8h.01M10 9.8h.01M13.5 9.8h.01M17 9.8h.01M8 14.2h8"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3.2 5 6v5.2c0 4.3 3 7.9 7 9.6 4-1.7 7-5.3 7-9.6V6z"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M15.5 12v2"/></symbol>
+    <symbol id="flask" viewBox="0 0 24 24"><path d="M9.5 3.5h5M10.5 3.5v5.5L5 18.5A1.6 1.6 0 0 0 6.4 21h11.2a1.6 1.6 0 0 0 1.4-2.5L13.5 9V3.5M7.5 15h9"/></symbol>
+    <symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12.5h4l2-5 4 10 2.5-6.5 1.5 1.5H21"/></symbol>
+    <symbol id="infinity" viewBox="0 0 24 24"><path d="M12 12c-2-2.6-3.6-4-5.5-4a4 4 0 0 0 0 8c1.9 0 3.5-1.4 5.5-4zm0 0c2 2.6 3.6 4 5.5 4a4 4 0 0 0 0-8c-1.9 0-3.5 1.4-5.5 4z"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M12 11v5.5M12 7.8h.01"/></symbol>
+    <symbol id="palette" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 0 0 0 17c1.2 0 1.8-.8 1.8-1.7 0-1.3-1-1.6-1-2.8 0-1 .8-1.6 1.8-1.6h2.1a3.8 3.8 0 0 0 3.8-3.8C20.5 6.8 16.7 3.5 12 3.5z"/><path d="M7.6 11.2h.01M9.5 7.6h.01M14 7.4h.01"/></symbol>
+    <symbol id="sync" viewBox="0 0 24 24"><rect x="2.8" y="5" width="12" height="9" rx="1.6"/><rect x="15.5" y="8" width="5.7" height="11" rx="1.4"/><path d="M6 18h6"/></symbol>
+  </defs>
+</svg>
+
+<div class="page">
+  <header class="mast">
+    <h1>Tessera 0.4.2 — native polish</h1>
+    <p>A design review against Apple's iOS 26 / iPadOS 26 guidance (Liquid Glass). Each board pairs today's build (left, captured from the DEBUG fixtures on a simulator, dark, Liquid Glass chrome) with the proposal (right). Numbered dots on the proposal match the change list under it. Dashed amber outlines mark the open questions.</p>
+    <div class="specbar">
+      <div><div class="k">Type</div><div class="v">SF Pro for interface text, with Dynamic Type</div><div class="n">JetBrains Mono stays for the terminal, code, paths, commands and host addresses</div></div>
+      <div><div class="k">Words</div><div class="v">Title Case for buttons, titles and tabs</div><div class="n">sentence case for descriptions, footers and errors</div></div>
+      <div><div class="k">Glass</div><div class="v">Bars become 2–3 floating groups</div><div class="n">content scrolls under them with an edge fade; no full-width slabs or opaque strips</div></div>
+      <div><div class="k">Components</div><div class="v">System List, Form, toolbar, sheet, inspector</div><div class="n">plus searchable, swipe actions, context menus and glass button styles</div></div>
+      <div><div class="k">Symbols</div><div class="v">SF Symbols, plain in bars</div><div class="n">no tiles or outlines behind glyphs; 44 pt targets; 17 pt body, 11 pt minimum</div></div>
+    </div>
+
+    <div class="oq">
+      <h2>Open questions — marked on the frames below</h2>
+      <ol>
+        <li><span class="qn">1</span>Interface typeface. Today 882 interface labels use JetBrains Mono and 75 use the system font.
+          <span class="o"><b>Drawn:</b> SF Pro for all interface text; mono only for terminal, code, paths, commands and addresses. <b>Or:</b> SF Pro everywhere except large titles, which keep mono as the brand voice.</span></li>
+        <li><span class="qn">2</span>Capitalization. Today every label is lowercase (“cancel”, “send review”, “threads”).
+          <span class="o"><b>Drawn:</b> Apple style: Title Case buttons, titles and tabs; sentence case for text. <b>Or:</b> keep all-lowercase as Tessera's voice.</span></li>
+        <li><span class="qn">3</span>iPad session bar height (the CLAUDE.md rule says ~28 pt).
+          <span class="o"><b>Drawn:</b> 38 pt floating glass groups with 44 pt hit areas; the terminal starts below them. <b>Or:</b> keep the 28 pt strip and only regroup and relabel it.</span></li>
+        <li><span class="qn">4</span>Where Agents, Artifacts and Settings live on iPad.
+          <span class="o"><b>Drawn:</b> Agents and Artifacts are the first sidebar rows (like Mail's mailboxes); Settings becomes a gear in the sidebar's toolbar, and the sidebar drills into the Settings list (board 8). <b>Or:</b> keep the three rows at the bottom of the sidebar, restyled, with Settings still drilling in rather than opening a third column.</span></li>
+        <li><span class="qn">5</span>iPhone: inside an agent thread.
+          <span class="o"><b>Drawn:</b> the tab bar hides, so the composer sits at the bottom (Messages, Telegram). <b>Or:</b> keep the tab bar under the composer.</span></li>
+        <li><span class="qn">6</span>Tool calls in transcripts.
+          <span class="o"><b>Drawn:</b> quiet grouped rows (“Read FilesPanelView.swift”), JSON only when expanded. <b>Or:</b> keep today's bordered cards with the latest call's JSON.</span></li>
+      </ol>
+    </div>
+
+    <nav class="toc">
+      <a href="#b1">1 · Foundations</a><a href="#b2">2 · iPad Agent Center</a><a href="#b3">3 · iPad Artifacts and comments</a>
+      <a href="#b4">4 · Send Review sheet</a><a href="#b5">5 · Comment composer</a><a href="#b6">6 · iPad session bar</a><a href="#b7">7 · iPhone</a><a href="#b8">8 · Settings</a>
+      <span class="modes" role="group" aria-label="show"><button data-mode="both" class="on">Side by side</button><button data-mode="before">Before</button><button data-mode="after">After</button></span>
+    </nav>
+  </header>
+
+  <!-- ======================= 1 FOUNDATIONS ======================= -->
+  <section class="board" id="b1">
+    <h2><span class="num">1</span>Foundations</h2>
+    <p class="lede">Four habits make Tessera read as a custom skin rather than an Apple app. Fixing them changes every screen at once.</p>
+    <div class="spec">
+      <div class="cell"><h3>Type and words</h3>
+        <div class="half before" style="font-family:var(--mono)"><span class="tag">Before</span>
+          <div style="font-size:30px;margin-top:6px">threads</div>
+          <div style="margin-top:12px;height:34px;border-radius:9px;background:#141414;color:var(--fg-dim);font-size:13px;display:flex;align-items:center;gap:8px;padding:0 10px"><svg class="i"><use href="#search"/></svg>search all transcripts</div>
+          <div style="margin-top:12px;font-size:14px">files panel flicker</div>
+          <div style="font-size:12px;color:var(--fg-muted);margin-top:3px">claude code · tessera · fix/files-flicker</div>
+        </div>
+        <div class="half after"><span class="tag">After</span>
+          <div class="ltitle" style="margin-top:2px">Threads</div>
+          <div class="search" style="margin-top:10px"><svg class="i"><use href="#search"/></svg>Search</div>
+          <div style="margin-top:12px;font:600 17px var(--sans)">files panel flicker</div>
+          <div style="font-size:15px;color:var(--fg-muted);margin-top:2px">Claude Code · tessera · <span class="mono" style="font-size:13px">fix/files-flicker</span></div>
+        </div>
+      </div>
+      <div class="cell"><h3>Buttons</h3>
+        <div class="half before" style="font-family:var(--mono)"><span class="tag">Before</span>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:10px">
+            <span style="background:rgba(255,255,255,.12);border-radius:22px;padding:10px 18px;font-size:16px">cancel</span>
+            <span style="font-size:16px">send review</span><span style="width:60px"></span></div>
+          <div style="display:flex;justify-content:space-between;margin-top:46px;font-size:15px;color:var(--accent)"><span>copy</span><span>send</span></div>
+        </div>
+        <div class="half after"><span class="tag">After</span>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px;position:relative;height:44px">
+            <span class="circle g" style="position:static"><svg class="i"><use href="#xmark"/></svg></span>
+            <span style="font:600 17px var(--sans)">Send Review</span>
+            <span class="circle gp" style="position:static"><svg class="i"><use href="#arrowUp"/></svg></span></div>
+          <div style="display:flex;gap:10px;margin-top:30px;justify-content:flex-end">
+            <span class="pill g" style="font-weight:500">Cancel</span><span class="pill gp">Add Comment</span></div>
+        </div>
+      </div>
+      <div class="cell"><h3>Row actions</h3>
+        <div class="half before" style="font-family:var(--mono)"><span class="tag">Before</span>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:18px">
+            <span style="width:22px;height:22px;border-radius:6px;background:#2b6fe0;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px"><svg class="i"><use href="#server"/></svg></span>
+            <div style="flex:1"><div style="font-size:14px">ubuntu-prod</div><div style="font-size:12px;color:var(--fg-muted)">mock@192.0.2.10</div></div>
+            <span style="width:34px;height:34px;border-radius:17px;background:rgba(255,69,58,.18);color:var(--red);display:flex;align-items:center;justify-content:center;font-size:16px"><svg class="i"><use href="#trash"/></svg></span></div>
+          <div style="display:flex;align-items:center;gap:10px;margin-top:14px">
+            <span class="dot" style="background:var(--green)"></span>
+            <div style="flex:1"><div style="font-size:14px">mac-mini · tmux</div><div style="font-size:12px;color:var(--fg-muted)">connected</div></div>
+            <span style="width:34px;height:34px;border-radius:17px;background:rgba(255,69,58,.18);color:var(--red);display:flex;align-items:center;justify-content:center;font-size:16px"><svg class="i"><use href="#xmark"/></svg></span></div>
+        </div>
+        <div class="half after"><span class="tag">After</span>
+          <div style="display:flex;align-items:center;border-radius:12px;overflow:hidden;margin-top:12px;height:56px">
+            <div style="flex:1;display:flex;align-items:center;gap:12px;padding:0 12px;transform:translateX(0)">
+              <svg class="i" style="font-size:21px;color:var(--accent)"><use href="#server"/></svg>
+              <div><div style="font-size:17px">ubuntu-prod</div><div style="font-size:13px;color:var(--fg-muted)">mock@192.0.2.10</div></div></div>
+            <div style="width:74px;height:56px;background:#636366;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;gap:3px"><svg class="i" style="font-size:18px"><use href="#pencil"/></svg>Edit</div>
+            <div style="width:74px;height:56px;background:var(--red);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:12px;gap:3px"><svg class="i" style="font-size:18px"><use href="#trash"/></svg>Delete</div>
+          </div>
+          <div style="font-size:12px;color:var(--fg-dim);margin-top:10px;line-height:1.5">Swipe, context menu or Edit mode. Delete still confirms. Nothing red until asked for.</div>
+        </div>
+      </div>
+      <div class="cell"><h3>Bars</h3>
+        <div class="half before" style="font-family:var(--mono)"><span class="tag">Before</span>
+          <div style="margin-top:22px;height:48px;border-radius:22px;background:rgba(80,80,86,.55);display:flex;align-items:center;gap:10px;padding:0 10px;font-size:13px">
+            <span style="width:22px;height:22px;border-radius:6px;background:#1C1C1E;border:1px solid var(--border-strong);color:var(--amber);display:flex;align-items:center;justify-content:center;font-size:12px"><svg class="i"><use href="#sparkles"/></svg></span>
+            <span style="flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">files panel flicker · ready</span>
+            <svg class="i" style="font-size:17px;color:var(--fg-muted)"><use href="#terminal"/></svg>
+            <span style="width:32px;height:32px;border-radius:16px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center"><svg class="i"><use href="#ellipsis"/></svg></span></div>
+          <div style="font-size:11.5px;color:var(--fg-dim);margin-top:12px">one slab holds the title and every control</div>
+        </div>
+        <div class="half after" style="background:linear-gradient(180deg,#000,#000 40%,#0d0d0f)"><span class="tag">After</span>
+          <div style="position:relative;height:58px;margin-top:10px">
+            <div style="position:absolute;left:0;top:4px"><div style="font:600 17px var(--sans)">files panel flicker</div><div style="font-size:13px;color:var(--fg-muted);display:flex;align-items:center;gap:5px"><span class="dot" style="background:var(--amber);width:7px;height:7px"></span>Claude · waiting for you</div></div>
+            <div class="grp g" style="right:0;top:6px"><span class="b"><svg class="i"><use href="#terminal"/></svg></span><span class="b"><svg class="i"><use href="#ellipsis"/></svg></span></div>
+          </div>
+          <div style="font-size:11.5px;color:var(--fg-dim);margin-top:6px">the title sits on the content; actions share one capsule</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= 2 IPAD AGENT CENTER ======================= -->
+  <section class="board" id="b2">
+    <h2><span class="num">2</span>iPad Agent Center</h2>
+    <p class="lede">Three columns stay. The sidebar becomes a system sidebar, the thread list becomes a standard list with a large title and search, and the detail header and composer split into floating glass groups.</p>
+    <div class="pair">
+      <figure class="before"><div class="cap"><b>Before</b>today's build · Agent Center fixture with the shell sidebar</div>
+        <div class="shot" data-src="before/ipad-agent-center.png"></div></figure>
+      <figure class="after"><div class="cap"><b>After</b>proposal</div>
+        <div class="stage"><div class="ipad z62">
+          <div class="status"><span>9:41&nbsp;&nbsp;Sat Nov 21</span><span style="display:flex;gap:8px;align-items:center">100%<span class="batt"></span></span></div>
+          <!-- sidebar -->
+          <div class="sidebar g">
+            <div class="circle g" style="left:10px;top:12px"><svg class="i"><use href="#sidebar"/></svg></div>
+            <div class="grp g" style="right:10px;top:12px"><span class="b"><svg class="i"><use href="#gear"/></svg></span><span class="b"><svg class="i"><use href="#plus"/></svg></span></div>
+            <div class="sb-row sel"><span class="ic"><svg class="i"><use href="#sparkles"/></svg></span>Agents<span class="cnt">4</span></div>
+            <div class="sb-row"><span class="ic"><svg class="i"><use href="#stack"/></svg></span>Artifacts<span class="cnt">2</span></div>
+            <div class="sb-h">Active<svg class="i"><use href="#chevD"/></svg></div>
+            <div class="sb-row two"><span class="ic"><span class="dot" style="background:var(--green)"></span></span><div class="t">ubuntu-prod<small>dev · tmux · 2 agents</small></div></div>
+            <div class="sb-h">Hosts<svg class="i"><use href="#chevD"/></svg></div>
+            <div class="sb-row two"><span class="ic"><svg class="i"><use href="#server"/></svg></span><div class="t">ubuntu-prod<small>mock@192.0.2.10</small></div></div>
+            <div class="sb-row two"><span class="ic"><svg class="i"><use href="#desktop"/></svg></span><div class="t">mac-mini<small>mock@mac-mini.local</small></div></div>
+            <div class="sb-row two"><span class="ic"><svg class="i"><use href="#server"/></svg></span><div class="t">staging<small>deploy@192.0.2.21</small></div></div>
+          </div>
+          <!-- list column -->
+          <div style="position:absolute;left:316px;top:0;width:400px;bottom:0;padding:0 8px">
+            <div class="grp g" style="right:10px;top:34px"><span class="b"><svg class="i"><use href="#filter"/></svg></span><span class="b"><svg class="i"><use href="#compose"/></svg></span></div>
+            <div class="ltitle" style="margin:92px 0 0 12px">Agents</div>
+            <div class="search" style="margin:12px 8px 0"><svg class="i"><use href="#search"/></svg>Search</div>
+            <div class="lh">ubuntu-prod</div>
+            <div class="trow sel"><span class="dot" style="background:var(--amber)"></span><div class="l1"><b>files panel flicker</b><span>now</span></div>
+              <div class="l2">Claude Code · tessera · <span class="mono" style="font-size:13px">fix/files-flicker</span></div><div class="l3" style="color:var(--amber)">Waiting for permission: swift build</div></div>
+            <div class="trow"><span class="dot" style="background:var(--green)"></span><div class="l1"><b>publish release notes</b><span>2 min</span></div>
+              <div class="l2">Claude Code · tessera · <span class="mono" style="font-size:13px">release/notes</span></div><div class="l3">Finished: release notes drafted</div></div>
+            <div class="lh">mac-mini</div>
+            <div class="trow"><span class="dot" style="background:var(--green);box-shadow:0 0 0 4px rgba(48,209,88,.18)"></span><div class="l1"><b>review scroll transport</b><span>36 s</span></div>
+              <div class="l2">Codex · tessera · <span class="mono" style="font-size:13px">feat/scroll</span></div><div class="l3">Running focused scroll tests…</div></div>
+            <div class="trow"><span class="dot" style="background:var(--fg-dim)"></span><div class="l1"><b>audit host profiles</b><span>1 h</span></div>
+              <div class="l2">Codex · tessera · <span class="mono" style="font-size:13px">main</span></div><div class="l3">Idle</div></div>
+          </div>
+          <!-- detail -->
+          <div style="position:absolute;left:716px;right:0;top:0;bottom:0;border-left:.5px solid rgba(84,84,88,.5)">
+            <div style="position:absolute;left:0;right:0;top:0;bottom:0;padding:96px 28px 0;display:flex;flex-direction:column;gap:16px">
+              <div><div class="bubble">Investigate the files panel flicker and make a plan.</div><div class="meta" style="text-align:right;margin-top:4px">9:36</div></div>
+              <div class="para">I found a context-menu backdrop transition that needs an opaque backstop.</div>
+              <div class="disc"><svg class="i"><use href="#chevR"/></svg>Thought for 4 s</div>
+              <div class="card">
+                <div class="r"><span class="ic"><svg class="i"><use href="#doc"/></svg></span>Read <span class="mono" style="font-size:13px">FilesPanelView.swift</span><span class="tail"><svg class="i" style="font-size:13px"><use href="#chevR"/></svg></span></div>
+                <div class="r"><span class="ic"><svg class="i"><use href="#pencil"/></svg></span>Edited <span class="mono" style="font-size:13px">FilesPanelView.swift</span><span class="tail"><span class="mono" style="font-size:13px;color:var(--green)">+1</span><span class="mono" style="font-size:13px;color:var(--red)">−1</span><svg class="i" style="font-size:13px"><use href="#chevR"/></svg></span></div>
+                <div class="r"><span class="ic" style="color:var(--green)"><svg class="i f"><use href="#checkc"/></svg></span>Capture a reproducer<span class="tail" style="font-size:13px">main</span></div>
+                <div class="r"><span class="ic"><svg class="i"><use href="#dashc"/></svg></span>Verify context-menu timing<span class="tail" style="font-size:13px">Explore · working</span></div>
+              </div>
+              <div class="card" style="padding:16px 18px">
+                <div style="font:600 17px var(--sans)">Allow Claude to run this command?</div>
+                <div class="mono" style="font-size:13px;color:var(--fg-muted);margin-top:8px;line-height:1.5;background:#0b0b0c;border-radius:10px;padding:9px 12px">cwd: ~/work<br>$ swift build</div>
+                <div style="display:flex;gap:10px;margin-top:14px;justify-content:flex-end"><span class="pill g" style="font-weight:500">Deny</span><span class="pill g" style="font-weight:500">Always Allow</span><span class="pill gp">Allow</span></div>
+              </div>
+            </div>
+            <div class="edge-top"></div>
+            <div style="position:absolute;left:24px;top:30px;z-index:20"><div style="font:600 17px var(--sans)">files panel flicker</div>
+              <div style="font-size:13px;color:var(--fg-muted);display:flex;align-items:center;gap:6px;margin-top:1px"><span class="dot" style="background:var(--amber);width:7px;height:7px"></span>Claude Code · waiting for you</div></div>
+            <div class="grp g" style="right:16px;top:30px"><span class="b"><svg class="i"><use href="#terminal"/></svg></span><span class="b"><svg class="i"><use href="#ellipsis"/></svg></span></div>
+            <div class="edge-bottom"></div>
+            <div class="circle g" style="right:24px;bottom:84px"><svg class="i"><use href="#arrowDown"/></svg></div>
+            <div class="circle g" style="left:20px;bottom:22px"><svg class="i"><use href="#plus"/></svg></div>
+            <div class="g" style="position:absolute;left:74px;right:20px;bottom:22px;height:44px;border-radius:22px;z-index:20;display:flex;align-items:center;padding:0 16px;color:var(--fg-dim);font-size:17px">Message Claude<svg class="i" style="margin-left:auto;font-size:21px;color:var(--fg-muted)"><use href="#mic"/></svg></div>
+          </div>
+          <div class="mk" style="left:270px;top:180px">1</div>
+          <div class="mk" style="left:240px;top:400px">2</div>
+          <div class="mk" style="left:640px;top:96px">3</div>
+          <div class="mk" style="left:1290px;top:76px">4</div>
+          <div class="mk" style="left:1290px;top:330px">5</div>
+          <div class="mk" style="left:1290px;top:960px">6</div>
+          <div class="qmark" style="left:12px;top:60px;width:292px;height:110px"><span>4</span></div>
+          <div class="qmark" style="left:736px;top:262px;width:616px;height:190px"><span>6</span></div>
+        </div></div></figure>
+    </div>
+    <ol class="changes">
+      <li><span class="m">1</span>Agents and Artifacts are the first sidebar rows with counts; Settings is a gear beside +. Section headers (Active, Hosts) collapse with a chevron.
+        <span class="apple">Apple: sidebars use SF Symbols, succinct group labels and disclosure for hierarchy.</span></li>
+      <li><span class="m">2</span>Host and session rows lose their permanent red trash and ✕. Disconnect, Edit and Delete move to swipe actions, the context menu and Edit mode.
+        <span class="apple">Apple: destructive actions use the destructive role and appear on request.</span></li>
+      <li><span class="m">3</span>The thread list gets a large title, a system search field and a toolbar group (filter, new thread). The ? help moves into the More menu.
+        <span class="apple">Apple: Toolbars, “minimize the number of groups … aim for a maximum of three”.</span></li>
+      <li><span class="m">4</span>The detail title sits on the content (no slab); terminal and More share one glass capsule. Status reads “Claude Code · waiting for you” with a coloured dot.
+        <span class="apple">Apple: Adopting Liquid Glass, group toolbar items; remove custom bar backgrounds.</span></li>
+      <li><span class="m">5</span>Tool calls become quiet grouped rows (“Read FilesPanelView.swift”, “Edited … +1 −1”); the JSON appears only after a tap. The permission request is a card with Deny / Always Allow / Allow, and Allow is the one prominent button.
+        <span class="apple">Apple: Buttons, one or two prominent buttons per view.</span></li>
+      <li><span class="m">6</span>Composer splits into a + circle and a message capsule with the mic inside; Send replaces the mic once there's text. “Return to latest” becomes a ↓ circle.</li>
+    </ol>
+  </section>
+
+  <!-- ======================= 3 IPAD ARTIFACTS ======================= -->
+  <section class="board" id="b3">
+    <h2><span class="num">3</span>iPad Artifacts and comments</h2>
+    <p class="lede">Today two or three opaque strips (toolbar, tab row and, for cached pages, a “viewing the cached copy” banner) take up to 150 pt before the document starts, and the comments rail ends in a grey text bar. The proposal floats one toolbar and the tabs over the page, folds the cache state into the address, and turns the comments column into a system inspector with one prominent Send button.</p>
+    <div class="pair">
+      <figure class="before"><div class="cap"><b>Before</b>today's build · document review fixture with drafts</div>
+        <div class="shot" data-src="before/ipad-review-drafts.png"></div></figure>
+      <figure class="after"><div class="cap"><b>After</b>proposal</div>
+        <div class="stage"><div class="ipad z62">
+          <div class="status"><span>9:41&nbsp;&nbsp;Sat Nov 21</span><span style="display:flex;gap:8px;align-items:center">100%<span class="batt"></span></span></div>
+          <div class="doc" style="left:150px;top:132px;width:760px">
+            <h1>Rate limits for sign-in — plan</h1>
+            <h2>Goal</h2>
+            <p>Keep sign-in available when a client sends too many requests.</p>
+            <div class="mono" style="display:inline-block;margin:4px 0 6px;padding:18px 26px;border-radius:12px;background:var(--fill2);font-size:17px;color:var(--fg)">/login&nbsp;&nbsp;→&nbsp;&nbsp;rate limit&nbsp;&nbsp;→&nbsp;&nbsp;session</div>
+            <h2>Approach</h2>
+            <ol>
+              <li>Add a <b>rateLimit</b> middleware with a pluggable store.</li>
+              <li style="position:relative"><span class="gut" style="top:2px;left:-58px">1</span>Count attempts <mark>per account</mark>, falling back to the address.</li>
+              <li>Keep counts in memory for now.</li>
+            </ol>
+            <div style="display:grid;grid-template-columns:1fr 1fr;border-radius:12px;overflow:hidden;background:var(--fill2);font-size:15px;margin-top:10px">
+              <div style="padding:9px 14px;font-weight:600;border-bottom:.5px solid var(--border-strong)">route</div><div style="padding:9px 14px;font-weight:600;border-bottom:.5px solid var(--border-strong)">limit</div>
+              <div style="padding:9px 14px">/login</div><div style="padding:9px 14px">5/min</div></div>
+            <h2>Rollout</h2>
+            <p>Ship to 100 % of logins behind the flag.</p>
+          </div>
+          <div class="edge-top" style="right:356px;height:140px"></div>
+          <!-- toolbar -->
+          <div class="grp g" style="left:16px;top:34px"><span class="b"><svg class="i"><use href="#sidebar"/></svg></span><span class="b"><svg class="i"><use href="#chevL"/></svg></span><span class="b" style="color:var(--fg-dim)"><svg class="i"><use href="#chevR"/></svg></span></div>
+          <div class="g" style="position:absolute;left:170px;top:34px;width:500px;height:44px;border-radius:22px;z-index:20;display:flex;align-items:center;gap:10px;padding:0 6px 0 16px">
+            <svg class="i" style="font-size:17px;color:var(--fg-muted)"><use href="#doc"/></svg>
+            <div style="flex:1;min-width:0;line-height:1.15"><div style="font:600 15px var(--sans)">rate-limits.md</div><div style="font-size:12px;color:var(--fg-muted)">docs-box · offline</div></div>
+            <span class="b" style="width:36px;height:36px;display:flex;align-items:center;justify-content:center;font-size:18px;color:var(--fg-muted)"><svg class="i"><use href="#reload"/></svg></span></div>
+          <div class="grp g" style="left:684px;top:34px"><span class="b" style="color:var(--accent)"><svg class="i"><use href="#bubble"/></svg><span class="badge" style="background:var(--accent)">1</span></span><span class="b"><svg class="i"><use href="#share"/></svg></span><span class="b"><svg class="i"><use href="#ellipsis"/></svg></span></div>
+          <div class="grp g" style="left:830px;top:34px"><span class="b"><svg class="i"><use href="#plus"/></svg></span><span class="b"><svg class="i"><use href="#tabs"/></svg></span></div>
+          <!-- tabs -->
+          <div style="position:absolute;left:16px;top:88px;right:362px;height:34px;display:flex;gap:8px;z-index:20;overflow:hidden">
+            <span style="border-radius:17px;height:34px;display:flex;align-items:center;gap:7px;padding:0 6px 0 14px;font:600 14px var(--sans);background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.2)"><svg class="i"><use href="#doc"/></svg>rate-limits.md<span style="width:26px;height:26px;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--fg-muted)"><svg class="i"><use href="#xmark"/></svg></span></span>
+          </div>
+          <!-- inspector -->
+          <div class="g" style="position:absolute;right:8px;top:8px;bottom:8px;width:340px;border-radius:26px;z-index:15;padding:26px 14px 0">
+            <div style="display:flex;align-items:center;gap:8px;padding:0 6px"><div style="font:700 22px var(--display);flex:1">Comments</div>
+              <span class="circle g" style="position:static;color:var(--fg-muted)"><svg class="i"><use href="#viewfinder"/></svg></span><span class="circle g" style="position:static"><svg class="i"><use href="#sidebarR"/></svg></span></div>
+            <div style="font-size:13px;color:var(--fg-muted);padding:10px 6px 8px">Not sent yet</div>
+            <div style="display:flex;flex-direction:column;gap:10px">
+              <div style="background:var(--fill2);border-radius:16px;padding:12px 14px">
+                <div style="display:flex;align-items:center;gap:8px"><span class="m">1</span><span style="font-size:13px;color:var(--fg-muted)">Draft · Approach</span></div>
+                <div style="border-left:2px solid var(--accent);padding-left:9px;margin-top:8px;font-size:13px;color:var(--fg-muted)">per account</div>
+                <div style="font-size:15px;margin-top:6px">The code counts by address today. Which do you mean?</div></div>
+            </div>
+            <div style="position:absolute;left:14px;right:14px;bottom:16px;display:flex;align-items:center;gap:10px">
+              <span style="font-size:15px;color:var(--fg-muted);flex:1;padding-left:6px">1 Comment</span><span class="pill gp" style="font-size:16px">Send to lead</span></div>
+          </div>
+          <div class="mk" style="left:36px;top:0px">1</div>
+          <div class="mk" style="left:600px;top:0px">2</div>
+          <div class="mk" style="left:410px;top:94px">3</div>
+          <div class="mk" style="left:1000px;top:40px">4</div>
+          <div class="mk" style="left:1000px;top:970px">5</div>
+        </div></div></figure>
+    </div>
+    <ol class="changes">
+      <li><span class="m">1</span>One floating toolbar in three groups: navigation (sidebar, back, forward), page (comments, share, More), tabs (+, overview).
+        <span class="apple">Apple: Toolbars, group by function; at most three groups.</span></li>
+      <li><span class="m">2</span>The address capsule carries the title, host and freshness (“offline”, “cached 12 m ago”) with Reload inside it; the separate cached-copy banner goes.</li>
+      <li><span class="m">3</span>Tabs float as capsules over the page; ✕ appears on the selected tab (and on hover). No opaque tab strip.</li>
+      <li><span class="m">4</span>Comments use a system inspector (<span class="mono" style="font-size:12px">.inspector</span>) with a real title; the element picker (viewfinder) sits in its header. Cards drop the “draft comment” label row and the ✕; delete is a swipe or context menu.
+        <span class="apple">Apple: Split views, inspectors on the trailing side.</span></li>
+      <li><span class="m">5</span>“Send to lead” (the agent's name) is the inspector's one prominent button; the count sits beside it. Today it is grey text in a bar under the rail.</li>
+    </ol>
+  </section>
+
+  <!-- ======================= 4 SEND SHEET ======================= -->
+  <section class="board" id="b4">
+    <h2><span class="num">4</span>Send Review sheet</h2>
+    <p class="lede">Drawn in the state you hit today: the review was saved on the host but the agent's prompt refused it. A standard form sheet: Close on the leading edge, Send as the prominent trailing button, grouped rows, and the error as a plain sentence under the row it concerns.</p>
+    <div class="pair">
+      <figure class="before"><div class="cap"><b>Before</b>today's build · send fixture</div>
+        <div class="shot" data-src="before/ipad-review-send.png"></div></figure>
+      <figure class="after"><div class="cap"><b>After</b>proposal</div>
+        <div class="stage"><div class="ipad z62">
+          <div class="doc" style="left:150px;top:80px;width:760px;opacity:.9">
+            <h1>Rate limits for sign-in — plan</h1>
+            <h2>Goal</h2>
+            <p>Keep sign-in available when a client sends too many requests.</p>
+            <div class="mono" style="display:inline-block;margin:4px 0 6px;padding:18px 26px;border-radius:12px;background:var(--fill2);font-size:17px;color:var(--fg)">/login&nbsp;&nbsp;→&nbsp;&nbsp;rate limit&nbsp;&nbsp;→&nbsp;&nbsp;session</div>
+            <h2>Approach</h2>
+            <ol>
+              <li>Add a <b>rateLimit</b> middleware with a pluggable store.</li>
+              <li style="position:relative">Count attempts <mark>per account</mark>, falling back to the address.</li>
+              <li>Keep counts in memory for now.</li>
+            </ol>
+          </div>
+          <div style="position:absolute;inset:0;background:rgba(0,0,0,.5);z-index:25"></div>
+          <div class="sheet" style="left:368px;top:150px;width:640px;height:660px;z-index:30">
+            <div style="position:relative;height:68px">
+              <span class="circle g" style="left:16px;top:14px"><svg class="i"><use href="#xmark"/></svg></span>
+              <div style="position:absolute;left:0;right:0;top:25px;text-align:center;font:600 17px var(--sans)">Send Review</div>
+              <span class="circle gp" style="right:16px;top:14px"><svg class="i"><use href="#arrowUp"/></svg></span>
+            </div>
+            <div class="fsec"><div class="fgroup" style="margin-top:8px">
+              <div class="frow"><span style="color:var(--fg-muted)">To</span><span class="v" style="color:var(--fg)"><svg class="i" style="color:var(--amber)"><use href="#sparkles"/></svg>lead<span style="color:var(--fg-muted)">· Claude Code</span><svg class="i" style="color:var(--fg-muted);font-size:14px"><use href="#chevUD"/></svg></span></div>
+            </div>
+            <div class="ff" style="color:var(--red);display:flex;gap:7px;align-items:flex-start;padding-top:9px"><svg class="i" style="font-size:16px;margin-top:1px;color:var(--red)"><use href="#warn"/></svg><span>The review was saved but not sent: the agent's prompt already has unsent text. Clear it and try again.</span></div></div>
+            <div class="fsec"><div class="fh">Note</div><div class="fgroup"><div class="frow" style="min-height:96px;align-items:flex-start;padding-top:13px;color:var(--fg-dim)">Add an overall note (optional)</div></div></div>
+            <div class="fsec"><div class="fh">Message to the Agent</div><div class="fgroup"><div class="frow mono" style="font-size:13px;line-height:1.5;padding:12px 16px;color:var(--fg-muted)">Review comments: "$TMPDIR/tessera-review/document-…/document-….json" (tessera.document-review v1).</div></div>
+              <div class="ff">Tessera saves the review on docs-box, then types this line into the agent's prompt.</div></div>
+            <div class="fsec"><div class="fh">Review</div><div class="fgroup">
+              <div class="frow">Preview<span class="v">1 comment<svg class="i" style="font-size:14px"><use href="#chevR"/></svg></span></div>
+              <div class="frow" style="color:var(--accent)">Copy Review Instead</div></div></div>
+          </div>
+          <div class="mk" style="left:372px;top:130px">1</div>
+          <div class="mk" style="left:978px;top:130px">2</div>
+          <div class="mk" style="left:1016px;top:292px">3</div>
+          <div class="mk" style="left:1016px;top:700px">4</div>
+        </div></div></figure>
+    </div>
+    <ol class="changes">
+      <li><span class="m">1</span>Close (✕ glass circle) on the leading edge; swipe down also dismisses.
+        <span class="apple">Apple: Sheets, Cancel or Close on the leading edge of the top toolbar.</span></li>
+      <li><span class="m">2</span>Send is the prominent trailing button (and the Return-key default); it shows a spinner while delivering.
+        <span class="apple">Apple: Buttons, primary role; activity indicator inside the button.</span></li>
+      <li><span class="m">3</span>Errors read as a sentence with a symbol, in the section they concern. Never a raw “error 0”.</li>
+      <li><span class="m">4</span>The long preview moves behind a Preview row; Copy becomes a secondary row instead of a bottom text link.</li>
+    </ol>
+  </section>
+
+  <!-- ======================= 5 COMMENT COMPOSER ======================= -->
+  <section class="board" id="b5">
+    <h2><span class="num">5</span>Comment composer</h2>
+    <p class="lede">Today's build already has the divider and keyboard shortcuts (Esc, ⌘↩). The proposal moves the buttons to the system glass styles and Title Case, and anchors the card to the selection.</p>
+    <div class="pair">
+      <figure class="before"><div class="cap"><b>Before</b>today's build · composer fixture</div>
+        <div class="shot" data-src="before/ipad-review-composer.png"></div></figure>
+      <figure class="after"><div class="cap"><b>After</b>proposal · drawn with a hardware keyboard</div>
+        <div class="stage"><div class="ipad z62">
+          <div class="doc" style="left:150px;top:80px;width:760px">
+            <h1>Rate limits for sign-in — plan</h1>
+            <h2>Goal</h2>
+            <p>Keep sign-in available when a client sends too many requests.</p>
+            <div class="mono" style="display:inline-block;margin:4px 0 6px;padding:18px 26px;border-radius:12px;background:var(--fill2);font-size:17px;color:var(--fg)">/login&nbsp;&nbsp;→&nbsp;&nbsp;rate limit&nbsp;&nbsp;→&nbsp;&nbsp;session</div>
+            <h2>Approach</h2>
+            <ol>
+              <li>Add a <b>rateLimit</b> middleware with a pluggable store.</li>
+              <li style="position:relative">Count attempts <mark>per account</mark>, falling back to the address.</li>
+              <li>Keep counts in memory for now.</li>
+            </ol>
+          </div>
+          <div style="position:absolute;left:318px;top:451px;width:22px;height:22px;transform:rotate(45deg);background:rgba(58,58,62,.92);z-index:19;border-radius:3px"></div>
+          <div class="g" style="position:absolute;left:150px;top:460px;width:600px;border-radius:28px;z-index:20;padding:18px 20px 16px">
+            <div style="font-size:13px;color:var(--fg-dim);margin-bottom:6px">Approach</div>
+            <div style="border-left:3px solid var(--accent);padding-left:12px;font-size:15px;color:var(--fg-muted);line-height:1.45">per account</div>
+            <div style="font-size:17px;margin-top:16px;min-height:52px">Decide this before rollout.<span style="display:inline-block;width:2px;height:20px;background:var(--accent);vertical-align:-4px;margin-left:1px"></span></div>
+            <div style="height:.5px;background:rgba(255,255,255,.16);margin:6px -20px 14px"></div>
+            <div style="display:flex;gap:10px;justify-content:flex-end"><span class="pill g" style="font-weight:500">Cancel</span><span class="pill gp">Add Comment</span></div>
+          </div>
+          <div class="mk" style="left:700px;top:680px">1</div>
+          <div class="mk" style="left:290px;top:420px">2</div>
+        </div></div></figure>
+    </div>
+    <ol class="changes">
+      <li><span class="m">1</span><span class="mono" style="font-size:12px">.buttonStyle(.glass)</span> Cancel and <span class="mono" style="font-size:12px">.glassProminent</span> Add Comment, both 44 pt capsules. Esc and ⌘↩ show in the iPad ⌘-hold shortcut overlay rather than in the card.</li>
+      <li><span class="m">2</span>The composer is a popover anchored to the selection, so the quote, the page and the keyboard all stay in view; today it sits at the foot of the comments rail. On iPhone it stays a bottom sheet.
+        <span class="apple">Apple: Popovers, show them near the content they relate to on iPad.</span></li>
+    </ol>
+  </section>
+
+  <!-- ======================= 6 SESSION BAR ======================= -->
+  <section class="board" id="b6">
+    <h2><span class="num">6</span>iPad session bar</h2>
+    <p class="lede">The bar keeps its job (tabs, agents, windows) but becomes three glass groups over the terminal's own background. Close buttons appear on the selected tab only; forwarding and home move into More.</p>
+    <div class="pair">
+      <figure class="before"><div class="cap"><b>Before</b>today's build · tmux window list fixture</div>
+        <div class="shot" data-src="before/ipad-tmux-windows.png"></div></figure>
+      <figure class="after"><div class="cap"><b>After</b>proposal</div>
+        <div class="stage"><div class="ipad z62" style="background:#0b0b0c">
+          <div class="status"><span>9:41&nbsp;&nbsp;Sat Nov 21</span><span style="display:flex;gap:8px;align-items:center">100%<span class="batt"></span></span></div>
+          <div class="circle g" style="left:16px;top:30px"><svg class="i"><use href="#sidebar"/></svg></div>
+          <div class="g" style="position:absolute;left:72px;top:30px;height:44px;border-radius:22px;z-index:20;display:flex;align-items:center;gap:2px;padding:0 4px 0 14px">
+            <span style="display:flex;align-items:center;gap:7px;font:600 15px var(--sans);padding-right:10px"><span class="dot" style="background:var(--green);width:7px;height:7px"></span>tmux-lab<svg class="i" style="font-size:12px;color:var(--fg-muted)"><use href="#chevUD"/></svg></span>
+            <span style="width:.5px;height:22px;background:rgba(255,255,255,.2);margin-right:4px"></span>
+            <span style="height:36px;display:flex;align-items:center;gap:6px;padding:0 13px;font-size:15px;color:var(--fg-muted)">…</span><span style="height:36px;display:flex;align-items:center;gap:6px;padding:0 13px;font-size:15px;color:var(--fg-muted)">w11</span><span style="height:36px;display:flex;align-items:center;gap:6px;padding:0 13px;font-size:15px;color:var(--fg-muted)">w12</span><span style="height:36px;display:flex;align-items:center;gap:6px;padding:0 13px;font-size:15px;color:var(--fg-muted)">w13</span><span style="height:36px;display:flex;align-items:center;gap:6px;padding:0 13px;font-size:15px;color:var(--fg-muted)">dash-left</span>
+            <span style="height:36px;border-radius:18px;background:rgba(255,255,255,.16);display:flex;align-items:center;gap:6px;padding:0 6px 0 14px;font:600 15px var(--sans)">w15<span style="width:24px;height:24px;display:flex;align-items:center;justify-content:center;font-size:12px;color:var(--fg-muted)"><svg class="i"><use href="#xmark"/></svg></span></span>
+            <span style="width:40px;height:36px;display:flex;align-items:center;justify-content:center;font-size:19px"><svg class="i"><use href="#plus"/></svg></span>
+          </div>
+          <div class="grp g" style="right:16px;top:30px"><span class="b" style="color:var(--green)"><svg class="i"><use href="#sparkles"/></svg><span class="badge" style="background:var(--amber);top:5px">1</span></span><span class="b"><svg class="i"><use href="#windows"/></svg></span><span class="b"><svg class="i"><use href="#ellipsis"/></svg></span></div>
+          <div class="term" style="left:20px;top:90px;right:20px"><span class="p">mock@ubuntu-prod</span>:<span class="c">~/tessera</span>$ git status
+On branch <span class="y">fix/files-flicker</span>
+Changes not staged for commit:
+  <span class="r">modified:   Tessera/Files/FilesPanelView.swift</span>
+
+<span class="p">mock@ubuntu-prod</span>:<span class="c">~/tessera</span>$ swift test --filter FilesPanel
+<span class="d">Building for debugging...</span>
+<span class="d">[4/12] Compiling Tessera FilesPanelView.swift</span>
+Test Suite 'FilesPanelTests' started
+Test Case 'testContextMenuKeepsBackstop' <span class="p">passed</span> (0.214 s)
+Test Case 'testRowRebuildSkipsUnchanged' <span class="p">passed</span> (0.031 s)
+Test Suite 'FilesPanelTests' <span class="p">passed</span>
+     Executed 2 tests, with 0 failures in 0.245 s
+
+<span class="p">mock@ubuntu-prod</span>:<span class="c">~/tessera</span>$ <span style="background:#d7d7d7;color:#000"> </span></div>
+          <div class="mk" style="left:44px;top:6px">1</div>
+          <div class="mk" style="left:560px;top:6px">2</div>
+          <div class="mk" style="left:1320px;top:6px">3</div>
+          <div class="qmark" style="left:8px;top:26px;width:1360px;height:52px"><span>3</span></div>
+        </div></div></figure>
+    </div>
+    <ol class="changes">
+      <li><span class="m">1</span>Sidebar toggle alone on the leading edge, where iPadOS puts it.</li>
+      <li><span class="m">2</span>The session (tmux-lab, with its switcher) leads one capsule of window tabs; the selected window is a lighter pill with the only ✕. Overflow scrolls inside the capsule instead of truncating, and the ⌘6–⌘9 hints move to the ⌘-hold overlay.
+        <span class="apple">Apple: Toolbars, keep text-labelled items separate from symbol items.</span></li>
+      <li><span class="m">3</span>Agents (with a waiting badge), the window list and More share the trailing capsule. Today's separate chevron, search, Files and Home buttons move into More (Files keeps ⌘⇧E).</li>
+    </ol>
+  </section>
+
+  <!-- ======================= 7 IPHONE ======================= -->
+  <section class="board" id="b7">
+    <h2><span class="num">7</span>iPhone</h2>
+    <p class="lede">The tab bar is already the system one; it gets Title Case labels and stays out of threads. The Agents list becomes a standard large-title list where the waiting thread asks in its row, and a thread hides the tab bar so the composer owns the bottom edge.</p>
+    <div class="pair">
+      <figure class="before"><div class="cap"><b>Before</b>today's build · Agent Center fixture · Hosts tab (empty install)</div>
+        <div style="display:flex;gap:16px"><div class="shot" style="flex:1" data-src="before/iphone-agent-center.png"></div><div class="shot" style="flex:1" data-src="before/iphone-hosts.png"></div></div></figure>
+      <figure class="after"><div class="cap"><b>After</b>proposal</div>
+        <div style="display:flex;gap:16px;justify-content:center">
+          <div class="stage" style="border-radius:46px"><div class="phone z90">
+            <div class="island"></div>
+            <div class="status"><span>9:41</span><span style="display:flex;gap:6px;align-items:center"><span class="batt"></span></span></div>
+            <div class="grp g" style="right:16px;top:58px"><span class="b"><svg class="i"><use href="#filter"/></svg></span><span class="b"><svg class="i"><use href="#compose"/></svg></span></div>
+            <div class="ltitle" style="position:absolute;left:20px;top:112px">Agents</div>
+            <div class="search" style="position:absolute;left:16px;right:16px;top:162px"><svg class="i"><use href="#search"/></svg>Search</div>
+            <div style="position:absolute;left:4px;right:4px;top:206px">
+              <div class="lh">ubuntu-prod</div>
+              <div class="trow"><span class="dot" style="background:var(--amber)"></span><div class="l1"><b>files panel flicker</b><span>now</span></div><div class="l2">Claude Code · tessera</div><div class="l3" style="color:var(--amber)">Waiting for permission: swift build</div></div>
+              <div class="trow"><span class="dot" style="background:var(--green)"></span><div class="l1"><b>publish release notes</b><span>2 min</span></div><div class="l2">Claude Code · tessera</div><div class="l3">Finished: release notes drafted</div></div>
+              <div class="lh">mac-mini</div>
+              <div class="trow"><span class="dot" style="background:var(--green);box-shadow:0 0 0 4px rgba(48,209,88,.18)"></span><div class="l1"><b>review scroll transport</b><span>36 s</span></div><div class="l2">Codex · tessera</div><div class="l3">Running focused scroll tests…</div></div>
+              <div class="trow"><span class="dot" style="background:var(--fg-dim)"></span><div class="l1"><b>audit host profiles</b><span>1 h</span></div><div class="l2">Codex · tessera</div><div class="l3">Idle</div></div>
+            </div>
+            <div class="edge-bottom"></div>
+            <div class="tabbar g">
+              <div class="tab"><svg class="i"><use href="#server"/></svg>Hosts</div>
+              <div class="tab"><svg class="i"><use href="#terminal"/></svg>Sessions</div>
+              <div class="tab sel"><svg class="i"><use href="#sparkles"/></svg>Agents</div>
+              <div class="tab"><svg class="i"><use href="#stack"/></svg>Artifacts</div>
+              <div class="tab"><svg class="i"><use href="#gear"/></svg>Settings</div>
+            </div>
+            <div class="home"></div>
+            <div class="mk" style="left:180px;top:790px">1</div>
+            <div class="mk" style="left:330px;top:120px">2</div>
+          </div></div>
+          <div class="stage" style="border-radius:46px"><div class="phone z90">
+            <div class="island"></div>
+            <div class="status"><span>9:41</span><span style="display:flex;gap:6px;align-items:center"><span class="batt"></span></span></div>
+            <div style="position:absolute;left:0;right:0;top:0;bottom:0;padding:120px 18px 0;display:flex;flex-direction:column;gap:14px">
+              <div><div class="bubble" style="max-width:290px">Investigate the files panel flicker and make a plan.</div><div class="meta" style="text-align:right;margin-top:4px">9:36</div></div>
+              <div class="para">I found a context-menu backdrop transition that needs an opaque backstop.</div>
+              <div class="card">
+                <div class="r"><span class="ic"><svg class="i"><use href="#doc"/></svg></span>Read <span class="mono" style="font-size:13px">FilesPanelView.swift</span></div>
+                <div class="r"><span class="ic"><svg class="i"><use href="#pencil"/></svg></span>Edited <span class="mono" style="font-size:13px">FilesPanel…</span><span class="tail"><span class="mono" style="font-size:13px;color:var(--green)">+1</span><span class="mono" style="font-size:13px;color:var(--red)">−1</span></span></div>
+              </div>
+              <div class="card" style="padding:14px 16px">
+                <div style="font:600 17px var(--sans)">Allow Claude to run this command?</div>
+                <div class="mono" style="font-size:13px;color:var(--fg-muted);margin-top:8px;background:#0b0b0c;border-radius:10px;padding:8px 11px">$ swift build</div>
+                <div style="display:flex;gap:8px;margin-top:12px"><span class="pill g" style="font-weight:500;flex:1;padding:0">Deny</span><span class="pill gp" style="flex:1;padding:0">Allow</span></div>
+              </div>
+            </div>
+            <div class="edge-top" style="height:130px"></div>
+            <div class="circle g" style="left:16px;top:58px"><svg class="i"><use href="#chevL"/></svg></div>
+            <div style="position:absolute;left:70px;right:110px;top:60px;text-align:center;z-index:20"><div style="font:600 16px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">files panel flicker</div><div style="font-size:12px;color:var(--fg-muted)">Claude Code · waiting</div></div>
+            <div class="grp g" style="right:16px;top:58px"><span class="b"><svg class="i"><use href="#terminal"/></svg></span><span class="b"><svg class="i"><use href="#ellipsis"/></svg></span></div>
+            <div class="edge-bottom"></div>
+            <div class="circle g" style="left:16px;bottom:34px"><svg class="i"><use href="#plus"/></svg></div>
+            <div class="g" style="position:absolute;left:68px;right:16px;bottom:34px;height:44px;border-radius:22px;z-index:20;display:flex;align-items:center;padding:0 14px;color:var(--fg-dim);font-size:17px">Message Claude<svg class="i" style="margin-left:auto;font-size:21px;color:var(--fg-muted)"><use href="#mic"/></svg></div>
+            <div class="home"></div>
+            <div class="mk" style="left:170px;top:100px">3</div>
+            <div class="qmark" style="left:8px;top:770px;width:386px;height:80px"><span>5</span></div>
+          </div></div>
+        </div></figure>
+    </div>
+    <ol class="changes">
+      <li><span class="m">1</span>Keep the system <span class="mono" style="font-size:12px">TabView</span>; labels go Title Case in SF, and the tab bar can minimize on scroll (<span class="mono" style="font-size:12px">.tabBarMinimizeBehavior(.onScrollDown)</span>).
+        <span class="apple">Apple: Adopting Liquid Glass, tab bars float and can minimize when people scroll.</span></li>
+      <li><span class="m">2</span>Same list as iPad: large title, search, one toolbar group. Permission answers become leading swipe actions and a context menu on the row (they also stay in the thread and the notification), so rows keep one height; today the waiting row grows yes / always / no buttons.
+        <span class="apple">Apple: Lists, swipe actions for the most common row actions.</span></li>
+      <li><span class="m">3</span>Thread header: back circle, two-line title, one trailing capsule. The tab bar hides inside a thread.</li>
+    </ol>
+  </section>
+
+  <!-- ======================= 8 SETTINGS ======================= -->
+  <section class="board" id="b8">
+    <h2><span class="num">8</span>Settings</h2>
+    <p class="lede">Today Settings opens a third column beside the app sidebar and draws every row by hand: lowercase mono labels, outlined cards and eight full font cards in the first page. The proposal drills the app sidebar into a grouped Settings list and makes each page a standard grouped <span class="mono" style="font-size:13px">Form</span>.</p>
+    <div class="pair">
+      <figure class="before"><div class="cap"><b>Before</b>today's build · Settings → appearance (empty install)</div>
+        <div class="shot" data-src="before/ipad-settings.png"></div></figure>
+      <figure class="after"><div class="cap"><b>After</b>proposal</div>
+        <div class="stage"><div class="ipad z62">
+          <div class="status"><span>9:41&nbsp;&nbsp;Sat Nov 21</span><span style="display:flex;gap:8px;align-items:center">100%<span class="batt"></span></span></div>
+          <div class="sidebar g" style="padding-top:20px">
+            <div style="display:flex;align-items:center;gap:8px;padding:0 4px"><span class="circle g" style="position:static"><svg class="i"><use href="#chevL"/></svg></span></div>
+            <div style="font:700 30px var(--display);padding:12px 10px 10px">Settings</div>
+            <div class="search" style="margin:0 6px 14px"><svg class="i"><use href="#search"/></svg>Search</div>
+            <div><div class="sb-row sel" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#halfc"/></svg></span>Appearance</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#terminal"/></svg></span>Terminal</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#palette"/></svg></span>Themes</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#kbd"/></svg></span>Keyboard &amp; Input</div></div><div style="height:10px"></div><div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#sync"/></svg></span>Sync &amp; Continuity</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#folder"/></svg></span>Files</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#sparkles"/></svg></span>Agents</div></div><div style="height:10px"></div><div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#shield"/></svg></span>Security</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#key"/></svg></span>Keys</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#server"/></svg></span>Known Hosts</div></div><div style="height:10px"></div><div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#infinity"/></svg></span>Unlimited Hosts</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#flask"/></svg></span>Experimental</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#pulse"/></svg></span>Diagnostics</div><div class="sb-row" style="height:40px;font-size:16px"><span class="ic" style="font-size:19px"><svg class="i"><use href="#info"/></svg></span>About</div></div>
+          </div>
+          <div style="position:absolute;left:316px;right:0;top:34px;text-align:center;font:600 17px var(--sans)">Appearance</div>
+          <div style="position:absolute;left:466px;top:76px;width:760px">
+            <div class="fsec" style="margin:0"><div class="fh">Mode</div>
+              <div class="fgroup" style="display:flex;justify-content:space-around;padding:20px 30px 16px"><div style="display:flex;flex-direction:column;align-items:center;gap:10px"><div style="width:120px;height:84px;border-radius:12px;background:linear-gradient(135deg,#f2f2f7 50%,#1c1c1e 50%);box-shadow:0 0 0 .5px rgba(255,255,255,.2);padding:12px 14px;font:12px/1.5 var(--mono);color:#888">$ whoami<br>user<br>$ _</div><div style="font-size:15px">System</div><svg class="i" style="font-size:24px;color:var(--accent)"><use href="#checkc"/></svg></div><div style="display:flex;flex-direction:column;align-items:center;gap:10px"><div style="width:120px;height:84px;border-radius:12px;background:#1c1c1e;box-shadow:0 0 0 .5px rgba(255,255,255,.2);padding:12px 14px;font:12px/1.5 var(--mono);color:#fff">$ whoami<br>user<br>$ _</div><div style="font-size:15px">Dark</div><span style="width:22px;height:22px;border-radius:11px;border:1.5px solid rgba(255,255,255,.3);display:inline-block"></span></div><div style="display:flex;flex-direction:column;align-items:center;gap:10px"><div style="width:120px;height:84px;border-radius:12px;background:#f2f2f7;box-shadow:0 0 0 .5px rgba(255,255,255,.2);padding:12px 14px;font:12px/1.5 var(--mono);color:#000">$ whoami<br>user<br>$ _</div><div style="font-size:15px">Light</div><span style="width:22px;height:22px;border-radius:11px;border:1.5px solid rgba(255,255,255,.3);display:inline-block"></span></div></div>
+              <div class="ff">Changes the app. Each terminal keeps its own theme.</div></div>
+            <div class="fsec" style="margin:0"><div class="fh">Chrome</div><div class="fgroup">
+              <div class="frow">Material<span class="v" style="color:var(--fg-muted)">Liquid Glass<svg class="i" style="font-size:14px"><use href="#chevUD"/></svg></span></div>
+              <div class="frow">Accent Color<span class="v" style="gap:14px"><span style="width:30px;height:30px;border-radius:15px;background:#5B9FFF;display:inline-block;box-shadow:0 0 0 2.5px #1c1c1e,0 0 0 4.5px #5B9FFF"></span><span style="width:30px;height:30px;border-radius:15px;background:#30D158;display:inline-block;"></span><span style="width:30px;height:30px;border-radius:15px;background:#FF9F0A;display:inline-block;"></span><span style="width:30px;height:30px;border-radius:15px;background:conic-gradient(#ff453a,#ff9f0a,#30d158,#5b9fff,#bf5af2,#ff453a);display:inline-block;"></span></span></div></div>
+              <div class="ff">Sidebar, toolbars and keyboard bar. Materials this iPad can't draw are hidden.</div></div>
+            <div class="fsec" style="margin:0"><div class="fh">Terminal</div><div class="fgroup">
+              <div class="frow">Font<span class="v">JetBrains Mono<svg class="i" style="font-size:14px"><use href="#chevR"/></svg></span></div>
+              <div class="frow">Size<span class="v">13 pt<span style="display:inline-flex;margin-left:8px;border-radius:9px;background:var(--fill);height:32px;align-items:center;color:var(--fg)"><span style="width:46px;text-align:center;font-size:20px">−</span><span style="width:.5px;height:18px;background:rgba(255,255,255,.25)"></span><span style="width:46px;text-align:center;font-size:20px">+</span></span></span></div>
+              <div class="frow mono" style="font-size:15px;color:var(--fg-muted);min-height:56px">0O1lI {}[]() -&gt; ~$#</div></div></div>
+          </div>
+          <div class="mk" style="left:296px;top:150px">1</div>
+          <div class="mk" style="left:440px;top:104px">2</div>
+          <div class="mk" style="left:1212px;top:180px">3</div>
+          <div class="mk" style="left:1212px;top:432px">4</div>
+          <div class="mk" style="left:1212px;top:610px">5</div>
+          <div class="qmark" style="left:4px;top:4px;width:312px;height:1024px"><span>4</span></div>
+        </div></div></figure>
+    </div>
+    <ol class="changes">
+      <li><span class="m">1</span>Settings drills into the app sidebar (back to Tessera) instead of adding a third column; categories in four groups with SF Symbols, Title Case and a search field.
+        <span class="apple">Apple: Sidebars, use SF Symbols and group related items; Search fields, let people search settings.</span></li>
+      <li><span class="m">2</span>Each page is a grouped <span class="mono" style="font-size:12px">Form</span> (<span class="mono" style="font-size:12px">.formStyle(.grouped)</span>): Title Case section headers, sentence-case footers, rows at the system 17 pt.</li>
+      <li><span class="m">3</span>Mode keeps its preview cards, laid out like Display &amp; Brightness with a check circle under the chosen one.</li>
+      <li><span class="m">4</span>Material becomes a menu picker row; accent colors sit in one row, the last one a color well.</li>
+      <li><span class="m">5</span>Terminal font moves to a pushed list (each name drawn in its own face) with size beside it. Mono stays only where it previews terminal text.</li>
+    </ol>
+  </section>
+</div>
+
+<script>
+  // Load the "before" captures; show a placeholder until they exist.
+  document.querySelectorAll('.shot[data-src]').forEach((el) => {
+    const img = new Image();
+    img.alt = 'before: ' + el.dataset.src;
+    img.onload = () => el.appendChild(img);
+    img.onerror = () => { el.classList.add('missing'); el.textContent = 'capture pending: ' + el.dataset.src; };
+    img.src = el.dataset.src;
+  });
+  document.querySelectorAll('.modes button').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('.modes button').forEach((x) => x.classList.toggle('on', x === b));
+    document.body.classList.toggle('only-before', b.dataset.mode === 'before');
+    document.body.classList.toggle('only-after', b.dataset.mode === 'after');
+  }));
+</script>
+<!-- inline answers (same block in every mock page): pick an option, add a note.
+     Served by docs/mockups/answers-server.py the answers save to answers.json
+     beside this page; opened from disk they stay in this browser. -->
+<style>
+  .oq li span.o .opt{cursor:pointer;border-radius:4px;padding:1px 3px;margin:0 -3px;transition:background .12s,color .12s}
+  .oq li span.o .opt:hover{background:rgba(255,159,10,.10);color:#d5d5dc}
+  .oq li span.o .opt.on{background:rgba(255,159,10,.16);color:var(--fg);box-shadow:inset 0 0 0 1px rgba(255,159,10,.6)}
+  .oq li span.o .opt.on b::before{content:"✓ ";color:var(--amber)}
+  .oq .ans{margin-top:7px}
+  .oq .ans textarea{display:block;width:100%;min-height:38px;resize:vertical;box-sizing:border-box;background:rgba(0,0,0,.35);
+    border:1px solid var(--border-strong);border-radius:6px;color:var(--fg);font:11px/1.55 var(--mono);padding:6px 8px}
+  .oq .ans textarea::placeholder{color:var(--fg-dim)}
+  .oq .ans textarea:focus{outline:none;border-color:rgba(255,159,10,.7)}
+  .oq .oqbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,159,10,.2);
+    font:10.5px/1.5 var(--mono);color:var(--fg-dim)}
+  .oq .oqbar button{font:10.5px var(--mono);color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);
+    border-radius:6px;padding:5px 10px;cursor:pointer}
+  .oq .oqbar button:hover{color:var(--fg);border-color:rgba(255,255,255,.3)}
+  .oq .oqbar button.send{color:var(--amber);border-color:rgba(255,159,10,.6)}
+  .oq .oqbar .st{flex:1;min-width:200px}
+  .oq .oqbar .st.ok{color:var(--green)}
+</style>
+<script>
+(() => {
+  const box = document.querySelector('.oq');
+  if (!box) return;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  const page = (/\.html?$/.test(last) ? parts[parts.length - 2] : last) || 'mock';
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  const storeKey = 'mock-answers:' + page;
+  const items = [...box.querySelectorAll('ol > li')];
+  let state = { page, title: document.title, submitted: false, answers: [] };
+
+  const textOf = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const questionOf = (li) => {
+    const copy = li.cloneNode(true);
+    copy.querySelectorAll('.qn, span.o, .ans').forEach((el) => el.remove());
+    return textOf(copy);
+  };
+
+  // Split each "drawn: … or: …" line into options you can pick.
+  const options = items.map((li, i) => {
+    const o = li.querySelector('span.o');
+    if (!o) return [];
+    const nodes = [...o.childNodes];
+    o.textContent = '';
+    const opts = [];
+    let current = null;
+    let ors = 0;
+    for (const node of nodes) {
+      const label = node.nodeType === 1 && node.tagName === 'B' ? textOf(node).replace(/:$/, '').toLowerCase() : '';
+      if (label === 'drawn' || label === 'or') {
+        current = document.createElement('span');
+        current.className = 'opt';
+        current.dataset.key = label === 'drawn' ? 'drawn' : 'or ' + (++ors);
+        current.title = 'pick this answer (click again to clear)';
+        o.appendChild(current);
+        opts.push(current);
+      }
+      (current || o).appendChild(node);
+    }
+    opts.forEach((opt) => opt.addEventListener('click', () => {
+      const a = answer(i);
+      a.choice = a.choice === opt.dataset.key ? null : opt.dataset.key;
+      render();
+      save();
+    }));
+    return opts;
+  });
+
+  const notes = items.map((li, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ans';
+    const area = document.createElement('textarea');
+    area.rows = 2;
+    area.placeholder = 'your answer, or a note on the option you picked…';
+    area.addEventListener('input', () => { answer(i).note = area.value; save(); });
+    wrap.appendChild(area);
+    li.appendChild(wrap);
+    return area;
+  });
+
+  const bar = document.createElement('div');
+  bar.className = 'oqbar';
+  bar.innerHTML = '<span class="st"></span>' +
+    '<button type="button" class="copy">copy as text</button>' +
+    '<button type="button" class="send">' + (served ? 'done — send to Claude' : 'done — copy for Claude') + '</button>';
+  box.appendChild(bar);
+  const status = bar.querySelector('.st');
+
+  function answer(i) {
+    let a = state.answers.find((x) => x.n === i + 1);
+    if (!a) { a = { n: i + 1, question: questionOf(items[i]), choice: null, choiceText: '', note: '' }; state.answers.push(a); }
+    return a;
+  }
+  function refreshTexts() {
+    state.answers.forEach((a) => {
+      const li = items[a.n - 1];
+      if (!li) return;
+      a.question = questionOf(li);
+      const opt = options[a.n - 1].find((x) => x.dataset.key === a.choice);
+      a.choiceText = opt ? textOf(opt).replace(/^(drawn|or)\s*:?\s*/i, '') : '';
+    });
+    state.answers.sort((x, y) => x.n - y.n);
+  }
+  function render() {
+    options.forEach((opts, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      opts.forEach((opt) => opt.classList.toggle('on', !!a && a.choice === opt.dataset.key));
+    });
+    notes.forEach((area, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      if (document.activeElement !== area) area.value = a ? a.note : '';
+    });
+  }
+  function markdown() {
+    refreshTexts();
+    const lines = ['# ' + document.title + ' — answers', ''];
+    items.forEach((li, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      lines.push((i + 1) + '. ' + questionOf(li));
+      if (a && a.choice) lines.push('   - pick: ' + a.choice + ' — ' + a.choiceText);
+      if (a && a.note.trim()) lines.push('   - note: ' + a.note.trim().replace(/\n/g, '\n     '));
+      if (!a || (!a.choice && !a.note.trim())) lines.push('   - (no answer)');
+    });
+    return lines.join('\n') + '\n';
+  }
+  function setStatus(text, ok) { status.textContent = text; status.classList.toggle('ok', !!ok); }
+  function clock() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  let timer = null;
+  function save(immediate) {
+    refreshTexts();
+    state.updated = new Date().toISOString();
+    try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {}
+    if (!served) { setStatus('saved in this browser · ' + clock() + ' — use "copy" to hand them over'); return Promise.resolve(); }
+    clearTimeout(timer);
+    const post = () => fetch('/answers/' + page, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mock-Answers': '1' }, body: JSON.stringify(state)
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      setStatus((state.submitted ? 'sent to Claude' : 'saved to docs/mockups/' + page + '/answers.json') + ' · ' + clock(), true);
+    }).catch(() => setStatus('could not reach the answers server — kept in this browser'));
+    if (immediate) return post();
+    setStatus('saving…');
+    timer = setTimeout(post, 400);
+    return Promise.resolve();
+  }
+  function copy() {
+    const text = markdown();
+    return navigator.clipboard.writeText(text).then(() => true, () => {
+      const area = document.createElement('textarea');
+      area.value = text; document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove(); return ok;
+    });
+  }
+
+  bar.querySelector('.copy').addEventListener('click', () => copy().then((ok) =>
+    setStatus(ok ? 'copied as text · ' + clock() : 'copy failed', ok)));
+  bar.querySelector('.send').addEventListener('click', () => {
+    state.submitted = true;
+    state.submittedAt = new Date().toISOString();
+    if (served) save(true);
+    else copy().then((ok) => setStatus(ok ? 'copied — paste it to Claude' : 'copy failed', ok));
+  });
+
+  const local = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } };
+  const apply = (saved) => { if (saved && Array.isArray(saved.answers)) state = Object.assign(state, saved, { page }); render(); };
+  if (served) {
+    fetch('/answers/' + page, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : local()))
+      .catch(local)
+      .then((saved) => { apply(saved); setStatus((saved && saved.answers ? 'answers loaded · ' : '') + 'click a “drawn” or “or” to pick it, add a note if you like · saves as you type', true); });
+  } else {
+    apply(local());
+    setStatus('click a “drawn” or “or” to pick it, add a note if you like · opened from disk, so answers stay in this browser');
+  }
+})();
+</script>
+</body>
+</html>

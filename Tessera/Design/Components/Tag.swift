@@ -25,7 +25,7 @@ struct Tag: View {
 
     var body: some View {
         label
-            .font(Typography.tesseraMono(size: 10))
+            .font(Typography.ui(size: 10))
             .foregroundStyle(T.fgMuted)
             .padding(.vertical, 2)
             .padding(.horizontal, 7)

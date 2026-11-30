@@ -50,7 +50,7 @@ struct DuoWorkspaceHarness: View {
                             Button {
                                 withAnimation(.easeInOut(duration: 0.2)) { state.toggleFullScreen() }
                             } label: {
-                                Label(state.fullScreen ? LocalizedStringKey("exit full screen") : LocalizedStringKey("full screen"),
+                                Label(state.fullScreen ? LocalizedStringKey("Exit Full Screen") : LocalizedStringKey("Full Screen"),
                                       systemImage: state.fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                             }
                             .accessibilityIdentifier("duo-harness-fullscreen")
@@ -58,7 +58,7 @@ struct DuoWorkspaceHarness: View {
                         .font(.system(size: 13, weight: .medium))
                         .buttonStyle(.borderless)
                     }
-                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .font(Typography.ui(size: 14, weight: .medium))
                     .foregroundStyle(T.fg)
                     .padding(10)
                     .background(T.presentationBg.opacity(0.95))
@@ -72,7 +72,7 @@ struct DuoWorkspaceHarness: View {
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .ignoresSafeArea(.container, edges: .top)
             }
-            .tabItem { Label("sessions", systemImage: "terminal") }
+            .tabItem { Label("Sessions", systemImage: "terminal") }
         }
         .background(T.bg)
         .tint(T.fg)
@@ -124,16 +124,16 @@ private struct DuoWorkspaceHarnessPanel: View {
                 VStack(spacing: 16) {
                     Text(verbatim: title).font(.system(size: 22, weight: .semibold))
                     Text(verbatim: String(format: "%.1f × %.1f pt", Double(proxy.size.width), Double(proxy.size.height)))
-                        .font(.system(size: 30, weight: .semibold, design: .monospaced))
+                        .font(Typography.ui(size: 30, weight: .semibold).monospacedDigit())
                     Text(verbatim: "\(columns) × \(rows) cells")
-                        .font(.system(size: 24, weight: .medium, design: .monospaced))
+                        .font(Typography.ui(size: 24, weight: .medium).monospacedDigit())
                     Text(verbatim: "10.5 pt · 6.3 pt cells")
-                        .font(.system(size: 14, design: .monospaced))
+                        .font(Typography.ui(size: 14).monospacedDigit())
                     Text(verbatim: "20 pt padding · 28 pt header")
-                        .font(.system(size: 12, design: .monospaced))
+                        .font(Typography.ui(size: 12).monospacedDigit())
                     if let workspace, workspace.offersFullScreen {
                         Button(action: workspace.toggleFullScreen) {
-                            Label(workspace.isFullScreen ? LocalizedStringKey("exit full screen") : LocalizedStringKey("full screen"),
+                            Label(workspace.isFullScreen ? LocalizedStringKey("Exit Full Screen") : LocalizedStringKey("Full Screen"),
                                   systemImage: workspace.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         }
                         .font(.system(size: 14, weight: .medium))
@@ -202,12 +202,12 @@ struct DuoRailHarness: View {
         TabView(selection: $tab) {
             Color.clear
                 .tag(CompactRootTab.hosts)
-                .tabItem { Label("hosts", systemImage: "server.rack") }
+                .tabItem { Label("Hosts", systemImage: "server.rack") }
                 .badge(badged ? 2 : 0)
             NavigationStack {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(verbatim: "rail \(railEdge.map { "\($0)" } ?? "none") · find \(findOpen) · files \(filesOpen)")
-                        .font(.system(size: 14, weight: .medium, design: .monospaced))
+                        .font(Typography.ui(size: 14, weight: .medium))
                         .foregroundStyle(.white)
                     if raisesKeyboard {
                         TextField(String("keyboard"), text: $draft)
@@ -242,13 +242,13 @@ struct DuoRailHarness: View {
                 ))
             }
             .tag(CompactRootTab.sessions)
-            .tabItem { Label("sessions", systemImage: "rectangle.stack.fill") }
+            .tabItem { Label("Sessions", systemImage: "terminal") }
             Color.clear
                 .tag(CompactRootTab.artifacts)
-                .tabItem { Label("artifacts", systemImage: "square.stack.3d.up") }
+                .tabItem { Label("Artifacts", systemImage: "square.stack.3d.up") }
             Color.clear
                 .tag(CompactRootTab.settings)
-                .tabItem { Label("settings", systemImage: "gearshape.fill") }
+                .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .tint(T.accent)
         .background(T.bg)

@@ -471,22 +471,22 @@ private final class AppleSessionCoordinator {
     private var cachedWorkingDirectory: String?
     private var hasCachedWorkingDirectory = false
     private var observedTmuxSnapshot: TmuxSnapshot?
-    private let challengeSubject = CurrentValueSubject<HostKeyVerificationRequest?, Never>(nil)
-    private let stateSubject = CurrentValueSubject<SharedSessionState, Never>(.idle)
-    private let workingDirectorySubject = CurrentValueSubject<String?, Never>(nil)
+    private let challengeSubject: CurrentValueSubject<HostKeyVerificationRequest?, Never>
+    private let stateSubject: CurrentValueSubject<SharedSessionState, Never>
+    private let workingDirectorySubject: CurrentValueSubject<String?, Never>
+    /// One publisher each, made once. SwiftUI's `onReceive` subscribes again whenever a
+    /// body hands it a different publisher, and a new subscription to a current-value
+    /// subject replays its value at once. A fresh `removeDuplicates()` per access did
+    /// exactly that: the sidebar row's state write re-rendered it, the render subscribed
+    /// again, the replay wrote again — 814 row bodies a second for ~30 s after a cold
+    /// launch, holding the session's navigation and connect (peer r6 D-06, r7 D-23).
+    let statePublisher: AnyPublisher<SharedSessionState, Never>
+    let challengeRequests: AnyPublisher<HostKeyVerificationRequest?, Never>
+    let workingDirectoryPublisher: AnyPublisher<String?, Never>
 
     var generation: SessionGeneration { cachedGeneration }
     var state: SharedSessionState { cachedState }
     var workingDirectory: String? { cachedWorkingDirectory }
-    var statePublisher: AnyPublisher<SharedSessionState, Never> {
-        stateSubject.removeDuplicates().eraseToAnyPublisher()
-    }
-    var challengeRequests: AnyPublisher<HostKeyVerificationRequest?, Never> {
-        challengeSubject.eraseToAnyPublisher()
-    }
-    var workingDirectoryPublisher: AnyPublisher<String?, Never> {
-        workingDirectorySubject.removeDuplicates().eraseToAnyPublisher()
-    }
 
     init(
         session: any TerminalSession,
@@ -495,6 +495,13 @@ private final class AppleSessionCoordinator {
     ) {
         self.session = session
         self.now = now
+        let challenges = CurrentValueSubject<HostKeyVerificationRequest?, Never>(nil)
+        let states = CurrentValueSubject<SharedSessionState, Never>(.idle)
+        let directories = CurrentValueSubject<String?, Never>(nil)
+        challengeSubject = challenges; stateSubject = states; workingDirectorySubject = directories
+        statePublisher = states.removeDuplicates().eraseToAnyPublisher()
+        challengeRequests = challenges.eraseToAnyPublisher()
+        workingDirectoryPublisher = directories.removeDuplicates().eraseToAnyPublisher()
         hostID = session.host.id
         orderedQueueDiagnostics = SessionLatencyDiagnostics.queue(host: session.host.id, stage: "facade-ordered-queue")
         commandQueueDiagnostics = SessionLatencyDiagnostics.queue(host: session.host.id, stage: "facade-command-queue")

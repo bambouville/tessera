@@ -106,6 +106,16 @@ dependencies {
 // The artifacts golden replay reads the shared fixture from the repository, so
 // a fixture edit alone must invalidate cached test results.
 tasks.withType<Test>().configureEach {
+    inputs.file("../../Packages/TesseraCore/Tests/TesseraCoreABITests/Fixtures/markdown-source-positions-v1.json")
+        .withPropertyName("markdownSourcePositionsGolden")
+    inputs.file("../../Packages/TesseraCore/Tests/TesseraCoreABITests/Fixtures/document-review-v1.json")
+        .withPropertyName("documentReviewAbiGolden")
+    inputs.file("../../Packages/TesseraCore/Tests/TesseraCoreABITests/Fixtures/changeset-review-v1.json")
+        .withPropertyName("changesetReviewAbiGolden")
+    inputs.dir("../../Packages/TesseraCore/Tests/TesseraArtifactsCoreTests/Fixtures")
+        .withPropertyName("changesetGitFixtures")
     inputs.file("../../Packages/TesseraCore/Tests/TesseraCoreABITests/Fixtures/artifacts-abi-golden.json")
         .withPropertyName("artifactsAbiGolden")
+    inputs.file("../../Packages/TesseraCore/Tests/TesseraCoreABITests/Fixtures/artifacts-socks-abi-golden.json")
+        .withPropertyName("artifactsSocksAbiGolden")
 }

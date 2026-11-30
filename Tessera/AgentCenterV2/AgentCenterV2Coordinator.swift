@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import TesseraCore
+import TmuxControlCore
 
 /// Content-free, amortized wall timings for physical-device diagnostics.
 /// Async spans include carrier/scheduler waits; they are not CPU measurements.
@@ -11,10 +12,19 @@ final class AgentCenterV2PerformanceDiagnostics {
     private var samples: [String: (count: Int, total: Double, max: Double)] = [:]
 
     func record(_ operation: String, since start: Date) {
+        recordSample(operation, value: max(0, Date().timeIntervalSince(start) * 1_000))
+    }
+
+    /// Keeps the existing parseable stage format: for count samples,
+    /// wallMs is the sum and maxMs the largest value; count is publications.
+    func recordCount(_ operation: String, value: Int) {
+        recordSample(operation, value: Double(value))
+    }
+
+    private func recordSample(_ operation: String, value: Double) {
         guard DiagnosticLogStore.isVerboseEnabled else { return }
-        let milliseconds = max(0, Date().timeIntervalSince(start) * 1_000)
         let previous = samples[operation] ?? (0, 0, 0)
-        samples[operation] = (previous.count + 1, previous.total + milliseconds, max(previous.max, milliseconds))
+        samples[operation] = (previous.count + 1, previous.total + value, max(previous.max, value))
         guard Date().timeIntervalSince(started) >= 10 else { return }
         let detail = samples.keys.sorted().map { name in
             let value = samples[name]!
@@ -23,6 +33,55 @@ final class AgentCenterV2PerformanceDiagnostics {
         DiagnosticLogStore.appendAgentCenter("v2-performance windowMs=\(Int(Date().timeIntervalSince(started) * 1_000)) \(detail)")
         samples.removeAll(keepingCapacity: true)
         started = Date()
+    }
+}
+
+/// Content-free wall timings for one projection read (a thread open or page):
+/// where it waited (`noteProjectionStage` names), what the host read cost and
+/// how crowded the client was. One `v2-open-timing` line per read; opens and
+/// reads of a second or more always log, the rest only when verbose.
+struct AgentOpenTiming {
+    let started = ContinuousClock.now
+    private var stage = "queued"
+    private var stageStarted = ContinuousClock.now
+    private var order: [String] = []
+    private var spans: [String: Duration] = [:]
+    /// Other projection reads in flight when this one began, on any host.
+    var concurrent = 0
+    /// Consecutive failed reads before this one (the retry ladder's rung).
+    var retry = 0
+    var initial = false
+    var pages = 0, busyRetries = 0, records = 0, frameBytes = 0
+    var queued: Duration = .zero, hostWait: Duration = .zero, stream: Duration = .zero
+    var hostBytesRead: UInt64 = 0
+    private var hostTiming: AppleAgentIngestionConnection.HostTiming?
+
+    mutating func enter(_ next: String) {
+        let now = ContinuousClock.now
+        if spans[stage] == nil { order.append(stage) }
+        spans[stage, default: .zero] += now - stageStarted
+        stage = next; stageStarted = now
+    }
+
+    mutating func note(_ read: AppleAgentIngestionConnection.ReadTiming, records: Int, bytesRead: UInt64?) {
+        if hostTiming == nil { hostTiming = read.host } else { hostTiming?.add(read.host) }
+        pages += 1; busyRetries += read.busyRetries; frameBytes += read.frameBytes
+        queued += read.queued; hostWait += read.hostWait; stream += read.stream
+        // Host-reported; wrapping keeps a malformed value from trapping.
+        self.records += records; hostBytesRead &+= bytesRead ?? 0
+    }
+
+    var elapsed: Duration { ContinuousClock.now - started }
+
+    mutating func line(provider: String, direction: String, result: String) -> String {
+        enter("end")
+        func ms(_ value: Duration) -> Int { Int(value / .milliseconds(1)) }
+        let stages = order.map { "\($0):\(ms(spans[$0] ?? .zero))" }.joined(separator: ",")
+        func field(_ value: Int?) -> String { value.map(String.init) ?? "-" }
+        return "v2-open-timing provider=\(provider) direction=\(direction) initial=\(initial) result=\(result) totalMs=\(ms(elapsed)) "
+            + "concurrent=\(concurrent) retry=\(retry) stages=\(stages) pages=\(pages) busy=\(busyRetries) "
+            + "queuedMs=\(ms(queued)) hostWaitMs=\(ms(hostWait)) streamMs=\(ms(stream)) hostReadBytes=\(hostBytesRead) records=\(records) frameBytes=\(frameBytes)"
+            + " hostQueueMs=\(field(hostTiming?.queueMs)) hostRunMs=\(field(hostTiming?.runMs)) hostSlices=\(field(hostTiming?.slices)) hostIndexMs=\(field(hostTiming?.indexMs))"
     }
 }
 
@@ -158,6 +217,40 @@ struct AgentCenterV2SessionRefreshQueue {
     }
 }
 
+extension AgentCenterRuntime {
+    /// Capture the wire checkpoint in the same actor turn as the reducer commit.
+    fileprivate func applyReturningWindow(_ page: AgentProjectionPage, to thread: AgentThreadID)
+        -> (result: AgentProjectionApplyResult, window: AgentIngestionWindowSnapshot?) {
+        let result = apply(page: page, to: thread)
+        return (result, ingestionWindowSnapshot(for: thread))
+    }
+
+    func releasableReaderPlaces(for threads: Set<AgentThreadID>) -> [AgentThreadID: AgentSearchResult]? {
+        var places: [AgentThreadID: AgentSearchResult] = [:]
+        for thread in threads {
+            guard ingestionWindowSnapshot(for: thread)?.retainsOutgoing != true else { return nil }
+            places[thread] = ingestionReaderPlace(for: thread)
+        }
+        return places
+    }
+
+    fileprivate func updateReaderPlace(_ recordID: String?, for thread: AgentThreadID) -> (Bool, AgentSearchResult?) {
+        setIngestionViewportAnchor(recordID, for: thread)
+        return (ingestionWindowSnapshot(for: thread) != nil, ingestionReaderPlace(for: thread))
+    }
+}
+
+struct AppleTranscriptPresentationHold {
+    let token: UUID
+    let ownerTaskID: UUID?
+    var replacement: AgentTranscriptReplacement?
+    var positions: AgentTranscriptPositions
+    var suspended = false
+    var suspendedForInvisibility = false
+    // Discarded staging stays filtered until a new bootstrap or bounded release.
+    var protectingDiscardedProjection = false
+}
+
 /// App-scoped Apple integration point for Agent Center V2.
 ///
 /// The portable `AgentCenterRuntime` remains the sole reducer. This object
@@ -168,6 +261,9 @@ struct AgentCenterV2SessionRefreshQueue {
 @MainActor
 @Observable
 final class AgentCenterV2Coordinator {
+    /// A conversation or terminal candidate can disappear before a blocked/hidden shell observes
+    /// its list. Retain the useful-notifications trigger for this app lifetime.
+    private(set) var hasDiscoveredAgent = false
     @ObservationIgnored let runtime: AgentCenterRuntime
     @ObservationIgnored let bridge: AppleAgentCenterRuntimeBridge
     @ObservationIgnored let metadata: AppleAgentMetadataRepository
@@ -176,7 +272,8 @@ final class AgentCenterV2Coordinator {
     @ObservationIgnored private var speech: AppleAgentSpeechToDraftAdapter?
     @ObservationIgnored private var attachments: AgentComposerAttachments?
     @ObservationIgnored var onUploadAttachment: ((AgentTerminalBinding, URL) async throws -> String)?
-    @ObservationIgnored var onAgentEditObserved: ((UUID, String) -> Void)?
+    @ObservationIgnored var onChangesetAgentTurnEnded: ((UUID) -> Void)?
+    @ObservationIgnored var onAgentEditObserved: ((UUID, String, Int64?) -> Void)?
     @ObservationIgnored var terminalAdapters: [AgentThreadID: AppleAgentTerminalAdapter] = [:]
     @ObservationIgnored private var launchPort: (any AgentLaunchPort)?
     @ObservationIgnored var sessionRoutes: [UUID: AppleAgentSessionRoute] = [:] {
@@ -186,12 +283,35 @@ final class AgentCenterV2Coordinator {
     /// has a live agent binding. Never used by terminal mutations.
     @ObservationIgnored var sessionReadCarriers: [UUID: AgentTerminalBinding] = [:]
     @ObservationIgnored var ingestionHosts: [AppleAgentIngestionHostKey: AppleAgentIngestionHost] = [:]
+    @ObservationIgnored var closingIngestionHosts: [ObjectIdentifier: (sessionID: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var warmAttempts: [UUID: AppleAgentWarmAttempt] = [:]
+    @ObservationIgnored var heartbeatSleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    @ObservationIgnored var warmSuppressed = false
+    @ObservationIgnored var warmInstallations: [UUID: UUID] = [:]
+    @ObservationIgnored var recentWarmTargets: [AppleAgentWarmTarget] = []
+    @ObservationIgnored var returningDetail: AgentThreadID?
+    struct SelectedWatchRestore: Equatable {
+        let id = UUID()
+        let thread: AgentThreadID
+        let key: AppleAgentIngestionHostKey
+        let registrationID: UUID
+        let generation: UInt64
+        var peer: ObjectIdentifier?
+        var readTaskID: UUID?
+    }
+    @ObservationIgnored var pendingSelectedWatch: SelectedWatchRestore?
+    @ObservationIgnored var dirtyInventoryHosts = Set<UUID>()
+    @ObservationIgnored var nativeInterestPasses: [ObjectIdentifier: AppleNativeInterestPass] = [:]
+    @ObservationIgnored var nativeWindowReads: [UUID: (relay: ObjectIdentifier, thread: AgentThreadID)] = [:]
+    @ObservationIgnored var committedWindowPeers: [AgentThreadID: ObjectIdentifier] = [:]
     @ObservationIgnored var ingestionScopes: [AppleAgentIngestionHostKey: String] = [:]
     @ObservationIgnored var ingestionVisibleCards = Set<AgentThreadID>()
     /// List instances showing each card. A layout change can mount the new
     /// list's rows before the old list's rows disappear.
     @ObservationIgnored var ingestionVisibleCardCounts: [AgentThreadID: Int] = [:]
     @ObservationIgnored var ingestionOpenDetails = Set<AgentThreadID>()
+    /// A discarded mount cannot relinquish a later mount's display demand.
+    @ObservationIgnored var detailMounts: [AgentThreadID: Set<UUID>] = [:]
     @ObservationIgnored var threadRoutes: [AgentThreadID: AppleAgentThreadRoute] = [:] {
         didSet { refreshPaneAgentProviders() }
     }
@@ -203,7 +323,11 @@ final class AgentCenterV2Coordinator {
     @ObservationIgnored var sessionLivenessRequested = Set<UUID>()
     @ObservationIgnored var sessionDiscoveryAfter: [UUID: Date] = [:]
     @ObservationIgnored var projectionTasks: [AgentThreadID: Task<Void, Never>] = [:]
+    /// Match queued reads by route until hello identifies their connection.
+    @ObservationIgnored var waitingProjectionReads: [UUID: (key: AppleAgentIngestionHostKey, connection: AppleAgentIngestionConnection?)] = [:]
     @ObservationIgnored var livePromptWatchTasks: [AgentThreadID: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var sleepingLivePromptWatches = Set<UUID>()
+    @ObservationIgnored var livePromptSleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     @ObservationIgnored var livePromptLifecycleSequences: [AgentThreadID: UInt64] = [:]
     @ObservationIgnored var livePromptFrameTimes: [AgentThreadID: ContinuousClock.Instant] = [:]
     /// Optional initial history never owns the foreground read/Send gate.
@@ -224,16 +348,22 @@ final class AgentCenterV2Coordinator {
     /// by the read's token: the newest page it reads first is not shown, so
     /// the detail keeps its rows (or its loading state) until the match is
     /// read or refused.
-    @ObservationIgnored var presentationHolds: [AgentThreadID: UUID] = [:]
-    /// A reader's place in history (`readerPlace`), kept from the read that
-    /// opens it until a seek lands there, the host refuses it, or the reader
-    /// moves on: a read cut off in between (the app away again, the
-    /// connection dropped) leaves it to the next, as Core's window by then
-    /// holds the newest page.
+    @ObservationIgnored var presentationHolds: [AgentThreadID: AppleTranscriptPresentationHold] = [:]
+    @ObservationIgnored var presentedTranscriptPositions: [AgentThreadID: AgentTranscriptPositions] = [:]
+    @ObservationIgnored var presentationHoldDeadlines: [AgentThreadID: Task<Void, Never>] = [:]
+    @ObservationIgnored var presentationHoldDeadlineDueTimes: [AgentThreadID: ContinuousClock.Instant] = [:]
+    /// Prompt scans under way, and the thread activity each finished scan
+    /// covered (`scanUserPrompts`).
+    @ObservationIgnored var promptScanTasks: [AgentThreadID: (id: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored var promptScanRecoveries: [AgentThreadID: ApplePromptScanRecovery] = [:]
+    @ObservationIgnored var promptScanRefusals: [AgentThreadID: ApplePromptScanRefusal] = [:]
+    @ObservationIgnored var promptScansAwaitingPage: Set<AgentThreadID> = []
+    @ObservationIgnored var promptScanRetrySleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    @ObservationIgnored var visibleTranscriptBounds: [AgentThreadID: (first: String, last: String)] = [:]
+    /// The last proven row in history survives a hidden mount or an evicted Core window.
     @ObservationIgnored var readerPlaces: [AgentThreadID: AgentSearchResult] = [:]
-    /// Threads whose place a notification gave up (`openNotificationThread`):
-    /// no read opens it until the thread's next opening read ends, whatever
-    /// row Core is told meanwhile.
+    @ObservationIgnored private var readerPlaceUpdates: [AgentThreadID: UUID] = [:]
+    /// A notification keeps asking for the newest page until it lands or the reader navigates.
     @ObservationIgnored var readerPlacesGivenUp: Set<AgentThreadID> = []
     /// Receipt reads share the thread's native window with history. The lease
     /// token prevents cleanup from a retired action releasing a new owner's gate.
@@ -257,6 +387,8 @@ final class AgentCenterV2Coordinator {
     @ObservationIgnored var projectionTaskIDs: [AgentThreadID: UUID] = [:]
     /// Where each projection read waits, for the log a slow one writes.
     @ObservationIgnored var projectionStages: [AgentThreadID: String] = [:]
+    /// The current projection read's timing, keyed like `projectionStages`.
+    @ObservationIgnored var openTimings: [AgentThreadID: AgentOpenTiming] = [:]
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     /// The query whose rows the list shows; another one replaces them at once.
     @ObservationIgnored private var presentedSearchQuery = ""
@@ -313,7 +445,7 @@ final class AgentCenterV2Coordinator {
     /// exact current binding and fresh prompt observation, never from a
     /// transcript block or the retired card reducer.
     @ObservationIgnored private var swipePadContexts: [UUID: SwipePadAgentContext] = [:]
-    @ObservationIgnored private var swipePadFocusedLocations: [UUID: AgentCenterV2SwipePadFocus] = [:]
+    private var swipePadFocusedLocations: [UUID: AgentCenterV2SwipePadFocus] = [:]
     @ObservationIgnored var candidateActionIDs: Set<AgentSourceCandidateID> = []
     /// Ephemeral, source-attested directory -> exact binding anchors. These
     /// never enter metadata and are revalidated again before launch.
@@ -321,7 +453,7 @@ final class AgentCenterV2Coordinator {
     @ObservationIgnored var pendingNotificationRoutes: [AppleAgentNotificationRoute] = []
     @ObservationIgnored private var notificationRetryTask: Task<Void, Never>?
     @ObservationIgnored private var notificationRetryGeneration: UInt64 = 0
-    @ObservationIgnored private var restoredSelection: AgentThreadID?
+    @ObservationIgnored var restoredSelection: AgentThreadID?
     @ObservationIgnored var nextCarrierGeneration: UInt64 = 0
     @ObservationIgnored var lifecycleArrivalGeneration: UInt64 = 0
     /// Observed: session chrome reads it through `integrationState(sessionID:)`
@@ -344,7 +476,8 @@ final class AgentCenterV2Coordinator {
     private(set) var hasSurfaceDemand = false
     private(set) var applicationActive = true
     private(set) var notificationsEnabled = false
-    @ObservationIgnored private var enablementGeneration: UInt64 = 0
+    @ObservationIgnored private(set) var visibilityGeneration: UInt64 = 0
+    @ObservationIgnored private(set) var enablementGeneration: UInt64 = 0
     @ObservationIgnored var searchGeneration: UInt64 = 0
     @ObservationIgnored var onOpenExactTerminal: ((AgentTerminalBinding) -> Void)?
     /// ContentView owns the app-level shell selection. This callback lets an
@@ -354,13 +487,19 @@ final class AgentCenterV2Coordinator {
     /// attention chip). ContentView owns the shell selection.
     @ObservationIgnored var onRevealThread: ((AgentThreadID) -> Void)?
 
+    /// A host-free test barrier at the privacy boundary, before async cleanup.
+    @ObservationIgnored private let afterRuntimeDisable: (@MainActor () async -> Void)?
+
     init(
         runtime: AgentCenterRuntime = .init(),
         metadata: AppleAgentMetadataRepository = .init(),
-        notifications: AppleAgentNotificationAdapter? = nil
+        notifications: AppleAgentNotificationAdapter? = nil,
+        bridge: AppleAgentCenterRuntimeBridge? = nil,
+        afterRuntimeDisable: (@MainActor () async -> Void)? = nil
     ) {
         self.runtime = runtime
-        self.bridge = AppleAgentCenterRuntimeBridge(runtime: runtime)
+        self.afterRuntimeDisable = afterRuntimeDisable
+        self.bridge = bridge ?? AppleAgentCenterRuntimeBridge(runtime: runtime)
         self.metadata = metadata
         self.notifications = notifications ?? AppleAgentNotificationAdapter()
         self.notificationRouter = AppleAgentNotificationRouter()
@@ -387,9 +526,16 @@ final class AgentCenterV2Coordinator {
             }
         )
         presentation.onAction = { [weak self] action in
+            let surfaceGeneration = self?.presentation.surfaceGeneration ?? 0
+            let visibilityGeneration = self?.visibilityGeneration ?? 0
             Task { @MainActor [weak self] in
-                await self?.perform(action)
+                await self?.perform(action, surfaceGeneration: surfaceGeneration, visibilityGeneration: visibilityGeneration)
             }
+        }
+        self.bridge.onOutgoingPresentationExpired = { [weak self] in
+            guard let self, self.isEnabled else { return }
+            await self.synchronizePresentation(refreshLaunchSuggestions: false,
+                expectedEnablementGeneration: self.enablementGeneration)
         }
         notificationRouter.onRoute = { [weak self] route in
             Task { @MainActor [weak self] in
@@ -421,16 +567,29 @@ final class AgentCenterV2Coordinator {
     /// metadata, and V2 notifications are all discarded together.
     func setExperimentEnabled(_ enabled: Bool) async {
         // A disabled cold launch still crosses the cleanup boundary: the core
-        // runtime is enabled by default for portable use, while this Apple
-        // experiment is intentionally opt-in.
+        // runtime is enabled by default for portable use, while the Apple
+        // runtime starts inert until the persisted preference is applied.
         guard enabled != isEnabled || !enabled else { return }
         enablementGeneration &+= 1
         let generation = enablementGeneration
         isEnabled = enabled
         refreshPaneAgentProviders()
-        if !enabled { attachments?.cancelAll(); closeIngestionHosts() }
+        if !enabled {
+            warmInstallations.removeAll()
+            recentWarmTargets.removeAll()
+            returningDetail = nil
+            pendingSelectedWatch = nil
+            dirtyInventoryHosts.removeAll()
+            cancelPromptScans()
+            presentation.clearPromptIndexes()
+            presentation.dropSearchLanding()
+            attachments?.cancelAll()
+            closeIngestionHosts(preservingSuspendedHolds: false)
+        }
         refreshLiveAttentionCounts()
         if enabled {
+            warmSuppressed = false
+            for (id, route) in sessionRoutes { sessionReadCarriers[id] = route.source.readCarrier?() }
             let savedMetadata = await metadata.allMetadata()
             let savedView = await metadata.viewMetadata()
             guard generation == enablementGeneration, isEnabled else { return }
@@ -455,7 +614,9 @@ final class AgentCenterV2Coordinator {
             return
         }
 
+        bridge.cancelOutgoingPresentationExpiry()
         await runtime.setEnabled(false)
+        await afterRuntimeDisable?()
         guard generation == enablementGeneration, !isEnabled else { return }
         terminalAdapters.removeAll()
         sessionRefreshTasks.values.forEach { $0.cancel() }
@@ -466,6 +627,8 @@ final class AgentCenterV2Coordinator {
         projectionTasks.values.forEach { $0.cancel() }
         livePromptWatchTasks.values.forEach { $0.task.cancel() }
         livePromptWatchTasks.removeAll()
+        detailMounts.removeAll()
+        ingestionOpenDetails.removeAll()
         livePromptWatchOutcomes.removeAll()
         livePromptLifecycleSequences.removeAll()
         livePromptFrameTimes.removeAll()
@@ -487,7 +650,13 @@ final class AgentCenterV2Coordinator {
         pendingLatestRequests.removeAll()
         pendingSeekRequests.removeAll()
         presentationHolds.removeAll()
+        presentedTranscriptPositions.removeAll()
+        presentationHoldDeadlines.values.forEach { $0.cancel() }
+        presentationHoldDeadlines.removeAll()
+        presentationHoldDeadlineDueTimes.removeAll()
+        visibleTranscriptBounds.removeAll()
         readerPlaces.removeAll()
+        readerPlacesGivenUp.removeAll()
         presentation.dropSearchLanding()
         outgoingReceiptLeases.removeAll()
         searchTask = nil
@@ -575,7 +744,10 @@ final class AgentCenterV2Coordinator {
         for threadID: AgentThreadID
     ) async {
         guard isEnabled else { return }
-        if bridge.threadSnapshots[threadID]?.binding != binding { cancelLivePromptWatch(threadID) }
+        if bridge.threadSnapshots[threadID]?.binding != binding {
+            finishReplacementHold(threadID, shows: false)
+            cancelLivePromptWatch(threadID)
+        }
         if let terminal {
             terminalAdapters[threadID] = terminal
         } else {
@@ -585,19 +757,71 @@ final class AgentCenterV2Coordinator {
         await synchronizePresentation()
     }
 
-    func apply(page: AgentProjectionPage, to threadID: AgentThreadID, refreshLaunchSuggestions: Bool = true) async -> AgentProjectionApplyResult {
-        guard isEnabled else { return .resyncRequired }
-        let result = await bridge.apply(page: page, to: threadID)
-        if result.accepted { clearNativeReadFailure(threadID) }
-        let evicted = await runtime.takeIngestionEvictions()
-        for id in evicted { await bridge.refresh(id, refreshList: false) }
-        if !evicted.isEmpty { scheduleNativeInterests() }
+    /// A retired connection's cleanup: clears the binding its connection held,
+    /// never one a replacement connection has registered since. Returns nil
+    /// when Agent Center is off.
+    @discardableResult
+    func clearRetiredBinding(_ retired: AgentTerminalBinding, for threadID: AgentThreadID) async -> AgentCenterRuntime.CarrierClear? {
+        guard isEnabled else { return nil }
+        let outcome = await bridge.clearBinding(onCarrierOf: retired, for: threadID)
+        guard outcome == .cleared else { return outcome }
+        // A replacement may have stored its route during the refresh above;
+        // its hold, watch and adapter are its own.
+        if threadRoutes[threadID] == nil {
+            finishReplacementHold(threadID, shows: false)
+            cancelLivePromptWatch(threadID)
+            terminalAdapters.removeValue(forKey: threadID)
+        }
+        await synchronizePresentation()
+        return outcome
+    }
+
+    func apply(page: AgentProjectionPage, to threadID: AgentThreadID, refreshLaunchSuggestions: Bool = true,
+               owningHold: UUID? = nil, whenCurrent: (() -> Bool)? = nil) async -> AgentProjectionApplyResult {
+        await applyWindowPage(page, to: threadID, refreshLaunchSuggestions: refreshLaunchSuggestions,
+                              owningHold: owningHold, whenCurrent: whenCurrent).result
+    }
+
+    func applyWindowPage(_ page: AgentProjectionPage, to threadID: AgentThreadID, refreshLaunchSuggestions: Bool = true,
+                         owningHold: UUID? = nil, whenCurrent: (() -> Bool)? = nil) async
+        -> (result: AgentProjectionApplyResult, window: AgentIngestionWindowSnapshot?) {
+        guard isEnabled else { return (.resyncRequired, nil) }
+        await consumeIngestionEvictions()
+        guard isEnabled, whenCurrent?() != false else { return (.resyncRequired, nil) }
+        let (result, committed) = await runtime.applyReturningWindow(page, to: threadID)
+        await bridge.refresh(threadID)
+        if result.accepted, whenCurrent?() != false {
+            clearNativeReadFailure(threadID)
+            if let window = committed {
+                if var hold = presentationHolds[threadID], hold.token == owningHold, !hold.suspended {
+                    if var target = hold.replacement {
+                        target.observe(page, window: window, previous: hold.positions)
+                        hold.replacement = target
+                    }
+                    hold.positions.observe(page, window: window)
+                    presentationHolds[threadID] = hold
+                    if hold.replacement?.step == .release {
+                        releasePresentationHold(threadID, hold.token, shows: false)
+                        presentedTranscriptPositions[threadID] = hold.positions
+                    }
+                } else if presentationHolds[threadID] == nil {
+                    var positions = presentedTranscriptPositions[threadID] ?? .init()
+                    positions.observe(page, window: window)
+                    presentedTranscriptPositions[threadID] = positions
+                }
+            }
+        }
+        await consumeIngestionEvictions()
         if DiagnosticLogStore.isVerboseEnabled {
             let snapshot = bridge.threadSnapshots[threadID]
             DiagnosticLogStore.appendAgentCenter("v2-page provider=\(threadID.providerID.rawValue) result=\(result) older=\(page.from != nil) incoming=\(page.records.count) messages=\(snapshot?.messages.count ?? 0) continued=\(page.summary?.objectValue?["continuedFrom"] != nil) hasMore=\(snapshot?.hasMore ?? false)")
+            // Where the window sits after the page: a reader's place survives
+            // only while its row stays inside it.
+            let window = snapshot?.ingestionWindow
+            DiagnosticLogStore.appendAgentCenter("v2-window provider=\(threadID.providerID.rawValue) lane=\(page.ingestion?.window?.lane.rawValue ?? "-") transition=\(window?.transition.rawValue ?? "-") first=\(snapshot?.messages.first?.recordID ?? "-") last=\(snapshot?.messages.last?.recordID ?? "-") segments=\(window?.viewportSegmentIDs.count ?? 0) detachedHead=\(window.map { $0.headSegmentID != nil && $0.viewportSegmentIDs.last != $0.headSegmentID } ?? false) atLiveHead=\(window?.atLiveHead ?? false) selected=\(presentation.selectedThreadID == threadID)")
         }
         await synchronizePresentation(refreshLaunchSuggestions: refreshLaunchSuggestions)
-        return result
+        return (result, committed)
     }
 
     func installLaunchPort(_ port: any AgentLaunchPort) {
@@ -609,10 +833,10 @@ final class AgentCenterV2Coordinator {
         cancelLivePromptWatch(threadID)
     }
 
-    /// Notification payloads contain only opaque route tokens. Resolution is
-    /// performed against protected metadata, then the live runtime is asked
-    /// to select the canonical thread ID; no notification ever carries a
-    /// terminal address, transcript locator, or provider session string.
+    /// Notification routing fields contain only opaque route tokens. Resolution
+    /// uses protected metadata, then the live runtime selects the canonical
+    /// thread ID; routing never includes terminal addresses, transcript locators,
+    /// or raw provider session IDs. Display copy uses only list metadata.
     func receiveNotification(userInfo: [AnyHashable: Any]) {
         notificationRouter.receive(userInfo: userInfo)
     }
@@ -626,7 +850,7 @@ final class AgentCenterV2Coordinator {
     func scheduleAttention(
         for threadID: AgentThreadID,
         sceneAllowsDelivery: Bool,
-        presentation notificationPresentation: AppleAgentNotificationPresentation = .init()
+        presentation notificationPresentation: AppleAgentNotificationPresentation? = nil
     ) async {
         defer {
             AgentAttentionBackgroundKeepAlive.shared.notificationProcessingFinished(
@@ -635,8 +859,15 @@ final class AgentCenterV2Coordinator {
         }
         guard isEnabled,
               let token = try? await metadata.routeToken(for: threadID),
-              let event = await runtime.attentionEvent(for: threadID, routeToken: token),
-              // Discovery re-schedules on every pass and each frame bumps the
+              let event = await runtime.attentionEvent(for: threadID, routeToken: token)
+        else { return }
+        // Suppression precedes both epoch de-duplication and durable tap fencing.
+        // A later suppressed outcome withdraws the earlier route without consuming either.
+        guard AppleAgentNotificationPolicy.shouldDeliver(event, preferences: .load()) else {
+            notifications.suppress(event)
+            return
+        }
+        guard // Discovery re-schedules on every pass and each frame bumps the
               // generation; the same attention alerts once and keeps the
               // delivered notification's fence.
               notifications.needsAlert(event)
@@ -655,14 +886,23 @@ final class AgentCenterV2Coordinator {
         }
         _ = await notifications.schedule(
             event,
-            presentation: notificationPresentation,
-            sceneAllowsDelivery: sceneAllowsDelivery
+            presentation: notificationPresentation ?? .init(),
+            sceneAllowsDelivery: sceneAllowsDelivery,
+            presentationProvider: { notificationPresentation ?? self.notificationPresentationForThread(threadID) }
         )
+    }
+
+    private func notificationPresentationForThread(_ threadID: AgentThreadID) -> AppleAgentNotificationPresentation {
+        let summary = presentation.listSnapshot.threads.first { $0.id == threadID }
+            ?? presentation.threadSnapshots[threadID]?.summary
+        return .init(summary: summary, detailsEnabled: AppleAgentNotificationPreferences.load().details)
     }
 
     func configureNotificationDelivery(enabled: Bool, applicationActive: Bool) async {
         notificationsEnabled = enabled
-        self.applicationActive = applicationActive
+        // Production calls configuration before the lifecycle entry point.
+        // Do not suspend that transition on notification storage or own its flag.
+        guard applicationActive == self.applicationActive else { return }
         if !enabled || applicationActive {
             notifications.withdraw(routeTokens: await metadata.allRouteTokens())
         }
@@ -689,12 +929,16 @@ final class AgentCenterV2Coordinator {
         catch { invalidatedAttentionThreads.remove(threadID) }
     }
 
-    private func perform(_ action: AgentCenterV2PresentationModel.Action) async {
+    private func perform(_ action: AgentCenterV2PresentationModel.Action, surfaceGeneration: UInt64, visibilityGeneration: UInt64) async {
         defer {
-            if case .send(let request) = action { presentation.finishSend(request) }
+            if case .send(let request) = action {
+                presentation.finishSend(request)
+                scheduleNativeInterests()
+            }
         }
         guard isEnabled else {
-            presentation.reportUnavailable(String(localized: "Agent Center is disabled in Experimental Settings."))
+            if case .send(let request) = action { presentation.refuseReviewBeforeWrite(request, error: .unavailable) }
+            presentation.reportUnavailable(String(localized: "Agent Center is disabled in Settings → agents."))
             return
         }
         switch action {
@@ -709,22 +953,73 @@ final class AgentCenterV2Coordinator {
             let count = ingestionVisibleCardCounts[thread, default: 0] + (visible ? 1 : -1)
             ingestionVisibleCardCounts[thread] = count == 0 ? nil : count
             if count > 0 { ingestionVisibleCards.insert(thread) } else { ingestionVisibleCards.remove(thread) }
+            if count > 0 { recoverVisibleCard(thread) }
             if count == 0, !ingestionOpenDetails.contains(thread), presentation.selectedThreadID != thread {
                 ingestionReadRetryTasks.removeValue(forKey: thread)?.task.cancel()
             }
             scheduleNativeInterests()
-        case .detailVisibility(let thread, let visible):
-            if visible { ingestionOpenDetails.insert(thread) } else { ingestionOpenDetails.remove(thread) }
-            if visible { startLivePromptWatch(thread) }
-            if !visible {
+        case .detailVisibility(let thread, let visible, let mount):
+            if let mount {
+                if visible {
+                    guard surfaceGeneration == presentation.surfaceGeneration else { return }
+                    detailMounts[thread, default: []].insert(mount)
+                } else {
+                    guard detailMounts[thread]?.remove(mount) != nil else { return }
+                    if detailMounts[thread]?.isEmpty == false { return }
+                    detailMounts.removeValue(forKey: thread)
+                }
+            } else {
+                guard surfaceGeneration == presentation.surfaceGeneration,
+                      visible || visibilityGeneration == self.visibilityGeneration else { return }
+            }
+            if visible {
+                guard hasSurfaceDemand else { return }
+                let mounted = ingestionOpenDetails.insert(thread).inserted
+                noteWindowSelection(thread)
+                if mounted { beginSelectedWatchRestore(thread) }
+                if returningDetail == thread { returningDetail = nil }
+                // Notification navigation can replace selection without a select action.
+                for id in Array(presentationHolds.keys) where id != thread && !ingestionOpenDetails.contains(id) {
+                    finishReplacementHold(id, shows: true)
+                    visibleTranscriptBounds.removeValue(forKey: id)
+                }
+                wakeLivePromptWatch(thread)
+                scanUserPrompts(thread)
+            } else {
+                ingestionOpenDetails.remove(thread)
+                cancelPromptScan(thread)
+                // A retired mount relinquishes display demand across activity
+                // transitions, but cannot cancel or publish the return's read.
+                guard visibilityGeneration == self.visibilityGeneration else {
+                    scheduleNativeInterests()
+                    return
+                }
+                if returningDetail == thread { returningDetail = nil }
+                if pendingSelectedWatch?.thread == thread { finishSelectedWatchRestore(pendingSelectedWatch) }
+                if (hasSurfaceDemand && applicationActive) || presentationHolds[thread]?.suspended != true {
+                    finishReplacementHold(thread, shows: true)
+                    visibleTranscriptBounds.removeValue(forKey: thread)
+                }
                 cancelInitialPrefetch(thread)
                 ingestionReadRetryTasks.removeValue(forKey: thread)?.task.cancel()
+                if presentation.threadSnapshots[thread]?.summary.livePromptWatch != true { cancelLivePromptWatch(thread) }
+                // A seek can set Core's anchor before the view reports its first viewport.
+                if readerPlaces[thread] == nil, !readerPlacesGivenUp.contains(thread), let peer = committedWindowPeers[thread],
+                   let place = await runtime.ingestionReaderPlace(for: thread), committedWindowPeers[thread] == peer,
+                   !isDisplayingThread(thread), !readerPlacesGivenUp.contains(thread), readerPlaces[thread] == nil {
+                    readerPlaces[thread] = place
+                }
             }
             scheduleNativeInterests()
         case .select(let threadID):
+            if returningDetail != threadID { returningDetail = nil }
+            if let pendingSelectedWatch, pendingSelectedWatch.thread != threadID { finishSelectedWatchRestore(pendingSelectedWatch) }
+            noteWindowSelection(threadID)
+            for id in Array(presentationHolds.keys) where id != threadID { finishReplacementHold(id, shows: true) }
+            visibleTranscriptBounds = visibleTranscriptBounds.filter { $0.key == threadID }
+            pendingHistoryRequests = pendingHistoryRequests.filter { $0 == threadID }
             cancelInitialPrefetches(except: threadID)
             pendingSeekRequests = pendingSeekRequests.filter { $0.key == threadID }
-            readerPlaces = readerPlaces.filter { $0.key == threadID }
             clearNativeReadFailure(threadID)
             await bridge.select(threadID: threadID)
             projectHistoricalIfNeeded(threadID)
@@ -735,8 +1030,10 @@ final class AgentCenterV2Coordinator {
             )
 
         case .selectCandidate(let candidateID):
+            returningDetail = nil
+            if let pendingSelectedWatch { finishSelectedWatchRestore(pendingSelectedWatch) }
+            for id in Array(presentationHolds.keys) { finishReplacementHold(id, shows: true) }
             cancelInitialPrefetches()
-            readerPlaces.removeAll()
             await bridge.select(threadID: nil)
             let sessionID = presentation.listSnapshot.candidates
                 .first(where: { $0.id == candidateID })?
@@ -748,6 +1045,8 @@ final class AgentCenterV2Coordinator {
 
         case .openSearchResult(let result):
             openSearchResult(result)
+        case .openPromptResult(let result, let onLand):
+            openSearchResult(result, onPromptLand: onLand)
 
         case .setGrouping(let grouping):
             await bridge.setGrouping(grouping)
@@ -765,18 +1064,27 @@ final class AgentCenterV2Coordinator {
             await answer(threadID: threadID, token: token, goal: goal)
 
         case .send(let request):
-            cancelInitialPrefetch(request.threadID)
             guard presentation.pendingSends[request.threadID] == request.id,
                   presentation.threadSnapshots[request.threadID]?.binding == request.binding else {
+                // Peer r9: every iPad send to one devbox pane was refused here while Android
+                // delivered to it. Name the failed check and the changed binding fields
+                // (names only, no identifiers or text) so a refusal can be diagnosed.
+                DiagnosticLogStore.appendAgentCenter(Self.staleSendDiagnostic(request,
+                    pending: presentation.pendingSends[request.threadID],
+                    current: presentation.threadSnapshots[request.threadID]?.binding))
+                presentation.refuseReviewBeforeWrite(request, error: .staleBinding)
                 presentation.reportActionError(.staleBinding)
                 return
             }
             if request.composerVerification == .userOverride,
                (presentation.selectedThreadID != request.threadID
                 || presentation.draftBinding(for: request.threadID) != request.draftToReplace) {
+                presentation.refuseReviewBeforeWrite(request, error: .staleBinding)
                 presentation.reportUnavailable(String(localized: "The draft changed before sending. Review it and send again."))
                 return
             }
+            finishReplacementHold(request.threadID, shows: true)
+            cancelInitialPrefetch(request.threadID)
             await send(request)
 
         case .interrupt(let threadID):
@@ -795,29 +1103,45 @@ final class AgentCenterV2Coordinator {
             await beginDictation(for: threadID)
 
         case .requestOlderPage(let threadID):
+            readerPlacesGivenUp.remove(threadID)
             requestOlderPage(threadID)
         case .fillOlderPage(let threadID):
             requestOlderPage(threadID, fill: true)
         case .requestNewerPage(let threadID):
+            readerPlacesGivenUp.remove(threadID)
             requestNewerPage(threadID)
         case .retainBridgedRows(let threadID):
             requestNewerPage(threadID, bridge: true)
         case .returnToLatest(let threadID):
-            pendingSeekRequests.removeValue(forKey: threadID)
-            readerPlaces.removeValue(forKey: threadID)
-            presentation.dropSearchLanding(threadID)
-            requestNewerPage(threadID, latest: true)
+            returnThreadToLatest(threadID)
+        case .viewportCoverage(let threadID, let first, let last):
+            visibleTranscriptBounds[threadID] = (first, last)
+        case .scanPrompts(let threadID):
+            scanUserPrompts(threadID, requested: true)
         case .viewportAnchor(let threadID, let recordID):
-            // A reader who follows the newest page has left any kept place.
+            let update = UUID(), peer = committedWindowPeers[threadID]
+            readerPlaceUpdates[threadID] = update
+            defer { if readerPlaceUpdates[threadID] == update { readerPlaceUpdates.removeValue(forKey: threadID) } }
             if recordID == nil { readerPlaces.removeValue(forKey: threadID) }
-            await runtime.setIngestionViewportAnchor(recordID, for: threadID)
+            let (hasWindow, place) = await runtime.updateReaderPlace(recordID, for: threadID)
+            guard readerPlaceUpdates[threadID] == update, committedWindowPeers[threadID] == peer, isEnabled else { return }
+            if hasWindow, recordID != nil, !readerPlacesGivenUp.contains(threadID), presentationHolds[threadID] == nil {
+                readerPlaces[threadID] = place
+            }
+            if DiagnosticLogStore.isVerboseEnabled {
+                // Core keeps no anchor on a row only its rolling head holds.
+                let held = place?.recordID
+                DiagnosticLogStore.appendAgentCenter("v2-anchor provider=\(threadID.providerID.rawValue) asked=\(recordID ?? "-") held=\(held ?? "-")")
+            }
         case .refreshTranscript(let threadID):
             refreshVisibleTranscript(threadID)
 
         case .newestRecordVisible(let threadID, let recordID):
-            await acknowledgeVisibleNewest(threadID: threadID, recordID: recordID)
+            guard visibilityGeneration == self.visibilityGeneration, isDisplayingThread(threadID) else { return }
+            await acknowledgeVisibleNewest(threadID: threadID, recordID: recordID, generation: visibilityGeneration)
 
         case .completionVisible(let threadID, let attentionEpoch):
+            guard visibilityGeneration == self.visibilityGeneration, isDisplayingThread(threadID) else { return }
             await acknowledgeVisibleCompletion(threadID: threadID, attentionEpoch: attentionEpoch)
 
         case .launch(let intent):
@@ -832,9 +1156,16 @@ final class AgentCenterV2Coordinator {
     /// remains active in the background so finite attention work can still be
     /// scheduled, but transcript/search channels are cancelled immediately.
     func setApplicationActive(_ active: Bool) async {
+        // This entry point owns activity, generation and read suspension before
+        // notification metadata can suspend the transition.
+        if applicationActive != active {
+            visibilityGeneration &+= 1
+            if active { warmSuppressed = false }
+        }
         applicationActive = active
         guard isEnabled else { return }
         if active {
+            resumeSuspendedTranscripts()
             inventoryRetryAfter.removeAll()
             notifications.withdraw(routeTokens: await metadata.allRouteTokens())
             guard applicationActive, isEnabled else { return }
@@ -861,48 +1192,49 @@ final class AgentCenterV2Coordinator {
             for snapshot in presentation.threadSnapshots.values where snapshot.summary.livePromptWatch == true {
                 startLivePromptWatch(snapshot.summary.id)
             }
-            for threadID in ingestionOpenDetails { startLivePromptWatch(threadID) }
+            for threadID in ingestionOpenDetails {
+                startLivePromptWatch(threadID)
+                scanUserPrompts(threadID)
+            }
             if !pendingNotificationRoutes.isEmpty { startNotificationRouteRetry() }
             return
         }
+        parkTranscriptDisplay(closingHosts: true)
         pauseIntegrationChecks()
-        cancelInitialPrefetches()
-        cancelNativeReadRetries()
-        closeIngestionHosts()
-        cancelInventoryRetries()
-        inventoryTasks.values.forEach { $0.cancel() }
-        inventoryTasks.removeAll()
-        inventoryTaskIDs.removeAll()
-        projectionTasks.values.forEach { $0.cancel() }
-        projectionTasks.removeAll()
         livePromptWatchTasks.values.forEach { $0.task.cancel() }
         livePromptWatchTasks.removeAll()
-        if !presentation.loadingTranscriptThreads.isEmpty { presentation.loadingTranscriptThreads.removeAll() }
-        projectionTaskIDs.removeAll()
-        projectionStages.removeAll()
-        pendingProjectionRefreshes.removeAll()
-        pendingHistoryRequests.removeAll()
-        pendingFillRequests.removeAll()
-        pendingLatestRequests.removeAll()
-        pendingSeekRequests.removeAll()
-        presentation.dropSearchLanding()
         outgoingReceiptLeases.removeAll()
-        searchTask?.cancel()
-        searchTask = nil
-        searchGeneration &+= 1
-        presentation.isSearching = false
         pauseNotificationRouteRetry()
-        cancelTrailingLaunchTargetsRefresh()
+        if !notificationsEnabled { notifications.withdraw(routeTokens: await metadata.allRouteTokens()) }
     }
 
-    func setSurfaceDemand(_ demanded: Bool) {
-        guard demanded != hasSurfaceDemand else { return }
+    func setSurfaceDemand(_ demanded: Bool, restoring detail: AgentThreadID? = nil) {
+        guard demanded != hasSurfaceDemand else {
+            if demanded, returningDetail != nil, returningDetail != detail {
+                returningDetail = nil
+                finishSelectedWatchRestore(pendingSelectedWatch)
+                scheduleNativeInterests()
+            }
+            return
+        }
         DiagnosticLogStore.appendAgentCenter("latency-agent-v3 surfaceDemand=\(demanded) enabled=\(isEnabled)")
         hasSurfaceDemand = demanded
+        visibilityGeneration &+= 1
+        presentation.surfaceGeneration &+= 1
         if demanded {
+            warmSuppressed = false
+            resumeSuspendedTranscripts()
+            if let detail, detail == presentation.selectedThreadID {
+                returningDetail = detail
+                beginSelectedWatchRestore(detail)
+            } else { returningDetail = nil }
+            scheduleNativeInterests()
+            if pendingSelectedWatch == nil, searchAwaitsRerun { scheduleSearch(query: presentation.searchQuery) }
+            scheduleTrailingLaunchTargetsRefresh()
             for threadID in ingestionOpenDetails { startLivePromptWatch(threadID) }
             inventoryRetryAfter.removeAll()
             let listers = nativeInventoryListers()
+            let dirty = dirtyInventoryHosts
             for sessionID in sessionRoutes.keys {
                 // A closed surface discovers on a sixty-second floor. Opening
                 // one must not inherit the remainder of that wait: drop each
@@ -910,37 +1242,87 @@ final class AgentCenterV2Coordinator {
                 // opened can be a minute out of date before it refreshes.
                 sessionDiscoveryAfter.removeValue(forKey: sessionID)
                 scheduleSessionRefresh(sessionID: sessionID)
-                startInventory(sessionID: sessionID, native: listers.contains(sessionID))
+                guard let route = sessionRoutes[sessionID] else { continue }
+                let needsSelectionRoute = presentation.selectedThreadID.map {
+                    $0.hostID == route.hostID && projectionRoutes[$0] == nil && historicalRoutes[$0] == nil && threadRoutes[$0] == nil
+                } ?? false
+                if nativeInventoryWorked[sessionID] != true || dirty.contains(route.hostID) || needsSelectionRoute {
+                    startInventory(sessionID: sessionID, native: listers.contains(sessionID))
+                }
             }
         } else {
-            cancelInitialPrefetches()
-            cancelNativeReadRetries()
-            closeIngestionHosts()
-            cancelInventoryRetries()
-            inventoryTasks.values.forEach { $0.cancel() }
-            inventoryTasks.removeAll()
-            inventoryTaskIDs.removeAll()
-            projectionTasks.values.forEach { $0.cancel() }
+            returningDetail = presentation.selectedThreadID.flatMap { ingestionOpenDetails.contains($0) ? $0 : nil }
+            pendingSelectedWatch = nil
+            dirtyInventoryHosts.formUnion(sessionRoutes.values.map(\.hostID))
+            let extensionInterval = AgentCenterV2DiscoveryPolicy.unattendedInterval - AgentCenterV2DiscoveryPolicy.attendedInterval
+            sessionDiscoveryAfter = sessionDiscoveryAfter.mapValues { $0.addingTimeInterval(extensionInterval) }
+            parkTranscriptDisplay(closingHosts: false)
+            // Retained rows keep their suspended gate, not a discarded mount's
+            // display demand. A later mount owns its own eventual hide.
+            detailMounts.removeAll()
+            for thread in ingestionOpenDetails where presentation.threadSnapshots[thread]?.summary.livePromptWatch != true {
+                cancelLivePromptWatch(thread)
+            }
+            ingestionOpenDetails.removeAll()
+            parkNativeInterests()
+        }
+    }
+
+    private func parkTranscriptDisplay(closingHosts: Bool) {
+        if closingHosts {
+            var details = ingestionOpenDetails
+            if let returningDetail { details.insert(returningDetail) }
+            for thread in details where presentationHolds[thread] == nil { beginReplacementHold(thread) }
+        }
+        for thread in Array(presentationHolds.keys) where presentationHolds[thread]?.replacement != nil {
+            presentationHolds[thread]?.suspended = true
+            presentationHolds[thread]?.suspendedForInvisibility = true
+            presentationHoldDeadlines.removeValue(forKey: thread)?.cancel()
+            presentationHoldDeadlineDueTimes.removeValue(forKey: thread)
+        }
+        projectionTasks.values.forEach { $0.cancel() }
+        cancelInitialPrefetches()
+        cancelNativeReadRetries()
+        cancelPromptScans()
+        cancelTrailingLaunchTargetsRefresh()
+        for (id, route) in sessionRoutes where inventoryRetryTasks[id] != nil || inventoryRerunRequests.contains(id) ||
+            inventoryTasks.keys.contains(where: { $0.hasPrefix(id.uuidString + ":") }) {
+            dirtyInventoryHosts.insert(route.hostID)
+        }
+        cancelInventoryRetries()
+        inventoryTasks.values.forEach { $0.cancel() }
+        inventoryTasks.removeAll()
+        inventoryTaskIDs.removeAll()
+        presentation.loadingTranscriptThreads.removeAll()
+        projectionStages.removeAll()
+        pendingProjectionRefreshes.removeAll()
+        pendingHistoryRequests.removeAll()
+        pendingFillRequests.removeAll()
+        pendingLatestRequests.removeAll()
+        pendingSeekRequests.removeAll()
+        presentation.dropSearchLanding()
+        searchTask?.cancel()
+        searchTask = nil
+        searchGeneration &+= 1
+        presentation.isSearching = false
+        if closingHosts {
             projectionTasks.removeAll()
-            if !presentation.loadingTranscriptThreads.isEmpty { presentation.loadingTranscriptThreads.removeAll() }
             projectionTaskIDs.removeAll()
-            projectionStages.removeAll()
-            pendingProjectionRefreshes.removeAll()
-            pendingHistoryRequests.removeAll()
-            pendingFillRequests.removeAll()
-            pendingLatestRequests.removeAll()
-            pendingSeekRequests.removeAll()
-            presentation.dropSearchLanding()
-            outgoingReceiptLeases.removeAll()
-            searchTask?.cancel()
-            searchTask = nil
-            searchGeneration &+= 1
-            presentation.isSearching = false
+            pendingSelectedWatch = nil
+            closeIngestionHosts(preservingSuspendedHolds: true)
+        }
+    }
+
+    private func resumeSuspendedTranscripts() {
+        guard hasSurfaceDemand, applicationActive else { return }
+        for (thread, hold) in presentationHolds where hold.suspended {
+            presentationHolds[thread]?.suspendedForInvisibility = false
+            if presentationHoldDeadlines[thread] == nil { armReplacementDeadline(thread, token: hold.token) }
         }
     }
 
     /// One shared post-await proof for terminal mutations and launch. The
-    /// route maps are cleared at the experimental-off boundary, so this also
+    /// route maps are cleared when Agent Center is disabled, so this also
     /// makes an in-flight operation fail closed after disable.
     func isLiveRouteCurrent(
         _ binding: AgentTerminalBinding,
@@ -963,7 +1345,6 @@ final class AgentCenterV2Coordinator {
     ) -> Bool {
         isEnabled
             && applicationActive
-            && hasSurfaceDemand
             && sessionRoutes[binding.liveSessionID]?.source.registrationID == registrationID
             && sessionReadCarriers[binding.liveSessionID] == binding
     }
@@ -994,7 +1375,8 @@ final class AgentCenterV2Coordinator {
     }
 
     func setSwipePadFocus(sessionID: UUID, paneID: Int?) {
-        swipePadFocusedLocations[sessionID] = .init(paneID: paneID)
+        let focus = AgentCenterV2SwipePadFocus(paneID: paneID)
+        if swipePadFocusedLocations[sessionID] != focus { swipePadFocusedLocations[sessionID] = focus }
         publishSwipePadEvidence(for: sessionID)
     }
 
@@ -1056,7 +1438,7 @@ final class AgentCenterV2Coordinator {
 
     private struct PaneAgentKey: Hashable {
         let sessionID: UUID
-        let paneID: String
+        let paneID: String?
     }
 
     /// Chrome observes only provider changes, not transcript publications.
@@ -1067,23 +1449,113 @@ final class AgentCenterV2Coordinator {
         paneAgentProviders[.init(sessionID: sessionID, paneID: String(paneID))]?.rawValue
     }
 
+    struct PaneThread: Equatable {
+        let threadID: AgentThreadID
+        let binding: AgentTerminalBinding
+        let title: String
+        let provider: String
+        let status: AgentStatus
+        let attention: AgentAttention
+        let lifecycleEvents: [String]
+    }
+    private var paneThreads: [PaneAgentKey: PaneThread] = [:]
+
+    func paneThread(sessionID: UUID, paneID: Int?) -> PaneThread? {
+        guard isEnabled else { return nil }
+        return paneThreads[.init(sessionID: sessionID, paneID: paneID.map(String.init))]
+    }
+
+    /// Reverse the same verified, unambiguous route terminal chrome uses.
+    func threadProgramStatus(_ thread: AgentThreadSnapshot, programs: ProgramStatusCenter?) -> ProgramStatusEntry? {
+        guard isEnabled, let binding = thread.binding,
+              let key = AgentThreadTitleStatus.terminalKey(binding),
+              let route = paneThread(sessionID: binding.liveSessionID, paneID: key.paneNumber),
+              route.threadID == thread.summary.id, route.binding == binding else { return nil }
+        return AgentThreadTitleStatus.currentEntry(programs?.terminal(sessionID: binding.liveSessionID, key: key))
+    }
+
+    func paneFocus(sessionID: UUID) -> AgentCenterV2SwipePadFocus? { swipePadFocusedLocations[sessionID] }
+
+    func focusedPaneThread(sessionID: UUID) -> PaneThread? {
+        guard let focus = swipePadFocusedLocations[sessionID] else { return nil }
+        return paneThread(sessionID: sessionID, paneID: focus.paneID)
+    }
+
     private func refreshPaneAgentProviders() {
         var providers: [PaneAgentKey: AgentProviderID] = [:]
+        var threads: [PaneAgentKey: PaneThread] = [:]
         var ambiguous = Set<PaneAgentKey>()
+        var ambiguousProviders = Set<PaneAgentKey>()
         if isEnabled {
             for (threadID, route) in threadRoutes {
                 let binding = route.binding
-                guard let paneID = binding.paneID,
-                      presentation.threadSnapshots[threadID]?.binding == binding,
+                guard let snapshot = presentation.threadSnapshots[threadID],
+                      snapshot.binding == binding,
                       isSessionRegistrationCurrent(binding.liveSessionID, registrationID: route.registrationID)
                 else { continue }
-                let key = PaneAgentKey(sessionID: binding.liveSessionID, paneID: paneID)
-                if let previous = providers[key], previous != threadID.providerID { ambiguous.insert(key) }
+                let key = PaneAgentKey(sessionID: binding.liveSessionID, paneID: binding.paneID)
+                if threads[key] != nil { ambiguous.insert(key) }
+                if let previous = providers[key], previous != threadID.providerID { ambiguousProviders.insert(key) }
                 providers[key] = threadID.providerID
+                threads[key] = PaneThread(threadID: threadID, binding: binding,
+                    title: snapshot.summary.title, provider: snapshot.summary.providerName,
+                    status: AgentStatus(core: snapshot.summary.status), attention: snapshot.summary.attention,
+                    lifecycleEvents: snapshot.activity.last {
+                        $0.id.hasPrefix("lifecycle-") && ($0.kind == .lifecycle || $0.kind == .permission)
+                            && !["Notification", "SubagentStart", "SubagentStop"].contains($0.title)
+                    }.map { [$0.title] } ?? [])
             }
         }
-        for key in ambiguous { providers[key] = nil }
+        for key in ambiguous { threads[key] = nil }
+        for key in ambiguousProviders { providers[key] = nil }
         if paneAgentProviders != providers { paneAgentProviders = providers }
+        if paneThreads != threads { paneThreads = threads }
+    }
+
+    /// The same live-head request used by the reader's Return to latest.
+    private func returnThreadToLatest(_ threadID: AgentThreadID) {
+        let replacing = presentationHolds[threadID]?.replacement != nil
+        let localScroll = presentation.threadSnapshots[threadID]?.ingestionWindow?.atLiveHead == true
+            && presentation.searchLanding?.threadID != threadID && pendingSeekRequests[threadID] == nil
+            && !presentation.ingestionCapacityThreads.contains(threadID)
+            && presentation.ingestionReadStatuses[threadID]?.isProgress != false
+            && !ingestionManualReadThreads.contains(threadID) && ingestionReadRetryTasks[threadID] == nil
+        if replacing && localScroll {
+            pendingHistoryRequests.remove(threadID)
+            pendingFillRequests.remove(threadID)
+            pendingLatestRequests.remove(threadID)
+            pendingProjectionRefreshes.remove(threadID)
+        }
+        finishReplacementHold(threadID, shows: true)
+        if localScroll {
+            readerPlacesGivenUp.remove(threadID)
+            readerPlaces.removeValue(forKey: threadID)
+            if replacing {
+                cancelInitialPrefetch(threadID)
+                for host in ingestionHosts.values { host.initialPrefetchStarted.insert(threadID) }
+            }
+            return
+        }
+        pendingSeekRequests.removeValue(forKey: threadID)
+        readerPlaces.removeValue(forKey: threadID)
+        presentation.dropSearchLanding(threadID)
+        requestNewerPage(threadID, latest: true)
+    }
+
+    /// Re-resolve at tap time; an old chip/menu may outlive a restart in its pane.
+    @discardableResult
+    func openPaneThread(sessionID: UUID, paneID: Int?) -> Bool {
+        guard let thread = paneThread(sessionID: sessionID, paneID: paneID) else { return false }
+        presentation.select(thread.threadID)
+        presentation.requestLatestOpening(thread.threadID)
+        presentation.requestNarrowThreadNavigation(thread.threadID)
+        onRevealThread?(thread.threadID)
+        Task { @MainActor in
+            await openNotificationThread(thread.threadID)
+            guard paneThread(sessionID: sessionID, paneID: paneID)?.threadID == thread.threadID else { return }
+            returnThreadToLatest(thread.threadID)
+        }
+        return true
     }
 
     /// Every terminal of one session with a verified agent, one entry per
@@ -1260,13 +1732,7 @@ final class AgentCenterV2Coordinator {
             }
         }
         let profileName = route.profile.name
-        let legacyStatus: AgentStatus = switch snapshot.summary.status {
-        case .idle: .idle
-        case .working: .working
-        case .waitingForInput: .waitingForInput
-        case .finished: .justFinished
-        case .unavailable: .unavailable
-        }
+        let legacyStatus = AgentStatus(core: snapshot.summary.status)
         let prompt = snapshot.messages.reversed().flatMap(\.blocks).compactMap { block -> AgentPrompt? in
             guard case .actionPrompt(let action) = block else { return nil }
             let options = action.options.enumerated().compactMap { index, option -> AgentPromptOption? in
@@ -1301,9 +1767,18 @@ final class AgentCenterV2Coordinator {
     /// live bindings.
     func handleMemoryWarning() async {
         guard isEnabled else { return }
+        warmSuppressed = true
+        pendingSelectedWatch = nil
+        returningDetail = nil
+        cancelPromptScans()
+        cancelTrailingLaunchTargetsRefresh()
+        inventoryTasks.values.forEach { $0.cancel() }
+        inventoryTasks.removeAll()
+        inventoryTaskIDs.removeAll()
+        cancelInventoryRetries()
         cancelInitialPrefetches()
         cancelNativeReadRetries()
-        closeIngestionHosts()
+        closeIngestionHosts(preservingSuspendedHolds: false)
         projectionTasks.values.forEach { $0.cancel() }
         projectionTasks.removeAll()
         if !presentation.loadingTranscriptThreads.isEmpty { presentation.loadingTranscriptThreads.removeAll() }
@@ -1324,13 +1799,14 @@ final class AgentCenterV2Coordinator {
         // A query typed meanwhile shows its own rows instead.
         let search = bridge.searchSnapshot, generation = searchGeneration
         await runtime.memoryWarning()
+        presentedTranscriptPositions.removeAll()
         if searchGeneration == generation { await bridge.applySearch(search) }
         _ = await runtime.takeIngestionEvictions()
         presentation.discardTranscriptLayoutCache()
         for id in bridge.threadSnapshots.keys {
             await bridge.refresh(id, refreshList: false)
         }
-        await synchronizePresentation()
+        await synchronizePresentation(refreshLaunchSuggestions: false)
     }
 
     private enum NotificationRouteResult { case routed, retry, discard }
@@ -1438,7 +1914,7 @@ final class AgentCenterV2Coordinator {
         return .routed
     }
 
-    private func acknowledgeVisibleNewest(threadID: AgentThreadID, recordID: String) async {
+    private func acknowledgeVisibleNewest(threadID: AgentThreadID, recordID: String, generation: UInt64) async {
         guard presentation.selectedThreadID == threadID,
               presentation.threadSnapshots[threadID]?.messages.last?.recordID == recordID,
               // The tail reports visibility on every scroll frame.
@@ -1449,6 +1925,7 @@ final class AgentCenterV2Coordinator {
         } else {
             nil
         }
+        guard generation == visibilityGeneration, isDisplayingThread(threadID), presentation.selectedThreadID == threadID else { return }
         await bridge.acknowledge(threadID: threadID, visibleRecordID: recordID)
         var durable = await metadata.metadata(for: threadID) ?? AgentThreadMetadata(threadID: threadID)
         durable.lastReadRecordID = recordID
@@ -1518,8 +1995,11 @@ final class AgentCenterV2Coordinator {
     }
 
     private func send(_ composer: AgentCenterV2PresentationModel.ComposerSend) async {
+        finishReplacementHold(composer.threadID, shows: true)
         let threadID = composer.threadID, text = composer.text
         guard presentation.threadSnapshots[threadID]?.conversationEnded != true else {
+            presentation.documentReviewNotWritten(composer.id)
+            presentation.completeChangesetSend(composer, result: .failure(.unavailable))
             presentation.reportConversationEnded()
             return
         }
@@ -1534,9 +2014,12 @@ final class AgentCenterV2Coordinator {
                 composerVerification: composer.composerVerification
               )
         else {
+            presentation.documentReviewNotWritten(composer.id)
+            presentation.completeChangesetSend(composer, result: .failure(.unavailable))
             presentation.reportUnavailable(String(localized: "Sending is unavailable because this terminal is no longer live."))
             return
         }
+        let isChangesetSend = presentation.isChangesetSend(composer)
         var notSent: (refusal: AppleAgentSendNotWritten, draft: AgentCenterV2PresentationModel.NotSentDraft)?
         // Disabling purges drafts; a refusal that lands afterwards must not
         // put the message back.
@@ -1544,6 +2027,7 @@ final class AgentCenterV2Coordinator {
         var clearedDraft = false
         let result = await bridge.submit(request, terminal: terminal, requestedAt: composer.requestedAt, prepareReceipt: { [self] lease in
             try await prepareOutgoingReceipt(lease)
+            try await presentation.associateDocumentReview(composer.id, outgoingID: lease.token)
         }, onAccepted: { [self] in
             if presentation.draftBinding(for: threadID) == composer.draftToReplace {
                 presentation.setDraft(composer.replacementDraft, for: threadID)
@@ -1553,12 +2037,14 @@ final class AgentCenterV2Coordinator {
             // unrelated remote launch-directory suggestions on every session.
             await synchronizePresentation(refreshLaunchSuggestions: false)
         }, onNotSent: { [self] refusal in
-            guard isEnabled, generation == enablementGeneration else { return }
+            presentation.documentReviewNotWritten(composer.id)
+            guard isEnabled, generation == enablementGeneration, !isChangesetSend else { return }
             // Nothing was typed, so hand the text back. Anything typed or
             // attached during the readiness wait stays below it.
             notSent = (refusal, presentation.returnUnsentText(text, for: threadID, boxWasCleared: clearedDraft))
             await synchronizePresentation(refreshLaunchSuggestions: false)
         })
+        presentation.completeChangesetSend(composer, result: result)
         guard isEnabled, generation == enablementGeneration else { return }
         if let notSent {
             let providerName: String? = switch threadID.providerID {
@@ -1837,8 +2323,13 @@ final class AgentCenterV2Coordinator {
         let generation = searchGeneration
         searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        presentation.isSearching = !trimmed.isEmpty
         searchUnfinished = !trimmed.isEmpty
+        guard isEnabled, applicationActive, hasSurfaceDemand else {
+            searchTask = nil
+            presentation.isSearching = false
+            return
+        }
+        presentation.isSearching = !trimmed.isEmpty
         searchTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
@@ -1880,17 +2371,33 @@ final class AgentCenterV2Coordinator {
         }.first
     }
 
-    func synchronizePresentation(refreshLaunchSuggestions: Bool = true) async {
+    func synchronizePresentation(refreshLaunchSuggestions: Bool = true, expectedEnablementGeneration: UInt64? = nil) async {
+        await consumeIngestionEvictions()
         let started = Date()
         defer { performanceDiagnostics.record("publish", since: started) }
         await bridge.refreshList()
+        if let expectedEnablementGeneration {
+            guard isEnabled, enablementGeneration == expectedEnablementGeneration else { return }
+        }
         let applyStarted = Date()
         var changed = bridge.takePresentationChanges()
         if !presentationHolds.isEmpty { changed.removeAll { presentationHolds[$0.summary.id] != nil } }
         let removals = bridge.takePresentationRemovals()
+        for id in removals.removed {
+            finishReplacementHold(id, shows: false)
+            presentedTranscriptPositions.removeValue(forKey: id)
+            readerPlaces.removeValue(forKey: id)
+            readerPlacesGivenUp.remove(id)
+        }
         reportArtifactEdits(changed)
+        if !bridge.listSnapshot.threads.isEmpty || !bridge.listSnapshot.candidates.isEmpty {
+            hasDiscoveredAgent = true
+        }
+        performanceDiagnostics.recordCount("publishChanged", value: changed.count)
+        let presentationApplyStarted = Date()
         presentation.apply(list: bridge.listSnapshot, changed: changed, removed: removals.removed,
                            successors: removals.successors)
+        performanceDiagnostics.record("publishApply", since: presentationApplyStarted)
         for snapshot in bridge.threadSnapshots.values where snapshot.summary.livePromptWatch == true {
             startLivePromptWatch(snapshot.summary.id)
         }
@@ -1910,38 +2417,181 @@ final class AgentCenterV2Coordinator {
         if refreshLaunchSuggestions { await refreshLaunchTargets() }
     }
 
+    private func consumeIngestionEvictions() async {
+        let evicted = await runtime.takeIngestionEvictions()
+        for id in evicted {
+            // A queued eviction names the discarded cache window, never a
+            // later bootstrap. Held rows and their positions may be the only
+            // copy on screen; cache eviction cannot retire that protection.
+            guard await runtime.ingestionWindowSnapshot(for: id) == nil else { continue }
+            for host in ingestionHosts.values where host.bootstrapped.contains(id) { host.evictedWindows.insert(id) }
+            if presentationHolds[id]?.replacement != nil { continue }
+            presentedTranscriptPositions.removeValue(forKey: id)
+            await bridge.refresh(id, refreshList: false)
+        }
+        if !evicted.isEmpty { scheduleNativeInterests() }
+    }
+
+    func suspendReplacementForBootstrap(_ threadID: AgentThreadID) {
+        if presentationHolds[threadID] == nil { beginReplacementHold(threadID) }
+        guard var hold = presentationHolds[threadID], hold.replacement != nil else { return }
+        // Keep one gate through asynchronous resync setup. Only the successor
+        // bootstrap replaces its token; retired reads cannot drive this hold.
+        hold.suspended = true
+        hold.suspendedForInvisibility = !hasSurfaceDemand || !applicationActive
+        presentationHolds[threadID] = hold
+        // Resync keeps its running bound; genuine suspension removes the timer.
+        if presentationHoldDeadlines[threadID] == nil { armReplacementDeadline(threadID, token: hold.token) }
+    }
+
     /// Ends a held read (see `presentationHolds`), unless a later read holds
     /// the thread now. What it applied `shows` in this same turn, so the
     /// read's end decides on the rows the detail shows; the next publish
     /// finishes the rest of its bookkeeping. Otherwise the rows before stay
     /// until the thread changes again.
-    func releasePresentationHold(_ threadID: AgentThreadID, _ hold: UUID, shows: Bool) {
-        guard presentationHolds[threadID] == hold else { return }
+    func releasePresentationHold(_ threadID: AgentThreadID, _ token: UUID, shows: Bool) {
+        guard let hold = presentationHolds[threadID], hold.token == token else { return }
+        // A close racing an apply already past Core may still publish after
+        // this gate is removed. No suppression survives the hold's lifetime.
         presentationHolds.removeValue(forKey: threadID)
+        presentationHoldDeadlines.removeValue(forKey: threadID)?.cancel()
+        presentationHoldDeadlineDueTimes.removeValue(forKey: threadID)
         guard shows, let snapshot = bridge.threadSnapshots[threadID] else { return }
+        if snapshot.messages.isEmpty { presentedTranscriptPositions.removeValue(forKey: threadID) }
+        else { presentedTranscriptPositions[threadID] = hold.positions }
         reportArtifactEdits([snapshot])
         presentation.apply(thread: snapshot)
         bridge.notePresentationChange(threadID)
         Task { [weak self] in await self?.synchronizePresentation(refreshLaunchSuggestions: false) }
     }
 
+    func endReplacementHold(_ threadID: AgentThreadID, token: UUID, shows: Bool, includingSuspended: Bool = false) {
+        guard let hold = presentationHolds[threadID], hold.token == token, hold.replacement != nil,
+              includingSuspended || !hold.suspended,
+              !shows || (hasSurfaceDemand && applicationActive) else { return }
+        releasePresentationHold(threadID, token, shows: shows)
+        // A surviving refill still owns this bootstrap's ordinary budget.
+        if initialPrefetchTasks[threadID] == nil {
+            for host in ingestionHosts.values { host.initialPrefetchStarted.remove(threadID) }
+        }
+        scheduleNativeInterests()
+        if shows { Task { @MainActor [weak self] in self?.drainReplacementNavigation(threadID) } }
+    }
+
+    func protectInterruptedReplacement(_ threadID: AgentThreadID, token: UUID, includingSuspended: Bool = false) {
+        guard let hold = presentationHolds[threadID], hold.token == token, hold.replacement != nil,
+              !hold.suspendedForInvisibility, !hold.protectingDiscardedProjection,
+              includingSuspended || !hold.suspended,
+              hasSurfaceDemand, applicationActive else { return }
+        let due = presentationHoldDeadlineDueTimes[threadID]
+        let protection = UUID()
+        var kept = AppleTranscriptPresentationHold(token: protection, ownerTaskID: nil,
+            replacement: hold.replacement, positions: hold.positions)
+        kept.suspended = true
+        kept.protectingDiscardedProjection = true
+        // Retire the read's token atomically, retaining the original deadline.
+        // Metadata-only refreshes must not publish its discarded staging.
+        presentationHolds[threadID] = kept
+        for host in ingestionHosts.values where host.threads[threadID] != nil { host.bootstrapped.remove(threadID) }
+        armReplacementDeadline(threadID, token: protection, due: due)
+        scheduleNativeInterests()
+    }
+
+    func endInterruptedReplacementRead(_ threadID: AgentThreadID, taskID: UUID, protectedToken: UUID?) {
+        guard projectionTaskIDs[threadID] == taskID else { return }
+        if let hold = presentationHolds[threadID], hold.ownerTaskID == taskID, !hold.suspendedForInvisibility {
+            protectInterruptedReplacement(threadID, token: hold.token, includingSuspended: true)
+        }
+        if let protectedToken, let hold = presentationHolds[threadID], hold.token == protectedToken, !hold.suspendedForInvisibility {
+            protectInterruptedReplacement(threadID, token: protectedToken, includingSuspended: true)
+        }
+    }
+
+    // Synchronous user/connection events take ownership of the current token.
+    // Task cleanup must instead pass the token captured by that task.
+    func finishReplacementHold(_ threadID: AgentThreadID, shows: Bool) {
+        guard let hold = presentationHolds[threadID], hold.replacement != nil else { return }
+        endReplacementHold(threadID, token: hold.token, shows: shows, includingSuspended: true)
+    }
+
+    func drainReplacementNavigation(_ threadID: AgentThreadID) {
+        guard presentation.selectedThreadID == threadID,
+              projectionTasks[threadID] == nil, initialPrefetchTasks[threadID] == nil,
+              outgoingReceiptLeases[threadID] == nil, presentation.pendingSends[threadID] == nil else { return }
+        if pendingHistoryRequests.remove(threadID) != nil { requestOlderPage(threadID) }
+    }
+
+    @discardableResult
+    func beginReplacementHold(_ threadID: AgentThreadID, connection: AppleAgentIngestionConnection? = nil) -> UUID? {
+        let taskID = projectionTaskIDs[threadID]
+        guard presentation.searchLanding?.threadID != threadID,
+              presentationHolds[threadID] == nil || presentationHolds[threadID]?.suspended == true,
+              presentation.pendingSends[threadID] == nil, outgoingReceiptLeases[threadID] == nil,
+              presentation.selectedThreadID == threadID || ingestionOpenDetails.contains(threadID),
+              !Task.isCancelled, connection?.isClosed != true,
+              let shown = presentation.threadSnapshots[threadID], shown.ingestionWindow != nil,
+              let positions = presentedTranscriptPositions[threadID], let source = positions.source,
+              let firstID = visibleTranscriptBounds[threadID]?.first ?? shown.messages.first?.recordID,
+              let lastID = shown.messages.last?.recordID,
+              let first = positions.position(of: firstID), let last = positions.position(of: lastID)
+        else { return nil }
+        // A successor can own the gate without extending the visible wait.
+        let inheritedDue = presentationHolds[threadID]?.suspended == true && presentationHoldDeadlines[threadID] != nil
+            ? presentationHoldDeadlineDueTimes[threadID] : nil
+        let token = UUID()
+        presentationHolds[threadID] = .init(token: token, ownerTaskID: taskID,
+            replacement: .init(source: source, first: first, last: last,
+                pageBudget: connection?.maxWindowSegments ?? 4, firstRecordID: firstID), positions: positions)
+        armReplacementDeadline(threadID, token: token, due: inheritedDue)
+        return token
+    }
+
+    private func armReplacementDeadline(_ threadID: AgentThreadID, token: UUID, due: ContinuousClock.Instant? = nil) {
+        guard hasSurfaceDemand, applicationActive else { return }
+        presentationHoldDeadlines.removeValue(forKey: threadID)?.cancel()
+        presentationHoldDeadlineDueTimes.removeValue(forKey: threadID)
+        let due = due ?? ContinuousClock.now.advanced(by: .milliseconds(AgentTranscriptReplacement.deadlineMilliseconds))
+        presentationHoldDeadlineDueTimes[threadID] = due
+        presentationHoldDeadlines[threadID] = Task { @MainActor [weak self] in
+            do { try await ContinuousClock().sleep(until: due) } catch { return }
+            guard !Task.isCancelled, let self else { return }
+            // A spent timer bounds nothing, even if publication is now hidden.
+            self.presentationHoldDeadlines.removeValue(forKey: threadID)
+            self.presentationHoldDeadlineDueTimes.removeValue(forKey: threadID)
+            self.endReplacementHold(threadID, token: token, shows: true, includingSuspended: true)
+        }
+    }
+
     private func reportArtifactEdits(_ changed: [AgentThreadSnapshot]) {
-        guard let onAgentEditObserved else { return }
         for snapshot in changed {
             let previous = presentation.threadSnapshots[snapshot.summary.id]
+            if previous?.summary.status == .working && snapshot.summary.status != .working {
+                onChangesetAgentTurnEnded?(snapshot.summary.id.hostID)
+            }
             let messages = Dictionary((previous?.messages ?? []).map { ($0.recordID, $0) }, uniquingKeysWith: { _, b in b })
             var reported = Set<String>()
+            var editTimes: [String: Date] = [:]
+            var unknownEditTimes = Set<String>()
+            let edits = Dictionary(snapshot.changes.edits.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b })
             for message in snapshot.messages {
                 let oldBlocks = messages[message.recordID]?.blocks ?? []
                 for (index, block) in message.blocks.enumerated() {
+                    // Projected snapshots have no authoritative cwd for relative paths.
                     guard case let .edit(path?, _) = block,
                           path.hasPrefix("/"), !path.contains("\0"),
-                          (index >= oldBlocks.count || oldBlocks[index] != block),
-                          reported.insert(path).inserted else { continue }
-                    // Projected snapshots have a host UUID but no authoritative
-                    // cwd. Relative paths cannot safely identify a host file.
-                    onAgentEditObserved(snapshot.summary.id.hostID, path)
+                          (index >= oldBlocks.count || oldBlocks[index] != block) else { continue }
+                    reported.insert(path)
+                    if let time = edits[message.recordID]?.editedAt ?? message.displayTime {
+                        editTimes[path] = max(editTimes[path] ?? time, time)
+                    } else {
+                        unknownEditTimes.insert(path)
+                    }
                 }
+            }
+            for path in reported {
+                // An undated edit must still invalidate bytes beside dated history.
+                let editedAt = unknownEditTimes.contains(path) ? nil : editTimes[path]
+                onAgentEditObserved?(snapshot.summary.id.hostID, path, editedAt.map { Int64($0.timeIntervalSince1970 * 1_000) })
             }
         }
     }
@@ -1997,7 +2647,7 @@ final class AgentCenterV2Coordinator {
         // One asked for meanwhile is deferred, not dropped: an idle thread
         // may publish nothing more, and its Files would stay on the home
         // directory instead of the agent's cwd (G-02).
-        guard isEnabled else { return }
+        guard isEnabled, applicationActive, hasSurfaceDemand, pendingSelectedWatch == nil else { return }
         guard !launchTargetsRefreshing, Date() >= launchTargetsRefreshAfter else {
             scheduleTrailingLaunchTargetsRefresh()
             return
@@ -2006,6 +2656,7 @@ final class AgentCenterV2Coordinator {
         launchTargetsTrailingRefresh = nil
         let started = Date()
         let generation = enablementGeneration
+        let visibility = visibilityGeneration
         launchTargetsRefreshing = true
         defer {
             launchTargetsRefreshing = false
@@ -2039,7 +2690,8 @@ final class AgentCenterV2Coordinator {
                 probes += 1
                 // Disabled meanwhile: cleanup already ran, and nothing here
                 // may publish or probe after it.
-                guard generation == enablementGeneration, isEnabled else { return }
+                guard generation == enablementGeneration, isEnabled, visibility == visibilityGeneration,
+                      applicationActive, hasSurfaceDemand else { return }
                 // The source may have been replaced while its control request
                 // was in flight. Keep no directory from a stale owner.
                 guard sessionRoutes[session.source.sessionID]?.source.registrationID == session.source.registrationID else {
@@ -2063,7 +2715,7 @@ final class AgentCenterV2Coordinator {
                 .map { windowID, windowRoutes in
                     AgentCenterV2PresentationModel.LaunchTarget.Window(
                         id: windowID,
-                        title: windowRoutes.first?.location.windowName ?? "window \(windowID)",
+                        title: windowRoutes.first?.location.windowName ?? "Window \(windowID)",
                         paneIDs: windowRoutes.compactMap(\.binding.paneID)
                     )
                 }
@@ -2101,8 +2753,8 @@ final class AgentCenterV2Coordinator {
         if presentation.launchTargets != sorted { presentation.launchTargets = sorted }
     }
 
-    private func scheduleTrailingLaunchTargetsRefresh() {
-        guard isEnabled, launchTargetsTrailingRefresh == nil else { return }
+    func scheduleTrailingLaunchTargetsRefresh() {
+        guard isEnabled, applicationActive, hasSurfaceDemand, pendingSelectedWatch == nil, launchTargetsTrailingRefresh == nil else { return }
         // A refresh in flight sets the next window when it ends; check back
         // then rather than spin.
         let wait = launchTargetsRefreshing
@@ -2119,5 +2771,20 @@ final class AgentCenterV2Coordinator {
     private func cancelTrailingLaunchTargetsRefresh() {
         launchTargetsTrailingRefresh?.cancel()
         launchTargetsTrailingRefresh = nil
+    }
+}
+
+extension AgentCenterV2Coordinator {
+    /// "send-refused" with the failed check and the binding fields that changed between
+    /// preparing the send and running it. Field names only: no session, pane or text.
+    static func staleSendDiagnostic(_ request: AgentCenterV2PresentationModel.ComposerSend, pending: UUID?, current: AgentTerminalBinding?) -> String {
+        let review = request.composerVerification == .required && request.draftToReplace.isEmpty ? "maybe-review" : "composer"
+        var reasons: [String] = []
+        if pending != request.id { reasons.append(pending == nil ? "pending=none" : "pending=other") }
+        if let current {
+            let drift = AppleAgentCenterRuntimeBridge.bindingDrift(held: request.binding, current: current)
+            if drift != "binding=same" { reasons.append(drift) }
+        } else { reasons.append("thread=gone") }
+        return "send-refused stale kind=\(review) \(reasons.joined(separator: " "))"
     }
 }

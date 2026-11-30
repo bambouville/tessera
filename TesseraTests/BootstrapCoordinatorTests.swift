@@ -149,7 +149,26 @@ final class BootstrapCoordinatorTests: XCTestCase {
         let previousPending = UserDefaults.standard.object(forKey: pendingKey)
         defer { UserDefaults.standard.set(previousPending, forKey: pendingKey) }
         UserDefaults.standard.removeObject(forKey: pendingKey)
+        // The hosting app's ContentView releases a pending request as soon as
+        // it is active with no Nearby sheet up (a simulator that already has
+        // hosts), so the key can be consumed before the assertion reads it.
+        // Record whether the import ever set it instead.
+        // Defaults notifications arrive on the writing thread.
+        final class Recorded: @unchecked Sendable {
+            private let lock = NSLock()
+            private var seen = false
+            var value: Bool {
+                get { lock.withLock { seen } }
+                set { lock.withLock { seen = newValue } }
+            }
+        }
+        let recorded = Recorded()
+        let observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: nil
+        ) { _ in if UserDefaults.standard.bool(forKey: pendingKey) { recorded.value = true } }
+        defer { NotificationCenter.default.removeObserver(observer) }
         for declaresSupport in [false, true] {
+            recorded.value = false
             let sourceContext = ModelContext(try TesseraModelContainer.make(inMemory: true))
             let appearance = AppearancePreferences()
             let snapshot = BootstrapAppearanceSnapshot(appearance)
@@ -183,7 +202,7 @@ final class BootstrapCoordinatorTests: XCTestCase {
             guard case .completed(let receipt) = pair.recipient.phase,
                   case .received(let imported) = receipt.direction else { return XCTFail("Expected receipt") }
             XCTAssertEqual(imported.enabledAgentCenter, declaresSupport)
-            XCTAssertEqual(UserDefaults.standard.bool(forKey: pendingKey), declaresSupport,
+            XCTAssertEqual(recorded.value || UserDefaults.standard.bool(forKey: pendingKey), declaresSupport,
                            "Nearby import must durably record its deferred permission request")
         }
     }

@@ -79,6 +79,7 @@ public struct AgentIngestionWindowSnapshot: Equatable, Codable, Sendable {
     public let atLiveHead: Bool
     public let liveCursor: String?
     public let transition: AgentIngestionWindowTransaction.Lane
+    /// An outgoing send still needs a receipt. Settled claims survive window release.
     public let retainsOutgoing: Bool
     /// The window is at the live head and one more full older page fits
     /// without evicting its newest segment, so a short transcript can fill
@@ -90,9 +91,11 @@ public struct AgentIngestionWindowSnapshot: Equatable, Codable, Sendable {
     /// `atLiveHead`; a following reader asks for the newer page that retains
     /// them. Optional: older encodings omit it.
     public let bridgesToHead: Bool?
+    /// Absent for older snapshots or sources without a known history lower bound.
+    public let positions: AgentTranscriptRecordPositions?
 
     init(_ window: AgentIngestionWindow, epoch: String, liveCursor: String?, transition: AgentIngestionWindowTransaction.Lane = .bootstrap,
-         retainsOutgoing: Bool = false, derivedRoom: Bool = true) {
+         retainsOutgoing: Bool = false, derivedRoom: Bool = true, positions: AgentTranscriptRecordPositions? = nil) {
         version = window.version; self.epoch = epoch; viewportSegmentIDs = window.viewport.map(\.id); headSegmentID = window.head?.id
         before = window.before; after = window.after; hasOlder = window.hasOlder; hasNewer = window.hasNewer
         atLiveHead = window.atLiveHead || window.bridgesToHead; self.liveCursor = liveCursor
@@ -100,6 +103,7 @@ public struct AgentIngestionWindowSnapshot: Equatable, Codable, Sendable {
         self.retainsOutgoing = retainsOutgoing
         olderPageFits = window.atLiveHead && window.olderPageFits && derivedRoom
         bridgesToHead = window.bridgesToHead
+        self.positions = positions ?? AgentTranscriptRecordPositions(window)
     }
 }
 

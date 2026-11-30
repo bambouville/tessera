@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent_forward_host">轉送 SSH 代理</string>
+    <string name="agent_forward_key">允許代理轉送</string>
+    <string name="agent_forward_approval_body">每次簽章都需要在此裝置上進行生物辨識或輸入密碼。</string>
+    <string name="agent_forward_mosh_unavailable">Mosh 的 SSH 啟動完成後無法使用代理轉送。</string>
+    <string name="agent_setting_failed">無法儲存轉送設定。</string>
+</resources>

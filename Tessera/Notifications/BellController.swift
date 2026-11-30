@@ -28,6 +28,7 @@ final class BellController {
     private let appearance: AppearancePreferences
     private let appPhase: AppPhase
     private let limiter = BellRateLimiter()
+    private var permissionRequest: Task<NotificationPermissionOutcome, Never>?
     init(appearance: AppearancePreferences, appPhase: AppPhase) {
         self.appearance = appearance
         self.appPhase = appPhase
@@ -71,7 +72,8 @@ final class BellController {
         await requestPermission().status
     }
 
-    func requestPermission() async -> NotificationPermissionOutcome {
+    func requestPermission(beforeAsking: (() -> Bool)? = nil) async -> NotificationPermissionOutcome {
+        if let permissionRequest { return await permissionRequest.value }
         let center = UNUserNotificationCenter.current()
         let settings = await center.notificationSettings()
 
@@ -79,8 +81,19 @@ final class BellController {
             return NotificationPermissionOutcome(status: settings.authorizationStatus, prompted: false)
         }
 
-        _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
-        return NotificationPermissionOutcome(status: (await center.notificationSettings()).authorizationStatus, prompted: true)
+        // Recheck after the settings read: explicit Settings/bootstrap requests
+        // and the automatic request may have arrived during that suspension.
+        if let permissionRequest { return await permissionRequest.value }
+        guard beforeAsking?() ?? true else {
+            return NotificationPermissionOutcome(status: settings.authorizationStatus, prompted: false)
+        }
+        let request = Task {
+            _ = try? await center.requestAuthorization(options: [.alert, .badge, .sound])
+            return NotificationPermissionOutcome(status: (await center.notificationSettings()).authorizationStatus, prompted: true)
+        }
+        permissionRequest = request
+        defer { permissionRequest = nil }
+        return await request.value
     }
 
     private func ringAsync(source: BellSource, isOriginOnScreen: Bool, hostDisplayName: String, paneTitle: String?) async {
@@ -117,7 +130,7 @@ final class BellController {
 
             let content = UNMutableNotificationContent()
             content.title = paneTitle.map { "\(hostDisplayName) · \($0)" } ?? hostDisplayName
-            content.body = String(localized: "rang a bell that needs attention")
+            content.body = String(localized: "Rang a bell that needs attention")
             content.sound = nil
 
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.1, repeats: false)

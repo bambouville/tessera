@@ -32,13 +32,20 @@ final class PairingLocalTCPTransportTests: XCTestCase {
             candidates: [PairingEndpointCandidateV1(host: "127.0.0.1", port: 1)]
         )
         let listener = PairingLocalTCPListener(endpointEnumerator: enumerator)
+        let watchdog = LoopbackWatchdog(cancelling: listener)
+        defer { watchdog.finish() }
         let offered = try await listener.start()
         guard let port = offered.first?.port else { return XCTFail("missing offered endpoint") }
 
+        watchdog.at("connect")
         let first = try await PairingTCPRecordConnection.connect(
             to: [PairingEndpointCandidateV1(host: "127.0.0.1", port: port)]
         )
+        watchdog.cancelling(first)
+        watchdog.at("accept")
         let accepted = try await listener.acceptConnection()
+        watchdog.cancelling(accepted)
+        watchdog.at("server start")
         try await accepted.start()
 
         await first.cancel()
@@ -51,24 +58,34 @@ final class PairingLocalTCPTransportTests: XCTestCase {
             candidates: [PairingEndpointCandidateV1(host: "127.0.0.1", port: 1)]
         )
         let listener = PairingLocalTCPListener(endpointEnumerator: enumerator)
+        let watchdog = LoopbackWatchdog(cancelling: listener)
+        defer { watchdog.finish() }
         let offered = try await listener.start()
         guard let port = offered.first?.port else { return XCTFail("missing offered endpoint") }
+        watchdog.at("connect")
         let client = try await PairingTCPRecordConnection.connect(
             to: [PairingEndpointCandidateV1(host: "127.0.0.1", port: port)]
         )
+        watchdog.cancelling(client)
+        watchdog.at("accept")
         let server = try await listener.acceptConnection()
+        watchdog.cancelling(server)
+        watchdog.at("server start")
         try await server.start()
 
         let first = try PairingStreamRecordV1(kind: .recipientCommitment, payload: Data([1, 2]))
         let second = try PairingStreamRecordV1(kind: .originHello, payload: Data([3, 4]))
+        watchdog.at("send")
         try await client.send(first)
         try await client.send(second)
+        watchdog.at("receive")
         let receivedFirst = try await server.receiveRecord()
         let receivedSecond = try await server.receiveRecord()
         XCTAssertEqual(receivedFirst, first)
         XCTAssertEqual(receivedSecond, second)
 
         await client.cancel()
+        watchdog.at("read after the peer cancelled")
         do {
             _ = try await server.receiveRecord()
             XCTFail("cancelled peer must unblock a pending read")
@@ -85,12 +102,19 @@ final class PairingLocalTCPTransportTests: XCTestCase {
                 candidates: [PairingEndpointCandidateV1(host: "127.0.0.1", port: 1)]
             )
         )
+        let watchdog = LoopbackWatchdog(cancelling: listener)
+        defer { watchdog.finish() }
         let offered = try await listener.start()
         guard let port = offered.first?.port else { return XCTFail("missing offered endpoint") }
+        watchdog.at("connect")
         let client = try await PairingTCPRecordConnection.connect(
             to: [PairingEndpointCandidateV1(host: "127.0.0.1", port: port)]
         )
+        watchdog.cancelling(client)
+        watchdog.at("accept")
         let server = try await listener.acceptConnection()
+        watchdog.cancelling(server)
+        watchdog.at("server start")
         try await server.start()
 
         // A human may spend minutes comparing SAS or approving import. The
@@ -98,7 +122,9 @@ final class PairingLocalTCPTransportTests: XCTestCase {
         // lifetime, not a short per-read deadline.
         try await Task.sleep(for: .milliseconds(120))
         let record = try PairingStreamRecordV1(kind: .recipientCommitment, payload: Data([9]))
+        watchdog.at("send")
         try await client.send(record)
+        watchdog.at("receive")
         let received = try await server.receiveRecord()
         XCTAssertEqual(received, record)
 
@@ -133,6 +159,34 @@ final class PairingLocalTCPTransportTests: XCTestCase {
         )
         return try PairingQRTextCodecV1.encode(origin.offer)
     }
+}
+
+/// Fails a stalled loopback exchange instead of hanging the suite: one full
+/// run stopped in `test_idleConsentGapDoesNotExpireAnOpenPairingSocket` for
+/// 12 minutes with no sign of the step. After `seconds` it records the step
+/// and cancels the transports, which unblocks their pending reads.
+@MainActor
+private final class LoopbackWatchdog {
+    private var step = "listener start"
+    private let listener: PairingLocalTCPListener
+    private var connections: [PairingTCPRecordConnection] = []
+    private var task: Task<Void, Never>?
+
+    init(cancelling listener: PairingLocalTCPListener, seconds: Double = 20,
+         file: StaticString = #filePath, line: UInt = #line) {
+        self.listener = listener
+        task = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled else { return }
+            XCTFail("loopback pairing stalled at \(self.step) for \(Int(seconds)) s", file: file, line: line)
+            self.listener.cancel()
+            for connection in self.connections { await connection.cancel() }
+        }
+    }
+
+    func at(_ step: String) { self.step = step }
+    func cancelling(_ connection: PairingTCPRecordConnection) { connections.append(connection) }
+    func finish() { task?.cancel() }
 }
 
 private struct PairingFixedEndpointEnumerator: PairingLocalEndpointEnumerating {

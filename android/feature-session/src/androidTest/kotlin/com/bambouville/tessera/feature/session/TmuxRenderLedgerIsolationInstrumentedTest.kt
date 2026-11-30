@@ -85,6 +85,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -3356,6 +3357,98 @@ class TmuxRenderLedgerIsolationInstrumentedTest {
                     if (tmux) remote(fixture, "tmux kill-session -t '=$target' 2>/dev/null || true")
                 }
             }
+        }
+    }
+
+    /**
+     * Production entry lookup on every transport, not shell-script-only evidence. Each one,
+     * plain Mosh included, reads through the session's own exec route; the files-channel
+     * fallback for a session without one is not exercised by any live lane.
+     */
+    @Test
+    fun liveChangesetEntriesAcrossAllTransports(): Unit = runBlocking {
+        check(JniMoshNativeClientFactory.isAvailable) { "Changeset entry gate requires native Mosh" }
+        val fixture = readFixture()
+        require(fixture.token.matches(Regex("[A-Za-z0-9_-]+")))
+        val root = "/tmp/tessera-changeset-${fixture.token}"
+        val target = "tessera-cwd-${fixture.token}".sanitizeTmuxTarget()
+        val branch = "changeset-fixture"
+        try {
+            remote(fixture, """
+                set -eu
+                mkdir '$root'
+                for name in dirty clean; do
+                    mkdir '$root/'"${'$'}name"
+                    git -C '$root/'"${'$'}name" init -b '$branch' >/dev/null
+                    printf 'base\n' > '$root/'"${'$'}name"/tracked
+                    git -C '$root/'"${'$'}name" add tracked
+                    git -C '$root/'"${'$'}name" -c user.name=Tessera -c user.email=fixture@example.invalid commit -m fixture >/dev/null
+                    mkdir '$root/'"${'$'}name"/inside
+                done
+                printf 'changed\n' >> '$root/dirty/tracked'
+                printf 'new\n' > '$root/dirty/untracked'
+            """.trimIndent())
+            for (transport in listOf(TransportKinds.SSH, TransportKinds.MOSH)) {
+                for (tmux in listOf(false, true)) {
+                    val label = "$transport${if (tmux) "+tmux" else ""}"
+                    val host = "changeset-${fixture.token}-$label"
+                    var live: LiveController? = null
+                    var files: RemoteFilesController? = null
+                    var changes: java.io.Closeable? = null
+                    var registration: java.io.Closeable? = null
+                    try {
+                        if (tmux) remote(fixture, "tmux new-session -d -s '$target' -c /tmp -x 100 -y 30")
+                        val session = createLiveController(fixture, target.takeIf { tmux }, transport)
+                        live = session
+                        session.connectAndAwait()
+                        val browser = session.onMain {
+                            RemoteFilesController(
+                                context = InstrumentationRegistry.getInstrumentation().targetContext,
+                                route = { session.controller.fileRouteRequest() },
+                                passwordProvider = SshPasswordProvider { session.controller.filePassword(it) },
+                                hostKeyPolicy = SshHostKeyPolicy { session.controller.fileHostKey(it) },
+                                keyAuthorizationProvider = SshKeyAuthorizationProvider { session.controller.fileKeyAuthorization(it) },
+                                liveConnection = { session.controller.openLiveFileChannel() }, reaperDays = 0,
+                            )
+                        }
+                        files = browser
+                        // Exactly the ArtifactLiveRegistrations capabilities. Every transport,
+                        // Mosh included, reads change sets over the session's own SSH route
+                        // (Mosh's side route), so none needs Files' channel.
+                        changes = com.bambouville.tessera.files.ChangesetExecRegistry.register(
+                            host, { session.controller.hasChangesetExec }, session.controller::changesetExec,
+                            session.controller::documentReviewExec, routeKey = { session.controller.documentReviewRouteKey })
+                        registration = com.bambouville.tessera.files.ArtifactLiveFilesRegistry.register(
+                            host, "entry-$label", browser,
+                            sessionLive = { session.controller.hasLiveArtifactFilesOwner },
+                            channelOpenable = { session.controller.canOpenArtifactFilesChannel })
+                        session.onMain { browser.open() }
+                        awaitValue("$label held Files channel") { browser.state.value.takeIf { !it.loading && it.error == null && browser.hasLiveArtifactChannel } }
+                        assertEquals("session", com.bambouville.tessera.files.ChangesetExecRegistry.route(host))
+                        var foreground = false
+                        val lookup = com.bambouville.tessera.feature.artifacts.ChangesetEntryLookup({ foreground })
+                        assertEquals(listOf<com.bambouville.tessera.design.ChangesetLocation?>(null),
+                            withTimeout(10_000) { lookup.updates(host, "$root/dirty/inside").toList() })
+                        foreground = true
+                        for ((name, count) in listOf("dirty" to 2, "clean" to 0)) {
+                            val values = withTimeout(10_000) { lookup.updates(host, "$root/$name/inside").toList() }
+                            assertEquals("$label membership arrives first", -1, values.first()!!.count)
+                            val found = checkNotNull(values.last()) { "$label $name entry missing" }
+                            assertEquals("$label $name root", "$root/$name", found.root)
+                            assertEquals("$label $name branch", branch, found.branch)
+                            assertEquals("$label $name count", count, found.count)
+                        }
+                        Log.i("TesseraNativeSsh", "TESSERA_ANDROID_CHANGESET_ENTRY_OK transport=$label dirty=2 clean=0")
+                    } finally {
+                        changes?.close(); registration?.close()
+                        files?.let { browser -> withContext(Dispatchers.Main.immediate) { browser.close() } }
+                        live?.close(awaitMoshCleanup = transport == TransportKinds.MOSH)
+                        if (tmux) remote(fixture, "tmux kill-session -t '=$target' 2>/dev/null || true")
+                    }
+                }
+            }
+        } finally {
+            remote(fixture, "rm -rf -- '$root'")
         }
     }
 

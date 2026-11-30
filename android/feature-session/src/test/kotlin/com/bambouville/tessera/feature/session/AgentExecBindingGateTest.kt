@@ -41,13 +41,17 @@ class AgentExecBindingGateTest {
     @Test
     fun tmuxEndpointIsNotPublishedUntilItHasAConcretePane() {
         val key = AgentSessionKey("session", 1)
-        val provisional = AgentEndpointBinding(key, "host", AgentEndpointTransport.SSH_TMUX, "tmux")
-        val concrete = provisional.copy(windowID = "@1", paneID = "%2")
+        val provisional = AgentEndpointBinding(key, "host", AgentEndpointTransport.SSH_TMUX)
+        val concrete = provisional.copy(tmuxSession = "$0", windowID = "@1", paneID = "%2")
         val raw = AgentEndpointBinding(key, "host", AgentEndpointTransport.SSH)
 
         assertFalse(provisional.isPublishableAgentBinding())
+        assertFalse(concrete.copy(tmuxSession = null).isPublishableAgentBinding())
         assertTrue(concrete.isPublishableAgentBinding())
         assertTrue(raw.isPublishableAgentBinding())
+        val mosh = raw.copy(transport = AgentEndpointTransport.MOSH)
+        assertFalse(mosh.isPublishableAgentBinding())
+        assertTrue(mosh.isPublishableAgentBinding(plainMoshAttached = true))
     }
 
     @Test

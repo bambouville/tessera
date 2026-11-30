@@ -11,6 +11,10 @@ import android.widget.TextView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import com.bambouville.tessera.feature.artifacts.LocalArtifactsLocked
+import com.bambouville.tessera.feature.artifacts.awaitReadingCondition
+import com.bambouville.tessera.feature.artifacts.ArtifactReadingWebProbe
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -69,24 +73,31 @@ class ArtifactWebViewTest {
         // The synthetic origin has only this fake reader, with no transport or
         // network fallback. Use a real page so Chromium's dialog path executes.
         val interceptor = ArtifactSftpInterceptor("dialog-test", "/site/index.html", ArtifactRemoteReader { _, _, _ -> source.toByteArray() })
+        val page = ArtifactRetainedWebPage("dialog-test", hostId, interceptor.pageUrl, interceptor, 0)
+        val probe = ArtifactReadingWebProbe(compose, page)
         try {
             compose.activityRule.scenario.onActivity { activity ->
                 activity.installFixture {
-                    TesseraTheme {
+                    TesseraTheme { CompositionLocalProvider(LocalArtifactsLocked provides locked.value) {
                         Box(Modifier.fillMaxSize()) {
-                            ArtifactWebView(interceptor.pageUrl, hostId, interceptor = interceptor, showControls = false, onTitleChanged = title::set)
+                            ArtifactWebView(interceptor.pageUrl, hostId, interceptor = interceptor, retainedPage = page,
+                                showControls = false, onTitleChanged = title::set)
                             if (locked.value) Box(Modifier.fillMaxSize().background(Color.Black).testTag("fixture-lock"))
                         }
-                    }
+                    } }
                 }
             }
-            compose.waitUntil(10_000) { title.get() == "ready" }
+            probe.loaded()
+            probe.waitFor("dialog page title ready") { title.get() == "ready" }
             compose.runOnIdle { locked.value = true }
             compose.onNodeWithTag("fixture-lock").assertIsDisplayed()
+            probe.waitFor("real lock state deactivated the native browser") { !it.active && it.visibility == View.INVISIBLE }
             compose.runOnIdle {
-                checkNotNull(findWebView(compose.activity.window.decorView)).evaluateJavascript("runDialogs()") { result.set(it) }
+                checkNotNull(page.view.value).evaluateJavascript("runDialogs()") { result.set(it) }
             }
-            compose.waitUntil(10_000) { result.get() != null && title.get() == "dialogs:false:null" }
+            probe.waitFor("locked JavaScript cancelled all panels and kept running") {
+                result.get() != null && title.get() == "dialogs:false:null"
+            }
             assertEquals("true", result.get())
             compose.runOnIdle {
                 assertFalse(WindowInspector.getGlobalWindowViews().any(::containsDialogMessage))
@@ -95,6 +106,7 @@ class ArtifactWebViewTest {
         } finally {
             compose.activityRule.scenario.onActivity { it.installFixture {} }
             compose.waitForIdle()
+            compose.runOnUiThread { page.discard() }
             interceptor.close()
         }
     }
@@ -119,10 +131,10 @@ class ArtifactWebViewTest {
                     TesseraTheme { ArtifactWebView(interceptor.pageUrl, hostId, interceptor = interceptor, showControls = false, onTitleChanged = title::set) }
                 }
             }
-            compose.waitUntil(10_000) { title.get() == "first" }
+            waitForWeb("first unload-prompt document") { title.get() == "first" }
             // A real tap gives the page the user activation that arms its unload prompt.
             tapFirstLink()
-            compose.waitUntil(10_000) { title.get() == "second" }
+            waitForWeb("unload prompt allowed the second document") { title.get() == "second" }
         } finally {
             compose.activityRule.scenario.onActivity { it.installFixture {} }
             compose.waitForIdle()
@@ -151,11 +163,19 @@ class ArtifactWebViewTest {
             assertTrue(ProfileStore.getInstance().allProfileNames.contains("artifacts-$hostId"))
             assertEquals("artifacts-$hostId", WebViewCompat.getProfile(view).name)
         }
-        compose.waitUntil(5_000) {
+        waitForWeb("deleted profile cookie cleared", 5_000) {
             compose.runOnUiThread { ProfileStore.getInstance().getProfile("artifacts-$hostId")?.cookieManager?.getCookie(url) == null }
         }
         compose.activityRule.scenario.onActivity { it.installFixture {} }
         compose.waitForIdle()
+    }
+
+    private fun waitForWeb(name: String, timeoutMillis: Long = 10_000, condition: () -> Boolean) {
+        compose.awaitReadingCondition(name, timeoutMillis, describe = { compose.runOnUiThread {
+            val view = findWebView(compose.activity.window.decorView)
+            "address=${view?.url} offsetsNativePx=(${view?.scrollX},${view?.scrollY}) phase=standalone " +
+                "loading(progress<100)=${(view?.progress ?: 0) < 100} progress=${view?.progress} title=${view?.title}"
+        } }, condition = condition)
     }
 
     /** The page needs a device-width viewport, so CSS pixels times devicePixelRatio are screen pixels. */

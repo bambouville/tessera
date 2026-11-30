@@ -55,6 +55,26 @@ internal fun agentTranscriptItems(blocks: List<AgentBlock>, runs: List<AgentTool
     return items
 }
 
+/** Full prose keyed by the last text row of each message. */
+internal fun agentMessageCopyTexts(blocks: List<AgentBlock>): Map<String, String> {
+    val keys = agentBlockKeys(blocks)
+    val copyTexts = mutableMapOf<String, String>()
+    val textIndicesByRecord = mutableMapOf<String, MutableList<Int>>()
+    blocks.forEachIndexed { index, block ->
+        if (block.kind != "text") return@forEachIndexed
+        val recordID = block.recordID
+        if (recordID == null) {
+            copyTexts[keys[index]] = block.body
+        } else {
+            textIndicesByRecord.getOrPut(recordID) { mutableListOf() }.add(index)
+        }
+    }
+    for (indices in textIndicesByRecord.values) {
+        copyTexts[keys[indices.last()]] = indices.joinToString("\n\n") { blocks[it].body }
+    }
+    return copyTexts
+}
+
 /**
  * LazyColumn row keys that survive a run growing at its start. Core keys a run
  * by its first entry, so an older page whose tool activity merges into the top
@@ -71,6 +91,8 @@ internal class AgentTranscriptRowKeys {
     // An unchanged run keeps its instance: Compose compares a run (it holds a
     // List) by identity, so its visible card can skip recomposition.
     private var previousRuns: Map<String, AgentTranscriptItem.ToolRun> = emptyMap()
+
+    fun releaseRunPayloads() { previousRuns = emptyMap() }
 
     fun apply(items: List<AgentTranscriptItem>): List<AgentTranscriptItem> {
         val owned = items.mapTo(HashSet()) { it.key }

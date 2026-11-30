@@ -1,0 +1,34 @@
+{
+  "Continue Comment": {
+    "de": "Kommentar fortsetzen",
+    "es": "Continuar comentario",
+    "fr": "Continuer le commentaire",
+    "ja": "コメントを再開",
+    "zh-Hans": "继续评论",
+    "zh-Hant": "繼續評論"
+  },
+  "Delete Comment": {
+    "de": "Kommentar löschen",
+    "es": "Eliminar comentario",
+    "fr": "Supprimer le commentaire",
+    "ja": "コメントを削除",
+    "zh-Hans": "删除评论",
+    "zh-Hant": "刪除評論"
+  },
+  "Hide Comments": {
+    "de": "Kommentare ausblenden",
+    "es": "Ocultar comentarios",
+    "fr": "Masquer les commentaires",
+    "ja": "コメントを非表示",
+    "zh-Hans": "隐藏评论",
+    "zh-Hant": "隱藏評論"
+  },
+  "Select lines to comment": {
+    "de": "Zeilen zum Kommentieren auswählen",
+    "es": "Selecciona líneas para comentar",
+    "fr": "Sélectionnez des lignes pour commenter",
+    "ja": "行を選択してコメント",
+    "zh-Hans": "选择行以添加评论",
+    "zh-Hant": "選取行以加入評論"
+  }
+}

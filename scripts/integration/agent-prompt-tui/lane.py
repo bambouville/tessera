@@ -361,7 +361,46 @@ class Session:
         raise RuntimeError(f"{self.provider} lifecycle hook missing {label} reason={reason}")
 
 
+def bang_case(s):
+    """Agent Center's `!` send. Claude Code and Codex switch to a shell mode
+    whose prompt glyph is `!`; the production composer evidence must still
+    find the draft and press Return, and the provider must run the command
+    and record it as the shell command the outgoing bubble settles against."""
+    def transcripts():
+        root = HOME / ".claude/projects" if s.provider == "claude" else RUN / "codex-home/sessions"
+        return list(root.glob("**/*.jsonl"))
+
+    def bang():
+        s.wait_composer()
+        marker = f"TESSERA_BANG_{s.provider.upper()}_RAN"
+        result = run([str(DRIVER), s.provider, s.socket, s.target, "send", f"!echo {marker}"],
+                     env=s.env, check=False, timeout=45)
+        (s.evidence / "bang-driver-output.txt").write_text(result.stdout)
+        s.keep_screen("bang submitted")
+        require(result.returncode == 0 and "submitted return" in result.stdout,
+                f"{s.provider} `!` send never earned Return: {result.stdout}")
+        deadline = time.monotonic() + 30
+        while not any(marker in line and "echo" not in line for line in s.capture("bang-ran").splitlines()):
+            require(time.monotonic() < deadline, f"{s.provider} did not run the `!` command")
+            time.sleep(0.25)
+        # The command and its output, JSON-escaped as each transcript stores them.
+        shapes = ([f"<bash-input>echo {marker}</bash-input>", f"<bash-stdout>{marker}"] if s.provider == "claude"
+                  else [f"<user_shell_command>\\n<command>\\necho {marker}\\n</command>", f"Output:\\n{marker}"])
+        require("decided on cursor row: !" in result.stdout,
+                f"{s.provider} Return was not decided on the shell-mode composer: {result.stdout}")
+        deadline = time.monotonic() + 20
+        while not any(all(shape in text for shape in shapes)
+                      for text in (path.read_text(errors="replace") for path in transcripts())):
+            require(time.monotonic() < deadline, f"{s.provider} transcript lacks the shell record {shapes}")
+            time.sleep(0.25)
+        # Back in the normal composer for the cases that follow.
+        s.wait_composer()
+    s.scenario("bang", bang)
+
+
 def claude_cases(s):
+    bang_case(s)
+
     def ask3():
         start = len(s.records())
         diag = DIAGNOSTICS.stat().st_size if DIAGNOSTICS.exists() else 0
@@ -460,6 +499,7 @@ LONG_PATH = ("/srv/ledger/migrations/2026-11-06/"
 
 
 def codex_cases(s):
+    bang_case(s)
     # Shift+Tab toggles Plan mode. The footer is an independent TUI assertion.
     s.wait_composer()
     s.tmux("send-keys", "-t", s.target, "BTab")

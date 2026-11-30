@@ -443,6 +443,7 @@ enum AppleAgentLiveRouteFactory {
         moshSession: MoshSession? = nil,
         moshFileBridge: FileBridge? = nil,
         moshControlChannel: TmuxControlChannel? = nil,
+        existingOnly: Bool = false,
         isBindingCurrent: @escaping @MainActor @Sendable (AgentTerminalBinding) -> Bool
     ) -> AppleAgentExecAvailability {
         guard isBindingCurrent(binding) else { return .unavailable(.staleCarrier) }
@@ -460,6 +461,7 @@ enum AppleAgentLiveRouteFactory {
             if let moshSession {
                 return moshSession.agentProjectorExecAvailability(
                     binding: binding,
+                    existingOnly: existingOnly,
                     isBindingCurrent: isBindingCurrent
                 )
             }

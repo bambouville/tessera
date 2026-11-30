@@ -748,6 +748,16 @@ object SharedSessionPolicy {
         }
     }
 
+    /** Classifies the failure independently of the current attempt budget. */
+    fun isNetworkFailure(code: String, arguments: Map<String, String>): Boolean =
+        shouldRetry(
+            explicitDisconnect = false,
+            hadConnectedTransport = true,
+            alreadyRecovering = false,
+            code = code,
+            arguments = arguments,
+        )
+
     /**
      * Delay before a one-based attempt, in milliseconds. Attempts past the
      * ladder's end hold at its last rung rather than growing without bound.

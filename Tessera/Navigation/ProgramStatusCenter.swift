@@ -72,13 +72,25 @@ extension ProgramStatusTerminalSnapshot {
 /// completion is stale and shows nothing; otherwise the higher-precedence
 /// verdict wins.
 enum ChromeAttentionMerge {
+    /// Agent-only totals use the bound provider's current root report.
+    static func agentAttention(agentNeedsInput: Bool, agentUnreadCompletion: Bool,
+                               program: ProgramStatusTerminalSnapshot?, provider: String?) -> ProgramStatusAttention? {
+        let root = program?.entries.first { !$0.isHistorical && $0.idPath.isEmpty && provider != nil && $0.app == provider }
+        return merge(agentNeedsInput: agentNeedsInput, agentUnreadCompletion: agentUnreadCompletion,
+                     native: root?.attention, live: root?.state == .working || root?.state == .blocked)
+    }
     static func attention(
         agentNeedsInput: Bool,
         agentUnreadCompletion: Bool,
         program: ProgramStatusTerminalSnapshot?
     ) -> ProgramStatusAttention? {
-        let native = program?.attention
-        if program?.isLive == true { return native }
+        merge(agentNeedsInput: agentNeedsInput, agentUnreadCompletion: agentUnreadCompletion,
+              native: program?.attention, live: program?.isLive == true)
+    }
+
+    private static func merge(agentNeedsInput: Bool, agentUnreadCompletion: Bool,
+                              native: ProgramStatusAttention?, live: Bool) -> ProgramStatusAttention? {
+        if live { return native }
         let agent: ProgramStatusAttention? = agentNeedsInput
             ? .needsInput(nil)
             : (agentUnreadCompletion ? .finished : nil)
@@ -428,24 +440,25 @@ final class ProgramStatusCenter {
 
     /// Chip and badge counts: Agent Center's live agents, adjusted where an
     /// agent also reports its own status, plus every other reporting program.
-    func counts(agentCenter: AgentCenterV2Coordinator) -> ChromeAttentionCounts {
+    /// `agentsOnly` retains agent-owned root reports but excludes other programs.
+    func counts(agentCenter: AgentCenterV2Coordinator, agentsOnly: Bool = false) -> ChromeAttentionCounts {
         let agents = agentCenter.attentionBadgeCounts
         var counts = ChromeAttentionCounts(needsInput: agents.waiting, failed: 0, finished: agents.finished)
         for (sessionID, state) in sessions {
             for terminal in state.snapshot.terminals {
                 let pane = terminal.key.paneNumber
                 guard let agent = agentCenter.paneAgentAttention(sessionID: sessionID, paneID: pane) else {
-                    counts.add(terminal.attention)
+                    if !agentsOnly { counts.add(terminal.attention) }
                     continue
                 }
                 let before: ProgramStatusAttention? = agent.needsInput
                     ? .needsInput(nil)
                     : (agent.unreadCompletion ? .finished : nil)
-                let merged = ChromeAttentionMerge.attention(
-                    agentNeedsInput: agent.needsInput,
-                    agentUnreadCompletion: agent.unreadCompletion,
-                    program: terminal
-                )
+                let merged = agentsOnly ? ChromeAttentionMerge.agentAttention(
+                    agentNeedsInput: agent.needsInput, agentUnreadCompletion: agent.unreadCompletion,
+                    program: terminal, provider: agentCenter.paneThread(sessionID: sessionID, paneID: pane)?.threadID.providerID.rawValue
+                ) : ChromeAttentionMerge.attention(agentNeedsInput: agent.needsInput,
+                    agentUnreadCompletion: agent.unreadCompletion, program: terminal)
                 guard before?.tone != merged?.tone else { continue }
                 counts.add(before, -1)
                 counts.add(merged)
@@ -495,33 +508,33 @@ struct ChromeStatusWords: Equatable {
 }
 
 /// The one attention vocabulary for agents and other programs (UX-14):
-/// lowercase, noun-free, as the app writes it.
+/// sentence case, noun-free; each `·` segment reads as its own label.
 enum ProgramStatusWords {
     static func blocked(_ kind: ProgramStatusBlockedKind?) -> String {
         switch kind {
-        case .permission?: String(localized: "needs approval", comment: "Program status: a program waits for the user to approve an action.")
-        case .question?: String(localized: "needs an answer", comment: "Program status: a program asked the user a question.")
-        case .auth?: String(localized: "sign-in needed", comment: "Program status: a program waits for the user to sign in.")
-        case nil: String(localized: "needs input", comment: "Program status: a program waits for the user.")
+        case .permission?: String(localized: "Needs approval", comment: "Program status: a program waits for the user to approve an action.")
+        case .question?: String(localized: "Needs an answer", comment: "Program status: a program asked the user a question.")
+        case .auth?: String(localized: "Sign-in needed", comment: "Program status: a program waits for the user to sign in.")
+        case nil: String(localized: "Needs input", comment: "Program status: a program waits for the user.")
         }
     }
 
     static func attention(_ attention: ProgramStatusAttention) -> String {
         switch attention {
         case .needsInput(let kind): blocked(kind)
-        case .failed: String(localized: "failed", comment: "Program status: a program reported that its work failed.")
-        case .finished: String(localized: "finished", comment: "Program status: a program reported that its work finished.")
+        case .failed: String(localized: "Failed", comment: "Program status: a program reported that its work failed.")
+        case .finished: String(localized: "Finished", comment: "Program status: a program reported that its work finished.")
         }
     }
 
     /// State words for any record, attention or not.
     static func state(_ entry: ProgramStatusEntry) -> String {
         if entry.isHistorical {
-            return String(localized: "status unavailable", comment: "Program status: the last report can no longer be confirmed (connection lost or output missed).")
+            return String(localized: "Status unavailable", comment: "Program status: the last report can no longer be confirmed (connection lost or output missed).")
         }
         switch entry.state {
-        case .idle: return String(localized: "ready", comment: "Program status: a program reported that it is idle.")
-        case .working: return String(localized: "working", comment: "Program status: a program reported that it is working.")
+        case .idle: return String(localized: "Ready", comment: "Program status: a program reported that it is idle.")
+        case .working: return String(localized: "Working", comment: "Program status: a program reported that it is working.")
         case .blocked: return blocked(entry.kind)
         case .done: return attention(.finished)
         case .error: return attention(.failed)
@@ -540,10 +553,10 @@ enum ProgramStatusWords {
         if let title = entry.title, !title.isEmpty { return title }
         if let app = entry.app, !app.isEmpty { return app }
         if let windowName, !windowName.isEmpty { return windowName }
-        return String(localized: "program", comment: "Program status: name of a reporting program that gave none.")
+        return String(localized: "Program", comment: "Program status: name of a reporting program that gave none.")
     }
 
-    /// `cargo · working · 42%`: app (when reported), state, progress.
+    /// `cargo · Working · 42%`: app (when reported, as written), state, progress.
     static func line(_ entry: ProgramStatusEntry) -> String {
         var parts: [String] = []
         if let app = entry.app, !app.isEmpty { parts.append(app) }
@@ -578,6 +591,13 @@ enum ProgramStatusWords {
 
     static func countSummary(_ counts: ChromeAttentionCounts, specificKinds: Bool = false) -> String {
         countParts(counts, specificKinds: specificKinds).map(\.text).joined(separator: " · ")
+    }
+
+    static func regularProgramChip(
+        _ counts: ChromeAttentionCounts, hasAgentAttention: Bool
+    ) -> (title: String, summary: String, tone: ChromeAttentionTone)? {
+        guard !hasAgentAttention, let tone = counts.tone else { return nil }
+        return (String(localized: "Program Status"), countSummary(counts), tone)
     }
 
     /// The parts as one Text, each tinted by its state.
@@ -709,8 +729,8 @@ struct ProgramStatusDetailsList: View {
                 Rectangle()
                     .fill(Color.white.opacity(0.14))
                     .frame(height: 0.5)
-                Text("programs", comment: "Connection popover section listing what programs in this session report (OSC 7501).")
-                    .font(Typography.tesseraMono(size: 10, weight: .semibold))
+                Text("Programs", comment: "Connection popover section listing what programs in this session report (OSC 7501).")
+                    .font(Typography.ui(size: 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.55))
                     .accessibilityAddTraits(.isHeader)
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
@@ -734,13 +754,13 @@ struct ProgramStatusDetailsList: View {
         let canOpen = !entry.isHistorical && (entry.terminal.paneNumber == nil || location != nil)
         return HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: entry.idPath.isEmpty ? name : name + " · " + entry.idPath.joined(separator: "/"))
-                    .font(Typography.tesseraMono(size: 11.5, weight: .medium))
+                Typography.uiText(entry.idPath.isEmpty ? name : name + " · " + entry.idPath.joined(separator: "/"), size: 11.5, codeTokens: entry.idPath.isEmpty ? [] : [entry.idPath.joined(separator: "/")])
+                    .font(Typography.ui(size: 11.5, weight: .medium))
                     .foregroundStyle(.white.opacity(entry.isHistorical ? 0.5 : 0.9))
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(verbatim: ProgramStatusWords.line(entry))
-                    .font(Typography.tesseraMono(size: 10, weight: .medium))
+                    .font(Typography.ui(size: 10, weight: .medium).monospacedDigit())
                     .foregroundStyle(tint)
                     .lineLimit(1)
                 if let message = entry.message, !message.isEmpty {
@@ -749,8 +769,8 @@ struct ProgramStatusDetailsList: View {
                         .foregroundStyle(.white.opacity(entry.isHistorical ? 0.45 : 0.75))
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text(verbatim: place)
-                    .font(Typography.tesseraMono(size: 9))
+                Typography.uiText(place, size: 9, codeTokens: entry.terminal.paneNumber.map { ["%" + String($0)] } ?? [])
+                    .font(Typography.ui(size: 9))
                     .foregroundStyle(.white.opacity(0.45))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -758,8 +778,8 @@ struct ProgramStatusDetailsList: View {
             Spacer(minLength: 0)
             if canOpen {
                 Button { onOpen(entry.terminal) } label: {
-                    Label("open pane", systemImage: "terminal")
-                        .font(Typography.tesseraMono(size: 10, weight: .medium))
+                    Label("Open Pane", systemImage: "terminal")
+                        .font(Typography.ui(size: 10, weight: .medium))
                         .foregroundStyle(T.accent)
                         .padding(.horizontal, 8)
                         .frame(minHeight: 28)
@@ -774,8 +794,8 @@ struct ProgramStatusDetailsList: View {
                 ))
                 .accessibilityIdentifier("program-status-open-\(index)")
             } else {
-                Text("pane unavailable")
-                    .font(Typography.tesseraMono(size: 9.5))
+                Text("Pane unavailable")
+                    .font(Typography.ui(size: 9.5))
                     .foregroundStyle(.white.opacity(0.35))
                     .lineLimit(1)
                     .fixedSize()
@@ -787,19 +807,19 @@ struct ProgramStatusDetailsList: View {
 
     private func placeText(_ entry: ProgramStatusEntry, location: ProgramStatusPaneLocation?) -> String {
         guard let pane = entry.terminal.paneNumber else {
-            return String(localized: "raw session", comment: "Program location: the session does not run tmux.")
+            return String(localized: "Raw session", comment: "Program location: the session does not run tmux.")
         }
         var parts: [String] = []
         if let location {
             parts.append(location.windowName.isEmpty
-                ? String(localized: "window \(location.windowPosition)", comment: "Agent location: tmux window number")
+                ? String(localized: "Window \(location.windowPosition)", comment: "Agent location: tmux window number")
                 : String(
-                    localized: "window \(location.windowPosition) “\(location.windowName)”",
+                    localized: "Window \(location.windowPosition) “\(location.windowName)”",
                     comment: "Agent location: tmux window number and its name"
                 ))
         }
         let identifier = "%" + String(pane)
-        parts.append(String(localized: "pane \(identifier)", comment: "Program or agent location: tmux pane identifier, including its percent prefix."))
+        parts.append(String(localized: "Pane \(identifier)", comment: "Program or agent location: tmux pane identifier, including its percent prefix."))
         return parts.joined(separator: " · ")
     }
 }

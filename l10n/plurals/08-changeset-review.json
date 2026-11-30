@@ -1,0 +1,112 @@
+{
+  "%lld changes": {
+    "en": {
+      "one": "%lld change",
+      "other": "%lld changes"
+    },
+    "fr": {
+      "one": "%lld changement",
+      "other": "%lld changements"
+    },
+    "de": {
+      "one": "%lld Änderung",
+      "other": "%lld Änderungen"
+    },
+    "es": {
+      "one": "%lld cambio",
+      "other": "%lld cambios"
+    },
+    "ja": {
+      "other": "%lld件の変更"
+    },
+    "zh-Hans": {
+      "other": "%lld 项更改"
+    },
+    "zh-Hant": {
+      "other": "%lld 項變更"
+    }
+  },
+  "%lld of %lld viewed": {
+    "en": {
+      "one": "%lld of %lld viewed",
+      "other": "%lld of %lld viewed"
+    },
+    "fr": {
+      "one": "%lld sur %lld vu",
+      "other": "%lld sur %lld vus"
+    },
+    "de": {
+      "one": "%lld von %lld angesehen",
+      "other": "%lld von %lld angesehen"
+    },
+    "es": {
+      "one": "%lld de %lld visto",
+      "other": "%lld de %lld vistos"
+    },
+    "ja": {
+      "other": "%lld / %lld確認済み"
+    },
+    "zh-Hans": {
+      "other": "已查看 %lld / %lld"
+    },
+    "zh-Hant": {
+      "other": "已檢視 %lld / %lld"
+    }
+  },
+  "Show %lld Unchanged Lines": {
+    "en": {
+      "one": "Show %lld Unchanged Line",
+      "other": "Show %lld Unchanged Lines"
+    },
+    "fr": {
+      "one": "Afficher %lld ligne inchangée",
+      "other": "Afficher %lld lignes inchangées"
+    },
+    "de": {
+      "one": "%lld unveränderte Zeile anzeigen",
+      "other": "%lld unveränderte Zeilen anzeigen"
+    },
+    "es": {
+      "one": "Mostrar %lld línea sin cambios",
+      "other": "Mostrar %lld líneas sin cambios"
+    },
+    "ja": {
+      "other": "未変更の%lld行を表示"
+    },
+    "zh-Hans": {
+      "other": "显示 %lld 行未更改内容"
+    },
+    "zh-Hant": {
+      "other": "顯示 %lld 行未變更內容"
+    }
+  },
+  "%lld commits": {
+    "en": {
+      "one": "%lld commit",
+      "other": "%lld commits"
+    },
+    "fr": {
+      "one": "%lld commit",
+      "other": "%lld commits",
+      "many": "%lld commits"
+    },
+    "de": {
+      "one": "%lld Commit",
+      "other": "%lld Commits"
+    },
+    "es": {
+      "one": "%lld commit",
+      "other": "%lld commits",
+      "many": "%lld commits"
+    },
+    "ja": {
+      "other": "%lld 件のコミット"
+    },
+    "zh-Hans": {
+      "other": "%lld 个提交"
+    },
+    "zh-Hant": {
+      "other": "%lld 個提交"
+    }
+  }
+}

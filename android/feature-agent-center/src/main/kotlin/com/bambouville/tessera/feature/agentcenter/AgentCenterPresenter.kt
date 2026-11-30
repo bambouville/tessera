@@ -1,6 +1,7 @@
 package com.bambouville.tessera.feature.agentcenter
 
 import android.content.ComponentCallbacks2
+import com.bambouville.tessera.design.ChangesetReviewDelivery
 import com.bambouville.tessera.agent.platform.AndroidAgentSessionCoordinator
 import com.bambouville.tessera.agent.platform.AgentEndpointBinding
 import com.bambouville.tessera.agent.platform.AgentEndpointResult
@@ -10,7 +11,6 @@ import com.bambouville.tessera.agent.platform.AgentExecRequest
 import com.bambouville.tessera.agent.platform.AgentProofProvider
 import com.bambouville.tessera.agent.platform.AgentRemoteStreamDrain
 import com.bambouville.tessera.agent.platform.AgentLifecycleFrame
-import com.bambouville.tessera.agent.platform.AgentProcessDiscoveryCommands
 import com.bambouville.tessera.agent.platform.AgentOccupancySnapshot
 import com.bambouville.tessera.agent.platform.AgentSessionIntegrationCoordinator
 import com.bambouville.tessera.agent.platform.AgentSessionIntegrationEvent
@@ -29,6 +29,7 @@ import com.bambouville.tessera.core.bridge.CoreCallResult
 import com.bambouville.tessera.core.bridge.SharedAgentMarkdown
 import com.bambouville.tessera.core.bridge.SharedAgentRuntime
 import com.bambouville.tessera.core.bridge.SharedAgentHostSearch
+import com.bambouville.tessera.core.bridge.SharedAgentHostPrompts
 import com.bambouville.tessera.core.bridge.SharedAgentPageSearch
 import com.bambouville.tessera.core.bridge.SharedAgentInitialLoadPolicy
 import com.bambouville.tessera.core.bridge.SharedAgentReadStatus
@@ -49,6 +50,8 @@ import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -64,11 +67,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
@@ -76,6 +82,30 @@ import org.json.JSONObject
 
 /** `ActivityManager.MemoryInfo.totalMem` and `ActivityManager.isLowRamDevice`. */
 data class AgentDeviceMemory(val physicalMemoryBytes: Long, val lowRAMDevice: Boolean)
+
+/** Current list bindings and session IDs retained across their carrier loss. */
+internal data class AgentReconnectDemand(
+    val listedBindings: Set<AgentSessionKey> = emptySet(),
+    val retainedSessionIds: Set<String> = emptySet(),
+) {
+    val sessionIds: Set<String> get() = listedBindings.mapTo(retainedSessionIds.toMutableSet()) { it.liveSessionID }
+
+    fun update(
+        visibleBindings: Set<AgentSessionKey>,
+        registeredBindings: Set<AgentSessionKey>,
+        openSessions: Set<String>?,
+        healthySessionId: String? = null,
+    ): AgentReconnectDemand {
+        val listed = visibleBindings.intersect(registeredBindings)
+            .filterTo(hashSetOf()) { openSessions == null || it.liveSessionID in openSessions }
+        val lost = (listedBindings - registeredBindings).map { it.liveSessionID }
+        val currentlyListed = listed.map { it.liveSessionID }.toSet()
+        val retained = (retainedSessionIds + lost).filterTo(hashSetOf()) {
+            it != healthySessionId && it !in currentlyListed && (openSessions == null || it in openSessions)
+        }
+        return AgentReconnectDemand(listed, retained)
+    }
+}
 
 /**
  * Android presentation adapter for the shared reducer. This class never ranks
@@ -107,12 +137,33 @@ class AgentCenterPresenter(
      */
     private val deviceMemory: AgentDeviceMemory? = null,
 ) : AutoCloseable {
+    internal val readerPresentation = AgentReaderPresentation()
     private val mutableState = MutableStateFlow(AgentCenterUiState())
     val state: StateFlow<AgentCenterUiState> = mutableState.asStateFlow()
+    // Retain discovery across list refreshes, backgrounding and Activity recreation.
+    private val mutableHasDiscoveredAgent = MutableStateFlow(false)
+    val hasDiscoveredAgent: StateFlow<Boolean> = mutableHasDiscoveredAgent.asStateFlow()
     private val mutablePaneAgentProviders = MutableStateFlow<Map<AgentSessionKey, Map<Int, String>>>(emptyMap())
     val paneAgentProviders: StateFlow<Map<AgentSessionKey, Map<Int, String>>> = mutablePaneAgentProviders.asStateFlow()
 
+    private val mutablePaneThreads = MutableStateFlow<Map<AgentSessionKey, Map<Int?, com.bambouville.tessera.agent.platform.AgentPaneThread>>>(emptyMap())
+    val paneThreads = mutablePaneThreads.asStateFlow()
+
+    /** Resolve again at activation: a menu must follow a restarted conversation. */
+    fun openPaneThread(key: AgentSessionKey, paneId: Int?): Boolean {
+        val thread = derivePaneAgentThreads(enabled, mutableState.value.projectedDetails,
+            threadOwners, coordinator.directory)[key]?.get(paneId) ?: return false
+        openNotificationThread(thread.threadKey)
+        returnToLatest(thread.threadKey)
+        readerPresentation.compactDetail = true
+        mutableState.value = mutableState.value.copy(latestOpening = thread.threadKey)
+        return true
+    }
+
     private fun refreshPaneAgentProviders() {
+        mutablePaneThreads.value = derivePaneAgentThreads(
+            enabled, mutableState.value.projectedDetails, threadOwners, coordinator.directory,
+        )
         mutablePaneAgentProviders.value = derivePaneAgentProviders(
             enabled, mutableState.value.projectedDetails, threadOwners, coordinator.directory,
         )
@@ -123,7 +174,7 @@ class AgentCenterPresenter(
     private var sessionObserver: Job? = null
     private var integrationEventObserver: Job? = null
     private var viewPreferencesObserver: Job? = null
-    private val endpointObservers = linkedMapOf<AgentSessionKey, Job>()
+    private val endpointObservers = linkedMapOf<AgentSessionKey, Pair<AgentSessionEndpoint, Job>>()
     private val tierCInventoryJobs = ConcurrentHashMap<AgentSessionKey, Job>()
     private val tierCInventoryBindings = ConcurrentHashMap<AgentSessionKey, AgentEndpointBinding>()
     private val tierCConformances = ConcurrentHashMap<AgentSessionKey, TierCEndpointConformance>()
@@ -149,6 +200,14 @@ class AgentCenterPresenter(
     /** Candidates wait for Core to prove that the original bubble was withdrawn. */
     private val composerRefusals = ConcurrentHashMap<String, SendAnywayCandidate>()
     private val pendingActionRequests = java.util.concurrent.ConcurrentLinkedQueue<PendingAction>()
+    // ABI plans have no client request ID. Quarantine an abandoned thread until
+    // its late plan is refused (or this runtime is destroyed), so it cannot steal
+    // a replacement request, even one with identical text and binding.
+    private val abandonedActionRequests = ConcurrentHashMap<String, PendingAction>()
+    private val reviewPlanDeadlines = ConcurrentHashMap<String, Job>()
+    /** Core planning is local and normally immediate; allow two minutes under load.
+     * This bounds only pre-plan ownership, never an admitted terminal write. */
+    internal var reviewPlanDeadlineMillis = 120_000L
     private val actionRequestOrderReliable = java.util.concurrent.atomic.AtomicBoolean(true)
     private var lastRuntimeEventGeneration = 0L
     private val actionBindingTokens = ConcurrentHashMap<String, String>()
@@ -221,6 +280,8 @@ class AgentCenterPresenter(
     /** Fill requests waiting for the read ahead of them (see [fillHistory]). */
     private val pendingFillRequests = ConcurrentHashMap.newKeySet<String>()
     private val pendingLatestRequests = ConcurrentHashMap.newKeySet<String>()
+    /** A list snapshot can select its first row without the reader opening it. */
+    private var navigationThreadKey: String? = null
     /** A search match to read around once the thread's current read ends. */
     private val pendingSeekRequests = ConcurrentHashMap<String, AgentSearchResultRow>()
     private val searchLandingIDs = java.util.concurrent.atomic.AtomicLong()
@@ -229,10 +290,11 @@ class AgentCenterPresenter(
     private val readerPlaceIDs = java.util.concurrent.atomic.AtomicLong()
     /**
      * A reader's place in history ([readerPlace]), kept from the read that
-     * opens it until a seek lands there, the host refuses it, or the reader
-     * moves on: a read cut off in between (the app away again, the
-     * connection dropped) leaves it to the next, as Core's window by then
-     * holds the newest page.
+     * opens it until a seek lands there, the host refuses
+     * it, or the reader moves on to the newest page: a read cut off in
+     * between (the app away again, the connection dropped) leaves it to the
+     * next, as Core's window by then holds the newest page. Reading another
+     * thread meanwhile is not moving on.
      */
     private val readerPlaces = ConcurrentHashMap<String, AgentSearchResultRow>()
     /**
@@ -242,13 +304,28 @@ class AgentCenterPresenter(
      */
     private val readerPlacesGivenUp = ConcurrentHashMap.newKeySet<String>()
     /** The row each detail last reported its viewport starts at; none while it follows the newest page. */
-    private val viewportAnchors = ConcurrentHashMap<String, String>()
+    private class ViewportAnchor(val recordID: String) {
+        var place: AgentSearchResultRow? = null
+        var fetching = false
+    }
+    private val viewportAnchors = ConcurrentHashMap<String, ViewportAnchor>()
     /**
      * Threads a seek opens on a connection with no window, by the read's
      * token: their snapshots wait in [heldDetails] until the seek ends, so
      * the newest page it starts from never shows.
      */
-    private val presentationHolds = mutableMapOf<String, Any>()
+    private class PresentationHold(val token: Any, var replacement: AgentTranscriptReplacement?,
+                                   var positions: AgentTranscriptPositions) {
+        var suspended = false
+        var suspendedForInvisibility = false
+        // Discarded staging stays filtered until bootstrap or bounded release.
+        var protectingDiscardedProjection = false
+    }
+    private val presentationHolds = mutableMapOf<String, PresentationHold>()
+    private val presentedTranscriptPositions = mutableMapOf<String, AgentTranscriptPositions>()
+    private val presentationHoldDeadlines = ConcurrentHashMap<String, Job>()
+    private val presentationHoldDeadlineDueTimes = ConcurrentHashMap<String, Long>()
+    private val visibleTranscriptBounds = ConcurrentHashMap<String, Pair<String, String>>()
     private val heldDetails = mutableMapOf<String, AgentThreadDetail>()
     private val presentationHoldLock = Any()
     private val projectionSources = ConcurrentHashMap<String, ProjectionSource>()
@@ -259,7 +336,13 @@ class AgentCenterPresenter(
     private val persistedCompletionKeys = ConcurrentHashMap<String, Pair<String?, String?>>()
     /** Attention epoch last reported read per thread, to drop recomposition repeats. */
     private val acknowledgedCompletionEpochs = ConcurrentHashMap<String, Long>()
-    internal class NativeThread(val handle: String) {
+    internal class NativeThread(handle: String) {
+        @Volatile var handle = handle
+        @Volatile var resolvedRef: String? = null
+        fun handleFor(ref: String): String? = handle.takeIf { !handleExpired && resolvedRef == ref }
+        @Volatile var handleExpired = false
+        @Volatile var reclaimedWatchCapacity = false
+        var capacityRevision = 0L
         val operation = Mutex()
         @Volatile var liveCursor: String? = null
         @Volatile var window: JSONObject? = null
@@ -267,40 +350,64 @@ class AgentCenterPresenter(
         @Volatile var paused = false
         @Volatile var coreEvicted = false
         @Volatile var initialPrefetchStarted = false
-        @Volatile var metadataJob: Job? = null
+        @Volatile var reservingWindow = false
+        @Volatile var hasRemoteWindow = false
+        @Volatile var revision = 0L
+        @Volatile var lastOpened = 0L
+        @Volatile var transcriptRef: String? = null
     }
     private data class NativeHostKey(val session: AgentSessionKey, val context: String = "default")
     internal class NativeHost(val endpoint: AgentSessionEndpoint, scope: CoroutineScope, contextPID: Int? = null, contextScope: String? = null,
-                              diagnostics: ((String, Map<String, String>) -> Unit)? = null) {
+                              diagnostics: ((String, Map<String, String>) -> Unit)? = null, val speculative: Boolean = false) {
         var admitted = false // Access only under ingestionPoolLock.
         var openingWaiters = 0 // Access only under ingestionPoolLock.
         val claimedThreads = ConcurrentHashMap.newKeySet<String>()
         val interests = Mutex()
+        val cardResolves = Semaphore(2)
+        val windowAdmission = Mutex()
+        @Volatile var interestJob: Job? = null
+        val interestRevision = MutableStateFlow(0L)
+        fun requestInterestUpdate() { interestRevision.update { it + 1 } }
+        // Count only until Core accepts the projection's first page. Optional
+        // readers wait outside the thread operation and interest locks.
+        val pendingFirstPages = MutableStateFlow(0)
+        suspend fun awaitFirstPages(): Long {
+            if (pendingFirstPages.value == 0) return 0
+            val started = System.nanoTime()
+            pendingFirstPages.first { it == 0 }
+            return System.nanoTime() - started
+        }
         val threads = ConcurrentHashMap<String, NativeThread>()
+        data class MetadataRead(val handle: String, val token: String, val job: Job)
+        val metadataJobs = ConcurrentHashMap<String, MetadataRead>()
         private val handleClaims = mutableMapOf<String, String>()
         private val threadClaims = mutableMapOf<String, String>()
-        @Synchronized fun reserveHandles(claims: List<Pair<String, String>>) {
-            val handles = handleClaims.toMutableMap()
-            val identities = threadClaims.toMutableMap()
-            for ((key, handle) in claims) {
-                check(handles[handle]?.let { it == key } != false &&
-                    identities[key]?.let { it == handle } != false &&
-                    threads[key]?.let { it.handle == handle } != false) { "contextIdentityConflict" }
-                handles[handle] = key; identities[key] = handle
-            }
-            handleClaims.putAll(handles); threadClaims.putAll(identities)
+        @Synchronized fun tryReserveHandle(key: String, handle: String): Boolean {
+            if (handleClaims[handle]?.let { it != key } == true || threadClaims[key]?.let { it != handle } == true ||
+                threads[key]?.let { it.handle != handle } == true) return false
+            handleClaims[handle] = key
+            threadClaims[key] = handle
+            return true
+        }
+        @Synchronized fun replaceHandle(key: String, thread: NativeThread, handle: String) {
+            check(threads[key] === thread && handleClaims[handle]?.let { it != key } != true) { "contextIdentityConflict" }
+            handleClaims.remove(thread.handle, key)
+            thread.handle = handle
+            handleClaims[handle] = key
+            threadClaims[key] = handle
         }
         private val closing = java.util.concurrent.atomic.AtomicBoolean(false)
         @Volatile var connection: AgentIngestionConnection? = null
         val opening = scope.async {
-            AgentIngestionConnection.open(endpoint, scope, contextPID, contextScope, diagnostics).also { opened ->
+            AgentIngestionConnection.open(endpoint, scope, contextPID, contextScope, diagnostics, speculative).also { opened ->
                 connection = opened
                 if (closing.get()) opened.close()
             }
         }
         fun close() {
             closing.set(true); opening.cancel(); connection?.close()
-            threads.values.forEach { it.metadataJob?.cancel() }
+            interestJob?.cancel()
+            metadataJobs.values.forEach { it.job.cancel() }
         }
     }
     private data class NativeCommit(val accepted: Boolean, val window: JSONObject? = null, val code: String? = null)
@@ -310,11 +417,15 @@ class AgentCenterPresenter(
     private val ingestionInventories = ConcurrentHashMap<AgentSessionKey, Job>()
     /** Lifecycle frames ask the endpoint's inventory job for another pass. */
     private class NativeInventoryRequests(val endpoint: AgentSessionEndpoint) {
-        val passes = Channel<Unit>(Channel.CONFLATED)
+        val requested = MutableStateFlow(0L)
+        @Volatile var completedRevision = 0L
+        fun requestPass() { requested.update { it + 1 } }
         /** Conversations that asked once; a refused hook repeats every few seconds. */
         val asked: MutableSet<String> = ConcurrentHashMap.newKeySet()
         /** Whether this tab's last pass reached the end; a dropped carrier's fails each time. */
         @Volatile var worked = false
+        /** Visibility changes preserve the interval and the working-tab choice. */
+        @Volatile var lastPassStarted: Long? = null
         /** The pass listing the host now, if any. */
         @Volatile var running: InventoryPass? = null
     }
@@ -347,21 +458,122 @@ class AgentCenterPresenter(
     /** How long a thread whose token was replaced waits for the successor's bind. */
     internal var successorBindGraceMillis = 10_000L
     private val ingestionVisibleCards = ConcurrentHashMap.newKeySet<String>()
+    private val cardHandleJobs = ConcurrentHashMap<String, Job>()
     @Volatile private var ingestionOpenDetail: String? = null
-    private var ingestionInterestJob: Job? = null
-    private var ingestionInterestRevision = 0L
-    private val ingestionCommits = ConcurrentHashMap<String, CompletableDeferred<NativeCommit>>()
+    private var restoringWatch: Job? = null
+    private class PendingCommit(val result: CompletableDeferred<NativeCommit>, val windowOwner: NativeThread?)
+    private val ingestionCommits = ConcurrentHashMap<String, PendingCommit>()
+    private val coreWindowOwners = ConcurrentHashMap<String, NativeThread>()
     private var searchJob: Job? = null
+    /** Prompt scans in flight, and the thread activity each last finished at. */
+    private enum class PromptScanWake { Page, Requested, Timer }
+    private class PromptScanWait(val acceptsPage: Boolean) {
+        val wake = CompletableDeferred<PromptScanWake>()
+    }
+    private class PromptScan(val job: Job) {
+        @Volatile var waiting: PromptScanWait? = null
+        @Volatile var attemptPeer: AgentIngestionConnection? = null
+        @Volatile var replacementAcknowledged = false
+        @Volatile var canonicalPage: String? = null
+
+        fun beginAttempt() {
+            attemptPeer = null
+            replacementAcknowledged = false
+            canonicalPage = null
+        }
+
+        fun pageAcknowledged(peer: AgentIngestionConnection, canonicalSource: String?) {
+            attemptPeer?.let { attempted ->
+                // A replacement can ACK while the retired request unwinds.
+                if (attempted !== peer) replacementAcknowledged = true
+                else if (canonicalSource != null) canonicalPage = canonicalSource
+            }
+            waiting?.takeIf { it.acceptsPage }?.wake?.complete(PromptScanWake.Page)
+        }
+    }
+    private val promptScanJobs = ConcurrentHashMap<String, PromptScan>()
+    @Volatile private var promptScanAwaitingPage: String? = null
+    /** A finished scan, kept for one thread activity on one connection. The
+     * host's service epoch alone outlives a reconnect: the service is shared
+     * with the person's other devices, so a reader back from the background
+     * could keep a list from before prompts sent elsewhere ([connection]). */
+    private data class PromptScanMark(val epoch: String, val connection: Long, val source: ProjectionSource, val activity: String)
+    private val promptScanMarks = ConcurrentHashMap<String, PromptScanMark>()
+    private data class UnsupportedPromptScan(
+        val key: String, val epoch: String, val source: ProjectionSource, val sourceLevel: Boolean,
+        val checkedCanonicalSource: String?,
+    ) {
+        fun matches(key: String, epoch: String, source: ProjectionSource) =
+            this.key == key && this.epoch == epoch && this.source.sameTranscriptAs(source)
+    }
+    @Volatile private var unsupportedPromptScan: UnsupportedPromptScan? = null
     /** The needle whose rows the list shows, and the results last sent for it. */
     private var presentedSearchNeedle = ""
     private var presentedSearchResults = JSONArray()
     /** One OS notification per reduced attention/generation tuple for this process. */
     private val deliveredAttention = ConcurrentHashMap.newKeySet<String>()
+    private val inFlightAttention = ConcurrentHashMap.newKeySet<Pair<Long, String>>()
     private val lifecycleArrivalSequence = AtomicLong(0)
     /** Seeds already sent to the on-device model, so a list refresh is not a re-run. */
     private val requestedTitleSeeds = ConcurrentHashMap.newKeySet<String>()
     private var titleGenerationJob: Job? = null
     @Volatile private var titleCharacterBudget = 0
+    private val visibleSurface = MutableStateFlow(false)
+    private val surfaceDemand get() = visibleSurface.value
+    private val mutableReconnectSessionIds = MutableStateFlow<Set<String>>(emptySet())
+    val reconnectSessionIds = mutableReconnectSessionIds.asStateFlow()
+    private var reconnectDemand = AgentReconnectDemand()
+    private var reconnectableSessions: Set<String>? = null
+
+    fun setReconnectableSessions(sessionIds: Set<String>) {
+        reconnectableSessions = sessionIds.mapTo(hashSetOf()) { it.canonicalAgentUUID() }
+        updateReconnectDemand()
+    }
+
+    /** Expire demand carried through this outage, even if inventory found no agent on the reattached transport. */
+    fun sessionReconnectHealthy(sessionId: String) {
+        updateReconnectDemand(healthySessionId = sessionId.canonicalAgentUUID())
+    }
+
+    private fun updateReconnectDemand(healthySessionId: String? = null) {
+        val state = mutableState.value
+        val visible = buildSet<AgentSessionKey> {
+            state.threads.forEach { row ->
+                threadOwners[row.key]?.endpointKey?.let(::add)
+            }
+            state.candidates.forEach { candidate ->
+                candidate.endpointBindingOrNull()?.key?.let(::add)
+            }
+            val open = ingestionOpenDetail
+            if (open != null) {
+                threadOwners[open]?.endpointKey?.let(::add)
+            }
+        }.mapTo(hashSetOf()) { it.copy(liveSessionID = it.liveSessionID.canonicalAgentUUID()) }
+        val registered = coordinator.directory.sessions.value.mapTo(hashSetOf()) {
+            it.key.copy(liveSessionID = it.key.liveSessionID.canonicalAgentUUID())
+        }
+        // An old generation can leave and a new one register in a single
+        // directory update. Retain demand from the exact binding that left.
+        reconnectDemand = reconnectDemand.update(visible, registered, reconnectableSessions, healthySessionId)
+        mutableReconnectSessionIds.value =
+            if (enabled && surfaceDemand) reconnectDemand.sessionIds else emptySet()
+    }
+    internal var monotonicNanos: () -> Long = System::nanoTime
+    private val pressureBlocked = ConcurrentHashMap.newKeySet<AgentSessionEndpoint>()
+    private val openOrder = AtomicLong()
+    private val recentOpens = linkedMapOf<String, RecentOpen>()
+    private data class RecentOpen(val order: Long, val target: WarmTarget? = null, val scope: String? = null)
+    private data class WarmTarget(val provider: String, val transcriptRef: String, val sessionID: String)
+    private class WarmPass(val endpoint: AgentSessionEndpoint, val started: Long) {
+        var job: Job? = null
+        var attempted = false
+        var host: NativeHost? = null
+        var targets: List<WarmTarget>? = null
+        var refined = false
+    }
+    private val warmPasses = mutableMapOf<String, WarmPass>()
+    private val warmOpening = Mutex()
+    private val warmedCarriers = mutableSetOf<AgentSessionKey>()
     @Volatile private var applicationForeground = true
     @Volatile private var enabled = false
     @Volatile private var savedHostDisplayLabels: Map<String, String> = emptyMap()
@@ -391,47 +603,59 @@ class AgentCenterPresenter(
     fun trimMemory(level: Int) {
         if (level < ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) return
         SharedAgentMarkdown.clearCache()
+        promptScanJobs.keys.toList().forEach { promptScanJobs.remove(it)?.job?.cancel() }
+        promptScanAwaitingPage = null
+        unsupportedPromptScan = null
+        promptScanMarks.clear()
+        mutableState.value = mutableState.value.copy(promptIndexes = emptyMap(), promptScanningThread = null)
         if (runtime == null) return
         if (level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             diagnostics?.invoke("agent_memory_warning", mapOf("level" to level.toString()))
+            pressureBlocked.addAll(coordinator.directory.sessions.value.mapNotNull { coordinator.directory.resolve(it.key) })
+            stopWarmPasses()
+            cancelSearchWork()
+            cancelProjectionReads()
+            closeIngestionHosts()
             forward(JSONObject().put("v", 1).put("kind", "memoryWarning"))
         }
     }
 
     fun setApplicationForeground(foreground: Boolean) {
         val returning = foreground && !applicationForeground
-        applicationForeground = foreground
+        if (foreground) {
+            synchronized(presentationHoldLock) {
+                applicationForeground = true
+                if (returning) resumeSuspendedTranscripts()
+            }
+        } else if (applicationForeground) {
+            applicationForeground = false
+            stopWarmPasses()
+            suspendTranscriptReads(closeRelays = true)
+        }
         sessionIntegration.setApplicationForeground(foreground)
         if (!foreground) {
             occupancySweepJobs.values.forEach(Job::cancel); occupancySweepJobs.clear()
-            searchJob?.cancel(); searchJob = null
-            mutableState.value = mutableState.value.copy(searching = false)
+            cancelSearchWork()
             livePromptWatchJobs.values.forEach(Job::cancel); livePromptWatchJobs.clear()
-            cancelProjectionReads()
-            closeIngestionHosts()
         }
-        if (foreground) mutableState.value.detail?.let { attentionNotifier?.withdraw(it.row.key) }
+        if (foreground) mutableState.value.detail?.takeIf { isDisplayingThread(it.row.key) }?.let { attentionNotifier?.withdraw(it.row.key) }
         if (returning) {
+            pressureBlocked.clear()
+            reconcileWarmConnections()
             coordinator.directory.sessions.value.forEach { coordinator.directory.resolve(it.key)?.let(::scheduleOccupancySweeps) }
             mutableState.value.projectedDetails.values.filter { it.row.livePromptWatch }.forEach(::startLivePromptWatchFromSnapshot)
             startDisplayedLivePromptWatch()
-            coordinator.directory.sessions.value.forEach { binding -> coordinator.directory.resolve(binding.key)?.let(::startNativeInventory) }
+            restartVisibleInventory()
             mutableState.value.selectedThreadKey?.let(::refreshVisibleTranscript)
-            mutableState.value.searchQuery.takeIf { it.isNotBlank() }?.let(::search)
+            if (surfaceDemand) mutableState.value.searchQuery.takeIf { it.isNotBlank() }?.let(::search)
         }
     }
 
     /** Lazily opens the independent ABI after the Agent destination is visible. */
     fun activate() {
         if (!enabled) return
-        if (runtime != null || observer != null) {
-            // Opening the screen lists what changed since the last pass, as on
-            // iOS; a completed pass otherwise waits for agent activity. Any
-            // one tab's pass lists its whole host.
-            nativeInventoryRequests.values.map { it.endpoint.binding.value.hostID }.distinct()
-                .forEach { hostID -> hostLister(hostID)?.passes?.trySend(Unit) }
-            return
-        }
+        // Surface transitions resume missing or dirty catalogues. Recomposition shares the existing observer.
+        if (runtime != null || observer != null) return
         mutableState.value = mutableState.value.copy(loading = true, unavailableReason = null)
         val created = runCatching { coordinator.runtime() }.getOrElse { failure ->
             mutableState.value = mutableState.value.copy(loading = false, unavailableReason = failure.message ?: "Agent runtime unavailable")
@@ -486,17 +710,22 @@ class AgentCenterPresenter(
         sessionObserver = scope.launch {
             // Read state first: a pane's retained Stop replayed before it
             // would resurrect a finish the reader already saw.
+            launch { sessionIntegration.currentInstallations.collect { reconcileWarmConnections() } }
             metadataRestore.join()
-            coordinator.directory.sessions.collect { bindings ->
+            coordinator.directory.registrationChanges.collect { bindings ->
                 refreshPaneAgentProviders()
                 val live = bindings.mapTo(linkedSetOf()) { it.key }
-                retireEndpoints(endpointObservers.keys.filterNot(live::contains))
+                retireEndpoints(endpointObservers.filter { (key, observed) ->
+                    key !in live || coordinator.directory.resolve(key) !== observed.first
+                }.keys.toList())
+                updateReconnectDemand()
+                reconcileWarmConnections()
                 for (binding in bindings) {
                     val endpoint = coordinator.directory.resolve(binding.key) ?: continue
                     startNativeInventory(endpoint)
                     if (endpointObservers[binding.key] == null) {
                         scheduleOccupancySweeps(endpoint)
-                        endpointObservers[binding.key] = launch { observeEndpointEvents(endpoint) }
+                        endpointObservers[binding.key] = endpoint to launch { observeEndpointEvents(endpoint) }
                     }
                     val previousInventoryBinding = tierCInventoryBindings.put(binding.key, binding)
                     if (previousInventoryBinding != binding) {
@@ -536,13 +765,19 @@ class AgentCenterPresenter(
     }
 
     fun select(threadKey: String?) {
+        navigationThreadKey = threadKey
+        synchronized(presentationHoldLock) { presentationHolds.keys.toList() }.filter { it != threadKey }.forEach { finishReplacementHold(it, shows = true) }
+        visibleTranscriptBounds.keys.removeIf { it != threadKey }
         if (mutableState.value.selectedThreadKey != threadKey) invalidateSendAnyway()
         initialPrefetchJobs.keys.filter { it != threadKey }.forEach(::cancelInitialPrefetch)
+        promptScanJobs.keys.filter { it != threadKey }.forEach { promptScanJobs.remove(it)?.job?.cancel() }
+        if (promptScanAwaitingPage != threadKey) promptScanAwaitingPage = null
         pendingFillRequests.removeIf { it != threadKey }
+        pendingHistoryRequests.removeIf { it != threadKey }
         pendingSeekRequests.keys.removeIf { it != threadKey }
-        readerPlaces.keys.removeIf { it != threadKey }
         readRetryJobs.keys.filter { it != threadKey && it !in ingestionVisibleCards }.forEach { readRetryJobs.remove(it)?.cancel() }
         val current = mutableState.value
+        if (threadKey != null) noteUserOpen(threadKey)
         // Do not render an old selected thread while Core resolves the new
         // one. A same-thread projection can be shown immediately, but a row
         // summary never substitutes for a detail/binding lease.
@@ -551,6 +786,7 @@ class AgentCenterPresenter(
             detail = threadKey?.let(current.projectedDetails::get)?.let(::withKnownDirectoryProof),
             searchLanding = current.searchLanding?.takeIf { it.threadKey == threadKey },
             latestOpening = current.latestOpening?.takeIf { it == threadKey },
+            promptScanningThread = current.promptScanningThread?.takeIf { it == threadKey },
         )
         publishSendingThreads()
         // A thread key is a display identity. The native ABI remains authoritative
@@ -572,7 +808,7 @@ class AgentCenterPresenter(
         // One needle for the host request, the paged pages and the exact
         // re-match: the Agent Host refuses more than 512 UTF-8 bytes.
         val bounded = agentSearchNeedle(query)
-        if (!enabled || !applicationForeground) {
+        if (!enabled || !applicationForeground || !surfaceDemand) {
             searchJob = null
             mutableState.value = mutableState.value.copy(searching = false)
             return
@@ -599,6 +835,14 @@ class AgentCenterPresenter(
                 }
             }
         }
+    }
+
+    private fun cancelSearchWork() {
+        searchJob?.cancel(); searchJob = null
+        promptScanJobs.keys.toList().forEach { promptScanJobs.remove(it)?.job?.cancel() }
+        promptScanAwaitingPage = null
+        // Visibility cancels work, not the last valid query and its results.
+        mutableState.value = mutableState.value.copy(searching = false, promptScanningThread = null)
     }
 
     /** Hands Core the rows to show; a search's rows show as it finds them. */
@@ -629,14 +873,19 @@ class AgentCenterPresenter(
     }
 
     fun loadMore(threadKey: String, fill: Boolean = false) {
+        if (hasReplacementHold(threadKey)) {
+            if (fill) pendingFillRequests.add(threadKey) else pendingHistoryRequests.add(threadKey)
+            return
+        }
         if (!enabled || !applicationForeground || mutableState.value.selectedThreadKey != threadKey) return
-        if (mutableState.value.projectedDetails[threadKey]?.hasMore != true) return
+        val current = mutableState.value.projectedDetails[threadKey] ?: return
+        if (!current.hasMore) return
         if (!fill) {
             cancelInitialPrefetch(threadKey)
             clearNativeReadStatus(threadKey)
         }
         val source = projectionSources[threadKey] ?: return
-        val cursor = mutableState.value.projectedDetails[threadKey]?.cursor ?: return
+        val cursor = current.cursor ?: return
         val endpoint = coordinator.directory.resolve(source.endpointKey) ?: return
         scheduleProjection(endpoint, source.binding, JSONObject(source.threadID), source.provider,
             source.transcriptRef, threadKey, source.bindingToken, cursor)
@@ -666,6 +915,7 @@ class AgentCenterPresenter(
      * read in progress is left alone (the pane asks again as the window moves).
      */
     fun retainBridgedRows(threadKey: String) {
+        if (hasReplacementHold(threadKey)) return
         if (!enabled || !applicationForeground || mutableState.value.selectedThreadKey != threadKey) return
         val window = mutableState.value.projectedDetails[threadKey]?.window ?: return
         if (!window.bridgesToHead || window.after == null || mutableState.value.ingestionReadStatuses[threadKey]?.isProgress == false ||
@@ -677,6 +927,7 @@ class AgentCenterPresenter(
     }
 
     fun acknowledge(threadKey: String, recordID: String) {
+        if (!isDisplayingThread(threadKey)) return
         val detail = mutableState.value.projectedDetails[threadKey]
         if (detail?.window?.let { !it.atLiveHead || it.hasNewer } == true) return
         // The newest row reports itself again whenever the list settles. Once
@@ -698,7 +949,7 @@ class AgentCenterPresenter(
      * already visible as it arrived. Core fences it to the epoch shown.
      */
     fun acknowledgeCompletion(threadKey: String) {
-        if (!enabled || !applicationForeground) return
+        if (!isDisplayingThread(threadKey)) return
         val detail = mutableState.value.projectedDetails[threadKey] ?: return
         if (detail.row.attention != "unreadCompletion" || detail.attentionEpoch <= 0) return
         if (detail.window?.let { !it.atLiveHead || it.hasNewer } == true) return
@@ -708,20 +959,313 @@ class AgentCenterPresenter(
             .put("threadID", detail.row.threadIDJson()).put("attentionEpoch", detail.attentionEpoch))
     }
 
+    fun viewportCoverage(threadKey: String, first: String, last: String) {
+        visibleTranscriptBounds[threadKey] = first to last
+    }
+
     fun viewportAnchor(threadKey: String, recordID: String?) {
         // A reader who follows the newest page has left any kept place.
-        if (recordID == null) { viewportAnchors.remove(threadKey); readerPlaces.remove(threadKey) }
-        else viewportAnchors[threadKey] = recordID
         val thread = threadKey.threadIDJson() ?: return
+        val prior = viewportAnchors[threadKey]
+        val anchor = recordID?.let { prior?.takeIf { it.recordID == recordID } ?: ViewportAnchor(it) }
+        if (anchor == null) viewportAnchors.remove(threadKey) else viewportAnchors[threadKey] = anchor
+        if (anchor == null || prior !== anchor) readerPlaces.remove(threadKey)
         forward(JSONObject().put("v", 1).put("kind", "viewportAnchor").put("threadID", thread).putOpt("recordID", recordID))
+        if (anchor != null && anchor.place == null && !anchor.fetching && projectionSources[threadKey]?.provider != "opencode") {
+            // Submit behind the anchor, before a selection or Core eviction can clear the window.
+            anchor.fetching = true
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                try { anchor.place = corePlace(threadKey)?.takeIf { it.recordID == anchor.recordID && it.sequence?.seekOrder() != null } }
+                finally { anchor.fetching = false }
+            }
+        }
     }
 
     /** Opens the result's thread at its match. */
-    fun openSearchResult(result: AgentSearchResultRow) {
-        select(result.threadKey)
+    /**
+     * Lists a thread's user prompts for the prompt bar, as on iOS: its Agent
+     * Host scans the transcript newest first (`search` with `prompts`,
+     * `prompts.v1`) in replies shared Core classifies as the transcript does,
+     * up to [AgentUserPromptIndex.MAXIMUM_PROMPTS]. Each reply shows as it
+     * lands. A scan runs once per thread activity: a later request with no new
+     * activity keeps the list it made. Without a host that lists prompts, the
+     * bar covers loaded history.
+     */
+    fun scanUserPrompts(key: String) = scanUserPrompts(key, requested = true)
+
+    private fun scanUserPrompts(key: String, requested: Boolean, canonicalSource: String? = null) {
+        if (!isDisplayingThread(key)) return
+        promptScanJobs[key]?.let { scan ->
+            if (requested) scan.waiting?.wake?.complete(PromptScanWake.Requested)
+            return
+        }
+        val source = projectionSources[key] ?: return
+        val owner = threadOwners[key]
+        if (owner?.endpointKey != source.endpointKey || owner.bindingToken != source.bindingToken) return
+        val endpoint = coordinator.directory.resolve(source.endpointKey) ?: return
+        // The source and owner must survive the retry. The relay may be stale
+        // until a later attempt opens or borrows the current connection.
+        fun wanted() = isDisplayingThread(key) && coordinator.directory.resolve(source.endpointKey) === endpoint &&
+            projectionSources[key]?.sameTranscriptAs(source) == true && threadOwners[key]?.bindingToken == source.bindingToken
+        lateinit var scan: PromptScan
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                var timedRetries = 0
+                var retries = 0
+                var usedEarlyPage = false
+                var usedLatePage = false
+                var canonicalRecheck = canonicalSource
+                while (wanted()) {
+                    currentCoroutineContext().ensureActive()
+                    scan.beginAttempt()
+                    mutableState.value = mutableState.value.copy(promptScanningThread = key)
+                    val retry = runPromptScan(key, source, endpoint, scan, requested, canonicalRecheck)
+                    if (!wanted()) return@launch
+                    if (!retry) {
+                        val identity = scan.canonicalPage
+                        val refusal = unsupportedPromptScan
+                        // A canonical page can ACK while a source refusal is decoding.
+                        if (identity == null || refusal?.key != key || !refusal.sourceLevel ||
+                            refusal.checkedCanonicalSource == identity) return@launch
+                        canonicalRecheck = identity
+                        continue
+                    }
+                    val delayMs = PROMPT_SCAN_RETRY_DELAYS.getOrNull(timedRetries)
+                    val waiting = PromptScanWait(if (delayMs == null) !usedLatePage else !usedEarlyPage)
+                    scan.waiting = waiting
+                    if (waiting.acceptsPage && scan.replacementAcknowledged) waiting.wake.complete(PromptScanWake.Page)
+                    mutableState.value = mutableState.value.copy(promptScanningThread = null)
+                    val wake = try {
+                        if (delayMs == null) waiting.wake.await()
+                        else withTimeoutOrNull(delayMs) { waiting.wake.await() } ?: PromptScanWake.Timer
+                    } finally {
+                        scan.waiting = null
+                    }
+                    if (!wanted()) return@launch
+                    when (wake) {
+                        PromptScanWake.Timer -> timedRetries++
+                        PromptScanWake.Page -> if (delayMs == null) usedLatePage = true else usedEarlyPage = true
+                        PromptScanWake.Requested -> Unit
+                    }
+                    retries++
+                    diagnostics?.invoke("v2-prompts", mapOf("result" to "retry", "provider" to source.provider,
+                        "attempt" to retries.toString(), "delayMs" to (if (wake == PromptScanWake.Timer) delayMs ?: 0L else 0L).toString()))
+                }
+            } finally {
+                if (promptScanJobs.remove(key, scan) && mutableState.value.promptScanningThread == key) {
+                    mutableState.value = mutableState.value.copy(promptScanningThread = null)
+                }
+            }
+        }
+        scan = PromptScan(job)
+        if (promptScanJobs.putIfAbsent(key, scan) == null) {
+            if (promptScanAwaitingPage == key) promptScanAwaitingPage = null
+            job.start()
+        } else {
+            job.cancel()
+            if (requested) promptScanJobs[key]?.waiting?.wake?.complete(PromptScanWake.Requested)
+        }
+    }
+
+    private fun promptScanPageSucceeded(
+        key: String, source: ProjectionSource, connection: AgentIngestionConnection, sourceIdentity: String?,
+    ) {
+        if (!isDisplayingThread(key)) return
+        val canonicalSource = sourceIdentity?.takeIf {
+            source.provider == "codex" && (it.startsWith("codex-history:") || it.startsWith("jsonl:"))
+        }
+        val scan = promptScanJobs[key]
+        if (scan != null) {
+            scan.pageAcknowledged(connection, canonicalSource)
+        } else if (promptScanAwaitingPage == key) {
+            scanUserPrompts(key, requested = false)
+        } else if (canonicalSource != null &&
+            unsupportedPromptScan?.let {
+                it.sourceLevel && it.matches(key, connection.epoch, source) && it.checkedCanonicalSource != canonicalSource
+            } == true) {
+            scanUserPrompts(key, requested = false, canonicalSource = canonicalSource)
+        }
+    }
+
+    private fun invalidatePromptScanSource(key: String) {
+        if (unsupportedPromptScan?.key == key) unsupportedPromptScan = null
+        val retired = promptScanJobs.remove(key) ?: return
+        retired.job.cancel()
+        if (isDisplayingThread(key)) promptScanAwaitingPage = key
+        mutableState.update { if (it.promptScanningThread == key) it.copy(promptScanningThread = null) else it }
+    }
+
+    private fun setProjectionSource(key: String, source: ProjectionSource) {
+        val previous = projectionSources.put(key, source)
+        if (previous != null && !previous.sameTranscriptAs(source)) invalidatePromptScanSource(key)
+    }
+
+    private enum class PromptScanStop(val label: String) {
+        StaleBinding("staleBinding"), Cancelled("cancelled"), Remote("remote"),
+        Timeout("timeout"), Other("other"), Unsupported("unsupported");
+
+        companion object {
+            fun from(error: Exception) = when {
+                error is kotlinx.coroutines.TimeoutCancellationException || error.message == "deadlineExceeded" -> Timeout
+                error is CancellationException || error.message == "cancelled" -> Cancelled
+                error.message in setOf("staleBinding", "staleEpoch", "projectionInactive", "streamClosed") -> StaleBinding
+                error.message in setOf("unsupported", "searchUnsupported") -> Unsupported
+                error is AgentIngestionRemoteError || error is AgentIngestionReadFailure -> Remote
+                else -> Other
+            }
+        }
+    }
+
+    /** Returns whether this attempt stopped with unfinished work to retry. */
+    private suspend fun runPromptScan(
+        key: String, source: ProjectionSource, endpoint: AgentSessionEndpoint, scan: PromptScan,
+        requested: Boolean, canonicalSource: String?,
+    ): Boolean {
+        var index = mutableState.value.promptIndexes[key] ?: AgentUserPromptIndex()
+        var foundCount = 0
+        var attemptedEpoch: String? = null
+        fun publish(value: AgentUserPromptIndex?) {
+            val state = mutableState.value
+            val indexes = LinkedHashMap(state.promptIndexes)
+            indexes.remove(key)
+            if (value == null) promptScanMarks.remove(key) else indexes[key] = value
+            var bytes = indexes.values.sumOf { it.retainedBytes }
+            val oldest = indexes.entries.iterator()
+            while ((bytes > AgentUserPromptIndex.MAXIMUM_RETAINED_BYTES || indexes.size > AGENT_PROMPT_CACHE_THREADS) && oldest.hasNext()) {
+                val evicted = oldest.next()
+                bytes -= evicted.value.retainedBytes
+                promptScanMarks.remove(evicted.key)
+                oldest.remove()
+            }
+            mutableState.value = state.copy(promptIndexes = indexes)
+        }
+        fun stop(reason: PromptScanStop, sourceLevel: Boolean = false): Boolean {
+            if (reason == PromptScanStop.Unsupported && isDisplayingThread(key) && isSearchSourceCurrent(endpoint, key, source)) {
+                attemptedEpoch?.let { epoch ->
+                    val previous = unsupportedPromptScan?.takeIf { it.matches(key, epoch, source) }
+                    unsupportedPromptScan = UnsupportedPromptScan(key, epoch, source, sourceLevel,
+                        canonicalSource ?: previous?.checkedCanonicalSource)
+                }
+                val finishedSameSource = promptScanMarks[key]?.source?.sameTranscriptAs(source) == true
+                if (!sourceLevel || !finishedSameSource) publish(null)
+            }
+            diagnostics?.invoke("v2-prompts", mapOf("result" to "stopped", "provider" to source.provider,
+                "found" to foundCount.toString(), "reason" to reason.label))
+            return reason != PromptScanStop.Unsupported
+        }
+        var deadline = System.nanoTime() + AGENT_PROMPT_SCAN_MILLIS * 1_000_000
+        suspend fun <T> withinScanBudget(block: suspend () -> T): T =
+            withTimeout((deadline - System.nanoTime()) / 1_000_000) { block() }
+        try {
+            restoringWatch?.join()
+            val (host, connection) = withinScanBudget { searchConnection(endpoint, key) }
+            scan.attemptPeer = connection
+            fun current() = isDisplayingThread(key) && host.connection === connection && !connection.isClosed &&
+                isNativeHostCurrent(host) && isSearchSourceCurrent(endpoint, key, source)
+            check(current()) { "staleBinding" }
+            attemptedEpoch = connection.epoch
+            if (unsupportedPromptScan?.let {
+                it.matches(key, connection.epoch, source) && (!it.sourceLevel || (!requested && canonicalSource == null))
+            } == true) {
+                return false
+            }
+            if (!connection.supportsPrompts || !connection.supportsProvider(source.provider)) return stop(PromptScanStop.Unsupported)
+            val state = mutableState.value
+            val activity = (state.detail?.takeIf { it.row.key == key } ?: state.projectedDetails[key])?.row?.lastActivitySequence
+                ?: state.threads.firstOrNull { it.key == key }?.lastActivitySequence ?: return stop(PromptScanStop.Other)
+            val mark = promptScanMarks[key]
+            if (mark?.let {
+                    it.epoch == connection.epoch && it.connection == connection.serial && it.activity == activity &&
+                        it.source.sameTranscriptAs(source)
+                } == true) return false
+            if (mark != null && !mark.source.sameTranscriptAs(source)) {
+                publish(null)
+                index = AgentUserPromptIndex()
+            }
+            val threadID = JSONObject(source.threadID)
+            val handle = host.threads[key]?.handleFor(source.transcriptRef) ?: withinScanBudget {
+                resolveNativeHandle(host, connection, key, source).also { resolved ->
+                    check(current()) { "staleBinding" }
+                    check(host.tryReserveHandle(key, resolved)) { "contextIdentityConflict" }
+                }
+            }
+            // Keep a complete list visible until its replacement finishes.
+            var rescan = index.hasScan && (index.scanComplete || index.capped)
+            var cursor: String? = null
+            // The host keeps one cursor for the whole scan and always reads
+            // on: a reply's first record fits its budget. The bound covers
+            // 2,000 prompts of about 20 KB each.
+            repeat(256) { page ->
+                // Time ceded to opening threads does not spend the scan's budget.
+                val waited = if (page == 0) 0L else host.awaitFirstPages()
+                deadline += waited
+                currentCoroutineContext().ensureActive()
+                check(current()) { "staleBinding" }
+                val fields = JSONObject().put("kind", "search")
+                if (cursor == null) fields.put("prompts", true).put("threads", JSONArray().put(handle))
+                else fields.put("cursor", cursor)
+                val reply = try { withinScanBudget { connection.request(fields) } }
+                catch (failure: IllegalStateException) {
+                    if (waited == 0L || cursor == null || failure.message != "cursorExpired") throw failure
+                    // The host's cursor can expire while we wait. Keep the
+                    // published list until the new pass finishes on this source.
+                    rescan = true
+                    cursor = null
+                    return@repeat
+                }
+                val (decoded, nextIndex) = withinScanBudget {
+                    requireCurrentNativeConnection(host, connection)
+                    check(current()) { "staleBinding" }
+                    val wire = checkNotNull(reply.wire)
+                    val requestID = reply.end.getString("id")
+                    // A reply of up to a megabyte decodes off Main.
+                    val base = if (cursor == null) index.beginScan() else index
+                    withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        val decoded = SharedAgentHostPrompts.prompts(wire, connection.epoch, requestID, handle, threadID)
+                        decoded to base.appendScan(agentUserPrompts(decoded.prompts), decoded.cursor == null,
+                            omitted = decoded.oversizedRecords > 0)
+                    }
+                }
+                check(current()) { "staleBinding" }
+                decoded.skipped.firstOrNull()?.let { throw AgentIngestionRemoteError(it) }
+                index = nextIndex
+                foundCount = index.scanned.size
+                val done = index.stops(decoded.cursor == null)
+                if (!rescan || done) publish(index)
+                if (done) {
+                    if (unsupportedPromptScan?.key == key) unsupportedPromptScan = null
+                    if (key in mutableState.value.promptIndexes) {
+                        promptScanMarks[key] = PromptScanMark(connection.epoch, connection.serial, source, activity)
+                    }
+                    diagnostics?.invoke("v2-prompts", mapOf("result" to "completed", "provider" to source.provider,
+                        "found" to index.scanned.size.toString(), "capped" to index.capped.toString()))
+                    return false
+                }
+                cursor = decoded.cursor ?: return stop(PromptScanStop.Other)
+            }
+            return stop(PromptScanStop.Other)
+        } catch (failure: Exception) {
+            if (!currentCoroutineContext().isActive) {
+                stop(PromptScanStop.Cancelled)
+                currentCoroutineContext().ensureActive()
+            }
+            return stop(PromptScanStop.from(failure), sourceLevel = failure.message == "searchUnsupported")
+        }
+    }
+
+    fun openSearchResult(result: AgentSearchResultRow) = openSearchResult(result, promptAfterLanding = null)
+
+    fun openPrompt(result: AgentSearchResultRow, promptAfterLanding: String) =
+        openSearchResult(result, promptAfterLanding = promptAfterLanding)
+
+    private fun openSearchResult(result: AgentSearchResultRow, promptAfterLanding: String?) {
+        if (mutableState.value.selectedThreadKey != result.threadKey || promptAfterLanding == null) select(result.threadKey)
+        else navigationThreadKey = result.threadKey
         mutableState.value = mutableState.value.copy(searchLanding =
-            AgentSearchLanding(result.threadKey, result.recordID, searchLandingIDs.incrementAndGet()))
+            AgentSearchLanding(result.threadKey, result.recordID, searchLandingIDs.incrementAndGet(),
+                promptAfterLanding = promptAfterLanding))
         // The match supersedes navigation queued before it, and the place.
+        viewportAnchors.remove(result.threadKey)
         readerPlaces.remove(result.threadKey)
         pendingLatestRequests.remove(result.threadKey)
         pendingHistoryRequests.remove(result.threadKey)
@@ -731,6 +1275,27 @@ class AgentCenterPresenter(
 
     /** The reader chose the newest page over a match still opening. */
     fun returnToLatest(threadKey: String) {
+        viewportAnchors.remove(threadKey)
+        val replacing = hasReplacementHold(threadKey)
+        val localScroll = mutableState.value.projectedDetails[threadKey]?.window?.atLiveHead == true &&
+            mutableState.value.searchLanding?.threadKey != threadKey && !pendingSeekRequests.containsKey(threadKey) &&
+            threadKey !in mutableState.value.ingestionCapacityThreads &&
+            mutableState.value.ingestionReadStatuses[threadKey]?.isProgress != false && !readRetryJobs.containsKey(threadKey)
+        if (replacing && localScroll) {
+            pendingHistoryRequests.remove(threadKey)
+            pendingFillRequests.remove(threadKey)
+            pendingLatestRequests.remove(threadKey)
+            pendingProjectionRefreshes.remove(threadKey)
+        }
+        finishReplacementHold(threadKey, shows = true)
+        if (localScroll) {
+            readerPlaces.remove(threadKey)
+            if (replacing) {
+                cancelInitialPrefetch(threadKey)
+                ingestionHosts.values.forEach { it.threads[threadKey]?.initialPrefetchStarted = true }
+            }
+            return
+        }
         pendingSeekRequests.remove(threadKey)
         readerPlaces.remove(threadKey)
         dropSearchLanding(threadKey)
@@ -744,21 +1309,21 @@ class AgentCenterPresenter(
      * place read already under way shows the newest page it read first.
      */
     fun openNotificationThread(threadKey: String) {
-        val shown = ingestionHosts.values.any { host -> host.connection?.isClosed == false && host.threads[threadKey]?.window != null }
+        val shown = ingestionHosts.values.any { host ->
+            val connection = host.connection
+            val thread = host.threads[threadKey]
+            connection != null && !connection.isClosed && thread != null && retainedWindowMatches(threadKey, host, connection, thread)
+        }
         if (!shown || readerPlaces.containsKey(threadKey)) {
             readerPlacesGivenUp.add(threadKey)
             viewportAnchor(threadKey, null)
             mutableState.value.searchLanding?.takeIf { it.threadKey == threadKey && !it.marked }?.let {
                 dropSearchLanding(threadKey)
-                synchronized(presentationHoldLock) {
-                    if (presentationHolds.remove(threadKey) != null) {
-                        heldDetails.remove(threadKey)?.let { detail ->
-                            // The newest page shows; the seek's reply, dropped, is not waited on.
-                            val current = mutableState.value.withThreadSnapshot(detail)
-                            mutableState.value = current.copy(loadingTranscriptThreads = current.loadingTranscriptThreads - threadKey)
-                        }
-                    }
-                }
+                val token = synchronized(presentationHoldLock) { presentationHolds[threadKey]?.token }
+                if (hasReplacementHold(threadKey)) finishReplacementHold(threadKey, shows = true)
+                else if (token != null) settlePresentationHold(threadKey, token, null, SeekOutcome.ENDED)
+                val current = mutableState.value
+                mutableState.value = current.copy(loadingTranscriptThreads = current.loadingTranscriptThreads - threadKey)
             }
             mutableState.value = mutableState.value.copy(latestOpening = threadKey)
         }
@@ -830,9 +1395,10 @@ class AgentCenterPresenter(
         if (live.any { it.recordID == result.recordID }) return
         val provider = threadKey.threadIDJson()?.optJSONObject("providerID")?.optString("rawValue")
         val seeks = result.sequence?.seekOrder() != null && provider in setOf("codex", "claude", "pi", "kimi")
+        val pagesToPrompt = provider == "opencode" && landing.promptAfterLanding != null
         val source = projectionSources[threadKey]
         val endpoint = source?.let { coordinator.directory.resolve(it.endpointKey) }
-        if (!(seeks || (live.isEmpty() && !replayed)) || !enabled || !applicationForeground ||
+        if (!(seeks || pagesToPrompt || (live.isEmpty() && !replayed)) || !enabled || !applicationForeground ||
             mutableState.value.selectedThreadKey != threadKey || source == null || endpoint == null) {
             abandonSearchLanding(threadKey, result.recordID)
             return
@@ -845,8 +1411,9 @@ class AgentCenterPresenter(
         pendingFillRequests.remove(threadKey)
         scheduleProjection(endpoint, source.binding, JSONObject(source.threadID), source.provider,
             source.transcriptRef, threadKey, source.bindingToken, null,
-            nativeDirection = if (seeks) "seek" else "before", seek = result.takeIf { seeks })
-        if (!seeks) {
+            nativeDirection = when { seeks -> "seek"; pagesToPrompt -> "prompt"; else -> "before" },
+            seek = result.takeIf { seeks || pagesToPrompt })
+        if (!seeks && !pagesToPrompt) {
             // The newest page's end checks it once more.
             if (projectionJobs[threadKey]?.isActive == true) pendingSeekRequests[threadKey] = result
             else abandonSearchLanding(threadKey, result.recordID)
@@ -854,7 +1421,17 @@ class AgentCenterPresenter(
     }
 
     fun loadNewer(threadKey: String, latest: Boolean = false) {
+        if (!latest && hasReplacementHold(threadKey)) return
         if (!enabled || !applicationForeground || mutableState.value.selectedThreadKey != threadKey) return
+        if (latest) {
+            navigationThreadKey = threadKey
+            if (!surfaceDemand) {
+                pendingLatestRequests.add(threadKey)
+                return
+            }
+            projectionSources[threadKey]?.let { coordinator.directory.resolve(it.endpointKey) }?.let(pressureBlocked::remove)
+            finishReplacementHold(threadKey, shows = true)
+        }
         cancelInitialPrefetch(threadKey)
         clearNativeReadStatus(threadKey)
         val source = projectionSources[threadKey] ?: return
@@ -993,10 +1570,12 @@ class AgentCenterPresenter(
                 .map { it.threadKey }.toSet(),
             pendingActionInFlight = mutableState.value.selectedThreadKey?.let(pendingActions::containsKey) == true,
             actionThreads = pendingActions.keys.toSet())
+
     }
 
     private fun isActionTargetBusy(threadKey: String, binding: JSONObject): Boolean =
-        pendingActions.values.any { agentActionTargetBusy(threadKey, binding, it.threadKey, it.binding) } ||
+        abandonedActionRequests.values.any { agentActionTargetBusy(threadKey, binding, it.threadKey, it.binding) } ||
+            pendingActions.values.any { agentActionTargetBusy(threadKey, binding, it.threadKey, it.binding) } ||
             candidateActionsInFlight.values.any { agentActionTargetBusy(threadKey, binding, "candidate", it) }
 
     /** A composer only asks shared core to plan an action; it never writes a terminal itself. */
@@ -1004,30 +1583,59 @@ class AgentCenterPresenter(
     fun requestAction(thread: AgentThreadDetail, kind: String, text: String? = null): Boolean =
         requestAction(thread, kind, text, bypassComposerVerification = false)
 
+    /**
+     * Agent Center's own notice for the last review send to each thread that it
+     * refused before typing anything, such as unsent text in the agent's prompt
+     * or another action still running. Each review send clears its thread's entry.
+     */
+    private val reviewSendRefusals = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Why the last review sent to [threadKey] was refused, in Agent Center's words; null when unknown. */
+    fun lastReviewSendRefusal(threadKey: String): String? = reviewSendRefusals[threadKey]
+
+    private fun noteReviewSendRefusal(pending: PendingAction?, notice: String?) {
+        val threadKey = pending?.takeIf { it.completion != null }?.threadKey ?: return
+        if (!notice.isNullOrBlank()) reviewSendRefusals[threadKey] = notice
+    }
+
+    /** A review owns this request, then its exact thread/lease, until final delivery settles. */
+    suspend fun submitChangesetReview(thread: AgentThreadDetail, pointer: String,
+        beforeWrite: (suspend (String) -> Unit)? = null): ChangesetReviewDelivery {
+        val completion = CompletableDeferred<ChangesetReviewDelivery>()
+        reviewSendRefusals.remove(thread.row.key)
+        if (!requestAction(thread, if (thread.row.status == "working") "queue" else "send", pointer,
+                bypassComposerVerification = false, completion = completion, beforeWrite = beforeWrite)) return ChangesetReviewDelivery.NotDelivered
+        // The action is presenter-owned. Neither a slow chunked write nor cancellation
+        // of its observer proves that no input was delivered. Keep the review's
+        // mutation/close barrier occupied until this exact request/lease settles.
+        return withContext(NonCancellable) { completion.await() }
+    }
+
     private fun requestAction(thread: AgentThreadDetail, kind: String, text: String?, bypassComposerVerification: Boolean,
-        retryDraftSnapshot: String? = null, retryDraftRemainder: String? = null): Boolean {
+        retryDraftSnapshot: String? = null, retryDraftRemainder: String? = null,
+        completion: CompletableDeferred<ChangesetReviewDelivery>? = null, beforeWrite: (suspend (String) -> Unit)? = null): Boolean {
         invalidateSendAnyway()
-        val binding = thread.binding?.toJson() ?: run {
-            mutableState.value = mutableState.value.copy(notice = "Open terminal to continue")
+        fun refuse(notice: String): Boolean {
+            mutableState.value = mutableState.value.copy(notice = notice)
+            if (completion != null) reviewSendRefusals[thread.row.key] = notice
             return false
         }
-        if (isActionTargetBusy(thread.row.key, binding)) {
-            mutableState.value = mutableState.value.copy(notice = "An action is already in progress")
-            return false
+        val binding = thread.binding?.toJson() ?: return refuse("Open terminal to continue")
+        if (abandonedActionRequests.containsKey(thread.row.key) || isActionTargetBusy(thread.row.key, binding)) {
+            return refuse("An action is already in progress")
         }
         if (thread.row.key in mutableState.value.uploadingThreads && kind in setOf("send", "queue")) return false
         val id = thread.row.threadIDJson()
-        val bindingToken = bindingTokens[binding.tokenKey(thread.row.key)] ?: run {
-            mutableState.value = mutableState.value.copy(notice = "Terminal action proof is unavailable")
-            return false
-        }
+        val bindingToken = bindingTokens[binding.tokenKey(thread.row.key)]
+            ?: return refuse("Terminal action proof is unavailable")
         if (kind in setOf("send", "queue") && text.isNullOrBlank()) return false
         val pending = PendingAction(thread.row.key, kind, text?.take(32_768), binding, bindingToken = bindingToken,
             bypassComposerVerification = bypassComposerVerification, composerRetryGeneration = composerRetryGeneration,
-            retryDraftSnapshot = retryDraftSnapshot, retryDraftRemainder = retryDraftRemainder)
+            retryDraftSnapshot = retryDraftSnapshot, retryDraftRemainder = retryDraftRemainder, completion = completion, beforeWrite = beforeWrite)
+        if (kind in setOf("send", "queue", "answerPrompt")) finishReplacementHold(thread.row.key, shows = true)
         cancelInitialPrefetch(thread.row.key)
         pendingActions[thread.row.key] = pending
-        if (pendingActionRequests.isEmpty()) actionRequestOrderReliable.set(true)
+        if (pendingActionRequests.isEmpty() && abandonedActionRequests.isEmpty()) actionRequestOrderReliable.set(true)
         pendingActionRequests.add(pending)
         publishSendingThreads()
         val payload = when (kind) {
@@ -1044,10 +1652,51 @@ class AgentCenterPresenter(
         if (!accepted) {
             pendingActionRequests.remove(pending)
             pendingActions.remove(thread.row.key, pending)
+            noteReviewSendRefusal(pending, "The send could not start; your draft was preserved")
+            pending.completion?.complete(ChangesetReviewDelivery.NotDelivered)
             publishSendingThreads()
             mutableState.value = mutableState.value.copy(notice = "The send could not start; your draft was preserved")
         }
+        if (accepted && completion != null && pending.leaseToken == null) {
+            reviewPlanDeadlines[thread.row.key] = scope.launch {
+                delay(reviewPlanDeadlineMillis)
+                abandonReviewBeforePlan(pending)
+            }
+        }
         return accepted
+    }
+
+    /** Terminally settle only a still-unplanned review. Keep a tombstone for late plans. */
+    private fun abandonReviewBeforePlan(pending: PendingAction) {
+        if (pending.completion == null || pending.leaseToken != null || pendingActions[pending.threadKey] !== pending) return
+        abandonedActionRequests[pending.threadKey] = pending
+        actionRequestOrderReliable.set(false)
+        // Core's action rejections carry no thread or request ID, so a rejection
+        // never lifts this quarantine. Bound it: after a further deadline the old
+        // request is presumed answered. A still-later plan must match kind, binding
+        // and exact text to attach to a replacement, so it can only deliver what
+        // that replacement asked for.
+        scope.launch {
+            delay(reviewPlanDeadlineMillis)
+            if (abandonedActionRequests.remove(pending.threadKey, pending) &&
+                pendingActionRequests.isEmpty() && abandonedActionRequests.isEmpty()) actionRequestOrderReliable.set(true)
+        }
+        pendingActions.remove(pending.threadKey, pending)
+        pendingActionRequests.remove(pending)
+        reviewPlanDeadlines.remove(pending.threadKey)?.cancel()
+        pending.completion.complete(ChangesetReviewDelivery.NotDelivered)
+        publishSendingThreads()
+    }
+
+    /** A plan without its original request owns no terminal input or composer text. */
+    private fun refuseUnownedPlan(lease: JSONObject, bindingToken: String?) {
+        if (bindingToken == null) return
+        if (lease.optString("action") in AGENT_TEXT_ACTIONS) {
+            forward(agentNotSentResultCommand(lease, bindingToken, lease.optString("action"), AgentNotSentReason.PLAN_MISMATCH))
+        } else {
+            forward(JSONObject().put("v", 1).put("kind", "result").put("bindingToken", bindingToken).put("lease", lease)
+                .putOpt("resultOutcome", agentActionResultOutcome(lease.optString("action"), "verificationFailed")))
+        }
     }
 
     /** The card carries a choice; Core plans terminal bytes from each fresh capture. */
@@ -1089,7 +1738,7 @@ class AgentCenterPresenter(
             bindingToken = bindingToken,
         )
         pendingActions[thread.row.key] = pending
-        if (pendingActionRequests.isEmpty()) actionRequestOrderReliable.set(true)
+        if (pendingActionRequests.isEmpty() && abandonedActionRequests.isEmpty()) actionRequestOrderReliable.set(true)
         pendingActionRequests.add(pending)
         val accepted = forward(JSONObject().put("v", 1).put("kind", "action")
             .put("threadID", thread.row.threadIDJson()).put("bindingToken", bindingToken)
@@ -1341,6 +1990,8 @@ class AgentCenterPresenter(
                         actionJobs.values.filter { it.threadKey == key && it.bindingToken == retirement.bindingToken }
                             .forEach { it.conversationRemoved = true }
                         settleRemovedConversation(key, retirement.bindingToken)
+                        viewportAnchors.remove(key)
+                        readerPlaces.remove(key)
                     }
                     cancelUnwrittenActions(key, retirement.bindingToken)
                     val owner = threadOwners[key]
@@ -1357,6 +2008,14 @@ class AgentCenterPresenter(
                 }
             }
             is SharedAgentRuntimeEvent.Failure -> {
+                if (agentIsOptionalSubmissionRejection(event.code)) {
+                    // This command supplies only optional receipt evidence.
+                    // Even a delayed refusal must not change notices, end a
+                    // pending action, or advance the not-sent ledger.
+                    diagnostics?.invoke("agent_send_will_submit_unavailable", mapOf(
+                        "reason" to event.code.substringBefore('@'), "command" to "outgoingWillSubmit"))
+                    return
+                }
                 if (event.code == "abi_event_too_large") {
                     firstReadLifecycleOrderReliable = false
                     firstReadLifecycleSources.clear()
@@ -1391,8 +2050,22 @@ class AgentCenterPresenter(
                     val rejectedID = event.details.obj("threadID") ?: event.details.obj("thread")?.obj("summary")?.obj("id")
                     val rejectedKey = rejectedID?.toJson()?.let { agentLeaseThreadKey(JSONObject().put("threadID", it)) }
                     val rejected = rejectedKey?.let(pendingActions::get)?.takeIf { it.leaseToken == null }
-                        ?: if (rejectedKey == null && actionRequestOrderReliable.get()) pendingActionRequests.poll() else null
-                    rejected?.let { pendingActionRequests.remove(it); pendingActions.remove(it.threadKey, it) }
+                        ?: if (rejectedKey == null && actionRequestOrderReliable.get()) pendingActionRequests.poll()
+                        else if (rejectedKey == null && abandonedActionRequests.isEmpty()) pendingActionRequests.toList().singleOrNull() else null
+                    rejected?.let {
+                        // With unreliable ordering this may hide a dropped plan. Fence it too.
+                        if (it.completion != null) {
+                            val definitiveRejection = rejectedKey == it.threadKey ||
+                                actionRequestOrderReliable.get() && abandonedActionRequests.isEmpty()
+                            if (definitiveRejection) {
+                                pendingActionRequests.remove(it)
+                                pendingActions.remove(it.threadKey, it)
+                                reviewPlanDeadlines.remove(it.threadKey)?.cancel()
+                                noteReviewSendRefusal(it, reaction.notice)
+                                it.completion?.complete(ChangesetReviewDelivery.NotDelivered)
+                            } else abandonReviewBeforePlan(it)
+                        } else { pendingActionRequests.remove(it); pendingActions.remove(it.threadKey, it) }
+                    }
                     publishSendingThreads()
                 }
                 // A fallback probe can already be queued when its original
@@ -1500,6 +2173,7 @@ class AgentCenterPresenter(
                     ),
                 )
                 val candidates = AgentPresentation.candidates(snapshot)
+                if (rows.isNotEmpty() || candidates.isNotEmpty()) mutableHasDiscoveredAgent.value = true
                 val retained = resolveAgentHistoricalSelection(
                     previousSelection = previous.selectedThreadKey,
                     cachedDetailKeys = previous.projectedDetails.keys,
@@ -1507,6 +2181,7 @@ class AgentCenterPresenter(
                     ownedThreadKeys = threadOwners.keys.toSet(),
                 )
                 mutableState.value = previous.withListSnapshot(rows, candidates, retained)
+                updateReconnectDemand()
                 mutableState.value.projectedDetails.values.filter { it.row.livePromptWatch }.forEach(::startLivePromptWatchFromSnapshot)
                 startDisplayedLivePromptWatch()
                 generateMissingTitles(rows)
@@ -1563,9 +2238,21 @@ class AgentCenterPresenter(
                     if (snapshot.kind == SharedAgentSnapshotKind.Lifecycle && thread?.bool("conversationEnded") == true) {
                         threadOwners[detail.row.key]?.endpointKey?.let(coordinator.directory::resolve)?.let(::scheduleOccupancySweeps)
                     }
-                    if (snapshot.payload.string("code") == "cacheEvicted") {
-                        for (host in ingestionHosts.values) host.threads[detail.row.key]?.let { it.coreEvicted = true }
-                        scheduleNativeInterests()
+                    val cacheEvicted = snapshot.payload.string("code") == "cacheEvicted"
+                    if (cacheEvicted) {
+                        coreWindowOwners.remove(detail.row.key)?.coreEvicted = true
+                        // Eviction discards Core's window, not the only rows
+                        // still presented under a replacement hold.
+                        synchronized(presentationHoldLock) {
+                            if (presentationHolds[detail.row.key]?.replacement == null) presentedTranscriptPositions.remove(detail.row.key)
+                        }
+                        scheduleNativeInterests(detail.row.key)
+                    }
+                    if (!cacheEvicted && detail.window != null && commit?.second?.accepted == true) {
+                        commit.first.windowOwner?.let { owner ->
+                            coreWindowOwners[detail.row.key] = owner
+                            owner.coreEvicted = false
+                        }
                     }
                     pendingTerminalReads.remove(detail.row.key)?.let { read ->
                         if (detail.row.attention == "none" && detail.row.status == "idle"
@@ -1577,8 +2264,9 @@ class AgentCenterPresenter(
                         }
                     }
                     synchronized(presentationHoldLock) {
-                        if (detail.row.key in presentationHolds) heldDetails[detail.row.key] = detail
-                        else mutableState.value = mutableState.value.withThreadSnapshot(detail)
+                        if (detail.row.key in presentationHolds) {
+                            if (!cacheEvicted || presentationHolds[detail.row.key]?.replacement == null) heldDetails[detail.row.key] = detail
+                        } else mutableState.value = mutableState.value.withThreadSnapshot(detail)
                     }
                     acceptedLifecycleSource?.let { restartMissingFirstRead(detail, it) }
                     settleNotSent(detail, agentNotSentEvidence(snapshot.payload.string("code")))
@@ -1588,23 +2276,55 @@ class AgentCenterPresenter(
                     publishAttentionIfNeeded(detail)
                     persistCompletionKeys(detail)
                 } finally {
-                    commit?.let { (waiter, result) -> waiter.complete(result) }
+                    commit?.let { (waiter, result) -> waiter.result.complete(result) }
                 }
             }
             SharedAgentSnapshotKind.ActionPlan -> {
-                val mapped = AgentPresentation.detail(snapshot)?.let(::withKnownDirectoryProof) ?: run {
+                val lease = runCatching { snapshot.payload.obj("lease")?.toJson() }.getOrNull()
+                val key = lease?.let { runCatching { agentLeaseThreadKey(it) }.getOrNull() }
+                val mapped = runCatching { AgentPresentation.detail(snapshot)?.let(::withKnownDirectoryProof) }.getOrNull() ?: run {
                     actionRequestOrderReliable.set(false)
+                    val affected = if (key == null) pendingActions.values.toList() else listOfNotNull(pendingActions[key])
+                    affected.forEach(::abandonReviewBeforePlan)
+                    val abandoned = key?.let(abandonedActionRequests::get)
+                    refuseUnownedPlan(lease ?: return, abandoned?.bindingToken
+                        ?: key?.let { lease.optJSONObject("binding")?.tokenKey(it)?.let(bindingTokens::get) })
+                    // Keep quarantine: a malformed plan cannot establish correlation.
                     return
                 }
                 val detail = mapped.withKnownFreshPrompt(previous.projectedDetails[mapped.row.key] ?: previous.detail)
-                pendingActions[detail.row.key]?.let { pending ->
-                    pendingActionRequests.remove(pending)
-                    if (pendingActionRequests.isEmpty()) actionRequestOrderReliable.set(true)
-                    snapshot.payload.obj("lease")?.string("token")?.let { token ->
-                        pending.leaseToken = token
-                        actionBindingTokens[token] = pending.bindingToken
-                    }
+                if (key != null && key != detail.row.key) {
+                    actionRequestOrderReliable.set(false)
+                    pendingActions[key]?.let(::abandonReviewBeforePlan)
+                    refuseUnownedPlan(lease ?: return, abandonedActionRequests[key]?.bindingToken
+                        ?: lease.optJSONObject("binding")?.tokenKey(key)?.let(bindingTokens::get))
+                    return
                 }
+                val pending = pendingActions[detail.row.key]
+                val abandoned = abandonedActionRequests[detail.row.key]
+                val plannedText = snapshot.payload.obj("actionPayload")?.obj("text")?.string("text")
+                // Never attach a second/late/orphan plan to today's request.
+                if (lease == null || key != detail.row.key || lease.optString("token").isEmpty() || abandoned != null || pending == null || pending.leaseToken != null ||
+                    pending.kind != lease.optString("action") || !pending.binding.sameCoreBinding(lease.optJSONObject("binding")) ||
+                    pending.kind in AGENT_TEXT_ACTIONS && pending.text != plannedText) {
+                    if (lease != null && lease.optString("token") != pending?.leaseToken) {
+                        refuseUnownedPlan(lease, abandoned?.bindingToken ?: pending?.bindingToken
+                            ?: lease.optJSONObject("binding")?.tokenKey(detail.row.key)?.let(bindingTokens::get))
+                    }
+                    if (abandoned != null && key == detail.row.key && abandoned.kind == lease?.optString("action") &&
+                        abandoned.binding.sameCoreBinding(lease?.optJSONObject("binding")) &&
+                        (abandoned.kind !in AGENT_TEXT_ACTIONS || abandoned.text == plannedText)) {
+                        abandonedActionRequests.remove(detail.row.key, abandoned)
+                    }
+                    // Missing/malformed lease data also terminally settles pre-plan reviews.
+                    if (lease == null || key != detail.row.key || lease.optString("token").isEmpty()) pending?.let(::abandonReviewBeforePlan)
+                    return
+                }
+                pendingActionRequests.remove(pending)
+                reviewPlanDeadlines.remove(detail.row.key)?.cancel()
+                if (pendingActionRequests.isEmpty() && abandonedActionRequests.isEmpty()) actionRequestOrderReliable.set(true)
+                pending.leaseToken = lease.getString("token")
+                actionBindingTokens[lease.getString("token")] = pending.bindingToken
                 // Each write gets its own fresh capture and process proof.
                 promptObservationJobs.remove(detail.row.key)?.job?.cancel()
                 val sentText = snapshot.payload.obj("actionPayload")?.obj("text")?.string("text")
@@ -1646,7 +2366,7 @@ class AgentCenterPresenter(
                     val lease = runCatching { snapshot.payload.obj("lease")?.toJson() }.getOrNull() ?: run {
                         // No lease to answer Core with; at least stop this
                         // thread's pending action from blocking every action.
-                        pendingActions.remove(detail.row.key)
+                        pendingActions.remove(detail.row.key)?.completion?.complete(if (writes.mayHaveWritten) ChangesetReviewDelivery.Unconfirmed else ChangesetReviewDelivery.NotDelivered)
                         publishSendingThreads()
                         return
                     }
@@ -1932,12 +2652,28 @@ class AgentCenterPresenter(
             attentionNotifier?.withdraw(detail.row.key)
             return
         }
+        if (attentionNotifier?.shouldDeliver(detail) == false) {
+            attentionNotifier.suppress(detail)
+            return
+        }
         if (applicationForeground) return
-        // Keyed on Core's attention epoch, not the per-frame generation: an
-        // idle notification, a rebind or a replayed Stop is the same finish.
+        // Completion identity survives replay; input uses Core's attention epoch.
         val deliveryKey = detail.attentionDeliveryKey() ?: return
-        if (!deliveredAttention.add(deliveryKey)) return
-        scope.launch { attentionNotifier?.publish(detail) }
+        val notifier = attentionNotifier ?: return
+        val incarnation = notifier.incarnation()
+        val flight = incarnation to deliveryKey
+        // A permission denial is not a delivered epoch. Skip publish (and its
+        // metadata work) on every denied snapshot; a later grant can retry it.
+        if (!AndroidAgentAttentionNotifier.shouldAttemptDelivery(notifier.canPostNotifications(),
+                deliveryKey in deliveredAttention, flight in inFlightAttention) ||
+            !inFlightAttention.add(flight)) return
+        scope.launch {
+            try {
+                if (notifier.publish(detail, incarnation) {
+                        mutableState.value.threads.firstOrNull { it.key == detail.row.key } ?: detail.row
+                    } && notifier.incarnation() == incarnation) deliveredAttention.add(deliveryKey)
+            } finally { inFlightAttention.remove(flight) }
+        }
     }
 
     /**
@@ -1980,22 +2716,25 @@ class AgentCenterPresenter(
      */
     private fun generateMissingTitles(rows: List<AgentThreadRow>) {
         val generator = titleGenerator ?: return
-        val wanted = rows.filter { row ->
-            row.titleProvenance in TITLE_TIERS_WORTH_GENERATING &&
-                row.titleSeed?.isNotBlank() == true &&
-                requestedTitleSeeds.add(row.titleSeed)
+        if (!surfaceDemand || !enabled || !applicationForeground || titleGenerationJob?.isActive == true) return
+        fun next(list: List<AgentThreadRow>) = list.firstOrNull { row ->
+            row.titleProvenance in TITLE_TIERS_WORTH_GENERATING && row.titleSeed?.isNotBlank() == true &&
+                row.titleSeed !in requestedTitleSeeds
         }
-        if (wanted.isEmpty()) return
-        // Serialised behind one job: the device model is a single session and a
-        // list refresh can want a dozen titles at once.
-        val previous = titleGenerationJob
+        val first = next(rows) ?: return
         titleGenerationJob = scope.launch {
-            previous?.join()
-            for (row in wanted) {
-                if (!enabled) break
-                val seed = row.titleSeed ?: continue
-                val threadID = row.key.threadIDJson() ?: continue
-                val generated = runCatching { generator.title(seed) }.getOrNull()
+            restoringWatch?.join()
+            var row: AgentThreadRow? = first
+            while (row != null && enabled && applicationForeground && surfaceDemand) {
+                val threadID = row.key.threadIDJson()
+                val seed = checkNotNull(row.titleSeed)
+                requestedTitleSeeds.add(seed)
+                val generated = try { generator.title(seed) }
+                    catch (cancelled: CancellationException) { requestedTitleSeeds.remove(seed); throw cancelled }
+                    catch (_: Exception) { null }
+                currentCoroutineContext().ensureActive()
+                row = next(mutableState.value.threads)
+                if (threadID == null) continue
                 if (generated.isNullOrBlank()) continue
                 forward(
                     JSONObject().put("v", 1).put("kind", "title")
@@ -2031,17 +2770,20 @@ class AgentCenterPresenter(
     ) {
         var nextOccupancyNanos = 0L
         while (enabled && endpoint.binding.value == binding && tierACandidateBindings[binding.key] == binding) {
-            try {
-                if (applicationForeground && System.nanoTime() >= nextOccupancyNanos) {
-                    nextOccupancyNanos = System.nanoTime() + OCCUPANCY_REFRESH_MILLIS * 1_000_000
-                    reconcileEndpointOccupancy(endpoint)
-                }
-                refreshTierACandidates(endpoint, binding)
-            } catch (failure: Throwable) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
+            val visible = surfaceDemand
+            val now = monotonicNanos()
+            if (applicationForeground) {
+                try {
+                    if (now >= nextOccupancyNanos) {
+                        nextOccupancyNanos = now + OCCUPANCY_REFRESH_MILLIS * 1_000_000
+                        reconcileEndpointOccupancy(endpoint)
+                    }
+                    refreshTierACandidates(endpoint, binding)
+                } catch (failure: CancellationException) { throw failure }
+                catch (_: Exception) { /* Retry on the next discovery pass. */ }
             }
-            delay(if (applicationForeground) ((nextOccupancyNanos - System.nanoTime()) / 1_000_000)
-                .coerceIn(1, TIER_A_REFRESH_MILLIS) else TIER_A_REFRESH_MILLIS)
+            val pause = if (visible || !applicationForeground) TIER_A_REFRESH_MILLIS else 60_000L
+            withTimeoutOrNull(pause) { visibleSurface.first { it != visible } }
         }
     }
 
@@ -2133,14 +2875,9 @@ class AgentCenterPresenter(
         endpoint: AgentSessionEndpoint,
         binding: AgentEndpointBinding,
     ): List<com.bambouville.tessera.agent.platform.AgentDiscoveredProcess> {
-        val scopeResult = endpoint.processDiscoveryScope(binding)
+        val processes = sessionIntegration.sampleProcesses(endpoint, binding)?.processes ?: return emptyList()
         currentCoroutineContext().ensureActive()
         if (!tierABindingIsCurrent(endpoint, binding)) return emptyList()
-        val scope = (scopeResult as? AgentEndpointResult.Success)?.value ?: return emptyList()
-        val result = endpoint.discoverProcesses(binding, AgentProcessDiscoveryCommands.command(scope))
-        currentCoroutineContext().ensureActive()
-        if (!tierABindingIsCurrent(endpoint, binding)) return emptyList()
-        val processes = (result as? AgentEndpointResult.Success)?.value?.processes ?: return emptyList()
         val observation = (endpoint.inspect(binding) as? AgentEndpointResult.Success)?.value
         currentCoroutineContext().ensureActive()
         if (!tierABindingIsCurrent(endpoint, binding)) return emptyList()
@@ -2167,7 +2904,7 @@ class AgentCenterPresenter(
     private fun tierABindingIsCurrent(
         endpoint: AgentSessionEndpoint,
         binding: AgentEndpointBinding,
-    ): Boolean = enabled && coordinator.directory.resolve(binding.key) === endpoint &&
+    ): Boolean = enabled && applicationForeground && coordinator.directory.resolve(binding.key) === endpoint &&
         endpoint.binding.value == binding && tierACandidateBindings[binding.key] == binding
 
     private fun removeTierACandidates(key: AgentSessionKey, binding: AgentEndpointBinding) {
@@ -2177,6 +2914,7 @@ class AgentCenterPresenter(
     }
 
     private fun restartTierCInventory(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding) {
+        if (!enabled || !applicationForeground || !surfaceDemand) return
         tierCInventoryJobs.remove(binding.key)?.cancel()
         tierCConformances.remove(binding.key)
         reconfigureTierCConformances()
@@ -2196,12 +2934,13 @@ class AgentCenterPresenter(
     ) {
         for (provider in AgentTierCProvider.entries) {
             if (provider in setOf(AgentTierCProvider.Pi, AgentTierCProvider.OpenCode, AgentTierCProvider.Kimi)) continue // Native readers own inventory and subscriptions.
-            if (endpoint.binding.value != binding || !enabled) return
+            if (endpoint.binding.value != binding || !enabled || !applicationForeground || !surfaceDemand) return
             val records = ArrayList<com.bambouville.tessera.agent.platform.AgentTierCInventoryRecord>()
             val seenCursors = linkedSetOf<String>()
             var cursor: String? = null
             var completed = false
             for (pageIndex in 0 until MAX_TIER_C_INVENTORY_PAGES) {
+                if (!enabled || !applicationForeground || !surfaceDemand) return
                 val result = AgentTierCRemoteInventory.inventory(endpoint, binding, provider, cursor)
                 val inventory = (result as? AgentEndpointResult.Success)?.value
                 if (inventory == null) {
@@ -2222,7 +2961,7 @@ class AgentCenterPresenter(
                 if (!seenCursors.add(next)) break
                 cursor = next
             }
-            if (!completed || endpoint.binding.value != binding || !enabled) continue
+            if (!completed || endpoint.binding.value != binding || !enabled || !applicationForeground || !surfaceDemand) continue
             tierCConformances.compute(binding.key) { _, current ->
                 if (current?.binding == binding) current.copy(providers = current.providers + provider)
                 else TierCEndpointConformance(binding, setOf(provider))
@@ -2235,6 +2974,7 @@ class AgentCenterPresenter(
                 continue
             }
             records.forEach { record ->
+                if (!enabled || !applicationForeground || !surfaceDemand) return
                 registerTierCInventoryRecord(endpoint, binding, record.provider.providerID, record.providerSessionID, record.transcriptRef)
             }
         }
@@ -2266,11 +3006,13 @@ class AgentCenterPresenter(
         // dropped the ask with it.
         keys.forEach { key -> ingestionInventories.remove(key)?.cancel(); nativeInventoryRequests.remove(key) }
         for (key in keys) {
+            warmedCarriers.remove(key)
+            pressureBlocked.removeIf { it.key == key }
             occupancySweepJobs.remove(key)?.cancel()
             occupancySweepLocks.remove(key)
             ingestionHosts.filterKeys { it.session == key }.values.distinct().forEach(::discardNativeHost)
             ingestionScopes.keys.removeIf { it.session == key }
-            endpointObservers.remove(key)?.cancel()
+            endpointObservers.remove(key)?.second?.cancel()
             tierACandidateJobs.remove(key)?.cancel()
             tierACandidateBindings.remove(key)?.let { old -> removeTierACandidates(key, old) }
             tierCInventoryJobs.remove(key)?.cancel()
@@ -2326,7 +3068,7 @@ class AgentCenterPresenter(
         owners.groupBy { JSONObject(it.second.threadID).getString("hostID") }.forEach { (hostID, held) ->
             val requests = held.firstNotNullOfOrNull { (_, owner) -> nativeInventoryRequests[owner.endpointKey]?.takeIf { it.worked } }
                 ?: hostLister(hostID) ?: return@forEach
-            if (requests.running?.leave(held.map { it.first }) != true) requests.passes.trySend(Unit)
+            if (requests.running?.leave(held.map { it.first }) != true) requests.requestPass()
         }
     }
 
@@ -2339,11 +3081,16 @@ class AgentCenterPresenter(
         val owner = threadOwners[threadKey] ?: return true
         val held = owner.endpointBinding ?: return true
         val pid = JSONObject(owner.coreBindingJSON).optInt("agentPID", 0)
-        if (pid <= 1 || held.copy(windowID = incoming.windowID).sameRouteAs(incoming) && pid == agentPID) return true
         val endpoint = coordinator.directory.resolve(owner.endpointKey) ?: return true
-        val retired = CompletableDeferred<Unit>()
-        occupancyRetirements[owner.bindingToken] = retired
+        val replaced = owner.endpointKey == incoming.key && owner.wasReplacedBy(endpoint)
+        if (!replaced && (pid <= 1 || held.copy(windowID = incoming.windowID).sameRouteAs(incoming) && pid == agentPID)) return true
+        val retired = occupancyRetirements.getOrPut(owner.bindingToken) { CompletableDeferred() }
         try {
+            if (replaced) {
+                // Teardown queued an unbind before observing this identical replacement registration.
+                if (threadOwners[threadKey] === owner) withTimeoutOrNull(5_000) { retired.await() }
+                return threadOwners[threadKey]?.bindingToken != owner.bindingToken
+            }
             val observed = reconcileEndpointOccupancy(endpoint)
             if (threadOwners[threadKey]?.bindingToken != owner.bindingToken) return true
             // Core admits newer carriers directly; only this carrier can
@@ -2371,6 +3118,7 @@ class AgentCenterPresenter(
             ownedThreadKeys = threadOwners.keys.toSet(),
         )
         val projectedDetails = previous.projectedDetails.filterKeys(retained.retainedDetailKeys::contains)
+        synchronized(presentationHoldLock) { presentedTranscriptPositions.keys.retainAll(projectedDetails.keys) }
         val selected = retained.selectedThreadKey
         mutableState.value = previous.copy(
             threads = rows,
@@ -2398,7 +3146,7 @@ class AgentCenterPresenter(
         val key = canonicalAgentThreadKey(binding.hostID, provider, providerSessionID)
         bindingTokens[coreBinding.tokenKey(key)] = bindingToken
         if (!installThreadOwner(key, endpoint, id, coreBinding.toString(), bindingToken, binding.hostDisplayLabel)) return
-        projectionSources[key] = ProjectionSource(endpoint.key, binding, id.toString(), provider, transcriptRef, bindingToken)
+        setProjectionSource(key, ProjectionSource(endpoint.key, binding, id.toString(), provider, transcriptRef, bindingToken))
         scheduleProjection(endpoint, binding, id, provider, transcriptRef, key, bindingToken)
     }
 
@@ -2433,10 +3181,16 @@ class AgentCenterPresenter(
             if (requests.asked.size >= 1024) requests.asked.clear()
             val first = requests.asked.add(unlisted)
             val stop = wire.event in setOf("Stop", "StopFailure", "SessionEnd") && requests.asked.add("$unlisted:stop")
-            if (first || stop) requests.passes.trySend(Unit)
+            if (first || stop) requests.requestPass()
         }
         if (provider == "kimi" && !tierCConforms(endpoint.key, frame.binding, AgentTierCProvider.Kimi)) {
-            return refuse("kimi-not-conformant")
+            // The hook can prove conformance on this carrier without a catalogue walk.
+            if (mayOwnRelay(endpoint)) {
+                try { nativeConnection(endpoint, demand = NativeDemand.Lifecycle) }
+                catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() }
+                catch (_: Exception) { /* Report the normal conformance refusal below. */ }
+            }
+            if (!tierCConforms(endpoint.key, frame.binding, AgentTierCProvider.Kimi)) return refuse("kimi-not-conformant")
         }
         val transcriptRef = wire.transcriptRef?.takeIf(String::isNotBlank)
         val version = wire.version
@@ -2458,7 +3212,10 @@ class AgentCenterPresenter(
         val key = canonicalAgentThreadKey(frame.binding.hostID, provider, providerSessionID)
         // Retiring the previous owner below may drop the source it read.
         val heldSource = projectionSources[key]
-        if (!reconcilePreviousOwner(key, frame.binding, agentPID)) return refuse("bind_liveElsewhere")
+        if (!reconcilePreviousOwner(key, frame.binding, agentPID)) {
+            refuse("bind_liveElsewhere")
+            return threadOwners[key]?.wasReplacedBy(endpoint) == true
+        }
         // The OSC PID is only a claim. Upgrade the binding only after the
         // endpoint independently relates that process to this exact raw PTY or
         // tmux pane; absence/failure remains truthful observe-only state.
@@ -2499,7 +3256,7 @@ class AgentCenterPresenter(
         val currentSource = projectionSources[key]
         val heldTranscript = (currentSource ?: heldSource)?.takeIf { !it.hostObservation &&
                 (currentSource == null || it.endpointKey != endpoint.key || it.bindingToken != bindingToken) }
-            ?.also { projectionSources[key] = it.copy(endpointKey = endpoint.key, binding = frame.binding, bindingToken = bindingToken) }
+            ?.also { setProjectionSource(key, it.copy(endpointKey = endpoint.key, binding = frame.binding, bindingToken = bindingToken)) }
             ?.transcriptRef
         val lifecycle = JSONObject()
             .put("version", version)
@@ -2516,6 +3273,8 @@ class AgentCenterPresenter(
                 it in setOf("question", "deferred-question") })
             // Core keeps it only beside a hint: the question call this boundary names.
             .putOpt("toolUseID", wire.toolUseID)
+            // A Codex frame of an interrupted turn can't restart it.
+            .putOpt("turnID", wire.turnID?.takeIf { it.isNotEmpty() })
             .put("eventSequence", arrivalSequence)
             .put("sourceTimestampNanoseconds", wire.timestampNanoseconds)
         // `threadID` is not optional here. Core's `.lifecycle` rule requires it
@@ -2537,7 +3296,7 @@ class AgentCenterPresenter(
             return refuse("core-rejected")
         }
         latestPromptLifecycleSequence[key] = arrivalSequence
-        latestPromptLifecycleNanos[key] = System.nanoTime()
+        latestPromptLifecycleNanos[key] = monotonicNanos()
         if (event !in setOf("SubagentStart", "SubagentStop")) {
             livePromptWatchJobs.remove(key)?.cancel()
             startLivePromptWatch(key, id, endpoint, frame.binding, provider, bindingToken)
@@ -2583,8 +3342,9 @@ class AgentCenterPresenter(
                 cancelFirstProjectionRetry(key)
                 clearNativeReadStatus(key)
             }
-            projectionSources[key] = source
+            setProjectionSource(key, source)
             scheduleProjection(endpoint, frame.binding, id, provider, located, key, bindingToken)
+            reconcileWarmConnections()
         }
         return false
     }
@@ -2660,6 +3420,7 @@ class AgentCenterPresenter(
         val previous = threadOwners.put(threadKey, owner)
         retiredOwnerThreads.remove(threadKey)
         refreshPaneAgentProviders()
+        updateReconnectDemand()
         if (previous?.bindingToken != bindingToken) {
             previous?.let { cancelUnwrittenActions(threadKey, it.bindingToken) }
             cancelFirstProjectionRetry(threadKey)
@@ -2678,9 +3439,14 @@ class AgentCenterPresenter(
         true
     }
 
-    private fun isDisplayingThread(key: String): Boolean = isAgentThreadDisplayed(
+    private fun isDisplayingThread(key: String): Boolean = surfaceDemand && isAgentThreadDisplayed(
         key, mutableState.value, enabled, applicationForeground, ingestionOpenDetail,
     )
+
+    internal fun displayedShortcutDetail(): AgentThreadDetail? {
+        val state = mutableState.value
+        return (state.detail ?: state.projectedDetails[state.selectedThreadKey])?.takeIf { isDisplayingThread(it.row.key) }
+    }
 
     private fun startDisplayedLivePromptWatch() {
         val current = mutableState.value
@@ -2710,6 +3476,7 @@ class AgentCenterPresenter(
                         else AgentLivePromptWatchSnapshot(
                             watch = mutableState.value.projectedDetails[key]?.row?.livePromptWatch == true,
                             displayed = isDisplayingThread(key),
+                            surfaceVisible = surfaceDemand,
                             lifecycleNanos = latestPromptLifecycleNanos[key],
                             lifecycleSequence = latestPromptLifecycleSequence[key],
                             deliveryGeneration = mutableState.value.projectedDetails[key]?.deliveryGeneration,
@@ -2717,6 +3484,7 @@ class AgentCenterPresenter(
                     },
                     inspect = { (endpoint.inspect(binding) as? AgentEndpointResult.Success)?.value },
                     forward = { observation -> forwardQuestionScreen(key, observation) { forward(observation) } },
+                    nanoTime = monotonicNanos,
                 )
             } finally {
                 currentCoroutineContext()[Job]?.let { livePromptWatchJobs.remove(key, it) }
@@ -2727,6 +3495,7 @@ class AgentCenterPresenter(
     }
 
     private fun cancelUnwrittenActions(threadKey: String, bindingToken: String? = null) {
+        pendingActions[threadKey]?.takeIf { bindingToken == null || it.bindingToken == bindingToken }?.let(::abandonReviewBeforePlan)
         actionJobs.values.filter { it.threadKey == threadKey && (bindingToken == null || it.bindingToken == bindingToken) &&
             !it.writes.mayHaveWritten }.forEach {
             it.routeChanged = true
@@ -2737,6 +3506,7 @@ class AgentCenterPresenter(
     /** A retirement for an older proof cannot drop its newer owner. */
     private fun retireThreadOwner(threadKey: String, owner: ThreadOwner, successor: String?): Boolean {
         if (!threadOwners.remove(threadKey, owner)) return false
+        cancelUnwrittenActions(threadKey, owner.bindingToken)
         refreshPaneAgentProviders()
         releaseOwnerWork(threadKey)
         // A token replaced for the same thread leaves it held, once the
@@ -2768,6 +3538,13 @@ class AgentCenterPresenter(
         livePromptWatchJobs.remove(threadKey)?.cancel()
         latestPromptLifecycleSequence.remove(threadKey)
         latestPromptLifecycleNanos.remove(threadKey)
+        invalidatePromptScanSource(threadKey)
+        promptScanMarks.remove(threadKey)
+        val promptState = mutableState.value
+        if (threadKey in promptState.promptIndexes || promptState.promptScanningThread == threadKey) {
+            mutableState.value = promptState.copy(promptIndexes = promptState.promptIndexes - threadKey,
+                promptScanningThread = promptState.promptScanningThread?.takeUnless { it == threadKey })
+        }
         pendingProjectionRefreshes.remove(threadKey)
         pendingHistoryRequests.remove(threadKey)
         pendingFillRequests.remove(threadKey)
@@ -2775,6 +3552,11 @@ class AgentCenterPresenter(
         pendingSeekRequests.remove(threadKey)
         projectionJobs.remove(threadKey)?.cancel()
         abandonSearchLanding(threadKey)
+        finishReplacementHold(threadKey, shows = false)
+        visibleTranscriptBounds.remove(threadKey)
+        if (mutableState.value.projectedDetails[threadKey]?.hasTranscriptMessages != true) {
+            synchronized(presentationHoldLock) { presentedTranscriptPositions.remove(threadKey) }
+        }
         projectionSources.remove(threadKey)
     }
 
@@ -2791,26 +3573,38 @@ class AgentCenterPresenter(
         seek: AgentSearchResultRow? = null,
     ) {
         val refused = { seek?.let { abandonSearchLanding(threadKey, it.recordID) }; Unit }
-        if (!enabled || !applicationForeground) return refused()
+        if (!mayOwnRelay(endpoint) || !surfaceDemand) return refused()
         if (cursor == null && nativeDirection != "bootstrap" &&
             (mutableState.value.ingestionReadStatuses[threadKey]?.recovery == "manual" || readRetryJobs.containsKey(threadKey))) return refused()
         val owner = threadOwners[threadKey]
         if (owner?.endpointKey != endpoint.key || owner.bindingToken != bindingToken) return refused()
-        AgentTierCProvider.fromWire(provider)?.let { tierC ->
-            if (!tierCConforms(endpoint.key, binding, tierC)) return refused()
-        }
         if (coalesceProjectionIfRunning(threadKey, cursor, nativeDirection)) {
             seek?.let { pendingSeekRequests[threadKey] = it }
             return
         }
+        val protectedToken = synchronized(presentationHoldLock) { presentationHolds[threadKey]?.takeIf { it.suspended }?.token }
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
+            var interrupted = false
             try {
                 project(endpoint, binding, threadID, provider, transcriptRef, threadKey, cursor = cursor,
                     bindingToken = bindingToken, nativeDirection = nativeDirection, seek = seek,
-                    initialPagesRemaining = if (cursor == null && mutableState.value.projectedDetails[threadKey]?.cursor == null
+                    onReadInterrupted = { interrupted = true }, initialPagesRemaining = if (cursor == null && mutableState.value.projectedDetails[threadKey]?.cursor == null
                         && mutableState.value.projectedDetails[threadKey]?.live.isNullOrEmpty()) SharedAgentInitialLoadPolicy.initialPageCount - 1 else 0)
             } finally {
+                synchronized(presentationHoldLock) {
+                    if (projectionJobs[threadKey] === job && protectedToken != null) {
+                        val hold = presentationHolds[threadKey]
+                        val cutOff = interrupted || job.isCancelled
+                        // An interrupted visible handover keeps the rows before;
+                        // genuine invisibility keeps its gate until return.
+                        if (!cutOff || hold?.suspendedForInvisibility != true) {
+                            if (cutOff) protectInterruptedReplacement(threadKey, protectedToken, includingSuspended = true)
+                            else endReplacementHold(threadKey, protectedToken, shows = true,
+                                rearmPrefetch = true, includingSuspended = true)
+                        }
+                    }
+                }
                 if (projectionJobs.remove(threadKey, job)) {
                     mutableState.value = mutableState.value.copy(loadingTranscriptThreads = mutableState.value.loadingTranscriptThreads - threadKey)
                     val queuedSeek = pendingSeekRequests.remove(threadKey)
@@ -2827,7 +3621,7 @@ class AgentCenterPresenter(
                         pendingHistoryRequests.remove(threadKey)
                         pendingProjectionRefreshes.remove(threadKey)
                         // A thread left meanwhile reads it when chosen again.
-                        if (mutableState.value.selectedThreadKey == threadKey) {
+                        if (navigationThreadKey == threadKey && mutableState.value.selectedThreadKey == threadKey) {
                             pendingLatestRequests.remove(threadKey)
                             loadNewer(threadKey, latest = true)
                         }
@@ -2838,7 +3632,7 @@ class AgentCenterPresenter(
             }
         }
         projectionJobs[threadKey] = job
-        if (nativeDirection == "bootstrap" || nativeDirection == "seek" || cursor != null ||
+        if (nativeDirection == "bootstrap" || seek != null || cursor != null ||
             mutableState.value.projectedDetails[threadKey]?.live.isNullOrEmpty()) {
             mutableState.value = mutableState.value.copy(loadingTranscriptThreads = mutableState.value.loadingTranscriptThreads + threadKey)
         }
@@ -2855,26 +3649,33 @@ class AgentCenterPresenter(
      * that named a row. A reader following the newest page, or one the
      * newest page or a match is already opening for, has none.
      */
+    /** Core's place for a detail whose window named a row; none once that window is released. */
+    private suspend fun corePlace(threadKey: String): AgentSearchResultRow? {
+        if (viewportAnchors[threadKey] == null) return null
+        val thread = threadKey.threadIDJson() ?: return null
+        val id = "place-${readerPlaceIDs.incrementAndGet()}"
+        val reply = kotlinx.coroutines.CompletableDeferred<AgentSearchResultRow?>()
+        readerPlaceChecks[id] = reply
+        return try {
+            if (!forward(JSONObject().put("v", 1).put("kind", "readerPlace").put("threadID", thread).put("ingestionRequestID", id))) return null
+            withTimeoutOrNull(READER_PLACE_TIMEOUT_MILLIS) { reply.await() }.also {
+                if (!reply.isCompleted) diagnostics?.invoke("agent_reader_place_timeout", emptyMap())
+            }
+        } finally { readerPlaceChecks.remove(id, reply) }
+    }
+
     private suspend fun readerPlace(threadKey: String): AgentSearchResultRow? {
         fun open() = enabled && applicationForeground && ingestionOpenDetail == threadKey &&
             mutableState.value.selectedThreadKey == threadKey && mutableState.value.searchLanding?.threadKey != threadKey &&
             threadKey !in pendingLatestRequests && threadKey !in readerPlacesGivenUp
         if (!open()) return null
-        val place = readerPlaces[threadKey] ?: run {
-            if (mutableState.value.projectedDetails[threadKey]?.window == null || viewportAnchors[threadKey] == null) return null
-            val thread = threadKey.threadIDJson() ?: return null
-            val id = "place-${readerPlaceIDs.incrementAndGet()}"
-            val reply = kotlinx.coroutines.CompletableDeferred<AgentSearchResultRow?>()
-            readerPlaceChecks[id] = reply
-            try {
-                if (!forward(JSONObject().put("v", 1).put("kind", "readerPlace").put("threadID", thread).put("ingestionRequestID", id))) return null
-                withTimeoutOrNull(READER_PLACE_TIMEOUT_MILLIS) { reply.await() }.also {
-                    if (!reply.isCompleted) diagnostics?.invoke("agent_reader_place_timeout", mapOf("thread" to threadKey))
-                }
-            } finally { readerPlaceChecks.remove(id, reply) }
+        val anchor = viewportAnchors[threadKey]
+        val place = readerPlaces[threadKey] ?: anchor?.place ?: run {
+            if (mutableState.value.projectedDetails[threadKey]?.window == null) return null
+            corePlace(threadKey)?.takeIf { it.recordID == anchor?.recordID }
         } ?: return null
         currentCoroutineContext().ensureActive()
-        if (place.threadKey != threadKey || place.sequence?.seekOrder() == null || !open()) return null
+        if (place.threadKey != threadKey || place.sequence?.seekOrder() == null || !open() || viewportAnchors[threadKey] !== anchor) return null
         readerPlaces[threadKey] = place
         val current = mutableState.value
         mutableState.value = current.copy(
@@ -2896,15 +3697,135 @@ class AgentCenterPresenter(
     private fun settlePresentationHold(threadKey: String, hold: Any, place: AgentSearchResultRow?, outcome: SeekOutcome) {
         val kept = place != null && outcome == SeekOutcome.INTERRUPTED
         synchronized(presentationHoldLock) {
-            if (presentationHolds[threadKey] !== hold) return
-            presentationHolds.remove(threadKey)
+            if (presentationHolds[threadKey]?.token !== hold) return
+            val state = presentationHolds.remove(threadKey)
             val detail = heldDetails.remove(threadKey)
-            if (!kept && detail != null) mutableState.value = mutableState.value.withThreadSnapshot(detail)
+            if (!kept && detail != null) {
+                if (detail.live.isEmpty()) presentedTranscriptPositions.remove(threadKey)
+                else state?.positions?.let { presentedTranscriptPositions[threadKey] = it }
+                mutableState.value = mutableState.value.withThreadSnapshot(detail)
+            }
         }
         if (place == null) return
         if (!kept) readerPlaces.remove(threadKey, place)
+        if (outcome == SeekOutcome.ENDED) viewportAnchors[threadKey]?.takeIf { it.recordID == place.recordID }?.let {
+            viewportAnchors.remove(threadKey, it)
+        }
         if (outcome != SeekOutcome.LANDED) mutableState.value.searchLanding
             ?.takeIf { it.threadKey == threadKey && !it.marked && it.recordID == place.recordID }?.let(::finishSearchLanding)
+    }
+
+    private fun hasReplacementHold(key: String): Boolean = synchronized(presentationHoldLock) {
+        presentationHolds[key]?.replacement != null
+    }
+
+    private fun beginReplacementHold(key: String, connection: AgentIngestionConnection?, suspended: Boolean = false): Any? {
+        synchronized(presentationHoldLock) {
+            if (mutableState.value.searchLanding?.threadKey == key ||
+                (presentationHolds.containsKey(key) && presentationHolds[key]?.suspended != true) ||
+                pendingActions.containsKey(key) || mutableState.value.selectedThreadKey != key ||
+                (!suspended && (!surfaceDemand || !applicationForeground)) || connection?.isClosed == true) return null
+            val shown = mutableState.value.projectedDetails[key]?.takeIf { it.window != null } ?: return null
+            val positions = presentedTranscriptPositions[key] ?: return null
+            val source = positions.source ?: return null
+            val firstID = visibleTranscriptBounds[key]?.first ?: shown.live.firstOrNull()?.recordID ?: return null
+            val lastID = shown.live.lastOrNull()?.recordID
+            val first = positions.position(firstID) ?: return null
+            val last = lastID?.let(positions::position) ?: return null
+            // A successor can own the gate without extending the visible wait.
+            val inheritedDue = if (presentationHolds[key]?.suspended == true && presentationHoldDeadlines.containsKey(key))
+                presentationHoldDeadlineDueTimes[key] else null
+            val token = Any()
+            presentationHolds[key] = PresentationHold(token,
+                AgentTranscriptReplacement(source, first, last, connection?.maxWindowSegments ?: 4, firstID), positions).also { it.suspended = suspended }
+            armReplacementDeadline(key, token, dueNanos = inheritedDue)
+            return token
+        }
+    }
+
+    private fun endReplacementHold(key: String, token: Any, shows: Boolean) =
+        endReplacementHold(key, token, shows, rearmPrefetch = true)
+
+    private fun endReplacementHold(key: String, token: Any, shows: Boolean, rearmPrefetch: Boolean,
+                                   includingSuspended: Boolean = false) {
+        synchronized(presentationHoldLock) {
+            val hold = presentationHolds[key] ?: return
+            if (hold.token !== token || hold.replacement == null || (hold.suspended && !includingSuspended) ||
+                (shows && (!surfaceDemand || !applicationForeground))) return
+            // A close racing an apply already past Core may still publish
+            // after removal; no suppression outlives this hold.
+            presentationHolds.remove(key)
+            presentationHoldDeadlines.remove(key)?.cancel()
+            presentationHoldDeadlineDueTimes.remove(key)
+            val detail = heldDetails.remove(key)
+            if (shows) {
+                if (detail?.live?.isEmpty() == true) presentedTranscriptPositions.remove(key)
+                else presentedTranscriptPositions[key] = hold.positions
+                if (detail != null) mutableState.value = mutableState.value.withThreadSnapshot(detail)
+            }
+        }
+        // A short published window can use ordinary prefetch. Completion has
+        // spent that budget; a closed/cancelled reader bootstraps afresh.
+        if (shows && rearmPrefetch) ingestionHosts.values.forEach { it.threads[key]?.initialPrefetchStarted = false }
+        scheduleNativeInterests(key)
+        if (shows) scope.launch { kotlinx.coroutines.yield(); drainReplacementNavigation(key) }
+    }
+
+    private fun protectInterruptedReplacement(key: String, token: Any, includingSuspended: Boolean = false) {
+        synchronized(presentationHoldLock) {
+            val hold = presentationHolds[key] ?: return
+            if (hold.token !== token || hold.replacement == null || hold.suspendedForInvisibility ||
+                hold.protectingDiscardedProjection || (hold.suspended && !includingSuspended) || !surfaceDemand || !applicationForeground) return
+            val due = presentationHoldDeadlineDueTimes[key]
+            val protection = Any()
+            presentationHolds[key] = PresentationHold(protection, hold.replacement, hold.positions).also {
+                it.suspended = true
+                it.protectingDiscardedProjection = true
+            }
+            ingestionHosts.values.distinct().forEach { host ->
+                host.threads[key]?.let { it.window = null; it.liveCursor = null }
+            }
+            // Replace the retired read atomically without extending its bound.
+            armReplacementDeadline(key, protection, dueNanos = due)
+        }
+        scheduleNativeInterests(key)
+    }
+
+    private fun finishReplacementHold(key: String, shows: Boolean) {
+        val token = synchronized(presentationHoldLock) { presentationHolds[key]?.takeIf { it.replacement != null }?.token } ?: return
+        endReplacementHold(key, token, shows, rearmPrefetch = true, includingSuspended = true)
+    }
+
+    /** Called under presentationHoldLock; a re-armed timer owns its job as well as its hold. */
+    private fun armReplacementDeadline(key: String, token: Any, dueNanos: Long? = null) {
+        if (!surfaceDemand || !applicationForeground) return
+        presentationHoldDeadlines.remove(key)?.cancel()
+        presentationHoldDeadlineDueTimes.remove(key)
+        val due = dueNanos ?: (System.nanoTime() + AgentTranscriptReplacement.DEADLINE_MILLIS * 1_000_000)
+        lateinit var deadline: Job
+        deadline = scope.launch(start = CoroutineStart.LAZY) {
+            val remaining = (due - System.nanoTime()).coerceAtLeast(0)
+            delay((remaining + 999_999) / 1_000_000)
+            synchronized(presentationHoldLock) {
+                // A spent timer bounds nothing, even if publication is now hidden.
+                if (deadline.isActive && presentationHoldDeadlines.remove(key, deadline)) {
+                    presentationHoldDeadlineDueTimes.remove(key)
+                    if (surfaceDemand && applicationForeground) {
+                        // The timer releases presentation, not the initial-load budget.
+                        endReplacementHold(key, token, shows = true, rearmPrefetch = false, includingSuspended = true)
+                    }
+                }
+            }
+        }
+        presentationHoldDeadlineDueTimes[key] = due
+        presentationHoldDeadlines[key] = deadline
+        deadline.start()
+    }
+
+    private fun drainReplacementNavigation(key: String) {
+        if (mutableState.value.selectedThreadKey != key || projectionJobs[key]?.isActive == true ||
+            initialPrefetchJobs.containsKey(key) || pendingActions.containsKey(key) || readRetryJobs.containsKey(key)) return
+        if (pendingHistoryRequests.remove(key)) loadMore(key)
     }
 
     /** Applies [change] to the detail a held thread's read waits to show. */
@@ -2957,31 +3878,47 @@ class AgentCenterPresenter(
     private fun isProjectionSourceCurrent(endpoint: AgentSessionEndpoint, source: ProjectionSource): Boolean =
         if (source.hostObservation) endpoint.isCurrentIngestion(source.binding) else endpoint.isCurrentRoute(source.binding)
 
-    private fun startNativeInventory(endpoint: AgentSessionEndpoint) {
-        if (!enabled || !applicationForeground) return
+    private fun startNativeInventory(endpoint: AgentSessionEndpoint) = startNativeInventory(endpoint, listImmediately = true)
+
+    private fun startNativeInventory(endpoint: AgentSessionEndpoint, listImmediately: Boolean) {
+        if (!surfaceDemand || !mayOwnRelay(endpoint) || !endpoint.capabilities.value.remoteData) return
         // A finished pass waits for a request, so a job left by an endpoint
         // re-registered under the same key would otherwise wait forever.
         if (ingestionInventories[endpoint.key]?.isActive == true && nativeInventoryRequests[endpoint.key]?.endpoint === endpoint) return
         ingestionInventories.remove(endpoint.key)?.cancel()
-        val requests = NativeInventoryRequests(endpoint)
-        nativeInventoryRequests[endpoint.key] = requests
+        val requests = nativeInventoryRequests[endpoint.key]?.takeIf { it.endpoint === endpoint }
+            ?: NativeInventoryRequests(endpoint).also { nativeInventoryRequests[endpoint.key] = it }
+        if (listImmediately) requests.requestPass()
         ingestionInventories[endpoint.key] = scope.launch {
+            kotlinx.coroutines.yield()
+            restoringWatch?.join()
             var retriedIncomplete = false
-            while (enabled && applicationForeground && coordinator.directory.resolve(endpoint.key) === endpoint) {
+            while (enabled && applicationForeground && surfaceDemand && coordinator.directory.resolve(endpoint.key) === endpoint) {
+                requests.requested.first { it != requests.completedRevision }
+                requests.lastPassStarted?.let { previous ->
+                    delay((nativeInventoryIntervalMillis - (System.nanoTime() - previous) / 1_000_000).coerceAtLeast(0))
+                }
+                currentCoroutineContext().ensureActive()
                 val started = System.nanoTime()
+                requests.lastPassStarted = started
                 var completed = false
                 var refused = 0
                 var unbound = 0
                 // A request made before this pass lists is answered by it.
-                requests.passes.tryReceive()
+                val revision = requests.requested.value
                 val pass = InventoryPass().also { requests.running = it }
                 try {
                     val (host, connection) = nativeConnection(endpoint)
                     var cursor: String? = null
                     val seen = hashSetOf<String>()
                     for (pageIndex in 0 until 164) {
+                        if (!surfaceDemand || !applicationForeground) return@launch
+                        restoringWatch?.join()
+                        host.awaitFirstPages()
+                        if (!surfaceDemand || !applicationForeground) return@launch
                         val reply = connection.request(JSONObject().put("kind", "inventory").put("limit", 500).putOpt("cursor", cursor))
                         requireCurrentNativeConnection(host, connection)
+                        if (!surfaceDemand || !applicationForeground) return@launch
                         val claims = reply.inventory.map { row ->
                             val provider = row.getString("provider")
                             require(connection.supportsProvider(provider))
@@ -2993,28 +3930,34 @@ class AgentCenterPresenter(
                         // Two rows for one thread (one rollout in two directories):
                         // keep the first rather than fail every pass for good.
                         val firstClaims = claims.distinctBy { it.first }
-                        host.reserveHandles(firstClaims)
-                        val claimed = firstClaims.toMap()
+                        check(firstClaims.distinctBy { it.second }.size == firstClaims.size) { "contextIdentityConflict" }
+                        val firstHandles = firstClaims.toMap()
                         var ownersReplaced = false
                         for (row in reply.inventory) {
                             val provider = row.getString("provider")
                             require(connection.supportsProvider(provider))
                             val session = row.getString("sessionID")
                             val key = canonicalAgentThreadKey(connection.binding.hostID, provider, session)
-                            if (claimed[key] != row.getString("thread")) continue
                             val handle = row.getString("thread")
-                            claimNativeThread(key, host)
-                            host.threads.putIfAbsent(key, NativeThread(handle))
+                            if (firstHandles[key] != handle) continue
+                            val path = row.getString("transcriptRef")
+                            val locator = if (path.isEmpty()) "native:$session" else Base64.getUrlEncoder().withoutPadding().encodeToString(path.encodeToByteArray())
                             val old = projectionSources[key]
+                            val moved = old?.takeIf { it.hostObservation && it.endpointKey == endpoint.key &&
+                                it.transcriptRef != locator && isSearchSourceCurrent(endpoint, key, it) }
+                            if (moved != null) {
+                                // Resolve the new locator on open, including when this relay has never seen the old handle.
+                                setProjectionSource(key, moved.copy(transcriptRef = locator))
+                                clearNativeReadStatus(key)
+                                if (key == ingestionOpenDetail) scheduleExistingProjection(key)
+                            }
+                            if (admitNativeThread(key, host, handle, locator.takeIf { moved == null }) == null) continue
                             // Canonical thread ownership spans host sessions.
                             // Keep any current owner, not just this endpoint's
                             // owner, so sibling inventories cannot churn its
                             // token or downgrade a proved live pane.
                             val oldEndpoint = old?.let { coordinator.directory.resolve(it.endpointKey) }
                             if (old != null && oldEndpoint != null && isProjectionSourceCurrent(oldEndpoint, old)) { pass.skip(key); continue }
-                            val path = row.getString("transcriptRef")
-                            require(path.startsWith("/") || (path.isEmpty() && provider in setOf("codex", "opencode") && row.optString("nativeSessionID") == session))
-                            val locator = if (path.isEmpty()) "native:$session" else Base64.getUrlEncoder().withoutPadding().encodeToString(path.encodeToByteArray())
                             val id = threadID(connection.binding.hostID, provider, session)
                             val issuance = coordinator.issueIngestionBinding(id, endpoint.key)
                             currentCoroutineContext().ensureActive()
@@ -3051,11 +3994,12 @@ class AgentCenterPresenter(
                                 cancelFirstProjectionRetry(key)
                             }
                             retiredOwnerThreads.remove(key)
-                            projectionSources[key] = ProjectionSource(endpoint.key, connection.binding, id.toString(), provider,
-                                locator, issued.bindingToken, hostObservation = true)
+                            setProjectionSource(key, ProjectionSource(endpoint.key, connection.binding, id.toString(), provider,
+                                locator, issued.bindingToken, hostObservation = true))
                             check(forward(JSONObject().put("v", 1).put("kind", "bind").put("threadID", id)
                                 .put("bindingToken", issued.bindingToken).put("hostDisplayLabel", connection.binding.hostDisplayLabel.take(512))
                                 .put("inventoryModified", row.getLong("modified"))))
+                            if (key == ingestionOpenDetail && key == mutableState.value.selectedThreadKey) scheduleExistingProjection(key)
                         }
                         // An observation has no pane, so only a replaced owner
                         // can change the providers: once a page, not per row.
@@ -3063,7 +4007,7 @@ class AgentCenterPresenter(
                         // One shared list projection per page, no transcript
                         // bootstrap and no selection side effect per row.
                         forward(JSONObject().put("v", 1).put("kind", "filter").put("grouping", mutableState.value.grouping))
-                        scheduleNativeInterests()
+                        host.requestInterestUpdate()
                         if (!reply.end.getBoolean("hasMore")) {
                             requests.worked = true
                             // The host skipped a source still being written: one
@@ -3092,7 +4036,7 @@ class AgentCenterPresenter(
                 finally {
                     if (requests.running === pass) requests.running = null
                     // An owner left a thread this pass skipped: list it again.
-                    if (pass.finish()) requests.passes.trySend(Unit)
+                    if (currentCoroutineContext().isActive && pass.finish()) requests.requestPass()
                 }
                 if (refused > 0) diagnostics?.invoke("agent_native_inventory", mapOf("reason" to "live-threads-skipped", "count" to refused.toString()))
                 if (unbound > 0) diagnostics?.invoke("agent_native_inventory", mapOf("reason" to "threads-unbound", "count" to unbound.toString()))
@@ -3100,21 +4044,27 @@ class AgentCenterPresenter(
                 // asks again (as on iOS); a failed one retries. Either way passes
                 // start at most once per interval, since each one walks every
                 // transcript on the host.
-                if (completed) requests.passes.receive()
-                delay((nativeInventoryIntervalMillis - (System.nanoTime() - started) / 1_000_000).coerceAtLeast(0))
+                if (completed) requests.completedRevision = revision
             }
         }
     }
 
-    private fun closeIngestionHosts() {
+    private fun closeIngestionHosts() = closeIngestionHosts(preservingSuspendedHolds = false)
+
+    private fun closeIngestionHosts(preservingSuspendedHolds: Boolean) {
+        retireWatchRestore()
+        synchronized(presentationHoldLock) {
+            presentationHolds.filterValues { !preservingSuspendedHolds || (!it.suspendedForInvisibility && !it.protectingDiscardedProjection) }.keys.toList()
+        }.forEach { finishReplacementHold(it, shows = false) }
         initialPrefetchJobs.keys.toList().forEach(::cancelInitialPrefetch)
         readRetryJobs.values.forEach(Job::cancel); readRetryJobs.clear()
         readRetryRequests.clear()
-        ingestionInterestJob?.cancel(); ingestionInterestJob = null
         ingestionInventories.values.forEach { it.cancel() }; ingestionInventories.clear()
-        nativeInventoryRequests.clear()
+        if (preservingSuspendedHolds) nativeInventoryRequests.values.forEach { it.running = null; it.worked = false }
+        else nativeInventoryRequests.clear()
         ingestionHosts.values.distinct().forEach { it.close() }; ingestionHosts.clear()
-        ingestionCommits.values.forEach { it.cancel() }; ingestionCommits.clear()
+        ingestionCommits.values.forEach { it.result.cancel() }; ingestionCommits.clear()
+        coreWindowOwners.clear()
         // Preparation belongs to the retired read, not the conversation.
         // Its closed connection cannot deliver completion; real failures
         // remain visible until their own recovery succeeds.
@@ -3128,21 +4078,45 @@ class AgentCenterPresenter(
     internal fun requireCurrentNativeConnection(host: NativeHost, connection: AgentIngestionConnection) {
         check(enabled && applicationForeground) { "projectionInactive" }
         check(isNativeHostCurrent(host) && host.connection === connection && !connection.isClosed) { "staleEpoch" }
-        check(host.endpoint.isCurrentIngestion(connection.binding)) { "staleBinding" }
+        check(coordinator.directory.resolve(host.endpoint.key) === host.endpoint &&
+            host.endpoint.isCurrentIngestion(connection.binding)) { "staleBinding" }
     }
 
     internal fun claimNativeThread(key: String, host: NativeHost) = synchronized(ingestionPoolLock) {
         check(ingestionHosts.values.none {
             it !== host && it.connection?.isClosed == false && it.claimedThreads.contains(key) &&
-                it.connection?.epoch != host.connection?.epoch
+                (it.connection?.epoch != host.connection?.epoch || it.connection?.contextScope != host.connection?.contextScope)
         }) { "contextIdentityConflict" }
         host.claimedThreads.add(key)
     }
 
+    private fun admitNativeThread(key: String, host: NativeHost, handle: String, locator: String?): NativeThread? {
+        if (!host.tryReserveHandle(key, handle)) return null
+        claimNativeThread(key, host)
+        return host.threads.computeIfAbsent(key) { NativeThread(handle).also { it.resolvedRef = locator } }
+    }
+
     private fun discardNativeHost(host: NativeHost) {
-        host.threads.keys.forEach(::cancelInitialPrefetch)
+        // Relay disposal is not conversation or binding retirement.
+        host.threads.keys.forEach { key ->
+            val anotherHolder = ingestionHosts.values.any {
+                it !== host && it.connection?.isClosed == false && it.claimedThreads.contains(key)
+            }
+            if (!anotherHolder) synchronized(presentationHoldLock) {
+                presentationHolds[key]?.takeIf { it.replacement != null && !it.suspendedForInvisibility && !it.protectingDiscardedProjection }?.let {
+                    if (host.connection?.isClosed == true && isNativeHostCurrent(host)) {
+                        protectInterruptedReplacement(key, it.token, includingSuspended = true)
+                    } else endReplacementHold(key, it.token, shows = false, rearmPrefetch = true, includingSuspended = true)
+                }
+                cancelInitialPrefetch(key)
+            }
+        }
+        host.threads.forEach { (key, thread) -> coreWindowOwners.remove(key, thread) }
+        val lost = host.connection?.isClosed == true
         synchronized(ingestionPoolLock) { ingestionHosts.entries.removeIf { it.value === host } }
+        warmPasses[host.endpoint.binding.value.hostID]?.let { if (it.host === host) it.host = null }
         host.close()
+        if (lost && surfaceDemand) ingestionVisibleCards.filter { it in host.threads.keys }.forEach(::restoreCardHandle)
         val retained = ingestionHosts.values.filter { it.connection?.isClosed == false }
             .flatMap { it.threads.keys }.toSet()
         val retired = host.threads.keys - retained
@@ -3163,7 +4137,7 @@ class AgentCenterPresenter(
     private fun pruneNativeAliases(requested: NativeHostKey) {
         val session = requested.session
         val aliases = nativeAliasesFor(session)
-        if (aliases.size < 128 && ingestionHosts.filterKeys { it.session == session }.values.distinct().size < 8) return
+        if (aliases.size < 128) return
         val retained = mutableSetOf(requested, NativeHostKey(session))
         for (owner in threadOwners.values) {
             if (owner.endpointKey != session) continue
@@ -3176,13 +4150,166 @@ class AgentCenterPresenter(
             val host = ingestionHosts[alias]
             if (alias in retained || host?.openingWaiters?.let { it > 0 } == true) continue
             ingestionScopes.remove(alias)
-            if (host != null && ingestionHosts.remove(alias, host) && !isNativeHostCurrent(host)) host.close()
+            if (host != null && ingestionHosts.remove(alias, host) && !isNativeHostCurrent(host)) discardNativeHost(host)
         }
     }
 
+    private fun noteUserOpen(key: String) {
+        val order = openOrder.incrementAndGet()
+        synchronized(recentOpens) {
+            val previous = recentOpens.remove(key)
+            recentOpens[key] = previous?.copy(order = order) ?: RecentOpen(order)
+            if (recentOpens.size > 32) recentOpens.remove(recentOpens.keys.first())
+        }
+        projectionSources[key]?.let { coordinator.directory.resolve(it.endpointKey) }?.let(pressureBlocked::remove)
+        ingestionHosts.values.forEach { host -> host.threads[key]?.lastOpened = order }
+    }
+
+    private fun warmTarget(source: ProjectionSource): WarmTarget? {
+        if (source.provider !in setOf("claude", "pi") || source.transcriptRef.length !in 1..2732) return null
+        val path = runCatching {
+            Base64.getUrlDecoder().decode(source.transcriptRef).takeIf { it.size in 1..2048 }?.decodeToString(throwOnInvalidSequence = true)
+        }.getOrNull() ?: return null
+        if (!path.startsWith('/') || '\u0000' in path) return null
+        val session = JSONObject(source.threadID).getString("providerSessionID")
+        if (session.encodeToByteArray().size !in 1..256 || '\u0000' in session) return null
+        return WarmTarget(source.provider, source.transcriptRef, session)
+    }
+
+    private fun rankedWarmKeys(): Sequence<String> {
+        val opened = synchronized(recentOpens) { recentOpens.keys.reversed() }
+        val selected = mutableState.value.selectedThreadKey?.takeIf { it in opened }
+        val live = paneThreads.value.values.asSequence().flatMap { it.values.asSequence() }.map { it.threadKey }
+            .filter { key -> threadOwners[key]?.coreBindingJSON?.let { JSONObject(it).optInt("agentPID") > 1 } == true }
+        return (sequenceOf(selected).filterNotNull() + opened.asSequence() + live.sorted()).distinct()
+    }
+
+    private fun warmTargets(host: NativeHost, connection: AgentIngestionConnection): List<WarmTarget> {
+        val endpoint = host.endpoint
+        return rankedWarmKeys().filter { it.substringBefore(':').equals(connection.binding.hostID, ignoreCase = true) }.mapNotNull { key ->
+            val source = projectionSources[key]
+            if (source == null) synchronized(recentOpens) {
+                recentOpens[key]?.takeIf { it.scope != null && it.scope == connection.contextScope }?.target
+            } else {
+                if (source.endpointKey != endpoint.key || !isSearchSourceCurrent(endpoint, key, source)) return@mapNotNull null
+                val alias = NativeHostKey(endpoint.key, searchConnectionKey(endpoint, key).second)
+                if (ingestionHosts[alias] !== host && (connection.contextScope == null || ingestionScopes[alias] != connection.contextScope))
+                    return@mapNotNull null
+                warmTarget(source)
+            }
+        }.distinct().take(2).toList()
+    }
+
+    private fun preferredWarmSource(choices: List<AgentSessionEndpoint>): Pair<AgentSessionEndpoint, String>? {
+        for (key in rankedWarmKeys()) {
+            val source = projectionSources[key] ?: continue
+            val endpoint = choices.firstOrNull { it.key == source.endpointKey } ?: continue
+            if (isSearchSourceCurrent(endpoint, key, source) && warmTarget(source) != null) return endpoint to key
+        }
+        return null
+    }
+
+    private fun stopWarmPasses() {
+        val passes = warmPasses.values.toList()
+        warmPasses.clear()
+        passes.forEach { it.job?.cancel() }
+    }
+
+    private fun awaitingLocatorReplacement(host: NativeHost) = surfaceDemand && projectionJobs.any { (key, job) ->
+        val thread = host.threads[key]
+        val source = projectionSources[key]
+        job.isActive && thread != null && source != null && source.endpointKey == host.endpoint.key && thread.resolvedRef != source.transcriptRef
+    }
+
+    private fun reconcileWarmConnections() {
+        val installed = sessionIntegration.currentInstallations.value
+        val endpoints = coordinator.directory.sessions.value.mapNotNull { coordinator.directory.resolve(it.key) }
+        warmPasses.entries.removeIf { (_, pass) ->
+            (pass.endpoint !in endpoints).also { retired -> if (retired) pass.job?.cancel() }
+        }
+        if (!enabled || !applicationForeground) return
+        warmedCarriers.retainAll(endpoints.map { it.key }.toSet())
+        val eligible = endpoints.filter { installed[it.key] === it && it.capabilities.value.remoteData && mayOwnRelay(it) &&
+            (it.key !in warmedCarriers || warmPasses[it.binding.value.hostID]?.endpoint === it) }
+        for ((hostID, choices) in eligible.groupBy { it.binding.value.hostID }) {
+            val pass = warmPasses.getOrPut(hostID) {
+                WarmPass(preferredWarmSource(choices)?.first ?: choices.firstOrNull { endpoint ->
+                    ingestionHosts.values.any { it.endpoint === endpoint && it.admitted }
+                } ?: choices.first(), monotonicNanos())
+            }
+            if (pass.endpoint !in choices || pass.job?.isActive == true || pass.refined) continue
+            val existing = pass.host
+            if (existing != null && awaitingLocatorReplacement(existing)) continue
+            if (pass.attempted && (existing == null || existing.connection?.supportsWarm != true ||
+                    existing.connection?.isClosed != false || monotonicNanos() - pass.started > WARM_PASS_NANOS ||
+                    pass.targets == warmTargets(existing, checkNotNull(existing.connection)))) continue
+            pass.job = scope.launch {
+                // Give already-dispatched display demand the relay first.
+                kotlinx.coroutines.yield()
+                val endpoint = pass.endpoint
+                fun current() = mayOwnRelay(endpoint) && warmPasses[hostID] === pass &&
+                    sessionIntegration.currentInstallations.value[endpoint.key] === endpoint
+                if (!current()) return@launch
+                try {
+                    val host = existing ?: warmOpening.withLock {
+                        if (!current()) return@launch
+                        pass.attempted = true
+                        val key = preferredWarmSource(listOf(endpoint))?.second
+                        val peers = ingestionHosts.values.distinct().filter { it.endpoint === endpoint && it.admitted && it.connection?.isClosed == false }
+                        val matching = key?.let { ingestionHosts[NativeHostKey(endpoint.key, searchConnectionKey(endpoint, it).second)] }
+                        matching?.takeIf { it in peers } ?: peers.firstOrNull() ?: run {
+                            val (pid, incarnation) = key?.let(::searchContext) ?: (null to "")
+                            nativeConnection(endpoint, pid, incarnation, NativeDemand.Warm).first
+                        }
+                    }.also { pass.host = it }
+                    val connection = host.connection ?: return@launch
+                    if (!connection.supportsWarm) return@launch
+                    kotlinx.coroutines.yield()
+                    host.awaitFirstPages()
+                    requireCurrentNativeConnection(host, connection)
+                    if (!current() || host.pendingFirstPages.value != 0) return@launch
+                    val targets = warmTargets(host, connection)
+                    if (targets == pass.targets) return@launch
+                    val wire = JSONArray()
+                    targets.forEach { wire.put(JSONObject().put("provider", it.provider).put("transcriptRef", it.transcriptRef)
+                        .put("sessionID", it.sessionID)) }
+                    connection.warm(wire) {
+                        val allowed = current() && !connection.isClosed && host.pendingFirstPages.value == 0 &&
+                            !awaitingLocatorReplacement(host) && monotonicNanos() - pass.started <= WARM_PASS_NANOS
+                        if (allowed) {
+                            warmedCarriers.add(endpoint.key)
+                            pass.refined = pass.targets != null
+                            pass.targets = targets
+                        }
+                        allowed
+                    }
+                } catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() }
+                catch (_: Exception) { /* A warm hint has no user-visible result. */ }
+                finally {
+                    pass.job = null
+                    if (current() && pass.host?.connection?.supportsWarm == true && monotonicNanos() - pass.started <= WARM_PASS_NANOS)
+                        reconcileWarmConnections()
+                }
+            }
+        }
+    }
+
+    private fun mayOwnRelay(endpoint: AgentSessionEndpoint) = enabled && applicationForeground &&
+        endpoint !in pressureBlocked && coordinator.directory.resolve(endpoint.key) === endpoint &&
+        endpoint.isCurrentIngestion(endpoint.ingestionBinding)
+
+    internal enum class NativeDemand(val existingCarrierOnly: Boolean) {
+        Display(false), Selected(false), Receipt(false), Lifecycle(true), Warm(true)
+    }
+
     internal suspend fun nativeConnection(endpoint: AgentSessionEndpoint, contextPID: Int? = null,
-                                         incarnation: String = ""): Pair<NativeHost, AgentIngestionConnection> {
-        check(enabled && applicationForeground)
+                                         incarnation: String = "", demand: NativeDemand = NativeDemand.Display): Pair<NativeHost, AgentIngestionConnection> {
+        fun admitted() = mayOwnRelay(endpoint) && when (demand) {
+            NativeDemand.Display, NativeDemand.Selected -> surfaceDemand
+            NativeDemand.Lifecycle, NativeDemand.Receipt -> true
+            NativeDemand.Warm -> sessionIntegration.currentInstallations.value[endpoint.key] === endpoint
+        }
+        check(admitted()) { "projectionInactive" }
         val poolKey = NativeHostKey(endpoint.key, contextPID?.let { "$it:$incarnation" } ?: "default")
         fun acquire(): NativeHost = synchronized(ingestionPoolLock) {
             ingestionHosts.values.distinct().filter { it.connection?.isClosed == true || it.opening.isCancelled }
@@ -3190,9 +4317,22 @@ class AgentCenterPresenter(
             ingestionHosts[poolKey] ?: run {
                 pruneNativeAliases(poolKey)
                 check(ingestionScopes.containsKey(poolKey) || nativeAliasesFor(endpoint.key).size < 128) { "context capacity" }
-                check(ingestionHosts.keys.count { it.session == endpoint.key } < 128 &&
-                    ingestionHosts.filterKeys { it.session == endpoint.key }.values.distinct().size < 8) { "context capacity" }
-                NativeHost(endpoint, scope, contextPID, ingestionScopes[poolKey], diagnostics).also { ingestionHosts[poolKey] = it }
+                check(ingestionHosts.keys.count { it.session == endpoint.key } < 128) { "context capacity" }
+                val peers = ingestionHosts.filterKeys { it.session == endpoint.key }.values.distinct()
+                if (peers.size >= MAX_INGESTION_RELAYS) {
+                    val idle = peers.filter { candidate ->
+                        candidate.openingWaiters == 0 && candidate.pendingFirstPages.value == 0 &&
+                            candidate.metadataJobs.isEmpty() && candidate.connection?.canRetire(allowSubscriptions = demand == NativeDemand.Selected) == true &&
+                            candidate.threads.all { (key, thread) -> key != ingestionOpenDetail && !thread.operation.isLocked &&
+                                !thread.reservingWindow && !hasReplacementHold(key) &&
+                                (thread.fast == null || demand == NativeDemand.Selected && thread.fast == false) && !protectsOutgoing(key) }
+                    }.minWithOrNull(compareBy<NativeHost> { candidate -> candidate.threads.values.any { it.hasRemoteWindow } }
+                        .thenBy { candidate -> candidate.threads.values.maxOfOrNull { it.lastOpened } ?: 0L })
+                    check(demand != NativeDemand.Warm && idle != null) { "context capacity" }
+                    discardNativeHost(idle)
+                }
+                NativeHost(endpoint, scope, contextPID, ingestionScopes[poolKey], diagnostics, demand.existingCarrierOnly)
+                    .also { ingestionHosts[poolKey] = it }
             }
         }
         var host = acquire()
@@ -3207,6 +4347,10 @@ class AgentCenterPresenter(
         var connection = try { host.opening.await() } catch (failure: Throwable) {
             if ((host.opening.isCancelled || failure !is kotlinx.coroutines.CancellationException) &&
                 isNativeHostCurrent(host)) discardNativeHost(host)
+            currentCoroutineContext().ensureActive()
+            if (host.speculative && !demand.existingCarrierOnly && admitted()) {
+                return nativeConnection(endpoint, contextPID, incarnation, demand)
+            }
             throw failure
         }
         currentCoroutineContext().ensureActive()
@@ -3214,75 +4358,149 @@ class AgentCenterPresenter(
             val winner = ingestionHosts[poolKey]
             val winnerConnection = winner?.connection
             if (winner != null && winner !== host && winner.endpoint === endpoint &&
-                winnerConnection != null && winnerConnection.epoch == connection.epoch) {
+                winnerConnection != null && winnerConnection.epoch == connection.epoch && winnerConnection.contextScope == connection.contextScope) {
                 host = winner; connection = winnerConnection
             }
-            if (ingestionHosts[poolKey] !== host || connection.isClosed || !endpoint.isCurrentIngestion(connection.binding)) {
-                if (!host.admitted && isNativeHostCurrent(host)) discardNativeHost(host)
+            if (!admitted() || ingestionHosts[poolKey] !== host ||
+                connection.isClosed || !endpoint.isCurrentIngestion(connection.binding)) {
                 error("stale ingestion binding")
             }
             val shared = if (host.admitted) null else ingestionHosts.filterKeys { it.session == endpoint.key }.values.firstOrNull {
                 it !== host && it.admitted && it.endpoint === endpoint && it.connection?.let { existing ->
-                    !existing.isClosed && existing.epoch == connection.epoch } == true
+                    !existing.isClosed && existing.epoch == connection.epoch && existing.contextScope == connection.contextScope } == true
             }
             if (shared != null) {
                 val redundant = host
                 ingestionHosts[poolKey] = shared; host = shared; connection = checkNotNull(shared.connection)
                 redundant.close()
             }
-            host.admitted = true
+            if (!host.admitted) {
+                host.admitted = true
+                observeNativeInterests(host, connection)
+            }
             if (contextPID != null) connection.contextScope?.let { ingestionScopes[poolKey] = it }
         }
-        connection.onPage = { handle, reply ->
+        connection.onClosed = {
+            host.interestJob?.cancel()
+            scope.launch {
+                // The retiring read and its refill own the handover token through staleEpoch cleanup.
+                for (key in host.threads.keys) {
+                    if (!isNativeHostCurrent(host)) return@launch
+                    projectionJobs[key]?.join()
+                    if (!isNativeHostCurrent(host)) return@launch
+                    initialPrefetchJobs[key]?.join()
+                }
+                if (isNativeHostCurrent(host)) discardNativeHost(host)
+            }
+        }
+        connection.onPage = page@ { handle, reply ->
             val key = host.threads.entries.firstOrNull { it.value.handle == handle }?.key
             val source = key?.let(projectionSources::get)
-            if (key == null || source == null || source.endpointKey != endpoint.key || !isProjectionSourceCurrent(endpoint, source)) false
+            fun current() = key != null && source != null && host.threads[key]?.handleFor(source.transcriptRef) == handle &&
+                ownsNativeSource(host, key) && isSearchSourceCurrent(endpoint, key, source)
+            val summary = reply.end.optString("kind") == "summary"
+            if (summary && (!surfaceDemand || (key != ingestionOpenDetail && key !in ingestionVisibleCards))) return@page true
+            if (key == null || source == null || !current()) false
             else {
                 val owner = threadOwners[key]
                 val committed = owner?.takeIf { it.endpointKey == endpoint.key }?.let {
-                    commitNative(host, connection, handle, reply, JSONObject(source.threadID), it.bindingToken)
+                    commitNative(host, connection, handle, reply, JSONObject(source.threadID), it.bindingToken,
+                        mayCommit = ::current)
                 }
-                if (committed?.accepted == true && reply.end.getString("kind") == "page.end") {
+                if (committed?.accepted == true && reply.end.getString("kind") == "page.end" && current()) {
                     host.threads[key]?.liveCursor = reply.end.getString("liveCursor")
                 }
                 committed?.accepted == true
             }
         }
-        connection.onResync = resync@ { handle ->
+        connection.onResync = resync@ { handle, ackFailure ->
             if (runCatching { requireCurrentNativeConnection(host, connection) }.isFailure) return@resync
             host.threads.entries.firstOrNull { it.value.handle == handle }?.let { (key, thread) ->
-                cancelInitialPrefetch(key)
-                thread.liveCursor = null; thread.window = null; thread.fast = null
-                thread.initialPrefetchStarted = false
-                if (mutableState.value.selectedThreadKey == key) scheduleExistingProjection(key)
+                if (!ownsNativeSource(host, key)) return@resync
+                // Publish protection and window retirement precede cancellation;
+                // cancelled cleanup can run immediately on another scope thread.
+                val retired = synchronized(presentationHoldLock) {
+                    if (!presentationHolds.containsKey(key)) beginReplacementHold(key, connection)
+                    presentationHolds[key]?.takeIf { it.replacement != null }?.let {
+                        it.suspended = true
+                        it.suspendedForInvisibility = !surfaceDemand || !applicationForeground
+                        // Retaining a token cannot extend its visible deadline.
+                        if (!presentationHoldDeadlines.containsKey(key)) armReplacementDeadline(key, it.token)
+                    }
+                    cancelInitialPrefetch(key)
+                    thread.revision++
+                    thread.liveCursor = null; thread.window = null; thread.fast = null
+                    thread.initialPrefetchStarted = false
+                    if (ackFailure != null || presentationHolds[key]?.replacement != null) {
+                        listOfNotNull(projectionJobs.remove(key), firstProjectionRetryJobs.remove(key))
+                    } else emptyList()
+                }
+                if (ackFailure != null) {
+                    mutableState.value = mutableState.value.copy(loadingTranscriptThreads = mutableState.value.loadingTranscriptThreads - key)
+                    connection.onReadStatus?.invoke(handle, ackFailure)
+                    if (ackFailure.recovery == "rebootstrap") scheduleNativeReadRetry(key, host, connection, ackFailure)
+                }
+                retired.forEach(Job::cancel)
+                if (ackFailure == null && mutableState.value.selectedThreadKey == key) scheduleExistingProjection(key)
                 // The service removes a failed watch. Visible cards also need
                 // their slow subscription restored, even when no detail is
                 // selected and no lifecycle event follows the failure.
-                scheduleNativeInterests()
+                scheduleNativeInterests(key)
             }
         }
         connection.onCapacity = capacity@ { handle ->
             if (runCatching { requireCurrentNativeConnection(host, connection) }.isFailure) return@capacity
             host.threads.entries.firstOrNull { it.value.handle == handle }?.let { (key, thread) ->
+                if (!ownsNativeSource(host, key)) return@capacity
+                finishReplacementHold(key, shows = true)
                 cancelInitialPrefetch(key)
+                thread.capacityRevision++
                 thread.paused = true; thread.fast = null
                 mutableState.value = mutableState.value.copy(ingestionCapacityThreads = mutableState.value.ingestionCapacityThreads + key)
-                scheduleNativeInterests()
+                scheduleNativeInterests(key)
             }
+        }
+        connection.reclaimForWatch = reclaim@ { handle, status ->
+            val (key, thread) = host.threads.entries.firstOrNull { it.value.handle == handle } ?: return@reclaim false
+            if (!surfaceDemand || key != ingestionOpenDetail || !ownsNativeSource(host, key) || thread.reclaimedWatchCapacity) return@reclaim false
+            thread.reclaimedWatchCapacity = true
+            thread.paused = true
+            scope.launch {
+                try {
+                    if (!reserveWindow(host, connection, thread, reclaim = true)) connection.onReadStatus?.invoke(handle, status)
+                } catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() }
+                catch (_: Exception) { connection.onReadStatus?.invoke(handle, status) }
+                finally {
+                    thread.paused = false
+                    host.requestInterestUpdate()
+                }
+            }
+            true
         }
         connection.onReadStatus = status@ { handle, status ->
             if (runCatching { requireCurrentNativeConnection(host, connection) }.isFailure) return@status
             val key = host.threads.entries.firstOrNull { it.value.handle == handle }?.key ?: return@status
+            if (!ownsNativeSource(host, key)) return@status
+            if (status.code == "sourceHandleExpired") host.threads[key]?.handleExpired = true
             if (mutableState.value.ingestionReadStatuses[key] != status) diagnostics?.invoke("agent_ingestion_read_status", mapOf(
                 "state" to status.state, "domain" to status.domain, "recovery" to status.recovery, "code" to status.code,
             ))
             mutableState.value = mutableState.value.copy(ingestionReadStatuses = mutableState.value.ingestionReadStatuses + (key to status))
             if (!status.isProgress) {
-                cancelInitialPrefetch(key)
+                // A manual failure supersedes queued navigation before ending
+                // the hold can schedule its deferred drain on another thread.
                 if (status.recovery == "manual") {
-                    readRetryJobs.remove(key)?.cancel()
+                    clearManualReadDemand(key)
+                }
+                // Resync owns cancellation before starting its replacement.
+                // Late continue/rebootstrap statuses cannot cancel that refill.
+                if (status.recovery in setOf("manual", "retryRead", "renewConnection")) {
+                    finishReplacementHold(key, shows = true)
+                    cancelInitialPrefetch(key)
+                }
+                if (status.recovery == "manual") {
                     host.threads[key]?.paused = true
-                    scheduleNativeInterests()
+                    scheduleNativeInterests(key)
                 } else if (status.recovery in setOf("retryRead", "renewConnection")) {
                     scheduleNativeReadRetry(key, host, connection, status)
                 }
@@ -3291,6 +4509,7 @@ class AgentCenterPresenter(
         connection.onReadComplete = complete@ { handle ->
             if (runCatching { requireCurrentNativeConnection(host, connection) }.isFailure) return@complete
             val key = host.threads.entries.firstOrNull { it.value.handle == handle }?.key ?: return@complete
+            if (!ownsNativeSource(host, key)) return@complete
             // The connection has matched request/thread/epoch ownership. A
             // successful unchanged read ends preparation, but cannot erase a
             // later terminal failure or reset an unrelated retry budget.
@@ -3298,19 +4517,43 @@ class AgentCenterPresenter(
                 mutableState.value = mutableState.value.copy(ingestionReadStatuses = mutableState.value.ingestionReadStatuses - key)
             }
         }
+        connection.wantsWatchPage = { handle ->
+            val key = ingestionOpenDetail
+            key != null && isDisplayingThread(key) && ownsNativeSource(host, key) && host.threads[key]?.let {
+                it.handle == handle && it.transcriptRef == projectionSources[key]?.transcriptRef && coreWindowOwners[key] === it
+            } == true
+        }
         connection.onWindowPage = { handle, reply ->
             val key = host.threads.entries.firstOrNull { it.value.handle == handle }?.key
             val source = key?.let(projectionSources::get)
-            if (key == null || source == null || source.endpointKey != endpoint.key || !isProjectionSourceCurrent(endpoint, source)) null
+            val reader = key?.let(host.threads::get)
+            val revision = reader?.revision
+            if (key == null || source == null || reader == null || reader.handle != handle || source.endpointKey != endpoint.key || !isProjectionSourceCurrent(endpoint, source)) null
             else {
+                fun ownsPage() = host.threads[key] === reader && reader.revision == revision &&
+                    reader.handleFor(source.transcriptRef) == handle && isSearchSourceCurrent(endpoint, key, source)
                 val owner = threadOwners[key]
                 val committed = owner?.takeIf { it.endpointKey == endpoint.key }?.let {
-                    commitNative(host, connection, handle, reply, JSONObject(source.threadID), it.bindingToken)
+                    commitNative(host, connection, handle, reply, JSONObject(source.threadID), it.bindingToken,
+                        mayCommit = { connection.wantsWatchPage(handle) && ownsPage() })
                 }
-                if (committed?.accepted == true) committed.window?.also {
-                    host.threads[key]?.window = it
-                    host.threads[key]?.liveCursor = it.optString("liveCursor").takeIf(String::isNotEmpty)
-                }?.let { AgentIngestionConnection.WindowCommit(it, true) }
+                if (committed?.accepted == true) committed.window?.let { checkpoint ->
+                    AgentIngestionConnection.WindowCommit(checkpoint, true, isCurrent = ::ownsPage) {
+                        requireCurrentNativeConnection(host, connection)
+                        synchronized(presentationHoldLock) {
+                            if (ownsPage()) {
+                                readRetryFailures.remove(key)
+                                reader.window = checkpoint
+                                reader.hasRemoteWindow = true
+                                reader.reclaimedWatchCapacity = false
+                                reader.liveCursor = checkpoint.getString("liveCursor")
+                                reader.transcriptRef = source.transcriptRef
+                                promptScanPageSucceeded(key, source, connection, reply.sourceIdentity)
+                            }
+                        }
+                    }
+                }
+                else if (committed?.code == "projectionInactive") AgentIngestionConnection.ParkedPage
                 else if (committed?.code == "capacityExceeded") host.threads[key]?.window?.let { AgentIngestionConnection.WindowCommit(it, false) }
                 else null
             }
@@ -3344,12 +4587,14 @@ class AgentCenterPresenter(
     }
 
     private suspend fun commitNative(host: NativeHost, connection: AgentIngestionConnection, handle: String, reply: AgentIngestionConnection.Reply,
-                                     threadID: JSONObject, token: String, movesPrompt: Boolean = true): NativeCommit {
+                                     threadID: JSONObject, token: String, movesPrompt: Boolean = true, owningHold: Any? = null,
+                                     mayCommit: () -> Boolean = { true }): NativeCommit {
         // A successful request may resume after reader EOF, a foreground
         // boundary, or pool replacement. Core deliberately accepts a fresh
         // bootstrap epoch, so only this adapter can reject the retired owner.
         currentCoroutineContext().ensureActive()
         requireCurrentNativeConnection(host, connection)
+        check(reply.end.getString("thread") == handle && reply.end.getString("serviceEpoch") == connection.epoch)
         val id = reply.end.getString("id")
         // Base64 and JSON escaping of up to a MiB of page bytes is pure work;
         // do it off Main, then re-fence the owner before anything is shared.
@@ -3368,8 +4613,12 @@ class AgentCenterPresenter(
         }
         currentCoroutineContext().ensureActive()
         requireCurrentNativeConnection(host, connection)
+        if (!mayCommit()) return NativeCommit(false, code = "projectionInactive")
         val deferred = CompletableDeferred<NativeCommit>()
-        check(ingestionCommits.size < 16 && ingestionCommits.putIfAbsent(id, deferred) == null)
+        val key = canonicalAgentThreadKey(threadID.getString("hostID"), threadID.getJSONObject("providerID").getString("rawValue"),
+            threadID.getString("providerSessionID"))
+        val pending = PendingCommit(deferred, host.threads[key].takeIf { reply.end.optString("kind") == "page.end" })
+        check(ingestionCommits.size < 16 && ingestionCommits.putIfAbsent(id, pending) == null)
         try {
             val forwarded = forwardQuestionInput(
                 agentLeaseThreadKey(JSONObject().put("threadID", threadID)).takeIf { movesPrompt }) { forwardEncoded(command) }
@@ -3381,31 +4630,255 @@ class AgentCenterPresenter(
                 "accepted" to committed.accepted.toString(), "code" to AgentIngestionDiagnostics.code(committed.code),
                 "wireBytes" to (reply.wire?.size ?: 0).toString(), "window" to (committed.window != null).toString()))
             if (committed.accepted && reply.end.optString("kind") == "page.end") {
-                host.threads.entries.firstOrNull { it.value.handle == handle }?.key?.let(::clearNativeReadStatus)
+                host.threads.entries.firstOrNull { it.value.handle == handle }?.key?.let { key ->
+                    if (mayCommit()) clearNativeReadStatus(key, resetBackoff = false)
+                    synchronized(presentationHoldLock) {
+                        val window = committed.window
+                        val transaction = reply.end.optJSONObject("window")
+                        if (window != null && transaction != null) {
+                            val lane = transaction.optString("lane")
+                            val ids = window.optJSONArray("viewportSegmentIDs")
+                            val retained = (0 until (ids?.length() ?: 0)).map { ids!!.getString(it) }
+                            val allRetained = retained.toMutableSet()
+                            window.optString("headSegmentID").takeIf { it.isNotEmpty() && it != "null" }?.let(allRetained::add)
+                            val rows = reply.recordIDs.entries.sortedBy { it.key }.map { it.value to it.key.toString().toULong() }
+                            val parts = transaction.optJSONArray("partitions")
+                            val partitions = (0 until (parts?.length() ?: 0)).map { index ->
+                                val part = parts!!.getJSONObject(index)
+                                AgentTranscriptPositions.Partition(part.getString("original"), part.getString("id"), part.getInt("offset"), part.getInt("count"))
+                            }
+                            val segment = transaction.optString("segmentID").takeIf { it.isNotEmpty() && it != "null" }
+                            val hold = presentationHolds[key]
+                            if (hold == null || (hold.token === owningHold && !hold.suspended)) {
+                                val positions = (hold?.positions ?: presentedTranscriptPositions[key] ?: AgentTranscriptPositions())
+                                    .applying(reply.sourceIdentity, lane, segment, rows, allRetained, partitions,
+                                        window.optBoolean("bridgesToHead"), window.optString("headSegmentID").takeIf { it.isNotEmpty() && it != "null" })
+                                if (hold == null) presentedTranscriptPositions[key] = positions
+                                else {
+                                    hold.replacement?.observe(reply.sourceIdentity, lane, segment, rows.firstOrNull()?.second, rows.lastOrNull()?.second,
+                                        retained, window.optBoolean("hasOlder"), window.optBoolean("hasNewer"), window.optBoolean("atLiveHead"),
+                                        if (lane == "bootstrap") hold.positions.orderSpace(rows) else AgentTranscriptOrderSpace.Unknown, rows.map { it.first })
+                                    hold.positions = positions
+                                    if (hold.replacement?.step == AgentTranscriptReplacement.Step.RELEASE) {
+                                        endReplacementHold(key, hold.token, shows = true, rearmPrefetch = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             return committed
-        } finally { ingestionCommits.remove(id, deferred); deferred.cancel() }
+        } finally { ingestionCommits.remove(id, pending); deferred.cancel() }
+    }
+
+    private fun restoreCardHandle(key: String) {
+        val source = projectionSources[key] ?: return
+        val endpoint = coordinator.directory.resolve(source.endpointKey) ?: return
+        fun wanted() = surfaceDemand && key in ingestionVisibleCards && mayOwnRelay(endpoint) && isSearchSourceCurrent(endpoint, key, source)
+        if (!wanted() || cardHandleJobs.containsKey(key)) return
+        val known = ingestionHosts[NativeHostKey(endpoint.key, searchConnectionKey(endpoint, key).second)]
+        if (known?.connection?.isClosed == false && known.threads.containsKey(key)) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                kotlinx.coroutines.yield()
+                restoringWatch?.join()
+                var backoff = 250L
+                while (wanted()) {
+                    var attemptedConnection: AgentIngestionConnection? = null
+                    try {
+                        val (host, connection) = searchConnection(endpoint, key)
+                        attemptedConnection = connection
+                        if (!connection.supportsProvider(source.provider)) return@launch
+                        host.cardResolves.withPermit {
+                            host.awaitFirstPages()
+                            if (!wanted()) return@launch
+                            if (!host.threads.containsKey(key)) {
+                                val handle = resolveNativeHandle(host, connection, key, source)
+                                if (!wanted() || admitNativeThread(key, host, handle, source.transcriptRef) == null) return@launch
+                            }
+                            requireCurrentNativeConnection(host, connection)
+                            host.requestInterestUpdate()
+                        }
+                        return@launch
+                    } catch (failure: IllegalStateException) {
+                        currentCoroutineContext().ensureActive()
+                        if (attemptedConnection?.isClosed != true && !retryableInterestFailure(failure)) throw failure
+                        delay(backoff)
+                        backoff = (backoff * 2).coerceAtMost(2_000)
+                    }
+                }
+            } catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() }
+            catch (_: Exception) { /* Inventory or the next display of this card can restore its handle. */ }
+            finally { cardHandleJobs.remove(key, currentCoroutineContext().job) }
+        }
+        if (cardHandleJobs.putIfAbsent(key, job) == null) job.start() else job.cancel()
     }
 
     fun setCardVisible(key: String, visible: Boolean) {
-        if (visible) ingestionVisibleCards.add(key) else ingestionVisibleCards.remove(key)
-        if (!visible && ingestionOpenDetail != key) readRetryJobs.remove(key)?.cancel()
-        scheduleNativeInterests()
+        if (visible) {
+            ingestionVisibleCards.add(key)
+            restoreCardHandle(key)
+        } else {
+            ingestionVisibleCards.remove(key)
+            cardHandleJobs.remove(key)?.cancel()
+            if (ingestionOpenDetail != key) readRetryJobs.remove(key)?.cancel()
+        }
+        scheduleNativeInterests(key)
+    }
+
+    /** A return deadline also bounds holds whose thread never bootstraps. */
+    fun openSurface(visibleThreadKey: String? = null) {
+        synchronized(presentationHoldLock) {
+            if (surfaceDemand) return
+            sessionIntegration.setSurfaceVisible(true)
+            pressureBlocked.clear()
+            visibleSurface.value = true
+            resumeSuspendedTranscripts()
+        }
+        visibleThreadKey?.takeIf { it == mutableState.value.selectedThreadKey }?.let(::setOpenDetail)
+        updateReconnectDemand()
+        restartVisibleInventory()
+        generateMissingTitles(mutableState.value.threads)
+        reconcileWarmConnections()
+        if (applicationForeground && searchJob == null) mutableState.value.searchQuery.takeIf { it.isNotBlank() }?.let(::search)
+    }
+
+    private fun restartVisibleInventory() {
+        // Resume each host through the tab that last completed its catalogue.
+        if (!enabled || !applicationForeground || !surfaceDemand || runtime == null) return
+        ingestionVisibleCards.forEach(::restoreCardHandle)
+        val endpoints = coordinator.directory.sessions.value.mapNotNull { coordinator.directory.resolve(it.key) }
+            .filter { it.capabilities.value.remoteData && mayOwnRelay(it) }
+        endpoints.forEach { endpoint ->
+            val existing = nativeInventoryRequests[endpoint.key]
+            if (existing?.endpoint !== endpoint) nativeInventoryRequests[endpoint.key] = NativeInventoryRequests(endpoint)
+            val binding = endpoint.binding.value
+            if (tierCInventoryJobs[binding.key]?.isActive != true) {
+                tierCInventoryJobs[binding.key] = scope.launch { inventoryTierCProviders(endpoint, binding) }
+            }
+        }
+        for ((hostID, tabs) in endpoints.groupBy { it.binding.value.hostID }) {
+            val requests = tabs.map { nativeInventoryRequests.getValue(it.key) }
+            val lister = requests.firstOrNull { it.worked } ?: requests.first()
+            val selected = ingestionOpenDetail
+            val missingSelection = selected != null && selected.substringBefore(':').equals(hostID, ignoreCase = true) && projectionSources[selected] == null
+            if (!lister.worked || missingSelection || requests.any { it.requested.value != it.completedRevision }) {
+                requests.filter { it !== lister }.forEach { it.completedRevision = it.requested.value }
+                lister.requestPass()
+            }
+            tabs.forEach { startNativeInventory(it, listImmediately = false) }
+        }
+        resumeFirstProjectionRetries()
+    }
+
+    private fun resumeFirstProjectionRetries() {
+        if (!enabled || !applicationForeground || !surfaceDemand) return
+        mutableState.value.ingestionReadStatuses.filterValues { it.code == "sourceMissing" }.keys.forEach { key ->
+            val source = projectionSources[key] ?: return@forEach
+            if (threadOwners[key]?.bindingToken == source.bindingToken) scheduleFirstProjectionRetry(key, source.bindingToken)
+        }
+    }
+
+    fun closeSurface() {
+        if (!surfaceDemand) return
+        sessionIntegration.setSurfaceVisible(false)
+        visibleSurface.value = false
+        mutableReconnectSessionIds.value = emptySet()
+        retireWatchRestore()
+        ingestionOpenDetail = null
+        ingestionVisibleCards.clear()
+        suspendTranscriptReads(closeRelays = false)
+    }
+
+    private fun suspendTranscriptReads(closeRelays: Boolean) {
+        cancelSearchWork()
+        titleGenerationJob?.cancel()
+        synchronized(presentationHoldLock) {
+            // A hard teardown replaces the peer. A healthy parked window keeps its rows.
+            ingestionOpenDetail?.takeIf { closeRelays && !presentationHolds.containsKey(it) }?.let {
+                beginReplacementHold(it, connection = null, suspended = true)
+            }
+            presentationHolds.forEach { (key, hold) ->
+                if (hold.replacement != null) {
+                    hold.suspended = true
+                    hold.suspendedForInvisibility = true
+                    presentationHoldDeadlines.remove(key)?.cancel()
+                    presentationHoldDeadlineDueTimes.remove(key)
+                }
+            }
+        }
+        tierCInventoryJobs.values.forEach(Job::cancel); tierCInventoryJobs.clear()
+        cancelProjectionReads()
+        if (closeRelays) closeIngestionHosts(preservingSuspendedHolds = true)
+        else {
+            ingestionInventories.values.forEach(Job::cancel); ingestionInventories.clear()
+            readRetryJobs.values.forEach(Job::cancel); readRetryJobs.clear()
+            ingestionHosts.values.distinct().forEach { host ->
+                host.metadataJobs.values.forEach { it.job.cancel() }
+                host.requestInterestUpdate()
+            }
+        }
+    }
+
+    private fun resumeSuspendedTranscripts() {
+        synchronized(presentationHoldLock) {
+            if (!surfaceDemand || !applicationForeground) return
+            presentationHolds.filterValues { it.suspended }.forEach { (key, hold) ->
+                hold.suspendedForInvisibility = false
+                if (!presentationHoldDeadlines.containsKey(key)) armReplacementDeadline(key, hold.token)
+            }
+        }
     }
 
     fun setOpenDetail(key: String?) {
+        if (!surfaceDemand || ingestionOpenDetail == key) return
+        synchronized(presentationHoldLock) { presentationHolds.keys.toList() }.filter { it != key }.forEach { finishReplacementHold(it, shows = true) }
         initialPrefetchJobs.keys.filter { it != key }.forEach(::cancelInitialPrefetch)
+        val previous = ingestionOpenDetail
         ingestionOpenDetail = key
+        updateReconnectDemand()
+        retireWatchRestore()
+        val latest = key != null && navigationThreadKey == key && pendingLatestRequests.remove(key)
+        if (key != null) {
+            noteUserOpen(key)
+            livePromptWatchJobs.remove(key)?.cancel()
+            if (!latest) restoreRetainedWatch(key)
+        }
+        promptScanJobs.keys.filter { it != key }.forEach { promptScanJobs.remove(it)?.job?.cancel() }
+        if (promptScanAwaitingPage != key) promptScanAwaitingPage = null
+        if (mutableState.value.promptScanningThread != key) mutableState.value = mutableState.value.copy(promptScanningThread = null)
         startDisplayedLivePromptWatch()
-        scheduleNativeInterests()
-        key?.let(::scheduleExistingProjection)
+        scheduleNativeInterests(previous, key)
+        if (key != null && latest) loadNewer(key, latest = true)
+        else key?.let(::scheduleExistingProjection)
     }
 
-    private fun cancelInitialPrefetch(key: String) { initialPrefetchJobs.remove(key)?.cancel() }
+    private fun cancelInitialPrefetch(key: String) {
+        val job = synchronized(presentationHoldLock) {
+            val pending = initialPrefetchJobs.remove(key) ?: return
+            presentationHolds[key]?.takeIf { it.replacement != null }?.let {
+                endReplacementHold(key, it.token, shows = false)
+            }
+            pending
+        }
+        job.cancel()
+    }
 
-    private fun clearNativeReadStatus(key: String) {
+    private fun clearManualReadDemand(key: String) {
         readRetryJobs.remove(key)?.cancel()
-        readRetryFailures.remove(key); readRetryRequests.remove(key)
+        readRetryRequests.remove(key)
+        pendingProjectionRefreshes.remove(key)
+        pendingHistoryRequests.remove(key)
+        pendingFillRequests.remove(key)
+        pendingLatestRequests.remove(key)
+        pendingSeekRequests.remove(key)?.let { abandonSearchLanding(key, it.recordID) }
+    }
+
+    private fun clearNativeReadStatus(key: String, resetBackoff: Boolean = true) {
+        readRetryJobs.remove(key)?.cancel()
+        if (resetBackoff) readRetryFailures.remove(key)
+        readRetryRequests.remove(key)
         firstReadFailureLifecycleSequences.remove(key)
         if (mutableState.value.ingestionReadStatuses.containsKey(key)) {
             mutableState.value = mutableState.value.copy(ingestionReadStatuses = mutableState.value.ingestionReadStatuses - key)
@@ -3451,6 +4924,7 @@ class AgentCenterPresenter(
 
     /** A just-started CLI can publish its identity before creating its file. */
     private fun scheduleFirstProjectionRetry(key: String, token: String) {
+        if (!enabled || !applicationForeground || !surfaceDemand) return
         if (firstProjectionRetryTokens.putIfAbsent(key, token) != null) return
         lateinit var retry: Job
         retry = scope.launch(start = CoroutineStart.LAZY) {
@@ -3458,10 +4932,11 @@ class AgentCenterPresenter(
             try {
                 for (pause in listOf(500L, 1_000L, 2_000L, 4_000L, 8_000L)) {
                     delay(pause)
-                    while (current() && !applicationForeground) delay(500)
+                    while (current() && (!applicationForeground || !surfaceDemand)) delay(500)
                     if (!current()) return@launch
                     projectionJobs[key]?.join()
-                    if (!current() || mutableState.value.ingestionReadStatuses[key]?.code != "sourceMissing") return@launch
+                    if (!current() || !applicationForeground || !surfaceDemand ||
+                        mutableState.value.ingestionReadStatuses[key]?.code != "sourceMissing") return@launch
                     val source = projectionSources[key]?.takeIf { it.bindingToken == token } ?: return@launch
                     val endpoint = coordinator.directory.resolve(source.endpointKey) ?: return@launch
                     if (!isProjectionSourceCurrent(endpoint, source)) return@launch
@@ -3506,7 +4981,7 @@ class AgentCenterPresenter(
                         source.transcriptRef, key, source.bindingToken, requested?.first,
                         nativeDirection = requested?.second ?: "before")
                 }
-                scheduleNativeInterests()
+                scheduleNativeInterests(key)
             } catch (failure: CancellationException) { throw failure }
             catch (_: Throwable) { /* A retired route owns its foreground recovery. */ }
             finally { readRetryJobs.remove(key, retry) }
@@ -3517,15 +4992,18 @@ class AgentCenterPresenter(
 
     private fun scheduleInitialPrefetch(host: NativeHost, connection: AgentIngestionConnection,
                                         selected: NativeThread, key: String) {
-        if (selected.initialPrefetchStarted || mutableState.value.selectedThreadKey != key || ingestionOpenDetail != key ||
+        if (!surfaceDemand || !applicationForeground || synchronized(presentationHoldLock) { presentationHolds[key]?.suspended == true } ||
+            initialPrefetchJobs.containsKey(key) || (selected.initialPrefetchStarted && !hasReplacementHold(key)) || mutableState.value.selectedThreadKey != key || ingestionOpenDetail != key ||
             pendingActions.containsKey(key) || key in mutableState.value.ingestionCapacityThreads || selected.window == null) return
         selected.initialPrefetchStarted = true
+        val replacementToken = synchronized(presentationHoldLock) { presentationHolds[key]?.takeIf { it.replacement != null }?.token }
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 // The first page's foreground task owns publication/ACK. This
                 // dependency points only from optional work to required work.
                 projectionJobs[key]?.join()
+                restoringWatch?.join()
                 var completed = 1
                 while (true) {
                     kotlinx.coroutines.yield()
@@ -3536,168 +5014,417 @@ class AgentCenterPresenter(
                         initialPrefetchJobs[key] === job
                     val priority = pendingActions.containsKey(key) || key in pendingHistoryRequests || key in pendingLatestRequests ||
                         key in mutableState.value.ingestionCapacityThreads
-                    if (!SharedAgentInitialLoadPolicy.shouldPrefetch(completed, window.optBoolean("hasOlder"), current, priority)) return@launch
+                    val replacementStep = synchronized(presentationHoldLock) {
+                        presentationHolds[key]?.takeIf { it.token === replacementToken }?.replacement?.step
+                    }
+                    val replacing = replacementStep != null
+                    val allowed = if (replacing) current else SharedAgentInitialLoadPolicy.shouldPrefetch(completed, window.optBoolean("hasOlder"), current, priority)
+                    if (!allowed) return@launch
+                    if (!replacing && host.pendingFirstPages.value != 0) {
+                        host.awaitFirstPages()
+                        continue // Recheck the window, hold and navigation after waiting.
+                    }
                     val source = projectionSources[key] ?: return@launch
                     val endpoint = coordinator.directory.resolve(source.endpointKey) ?: return@launch
-                    projectNative(endpoint, source.binding, JSONObject(source.threadID), source.provider, source.transcriptRef,
+                    val read = projectNative(endpoint, source.binding, JSONObject(source.threadID), source.provider, source.transcriptRef,
                         key, source.bindingToken, window.getString("before"),
-                        prefetchConnection = connection)
-                    completed++
+                        prefetchConnection = connection, owningHold = replacementToken)
+                    if (read) completed++
                 }
-            } catch (failure: CancellationException) { throw failure }
-            catch (failure: Throwable) {
+            } catch (failure: CancellationException) {
+                if (initialPrefetchJobs[key] === job && replacementToken != null) protectInterruptedReplacement(key, replacementToken)
+                throw failure
+            } catch (failure: Throwable) {
+                if (initialPrefetchJobs[key] === job && isNativeHostCurrent(host) && host.connection === connection && replacementToken != null) {
+                    if (connection.isClosed) protectInterruptedReplacement(key, replacementToken)
+                    else endReplacementHold(key, replacementToken, shows = true)
+                }
                 diagnostics?.invoke("agent_ingestion_prefetch_failed", AgentIngestionDiagnostics.failure(failure))
             } finally {
-                if (initialPrefetchJobs.remove(key, job) && pendingFillRequests.remove(key)) fillHistory(key)
+                if (replacementToken == null) {
+                    if (initialPrefetchJobs.remove(key, job) && pendingFillRequests.remove(key)) fillHistory(key)
+                } else if (initialPrefetchJobs.remove(key, job)) {
+                    drainReplacementNavigation(key)
+                    if (pendingFillRequests.remove(key)) fillHistory(key)
+                }
             }
         }
         initialPrefetchJobs[key] = job
         job.start()
     }
 
-    private fun scheduleNativeInterests() {
-        ingestionInterestRevision++
-        if (ingestionInterestJob?.isActive == true || !enabled || !applicationForeground) return
-        ingestionInterestJob = scope.launch {
-            do {
-                val revision = ingestionInterestRevision
-                delay(50)
-                for (host in ingestionHosts.values.distinct()) {
-                    try { updateNativeInterests(host, host.opening.await()) }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { currentCoroutineContext().ensureActive() }
-                    catch (failure: Throwable) {
-                        diagnostics?.invoke("agent_ingestion_interest_failed", AgentIngestionDiagnostics.failure(failure))
-                    }
-                }
-            } while (revision != ingestionInterestRevision && enabled && applicationForeground)
+    private fun scheduleNativeInterests(vararg keys: String?) {
+        for (host in ingestionHosts.values.distinct()) {
+            if (keys.any { it != null && host.threads.containsKey(it) }) host.requestInterestUpdate()
         }
     }
 
-    private suspend fun updateNativeInterests(host: NativeHost, connection: AgentIngestionConnection) = host.interests.withLock {
+    // Each admitted connection observes the latest demand after its own
+    // controls finish. A selection change never cancels an in-flight control.
+    private fun observeNativeInterests(host: NativeHost, connection: AgentIngestionConnection) {
+        val job = scope.launch {
+            var refusals = 0
+            host.interestRevision.collect {
+                delay(50)
+                try { updateNativeInterests(host, connection); refusals = 0 }
+                catch (failure: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    if (connection.isClosed || !isNativeHostCurrent(host)) return@collect
+                    diagnostics?.invoke("agent_ingestion_interest_failed", AgentIngestionDiagnostics.failure(failure))
+                    if (retryableInterestFailure(failure) && (refusals < 8 || !surfaceDemand)) {
+                        delay(250L shl minOf(refusals, 3))
+                        refusals = (refusals + 1).coerceAtMost(8)
+                        host.requestInterestUpdate()
+                    }
+                }
+            }
+        }
+        host.interestJob = job
+        if (connection.isClosed) job.cancel()
+    }
+
+    // A sent control timeout closes the peer. Only a pre-write timeout reaches a retry on the same peer.
+    private fun retryableInterestFailure(failure: Exception) = failure is kotlinx.coroutines.TimeoutCancellationException ||
+        failure.message in setOf("busy", "controlBusy", "windowBusy", "ingestion request budget", "context capacity")
+
+    private fun retireWatchRestore() {
+        val retired = restoringWatch
+        restoringWatch = null
+        retired?.cancel()
+    }
+
+    // A verified returning reader gets the first subscribe across all visible cards.
+    // The job owns any sent control through its ACK, including after the mount retires.
+    private fun restoreRetainedWatch(key: String) {
+        val source = projectionSources[key] ?: return
+        val endpoint = coordinator.directory.resolve(source.endpointKey) ?: return
+        val host = ingestionHosts[NativeHostKey(endpoint.key, searchConnectionKey(endpoint, key).second)] ?: return
+        val connection = host.connection ?: return
+        val thread = host.threads[key] ?: return
+        if (!isDisplayingThread(key) || connection.isClosed || !mayOwnRelay(endpoint) || !retainedWindowMatches(key, host, connection, thread) ||
+            thread.paused || (thread.fast == true && connection.isSubscribed(thread.handle))) return
+        lateinit var job: Job
+        job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                host.awaitFirstPages()
+                if (restoringWatch === job && ingestionOpenDetail == key) updateNativeInterests(host, connection, selectedOnly = true)
+            } catch (cancelled: CancellationException) { currentCoroutineContext().ensureActive() }
+            catch (_: Exception) { /* The regular interest observer retries the current demand. */ }
+            finally {
+                if (restoringWatch === job) {
+                    restoringWatch = null
+                    ingestionHosts.values.distinct().forEach { it.requestInterestUpdate() }
+                }
+            }
+        }
+        restoringWatch = job
+        job.start()
+    }
+
+    private fun protectsOutgoing(key: String) = pendingActions.containsKey(key) || actionJobs.values.any { it.threadKey == key } ||
+        mutableState.value.projectedDetails[key]?.window?.retainsOutgoing == true
+
+    private fun ownsNativeSource(host: NativeHost, key: String): Boolean {
+        val source = projectionSources[key] ?: return key !in retiredOwnerThreads && !threadOwners.containsKey(key)
+        val endpoint = host.endpoint
+        return source.endpointKey == endpoint.key && host.threads[key]?.resolvedRef == source.transcriptRef &&
+            isSearchSourceCurrent(endpoint, key, source) && ingestionHosts[NativeHostKey(endpoint.key, searchConnectionKey(endpoint, key).second)] === host
+    }
+
+    private fun retainedWindowMatches(key: String, host: NativeHost, connection: AgentIngestionConnection, thread: NativeThread): Boolean {
+        val checkpoint = thread.window ?: return false
+        val source = projectionSources[key] ?: return false
+        val window = synchronized(presentationHoldLock) {
+            (heldDetails[key] ?: mutableState.value.projectedDetails[key])?.window
+        } ?: return false
+        return !thread.coreEvicted && !thread.handleExpired && coreWindowOwners[key] === thread &&
+            host.threads[key] === thread && host.connection === connection && ownsNativeSource(host, key) &&
+            thread.transcriptRef == source.transcriptRef && window.epoch == connection.epoch &&
+            checkpoint.optString("epoch") == connection.epoch && window.version == checkpoint.getLong("version") &&
+            thread.liveCursor != null && thread.liveCursor == checkpoint.optString("liveCursor")
+    }
+
+    // Caller holds the victim's operation and the peer's interest lock. A sent release
+    // must settle even when the opening that needed the slot is cancelled.
+    private suspend fun releaseNativeWindow(key: String, host: NativeHost, connection: AgentIngestionConnection,
+                                            thread: NativeThread, coreEviction: Boolean = false): Boolean = withContext(NonCancellable) {
+        val opened = thread.lastOpened
+        val capacityRevision = thread.capacityRevision
+        fun eligible(): Boolean {
+            requireCurrentNativeConnection(host, connection)
+            return host.threads[key] === thread && if (coreEviction) thread.coreEvicted else
+                surfaceDemand && key != ingestionOpenDetail && thread.lastOpened == opened && !thread.reservingWindow &&
+                    !connection.committingWatch(thread.handle) && !hasReplacementHold(key) && !protectsOutgoing(key)
+        }
+        if (!eligible()) return@withContext false
+        val source = projectionSources[key]
+        connection.request(JSONObject().put("kind", "unsubscribe").put("thread", thread.handle))
+        thread.fast = null
+        if (!eligible()) return@withContext false
+        connection.releaseWindow(thread.handle)
         requireCurrentNativeConnection(host, connection)
-        val revision = ingestionInterestRevision
+        thread.window = null
+        thread.liveCursor = null
+        thread.hasRemoteWindow = false
+        thread.coreEvicted = false
+        thread.initialPrefetchStarted = false
+        if (coreWindowOwners.remove(key, thread) && !coreEviction && source != null && isSearchSourceCurrent(host.endpoint, key, source)) {
+            if (ingestionOpenDetail == key || (thread.lastOpened != opened && mutableState.value.selectedThreadKey == key))
+                beginReplacementHold(key, connection, suspended = true)
+            forward(JSONObject().put("v", 1).put("kind", "releaseIngestionWindow").put("threadID", JSONObject(source.threadID)))
+        }
+        if (key in mutableState.value.ingestionCapacityThreads && capacityRevision == thread.capacityRevision) {
+            thread.paused = false
+            mutableState.value = mutableState.value.copy(ingestionCapacityThreads = mutableState.value.ingestionCapacityThreads - key)
+        }
+        if (key == ingestionOpenDetail) scheduleExistingProjection(key)
+        host.requestInterestUpdate()
+        true
+    }
+
+    // Admission is per duplex peer. Reservations count until the first ACK or failure.
+    private suspend fun reserveWindow(host: NativeHost, connection: AgentIngestionConnection,
+                                      selected: NativeThread, reclaim: Boolean = false): Boolean = host.windowAdmission.withLock {
+        requireCurrentNativeConnection(host, connection)
+        if (!reclaim && (selected.hasRemoteWindow || selected.reservingWindow)) return@withLock true
+        if (reclaim || host.threads.values.count { it.hasRemoteWindow || it.reservingWindow } >= MAX_RETAINED_WINDOWS) {
+            val candidates = host.threads.entries.filter { (key, thread) -> thread !== selected && thread.hasRemoteWindow &&
+                key != ingestionOpenDetail && !thread.reservingWindow && !hasReplacementHold(key) && !protectsOutgoing(key) }
+                .sortedWith(compareBy<Map.Entry<String, NativeThread>> { it.value.window != null }.thenBy { it.value.lastOpened })
+            var freed = false
+            for ((key, thread) in candidates) {
+                if (!thread.operation.tryLock()) continue
+                try {
+                    freed = host.interests.withLock { releaseNativeWindow(key, host, connection, thread) }
+                } finally { thread.operation.unlock() }
+                if (freed) break
+            }
+            if (!freed) return@withLock false
+        }
+        if (!reclaim) selected.reservingWindow = true
+        true
+    }
+
+    private suspend fun updateNativeInterests(host: NativeHost, connection: AgentIngestionConnection, selectedOnly: Boolean = false) = host.interests.withLock {
+        requireCurrentNativeConnection(host, connection)
+        val revision = host.interestRevision.value
+        val open = ingestionOpenDetail.takeIf { surfaceDemand }
+        val owner = currentCoroutineContext().job
         fun stillCurrent(): Boolean {
             requireCurrentNativeConnection(host, connection)
-            return revision == ingestionInterestRevision
+            return if (selectedOnly) surfaceDemand && restoringWatch === owner && ingestionOpenDetail == open
+                else revision == host.interestRevision.value
         }
-        val desired = host.threads.entries.filter { !it.value.paused && it.key !in mutableState.value.ingestionCapacityThreads &&
-            mutableState.value.ingestionReadStatuses[it.key]?.recovery != "manual" && !readRetryJobs.containsKey(it.key) &&
-            (it.key == ingestionOpenDetail || it.key in ingestionVisibleCards) }
-            .sortedWith(compareByDescending<Map.Entry<String, NativeThread>> { it.key == ingestionOpenDetail }.thenBy { it.key })
-            .take(64).mapTo(hashSetOf()) { it.key }
-        for ((key, thread) in host.threads) {
+        suspend fun control(fields: JSONObject) {
+            if (selectedOnly) withContext(NonCancellable) {
+                connection.request(fields, beforeWrite = ::stillCurrent)
+            } else connection.request(fields)
+        }
+        val candidates = if (!surfaceDemand) emptySequence() else
+            sequenceOf(open).filterNotNull() + ingestionVisibleCards.asSequence().filter { it != open }.sorted()
+        val desired = candidates.filter { key ->
+            host.threads[key]?.paused == false && ownsNativeSource(host, key) && key !in mutableState.value.ingestionCapacityThreads &&
+                mutableState.value.ingestionReadStatuses[key]?.recovery != "manual" && !readRetryJobs.containsKey(key) && !hasReplacementHold(key)
+        }.take(MAX_NATIVE_SUBSCRIPTIONS).toHashSet()
+        // At the host's watch limit, give the selected thread a displaced
+        // card's slot before trying to subscribe it. Retire the other displaced
+        // watches before adding new cards. A small catalogue always has room.
+        val watched = if (host.threads.size > MAX_NATIVE_SUBSCRIPTIONS &&
+            desired.any { key -> host.threads[key]?.let { !connection.isSubscribed(it.handle) } == true }) {
+            host.threads.filterValues { connection.isSubscribed(it.handle) }.keys
+        } else emptySet()
+        val retiring = watched - desired
+        val first = linkedSetOf<String>()
+        if (open != null) {
+            if (open in desired && open !in watched && watched.size >= MAX_NATIVE_SUBSCRIPTIONS) retiring.firstOrNull()?.let(first::add)
+            first.add(open)
+        }
+        if (!selectedOnly) first.addAll(retiring)
+        val keys = if (selectedOnly) first.asSequence() else first.asSequence() + host.threads.keys.asSequence().filter { it !in first }
+        var refusedDrain: IllegalStateException? = null
+        for (key in keys) {
+            val thread = host.threads[key] ?: continue
             // Typed retryable resyncs retire a watch without invalidating the
             // retained window. Explicit request rejection does not; reconcile
             // only the connection's acknowledged subscription fact.
             if (thread.fast != null && !connection.isSubscribed(thread.handle)) thread.fast = null
-            if (thread.coreEvicted && !thread.paused) {
-                connection.request(JSONObject().put("kind", "unsubscribe").put("thread", thread.handle))
-                requireCurrentNativeConnection(host, connection)
-                thread.fast = null
-                if (!stillCurrent()) return@withLock
-                connection.request(JSONObject().put("kind", "window.release").put("thread", thread.handle))
-                requireCurrentNativeConnection(host, connection)
-                thread.window = null; thread.liveCursor = null
-                if (!stillCurrent()) return@withLock
-                thread.coreEvicted = false
-                if (key == ingestionOpenDetail) scheduleExistingProjection(key)
-            }
-            if (thread.window != null && key != ingestionOpenDetail && (!thread.paused || key in mutableState.value.ingestionCapacityThreads) &&
-                mutableState.value.projectedDetails[key]?.window?.retainsOutgoing != true) {
-                connection.request(JSONObject().put("kind", "unsubscribe").put("thread", thread.handle))
-                requireCurrentNativeConnection(host, connection)
-                thread.fast = null
-                if (!stillCurrent()) return@withLock
-                connection.request(JSONObject().put("kind", "window.release").put("thread", thread.handle))
-                requireCurrentNativeConnection(host, connection)
-                // A confirmed release invalidates the old remote window even
-                // if visibility changed while its acknowledgement was in flight.
-                thread.window = null; thread.liveCursor = null
-                key.threadIDJson()?.let { forward(JSONObject().put("v", 1).put("kind", "releaseIngestionWindow").put("threadID", it)) }
-                if (!stillCurrent()) return@withLock
-                val resumed = thread.paused || key in mutableState.value.ingestionCapacityThreads
-                thread.paused = false
-                mutableState.value = mutableState.value.copy(ingestionCapacityThreads = mutableState.value.ingestionCapacityThreads - key)
-                if (resumed) {
-                    // Desired was captured while this card was paused. Rebuild
-                    // it now that releasing the old window freed its capacity.
-                    scheduleNativeInterests()
-                    return@withLock
+            val overCapacity = key in mutableState.value.ingestionCapacityThreads && key != open && surfaceDemand &&
+                (thread.hasRemoteWindow || thread.window != null)
+            try {
+                if ((thread.coreEvicted || overCapacity) && thread.operation.tryLock()) {
+                    try {
+                        if (releaseNativeWindow(key, host, connection, thread, coreEviction = thread.coreEvicted)) return@withLock
+                    } finally { thread.operation.unlock() }
                 }
-            }
-            if (key !in desired) {
-                if (thread.fast != null) {
-                    connection.request(JSONObject().put("kind", "unsubscribe").put("thread", thread.handle))
-                    requireCurrentNativeConnection(host, connection)
-                    thread.fast = null
-                    if (!stillCurrent()) return@withLock
+                if (key !in desired) {
+                    if (thread.fast != null || connection.isSubscribed(thread.handle)) {
+                        control(JSONObject().put("kind", "unsubscribe").put("thread", thread.handle))
+                        requireCurrentNativeConnection(host, connection)
+                        thread.fast = null
+                        if (!stillCurrent()) return@withLock
+                    }
+                    continue
                 }
+            } catch (failure: IllegalStateException) {
+                currentCoroutineContext().ensureActive()
+                if (surfaceDemand || connection.isClosed || !retryableInterestFailure(failure)) throw failure
+                refusedDrain = failure
+                if (!stillCurrent()) return@withLock
                 continue
             }
-            val fast = key == ingestionOpenDetail && thread.liveCursor != null
+            if (restoringWatch?.let { it !== owner } == true) continue
+            if (selectedOnly && (!stillCurrent() || thread.paused || !retainedWindowMatches(key, host, connection, thread))) return@withLock
+            if (host.pendingFirstPages.value != 0 && !connection.isSubscribed(thread.handle)) continue
+            val fast = key == open && thread.liveCursor != null
+            if (fast && !retainedWindowMatches(key, host, connection, thread)) {
+                if (!thread.operation.isLocked) scheduleExistingProjection(key)
+                continue
+            }
             if (thread.fast == fast) continue
             thread.fast = null
-            connection.request(JSONObject().put("kind", "subscribe").put("thread", thread.handle)
+            control(JSONObject().put("kind", "subscribe").put("thread", thread.handle)
                 .putOpt("liveCursor", if (fast) thread.liveCursor else null)
                 .putOpt("windowVersion", if (fast) thread.window?.getLong("version") else null)
                 .put("interest", if (fast) "fast" else "slow"))
             requireCurrentNativeConnection(host, connection)
-            // An ACK can arrive after either a resync or a visibility change.
-            // Track its remote watch until compensation succeeds; otherwise a
-            // hidden card could retain an untracked subscription indefinitely.
+            // The next revision reconciles this actual watch, including late ACKs after hide.
             thread.fast = fast
-            if (!stillCurrent()) {
-                connection.request(JSONObject().put("kind", "unsubscribe").put("thread", thread.handle))
-                requireCurrentNativeConnection(host, connection)
-                thread.fast = null
-                return@withLock
-            }
+            if (!stillCurrent()) return@withLock
         }
+        refusedDrain?.let { throw it }
+        Unit
     }
 
     private suspend fun projectNative(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding, threadID: JSONObject,
                                       provider: String, transcriptRef: String, key: String, token: String,
                                       cursor: String?, direction: String = "before",
                                       prefetchConnection: AgentIngestionConnection? = null,
-                                      seek: AgentSearchResultRow? = null) {
+                                      seek: AgentSearchResultRow? = null, owningHold: Any? = null,
+                                      observeConnection: ((AgentIngestionConnection) -> Unit)? = null): Boolean {
         var stage = "binding"
         val started = System.nanoTime()
+        // Optional prefetch is not the read a view waits on.
+        val timing = if (prefetchConnection == null) AgentOpenTiming(
+            initial = cursor == null && direction != "seek" && mutableState.value.projectedDetails[key]?.window == null,
+            concurrent = (projectionJobs.values.count { it.isActive } - 1).coerceAtLeast(0)) else null
+        fun enter(next: String) { stage = next; timing?.enter(next) }
+        var waitingOn: NativeHost? = null
+        fun finishFirstPage() {
+            val host = waitingOn ?: return
+            waitingOn = null
+            host.pendingFirstPages.update { it - 1 }
+            host.requestInterestUpdate()
+            if (host.pendingFirstPages.value == 0 && warmPasses[host.endpoint.binding.value.hostID]?.host === host) {
+                scope.launch { kotlinx.coroutines.yield(); reconcileWarmConnections() }
+            }
+        }
+        val source = projectionSources[key]?.takeIf { it.transcriptRef == transcriptRef && it.bindingToken == token &&
+            it.binding.sameRouteAs(binding) && isSearchSourceCurrent(endpoint, key, it) } ?: error("staleBinding")
         try {
-        val context = threadOwners[key]?.coreBindingJSON?.let(::JSONObject)
-        val rawPID = context?.opt("agentPID")
-        require(rawPID == null || rawPID == JSONObject.NULL || rawPID is Int || rawPID is Long)
-        val contextPID = (rawPID as? Number)?.toLong()?.also { require(it in 2..Int.MAX_VALUE) }?.toInt()
-        stage = "connection"
-        val (host, connection) = nativeConnection(endpoint, contextPID, context?.optJSONObject("incarnation")?.optString("rawValue") ?: "")
+        val (contextPID, incarnation) = searchContext(key)
+        enter("connection")
+        val demand = if (prefetchConnection == null && ingestionOpenDetail == key && mutableState.value.selectedThreadKey == key)
+            NativeDemand.Selected else NativeDemand.Display
+        val (host, connection) = nativeConnection(endpoint, contextPID, incarnation, demand)
+        observeConnection?.invoke(connection)
         if (prefetchConnection != null) check(connection === prefetchConnection) { "staleEpoch" }
-        require(connection.supportsProvider(provider)) { "unsupported native session reader" }
+        require(connection.supportsProvider(provider) &&
+            AgentTierCProvider.fromWire(provider)?.let { tierCConforms(endpoint.key, binding, it) } != false) { "unsupported native session reader" }
+        fun notePageDemand(thread: NativeThread?) {
+            // Periodic refresh of an existing window only reconciles interests.
+            if (prefetchConnection == null && waitingOn == null && (thread == null || cursor != null || direction != "before" ||
+                    thread.resolvedRef != transcriptRef || !retainedWindowMatches(key, host, connection, thread) ||
+                    synchronized(presentationHoldLock) { presentationHolds[key]?.suspended == true })) {
+                waitingOn = host
+                host.pendingFirstPages.update { it + 1 }
+            }
+        }
+        suspend fun resolveHandle(): String {
+            enter("resolve")
+            return resolveNativeHandle(host, connection, key, source)
+        }
         var thread = host.threads[key]
+        notePageDemand(thread)
         if (thread == null) {
-            stage = "resolve"
-            val nativeLocator = provider in setOf("codex", "opencode") && transcriptRef.startsWith("native:")
-            val resolved = connection.request(JSONObject().put("kind", "resolve").put("provider", provider)
-                .put(if (nativeLocator) "nativeSessionID" else "transcriptRef", if (nativeLocator) transcriptRef.removePrefix("native:") else transcriptRef))
-            requireCurrentNativeConnection(host, connection)
-            check(resolved.end.optString("provider") == provider &&
-                resolved.end.optString("sessionID") == threadID.getString("providerSessionID")) { "contextIdentityConflict" }
-            val proposed = NativeThread(resolved.end.getString("thread"))
-            host.reserveHandles(listOf(key to proposed.handle))
-            claimNativeThread(key, host)
-            thread = host.threads.putIfAbsent(key, proposed) ?: proposed
+            thread = checkNotNull(admitNativeThread(key, host, resolveHandle(), transcriptRef)) { "contextIdentityConflict" }
+            if (key == ingestionOpenDetail) host.requestInterestUpdate()
         } else claimNativeThread(key, host)
         val selected = thread
-        selected.operation.withLock {
-            projectNativeLocked(endpoint, binding, threadID, provider, key, token, cursor, direction, prefetchConnection,
-                host, connection, selected, seek) { stage = it }
+        synchronized(recentOpens) {
+            recentOpens[key]?.let { recent ->
+                selected.lastOpened = recent.order
+                recentOpens[key] = recent.copy(target = projectionSources[key]?.let(::warmTarget), scope = connection.contextScope)
+            }
         }
+        val completed = selected.operation.withLock {
+            requireCurrentNativeConnection(host, connection)
+            check(surfaceDemand && isSearchSourceCurrent(endpoint, key, source)) { "projectionInactive" }
+            if (selected.handleExpired || selected.resolvedRef != transcriptRef) {
+                notePageDemand(selected)
+                val handle = resolveHandle()
+                if (handle != selected.handle) {
+                    withContext(NonCancellable) {
+                        host.interests.withLock {
+                            connection.request(JSONObject().put("kind", "unsubscribe").put("thread", selected.handle))
+                            requireCurrentNativeConnection(host, connection)
+                            if (selected.hasRemoteWindow) try {
+                                connection.releaseWindow(selected.handle)
+                            } catch (failure: IllegalStateException) {
+                                if (failure.message != "sourceHandleExpired") throw failure
+                            }
+                            requireCurrentNativeConnection(host, connection)
+                            host.replaceHandle(key, selected, handle)
+                            selected.hasRemoteWindow = false
+                            selected.fast = null
+                        }
+                    }
+                }
+                selected.revision++
+                selected.window = null
+                selected.liveCursor = null
+                selected.handleExpired = false
+            }
+            selected.resolvedRef = transcriptRef
+            if (selected.window != null) {
+                connection.awaitWatchCommit(selected.handle)
+                requireCurrentNativeConnection(host, connection)
+                val suspended = synchronized(presentationHoldLock) { presentationHolds[key]?.suspended == true }
+                if (suspended || !retainedWindowMatches(key, host, connection, selected)) {
+                    selected.window = null
+                    selected.liveCursor = null
+                }
+            }
+            notePageDemand(selected) // The window could have been retired while waiting for its lock.
+            projectNativeLocked(endpoint, source, threadID, key, cursor, direction, prefetchConnection,
+                host, connection, selected, seek, owningHold, onFirstPage = ::finishFirstPage, onRead = { timing?.note(it) }) { enter(it) }
+        }
+        if (timing?.worthLogging == true) diagnostics?.invoke("agent_open_timing",
+            timing.fields(provider, if (cursor == null && direction == "before") "latest" else direction, "ok"))
+        return completed
         } catch (failure: Throwable) {
+            if (timing?.worthLogging == true) diagnostics?.invoke("agent_open_timing",
+                timing.fields(provider, if (cursor == null && direction == "before") "latest" else direction,
+                    if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) "cancelled"
+                    // A closed set: a host can send any word as an error code.
+                    else if (failure.message == "busy") "busy" else "failed"))
             val status = (failure as? AgentIngestionReadFailure)?.status ?: if (failure.message == "sourceMissing") {
                 SharedAgentReadStatus.decode(JSONObject().put("v", 1).put("state", "failed").put("domain", "source")
                     .put("recovery", "manual").put("code", "sourceMissing"))
             } else null
-            if (status != null && threadOwners[key]?.bindingToken == token) {
+            if (!isSearchSourceCurrent(endpoint, key, source)) throw failure
+            if (status != null) {
                 if (stage == "resolve") mutableState.value = mutableState.value.copy(
                     ingestionReadStatuses = mutableState.value.ingestionReadStatuses + (key to status))
+                val readJob = currentCoroutineContext()[Job]
+                if (surfaceDemand && currentCoroutineContext().isActive && status.recovery in setOf("manual", "retryRead", "renewConnection")) {
+                    synchronized(presentationHoldLock) {
+                        val held = presentationHolds[key]
+                        if (held?.suspended == true && readJob === projectionJobs[key]) {
+                            if (status.recovery == "manual") clearManualReadDemand(key)
+                            endReplacementHold(key, held.token, shows = true, rearmPrefetch = true, includingSuspended = true)
+                        }
+                    }
+                }
                 // The frame that started this read may be accepted after it fails.
                 if (status.code == "sourceMissing") firstReadFailureLifecycleSequences.putIfAbsent(key, latestPromptLifecycleSequence[key] ?: 0L)
                 if (status.code == "sourceMissing" && (firstProjectionRetryTokens[key] != token ||
@@ -3717,20 +5444,20 @@ class AgentCenterPresenter(
                     "thread" to key, "elapsedMs" to ((System.nanoTime() - started) / 1_000_000).toString()))
             }
             throw failure
-        }
+        } finally { finishFirstPage() }
     }
 
     /**
      * [projectNative]'s reads of [selected], under its operation lock. [onStage]
      * names each step as it starts, for the failure [projectNative] reports.
+     * False gives an optional page back to the prefetch loop to retry outside
+     * both locks with the current window and its original page budget.
      */
     private suspend fun projectNativeLocked(
         endpoint: AgentSessionEndpoint,
-        binding: AgentEndpointBinding,
+        source: ProjectionSource,
         threadID: JSONObject,
-        provider: String,
         key: String,
-        token: String,
         cursor: String?,
         direction: String,
         prefetchConnection: AgentIngestionConnection?,
@@ -3738,24 +5465,55 @@ class AgentCenterPresenter(
         connection: AgentIngestionConnection,
         selected: NativeThread,
         seek: AgentSearchResultRow?,
+        owningHold: Any?,
+        onFirstPage: () -> Unit,
+        onRead: (AgentIngestionConnection.Reply) -> Unit = {},
         onStage: (String) -> Unit,
-    ) {
+    ): Boolean {
+        val binding = source.binding
+        val provider = source.provider
+        val token = source.bindingToken
+        val operationOwner = currentCoroutineContext().job
+        val revision = selected.revision
+        val handle = selected.handle
+        fun sameSource() = host.threads[key] === selected && selected.revision == revision && selected.handle == handle &&
+            !selected.handleExpired && selected.resolvedRef == source.transcriptRef && isSearchSourceCurrent(endpoint, key, source)
+        // A replacement hold's refill restores rows already on screen; it never yields.
+        fun refilling() = owningHold != null &&
+            synchronized(presentationHoldLock) { presentationHolds[key]?.let { it.token === owningHold && it.replacement != null } == true }
+        fun deferPrefetch() = prefetchConnection != null &&
+            ((host.pendingFirstPages.value != 0 && !refilling()) || selected.window?.optString("before") != cursor)
+        if (deferPrefetch()) return false
         if (prefetchConnection == null && (direction == "bootstrap" || cursor != null)) {
             mutableState.value = mutableState.value.copy(ingestionCapacityThreads = mutableState.value.ingestionCapacityThreads - key)
         }
         // A host from before seeks reads no page around a match: the thread
         // opens at its newest page, as for a refused seek.
         val seeking = direction == "seek" && connection.supportsWindowSeek
-        if (selected.window != null && cursor == null && direction != "bootstrap" && !seeking) {
+        val pagingPrompt = direction == "prompt" && provider == "opencode" && seek != null
+        val pagingLanding = if (pagingPrompt) mutableState.value.searchLanding?.takeIf {
+            it.threadKey == key && it.recordID == seek?.recordID && it.promptAfterLanding != null
+        } ?: return true else null
+        fun stillPaging() = isDisplayingThread(key) && mutableState.value.searchLanding?.id == pagingLanding?.id
+        if (selected.window != null && cursor == null && direction != "bootstrap" && !seeking && !pagingPrompt) {
+            onFirstPage()
             if (direction == "seek" && seek != null &&
                 mutableState.value.searchLanding?.let { it.threadKey == key && it.recordID == seek.recordID } == true &&
                 mutableState.value.projectedDetails[key]?.window?.atLiveHead == false) pendingLatestRequests.add(key)
+            host.requestInterestUpdate()
             scheduleInitialPrefetch(host, connection, selected, key)
-            updateNativeInterests(host, connection)
-            return
+            return true
         }
         // An opening read ends a place a notification gave up, however it ends.
         val opening = selected.window == null && prefetchConnection == null
+        val state = mutableState.value
+        // Hooks and a selection preceding composition must leave a parked history reader's first seek to its mount.
+        if (opening && cursor == null && direction == "before" && seek == null && connection.supportsWindowSeek && provider != "opencode" &&
+            (viewportAnchors.containsKey(key) || readerPlaces.containsKey(key)) &&
+            (ingestionOpenDetail != key || state.selectedThreadKey != key)) return true
+        val presented = state.detail ?: state.selectedThreadKey?.let(state.projectedDetails::get)
+        val reopeningPresentedDetail = opening && presented?.row?.key == key &&
+            (presented.window != null || presented.hasTranscriptMessages)
         // Any other read that opens the thread here opens a reader who was in
         // history at their place instead ([readerPlace]).
         val place = if (selected.window == null && seek == null && direction != "bootstrap" && prefetchConnection == null &&
@@ -3766,8 +5524,17 @@ class AgentCenterPresenter(
         val seeks = seeking || place != null
         // A seek that starts its window here keeps the rows on screen
         // until it ends: the newest page it reads first never shows.
-        val hold = if (seeks && selected.window == null && prefetchConnection == null) Any() else null
-        if (hold != null) synchronized(presentationHoldLock) { presentationHolds[key] = hold }
+        val begunReplacement = if (selected.window == null && place == null && seek == null && direction != "bootstrap" && prefetchConnection == null)
+            beginReplacementHold(key, connection) else null
+        val replacementToken = if (prefetchConnection == null) begunReplacement else owningHold
+        val hold = if (pagingPrompt || (replacementToken == null && seeks && selected.window == null && prefetchConnection == null)) Any() else null
+        if (pagingPrompt) finishReplacementHold(key, shows = true)
+        if (hold != null) synchronized(presentationHoldLock) {
+            presentationHoldDeadlines.remove(key)?.cancel()
+            presentationHoldDeadlineDueTimes.remove(key)
+            presentationHolds[key] = PresentationHold(hold, null, presentedTranscriptPositions[key] ?: AgentTranscriptPositions())
+        }
+        val pageHoldToken = hold ?: replacementToken
         var outcome = SeekOutcome.INTERRUPTED
         selected.paused = true
         try {
@@ -3776,103 +5543,146 @@ class AgentCenterPresenter(
             // so the connection retires with every thread on it. Optional
             // history is cancelled by any tap or selection; its unsubscribe
             // runs to the reply.
-            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            val drained = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 host.interests.withLock {
-                    connection.request(JSONObject().put("kind", "unsubscribe").put("thread", selected.handle)); selected.fast = null
+                    if (deferPrefetch()) return@withLock false
+                    connection.request(JSONObject().put("kind", "unsubscribe").put("thread", selected.handle))
+                    selected.fast = null
+                    true
                 }
             }
             currentCoroutineContext().ensureActive()
+            if (!drained) return false
+            // Yielding after the drain must not leave the shown thread without
+            // its live watch while another thread opens.
+            if (deferPrefetch()) { scheduleNativeInterests(key); return false }
             suspend fun read(operation: String, anchor: String? = null, wanted: () -> Boolean = { true },
-                             fields: JSONObject.() -> Unit = {}): AgentIngestionConnection.Reply {
+                             fields: JSONObject.() -> Unit = {}): AgentIngestionConnection.Reply? {
                 var limit = 100
                 while (true) {
                     onStage("pageRead")
                     val previousWindow = selected.window
-                    val reply = connection.request(JSONObject().put("kind", "window.read").put("operation", operation)
-                        .put("thread", selected.handle).putOpt("cursor", anchor).put("limit", limit)
+                    check(sameSource()) { "staleBinding" }
+                    val request = JSONObject().put("kind", "window.read").put("operation", operation)
+                        .put("thread", handle).putOpt("cursor", anchor).put("limit", limit)
                         .put("windowVersion", if (operation == "bootstrap") 0 else checkNotNull(selected.window).getLong("version"))
-                        .apply(fields))
-                    val source = checkNotNull(projectionSources[key])
+                        .apply(fields)
+                    val newSlot = operation == "bootstrap" && !selected.hasRemoteWindow
+                    val reply = try {
+                        connection.request(request, beforeWrite = {
+                            check(sameSource()) { "staleBinding" }
+                            if (newSlot) selected.hasRemoteWindow = true
+                            true
+                        }, onReadRefused = { if (newSlot) selected.hasRemoteWindow = false },
+                            reclaimWindow = { reserveWindow(host, connection, selected, reclaim = true) })
+                    } catch (failure: IllegalStateException) {
+                        if (newSlot && selected.hasRemoteWindow && (failure is AgentIngestionReadFailure || failure is AgentIngestionRemoteError)) {
+                            // A provider/encoding failure may leave an empty slot on older hosts.
+                            selected.hasRemoteWindow = !withContext(NonCancellable) {
+                                runCatching { connection.releaseWindow(handle) }.isSuccess
+                            }
+                        }
+                        if (failure is AgentIngestionReadFailure && failure.status.recovery == "rebootstrap" && operation != "bootstrap" && operation != "seek")
+                            connection.onResync?.invoke(selected.handle, null)
+                        throw failure
+                    }
+                    var settled = false
                     try {
+                        onRead(reply)
                         onStage("pageAuthority")
-                        check(enabled && applicationForeground) { "projectionInactive" }
-                        check(isNativeHostCurrent(host)) { "staleEpoch" }
-                        // Core leases contain terminal addresses, not host
-                        // display names. Compare every route field without
-                        // rejecting the same address's presentation label.
-                        check(source.binding.sameRouteAs(binding)) { "projectionRouteChanged" }
-                        check(source.bindingToken == token) { "projectionOwnerChanged" }
-                        check(isProjectionSourceCurrent(endpoint, source)) { "staleBinding" }
+                        requireCurrentNativeConnection(host, connection)
+                        check(sameSource()) { "staleBinding" }
                         if (prefetchConnection != null) check(selected.window === previousWindow) { "resyncRequired" }
                         check(wanted()) { "seekDropped" }
                         currentCoroutineContext().ensureActive()
-                        // Once Core accepts a page its remote lease must be
-                        // ACKed even if optional prefetch is cancelled in
-                        // that local commit interval. This never waits for
-                        // another history response or blocks Send's frontier.
-                        val commit = kotlinx.coroutines.withContext(if (prefetchConnection != null)
-                            kotlinx.coroutines.NonCancellable else currentCoroutineContext()) {
+                        // A page already accepted by Core must finish its ACK across a hide.
+                        val commit = withContext(NonCancellable) {
                             onStage("pageCommit")
-                            val committed = commitNative(host, connection, selected.handle, reply, threadID, token,
-                                movesPrompt = operation == "bootstrap")
+                            val committed = commitNative(host, connection, handle, reply, threadID, token,
+                                movesPrompt = operation == "bootstrap", owningHold = pageHoldToken,
+                                mayCommit = { surfaceDemand && operationOwner.isActive && sameSource() })
                             if (committed.accepted) {
                                 val checkpoint = checkNotNull(committed.window)
+                                onFirstPage()
                                 onStage("pageAck")
-                                connection.acknowledgeWindow(reply, checkpoint)
+                                try {
+                                    connection.acknowledgeWindow(reply, checkpoint)
+                                } catch (failure: Exception) {
+                                    settled = true
+                                    connection.cancelUnacknowledgedWindow(reply, failure, ::sameSource)
+                                    throw failure
+                                }
+                                settled = true
                                 requireCurrentNativeConnection(host, connection)
-                                if (prefetchConnection != null) check(selected.window === previousWindow) { "resyncRequired" }
-                                selected.window = checkpoint; selected.liveCursor = checkpoint.getString("liveCursor")
+                                synchronized(presentationHoldLock) {
+                                    // Resync retires ownership and resets the window
+                                    // under this lock; an old ACK cannot undo it.
+                                    if (sameSource()) {
+                                        readRetryFailures.remove(key)
+                                        selected.window = checkpoint
+                                        selected.liveCursor = checkpoint.getString("liveCursor")
+                                        selected.transcriptRef = source.transcriptRef
+                                        selected.hasRemoteWindow = true
+                                        selected.reclaimedWatchCapacity = false
+                                    }
+                                }
                             }
                             committed
                         }
                         if (commit.accepted) {
+                            if (sameSource() && isNativeHostCurrent(host) && host.connection === connection &&
+                                !connection.isClosed && endpoint.isCurrentIngestion(connection.binding)) {
+                                promptScanPageSucceeded(key, source, connection, reply.sourceIdentity)
+                            }
                             diagnostics?.invoke("agent_ingestion_window_read", mapOf(
                                 "operation" to operation, "provider" to provider,
                                 "transport" to binding.transport.name,
                                 "request" to reply.end.getString("id"), "accepted" to "true"))
                             return reply
                         }
-                        connection.cancelWindow(reply.end.getString("id"), selected.handle)
+                        connection.cancelWindow(reply.end.getString("id"), handle)
+                        settled = true
+                        if (commit.code == "resyncRequired" && operation != "bootstrap" && replacementToken != null &&
+                            synchronized(presentationHoldLock) { presentationHolds[key]?.token === replacementToken }) {
+                            connection.onResync?.invoke(selected.handle, null)
+                        }
+                        if (replacementToken != null) endReplacementHold(key, replacementToken, shows = true)
                         if (commit.code != "capacityExceeded" || limit == 1) error(commit.code ?: "ingestion rejected")
+                        if (deferPrefetch()) return null
                         limit = (limit / 2).coerceAtLeast(1)
                     } catch (failure: Throwable) {
-                        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                            connection.cancelWindow(reply.end.getString("id"), selected.handle)
+                        if (!settled && !connection.isClosed) withContext(NonCancellable) {
+                            connection.cancelWindow(reply.end.getString("id"), handle)
                         }
                         throw failure
                     }
                 }
             }
-            if (selected.window == null || direction == "bootstrap") {
+            val pagingNeedsHead = pagingPrompt && mutableState.value.projectedDetails[key]?.window?.atLiveHead != true
+            if (selected.window == null || direction == "bootstrap" || pagingNeedsHead) {
                 // A bootstrap sizes its new window from this connection's
                 // hello. Legacy hosts are reported too, as four segments,
                 // so a window never outgrows the host it acknowledges to.
                 forward(JSONObject().put("v", 1).put("kind", "hostCapacity").put("threadID", threadID).put("hostWindowSegments",
                     JSONObject().put(threadID.getString("hostID"), connection.maxWindowSegments)))
-                read("bootstrap")
-                if (threadOwners[key]?.bindingToken == token) {
+                if (!reserveWindow(host, connection, selected)) {
+                    val status = checkNotNull(SharedAgentReadStatus.decode(JSONObject().put("v", 1).put("state", "resourceLimited")
+                        .put("domain", "host").put("recovery", "retryRead").put("code", "windowCapacity")))
+                    connection.onReadStatus?.invoke(selected.handle, status)
+                    throw AgentIngestionReadFailure(status)
+                }
+                currentCoroutineContext().ensureActive()
+                read("bootstrap", wanted = { !pagingPrompt || stillPaging() })
+                if (sameSource()) {
                     firstProjectionRetryTokens.putIfAbsent(key, token)
                     if (mutableState.value.ingestionReadStatuses[key]?.code == "sourceMissing") clearNativeReadStatus(key)
                 }
                 selected.initialPrefetchStarted = false
-                if (!seeks) scheduleInitialPrefetch(host, connection, selected, key)
-                // Optional title metadata cannot keep the first-page
-                // spinner or the older-page prefetch waiting on its RTT.
-                if (provider == "codex" && selected.metadataJob?.isActive != true) {
-                    val metadata = scope.launch(start = CoroutineStart.LAZY) {
-                        try {
-                            val summary = connection.request(JSONObject().put("kind", "summary").put("thread", selected.handle))
-                            commitNative(host, connection, selected.handle, summary, threadID, token, movesPrompt = false)
-                        } catch (failure: CancellationException) { throw failure }
-                        catch (failure: Throwable) {
-                            diagnostics?.invoke("agent_ingestion_metadata_failed", AgentIngestionDiagnostics.failure(failure))
-                        } finally { selected.metadataJob = null }
-                    }
-                    selected.metadataJob = metadata
-                    metadata.start()
-                }
+                if (!seeks && !pagingPrompt) scheduleInitialPrefetch(host, connection, selected, key)
+                if (provider == "codex") scheduleNativeSummary(host, connection, selected.handle, key, threadID, token)
+            } else if (cursor != null) {
+                if (read(direction, cursor) == null) { scheduleNativeInterests(key); return false }
             }
-            else if (cursor != null) read(direction, cursor)
             // The page around a match, read from the live cursor into a
             // viewport apart from the head. A refusal (the record moved, a
             // source that cannot seek, a cursor the head moved past) opens
@@ -3884,6 +5694,30 @@ class AgentCenterPresenter(
             var landingID = target?.recordID
             val awaited = { mutableState.value.searchLanding?.let { it.threadKey == key && it.recordID == landingID } == true }
             outcome = SeekOutcome.ENDED
+            if (pagingPrompt && target != null) {
+                // OpenCode's ordinal is local to one host read. Walk opaque
+                // older cursors and match the stable SQLite message ID.
+                viewportAnchor(key, null)
+                var pages = 0
+                val cursors = HashSet<String>()
+                val deadline = System.nanoTime() + AGENT_PROMPT_LANDING_NANOS
+                while (stillPaging()) {
+                    val detail = synchronized(presentationHoldLock) { heldDetails[key] }
+                        ?: mutableState.value.projectedDetails[key] ?: break
+                    if (detail.live.any { it.recordID == target.recordID }) {
+                        viewportAnchor(key, target.recordID)
+                        outcome = SeekOutcome.LANDED
+                        break
+                    }
+                    if (pages == AGENT_PROMPT_LANDING_PAGES || System.nanoTime() >= deadline) break
+                    val before = detail.cursor?.takeIf { detail.hasMore && cursors.add(it) } ?: break
+                    read("before", before, wanted = ::stillPaging)
+                    pages++
+                }
+                if (outcome != SeekOutcome.LANDED && stillPaging() && pages > 0) {
+                    read("bootstrap", wanted = ::stillPaging)
+                }
+            }
             if (seeks && target != null && order != null && live != null && awaited()) {
                 outcome = SeekOutcome.INTERRUPTED
                 try {
@@ -3895,7 +5729,7 @@ class AgentCenterPresenter(
                     }
                     // An index the host rebuilt since the search (its cache
                     // evicted it) numbers the same record under a new ID.
-                    val landed = reply.recordIDs[order]
+                    val landed = checkNotNull(reply).recordIDs[order]
                     if (landed != null && landed != landingID && retargetSearchLanding(key, target.recordID, landed)) landingID = landed
                     // Core clears the anchor with the old viewport; a head
                     // that rolls before the reader lands keeps the match. A
@@ -3903,6 +5737,7 @@ class AgentCenterPresenter(
                     // the newest page; one who tapped another match here
                     // lands there instead.
                     outcome = if (awaited()) {
+                        viewportAnchors.remove(key) // A rebased match can keep its ID and gain a new seek position.
                         viewportAnchor(key, checkNotNull(landingID))
                         readerPlaces.remove(key)
                         SeekOutcome.LANDED
@@ -3934,14 +5769,59 @@ class AgentCenterPresenter(
                     }
                 }
             }
+        } catch (failure: Throwable) {
+            if (replacementToken != null && (failure is CancellationException || connection.isClosed)) {
+                protectInterruptedReplacement(key, replacementToken)
+            } else if (replacementToken != null && isNativeHostCurrent(host) && host.connection === connection &&
+                isSearchSourceCurrent(endpoint, key, source)) {
+                endReplacementHold(key, replacementToken, shows = true)
+            }
+            throw failure
         } finally {
             if (hold != null) settlePresentationHold(key, hold, place, outcome)
+            if (pagingPrompt && outcome != SeekOutcome.LANDED && stillPaging()) {
+                scheduleInitialPrefetch(host, connection, selected, key)
+            }
             if (opening) readerPlacesGivenUp.remove(key)
+            selected.reservingWindow = false
             selected.paused = false
             // Subscription maintenance is independently coalesced; page
             // loading never waits for every visible card's control ACK.
-            scheduleNativeInterests()
+            scheduleNativeInterests(key)
         }
+        // Reconnection can keep the same rows composed across a fresh epoch.
+        // Their content-ready effect has already run; cold details use that effect.
+        if (reopeningPresentedDetail && isNativeHostCurrent(host) && !connection.isClosed &&
+            threadOwners[key]?.bindingToken == token) {
+            scanUserPrompts(key, requested = false)
+        }
+        return true
+    }
+
+    /** A delayed title lookup belongs to the binding that requested it. */
+    private fun scheduleNativeSummary(host: NativeHost, connection: AgentIngestionConnection,
+                                      handle: String, key: String, threadID: JSONObject, token: String) {
+        val source = projectionSources[key] ?: return
+        fun current() = surfaceDemand && host.threads[key]?.handleFor(source.transcriptRef) == handle &&
+            isSearchSourceCurrent(host.endpoint, key, source) && source.bindingToken == token
+        val previous = host.metadataJobs[key]
+        if (previous?.handle == handle && previous.token == token && previous.job.isActive) return
+        previous?.job?.cancel()
+        val metadata = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                restoringWatch?.join()
+                host.awaitFirstPages()
+                requireCurrentNativeConnection(host, connection)
+                if (!current()) return@launch
+                val summary = connection.request(JSONObject().put("kind", "summary").put("thread", handle))
+                commitNative(host, connection, handle, summary, threadID, token, movesPrompt = false, mayCommit = ::current)
+            } catch (failure: CancellationException) { throw failure }
+            catch (failure: Throwable) {
+                diagnostics?.invoke("agent_ingestion_metadata_failed", AgentIngestionDiagnostics.failure(failure))
+            } finally { host.metadataJobs.remove(key, NativeHost.MetadataRead(handle, token, currentCoroutineContext().job)) }
+        }
+        host.metadataJobs[key] = NativeHost.MetadataRead(handle, token, metadata)
+        metadata.start()
     }
 
     private suspend fun project(
@@ -3956,6 +5836,7 @@ class AgentCenterPresenter(
         initialPagesRemaining: Int = 0,
         nativeDirection: String = "before",
         seek: AgentSearchResultRow? = null,
+        onReadInterrupted: () -> Unit = {},
     ) {
         // Every exit below used to be a bare `return`. A transcript projection
         // is what supplies a row's title, status and model, so when it stopped
@@ -3969,15 +5850,18 @@ class AgentCenterPresenter(
         if (owner?.endpointKey != endpoint.key || owner.bindingToken != bindingToken) {
             return refuse("stale-owner") ?: Unit
         }
-        AgentTierCProvider.fromWire(provider)?.let { tierC ->
-            if (!tierCConforms(endpoint.key, binding, tierC)) return refuse("tierC-not-conformant") ?: Unit
-        }
         if (provider in setOf("codex", "claude", "pi", "opencode", "kimi")) {
+            var observedConnection: AgentIngestionConnection? = null
             try {
                 projectNative(endpoint, binding, threadID, provider, transcriptRef, threadKey, bindingToken,
-                    cursor, direction = nativeDirection, seek = seek)
-            } catch (failure: kotlinx.coroutines.CancellationException) { throw failure }
-            catch (failure: Throwable) { refuse("native-ingestion-failed errorType=${failure.javaClass.simpleName}") }
+                    cursor, direction = nativeDirection, seek = seek, observeConnection = { observedConnection = it })
+            } catch (failure: kotlinx.coroutines.CancellationException) {
+                onReadInterrupted()
+                throw failure
+            } catch (failure: Throwable) {
+                if (observedConnection?.isClosed == true) onReadInterrupted()
+                refuse("native-ingestion-failed errorType=${failure.javaClass.simpleName}")
+            }
             return
         }
         val request = JSONObject().put("v", 1).put("kind", "project").put("provider", provider)
@@ -4081,8 +5965,21 @@ class AgentCenterPresenter(
         return nativeConnection(endpoint, contextPID, incarnation)
     }
 
+    private suspend fun resolveNativeHandle(host: NativeHost, connection: AgentIngestionConnection,
+                                            key: String, source: ProjectionSource): String {
+        val native = source.provider in setOf("codex", "opencode") && source.transcriptRef.startsWith("native:")
+        val resolved = connection.request(JSONObject().put("kind", "resolve").put("provider", source.provider)
+            .put(if (native) "nativeSessionID" else "transcriptRef", if (native) source.transcriptRef.removePrefix("native:") else source.transcriptRef)).end
+        requireCurrentNativeConnection(host, connection)
+        check(isSearchSourceCurrent(host.endpoint, key, source)) { "staleBinding" }
+        check(resolved.optString("provider") == source.provider &&
+            resolved.optString("sessionID") == JSONObject(source.threadID).getString("providerSessionID")) { "contextIdentityConflict" }
+        return resolved.getString("thread")
+    }
+
     private fun isSearchSourceCurrent(endpoint: AgentSessionEndpoint, key: String, source: ProjectionSource): Boolean =
-        isProjectionSourceCurrent(endpoint, source) && projectionSources[key] === source && threadOwners[key]?.bindingToken == source.bindingToken
+        coordinator.directory.resolve(source.endpointKey) === endpoint && isProjectionSourceCurrent(endpoint, source) &&
+            projectionSources[key]?.sameTranscriptAs(source) == true && threadOwners[key]?.bindingToken == source.bindingToken
 
     private class SearchSource(val key: String, val source: ProjectionSource, val endpoint: AgentSessionEndpoint)
 
@@ -4108,7 +6005,7 @@ class AgentCenterPresenter(
             // As on iOS: a reader this host lacks is paged, and fails there,
             // so its host reads as not fully searched rather than the thread
             // silently matching nothing.
-            val handle = host.threads[entry.key]?.handle
+            val handle = host.threads[entry.key]?.handleFor(entry.source.transcriptRef)
             if (connection.supportsProvider(entry.source.provider) && handle != null && handle !in held) held[handle] = entry
             else paged += entry
         }
@@ -4186,9 +6083,11 @@ class AgentCenterPresenter(
     }
 
     private suspend fun runRemoteSearch(query: String) {
+        restoringWatch?.join()
         // Hosts are searched once typing pauses: each keystroke's search
         // would otherwise queue on the hosts ahead of transcript reads.
         delay(300)
+        if (!enabled || !applicationForeground || !surfaceDemand) return
         // The rows shown when the search starts stay while it runs, and each
         // reply that finds more adds them; the end shows what it found.
         val shown = presentedSearchResults
@@ -4212,7 +6111,7 @@ class AgentCenterPresenter(
             .sortedWith(compareBy<Map.Entry<String, ProjectionSource>>({ it.value.hostObservation }, { it.value.threadID }))) {
             currentCoroutineContext().ensureActive()
             if (++visited % 64 == 0) kotlinx.coroutines.yield()
-            if (!enabled || !applicationForeground) return
+            if (!enabled || !applicationForeground || !surfaceDemand) return
             val hostID = JSONObject(source.threadID).getString("hostID")
             val owner = threadOwners[sourceKey]
             // A thread another owner holds now is not searched from a source
@@ -4253,14 +6152,14 @@ class AgentCenterPresenter(
         }
         for (group in groups.values) {
             currentCoroutineContext().ensureActive()
-            if (!enabled || !applicationForeground) return
+            if (!enabled || !applicationForeground || !surfaceDemand) return
             val hostID = JSONObject(group.first().source.threadID).getString("hostID")
             if ((resultCounts[hostID] ?: 0) >= AGENT_SEARCH_HOST_RESULTS) continue
             if (deadline - System.nanoTime() <= 0) { unavailableHosts.add(hostID); continue }
             try {
                 val earlier = results.length()
                 val found = searchHost(group, query, resultCounts[hostID] ?: 0, deadline) { hostFound ->
-                    if (enabled && applicationForeground) {
+                    if (enabled && applicationForeground && surfaceDemand) {
                         val sofar = JSONArray()
                         for (index in 0 until earlier) sofar.put(results.get(index))
                         hostFound.forEach(sofar::put)
@@ -4283,7 +6182,7 @@ class AgentCenterPresenter(
         }
         for (entry in paged) {
             currentCoroutineContext().ensureActive()
-            if (!enabled || !applicationForeground) return
+            if (!enabled || !applicationForeground || !surfaceDemand) return
             val sourceKey = entry.key; val source = entry.source; val endpoint = entry.endpoint
             val hostID = JSONObject(source.threadID).getString("hostID")
             if ((resultCounts[hostID] ?: 0) >= 100) continue
@@ -4292,7 +6191,7 @@ class AgentCenterPresenter(
             try {
                 val matches = withTimeout(remaining) { searchNativeProvider(endpoint, sourceKey, source, query) }
                 currentCoroutineContext().ensureActive()
-                if (isSearchSourceCurrent(endpoint, sourceKey, source)) {
+                if (enabled && applicationForeground && surfaceDemand && isSearchSourceCurrent(endpoint, sourceKey, source)) {
                     val before = results.length()
                     for (index in 0 until matches.length()) if ((resultCounts[hostID] ?: 0) < 100) {
                         results.put(matches.getJSONObject(index))
@@ -4311,7 +6210,7 @@ class AgentCenterPresenter(
             }
         }
         currentCoroutineContext().ensureActive()
-        if (!enabled || !applicationForeground) return
+        if (!enabled || !applicationForeground || !surfaceDemand) return
         // A host that stopped early is reported even when it returned
         // matches: they are partial. Core's AgentSearchSnapshot refuses more
         // than four hosts in all, so both lists are bounded as its
@@ -4445,9 +6344,18 @@ class AgentCenterPresenter(
         val lease = snapshot.payload.obj("lease")?.toJson() ?: run {
             // No lease to answer Core with; at least stop this thread's
             // pending action from blocking every action.
-            pendingActions.remove(detail.row.key)
+            pendingActions.remove(detail.row.key)?.completion?.complete(if (writes.mayHaveWritten) ChangesetReviewDelivery.Unconfirmed else ChangesetReviewDelivery.NotDelivered)
             publishSendingThreads()
             return
+        }
+        // Persist the review's outgoing identity before any endpoint may type bytes.
+        pendingActions[detail.row.key]?.beforeWrite?.let { persistIdentity ->
+            try { persistIdentity(lease.getString("token")) }
+            catch (_: Exception) {
+                finishNotSent(lease, detail, AgentNotSentReason.ROUTE_CHANGED, "review_identity_persistence_failed",
+                    snapshot.payload.obj("actionPayload")?.obj("text")?.string("text"), draftCleared, actionRuntime)
+                return
+            }
         }
         val leasedAction = lease.optString("action")
         val actionPayload = snapshot.payload.obj("actionPayload")?.toJson()
@@ -4612,7 +6520,50 @@ class AgentCenterPresenter(
             is AgentEndpointResult.Unavailable -> "unavailable"
             is AgentEndpointResult.Failed -> result.code
         }
-        finishAction(lease, code, freshBindingToken)
+        // Like iOS verifySubmission, a key acknowledgement is valid only on the
+        // same live route. Canonical transcript receipts remain Core-owned.
+        val acknowledgedText = pending.kind in AGENT_TEXT_ACTIONS && (code == "success" || code == AGENT_SUBMISSION_ACKNOWLEDGED)
+        finishAction(lease, if (acknowledgedText && !routeCurrent()) "staleBinding" else code, freshBindingToken)
+    }
+
+    internal class ReceiptObservation(val frontier: JSONObject, val isCurrent: () -> Boolean, val sourceIsCurrent: () -> Boolean)
+
+    internal suspend fun observeReceiptFrontier(endpoint: AgentSessionEndpoint, binding: AgentEndpointBinding, key: String,
+                                               provider: String, context: JSONObject, actionID: String): ReceiptObservation? {
+        if (!projectionSources.containsKey(key)) return null
+        val (host, connection) = nativeConnection(endpoint, context.optInt("agentPID", -1).takeIf { it > 1 },
+            context.optJSONObject("incarnation")?.optString("rawValue") ?: "", NativeDemand.Receipt)
+        for (attempt in 0..1) {
+            val source = projectionSources[key] ?: return null
+            check(source.binding.sameRouteAs(binding) && source.provider == provider && isSearchSourceCurrent(endpoint, key, source)) { "staleBinding" }
+            val cached = host.threads[key]?.handleFor(source.transcriptRef).takeIf { attempt == 0 }
+            val handle = try { cached ?: resolveNativeHandle(host, connection, key, source) }
+            catch (failure: IllegalStateException) {
+                if (attempt == 0 && failure.message == "staleBinding" && !isSearchSourceCurrent(endpoint, key, source)) continue
+                throw failure
+            }
+            fun current(): Boolean {
+                val currentHandle = host.threads[key]?.handleFor(source.transcriptRef)
+                return isNativeHostCurrent(host) && host.connection === connection && !connection.isClosed &&
+                    endpoint.isCurrentIngestion(connection.binding) && isSearchSourceCurrent(endpoint, key, source) &&
+                    (currentHandle == handle || cached == null && currentHandle == null)
+            }
+            if (!current()) continue
+            val reply = try {
+                connection.request(JSONObject().put("kind", "receipt.frontier").put("thread", handle).put("actionID", actionID), timeoutMillis = 2_000)
+            } catch (failure: IllegalStateException) {
+                if (attempt == 0 && (!current() || failure.message == "sourceHandleExpired")) continue
+                throw failure
+            }
+            requireCurrentNativeConnection(host, connection)
+            if (!current()) continue
+            check(reply.end.optString("kind") == "receipt.frontier" && reply.end.optString("thread") == handle) { "staleBinding" }
+            val observed = reply.end.getJSONObject("frontier")
+            check(observed.optString("actionID").equals(actionID, ignoreCase = true) && observed.optString("serviceEpoch") == connection.epoch &&
+                observed.optString("provider") == provider && observed.optString("providerSessionID") == JSONObject(source.threadID).getString("providerSessionID")) { "staleBinding" }
+            return ReceiptObservation(observed, ::current) { isSearchSourceCurrent(endpoint, key, source) }
+        }
+        return null
     }
 
     /**
@@ -4652,12 +6603,17 @@ class AgentCenterPresenter(
         if (!text.isSafeTerminalInsert() || ('\n' in text && leaseProvider !in setOf("codex", "claude"))) {
             return refuse("unsupported_multiline_input", AgentNotSentReason.UNSUPPORTED_INPUT, null, false)
         }
+        // A `!` command puts the agent's prompt in shell mode, where no key
+        // queues it: it would sit there unsent. Refuse it before any write.
+        if (pending.kind == "queue" && agentShellCommand(leaseProvider, text) != null) {
+            return refuse("unsupported_queued_shell_command", AgentNotSentReason.UNSUPPORTED_INPUT, null, false)
+        }
         val source = projectionSources[detail.row.key]
         if (source != null && (source.endpointKey != endpoint.key || !source.binding.sameRouteAs(leasedBinding) || source.provider != leaseProvider)) {
             return refuse("staleBinding", AgentNotSentReason.ROUTE_CHANGED, null, false)
         }
         suspend fun outgoingPhase(kind: String, frontier: JSONObject? = null) {
-            val replyCode = if (kind == "armOutgoing") "outgoingArmed" else "outgoingDispatched"
+            val replyCode = if (kind == "armOutgoing") "outgoingArmed" else kind
             val key = "${lease.getString("token")}:$replyCode"
             val accepted = kotlinx.coroutines.CompletableDeferred<Boolean>()
             outgoingArms[key] = accepted
@@ -4666,6 +6622,17 @@ class AgentCenterPresenter(
                     .put("bindingToken", freshBindingToken).putOpt("frontier", frontier)) &&
                     withTimeoutOrNull(2_000) { accepted.await() } == true) { "receipt_baseline_unavailable" }
             } finally { outgoingArms.remove(key)?.cancel() }
+        }
+        fun noteWillSubmit() {
+            // sendCanonical synchronously admits to Core's ordered command
+            // tail, shared with page reads. No reply is needed: both later
+            // pages and our final result are ordered after this command.
+            // Bypass forwardEncoded's user-facing notice on optional failure.
+            val admitted = runCatching {
+                runtime?.sendCanonical(JSONObject().put("v", 1).put("kind", "outgoingWillSubmit")
+                    .put("lease", lease).put("bindingToken", freshBindingToken).toString().encodeToByteArray())
+            }.getOrNull() == CoreCallResult.Accepted
+            if (!admitted) diagnostics?.invoke("agent_send_will_submit_unavailable", mapOf("reason" to "admission_unavailable"))
         }
         // Source observation is independent of selected.operation,
         // bootstrap, history prefetch, and native index preparation.
@@ -4677,40 +6644,25 @@ class AgentCenterPresenter(
         // A foreign cancellation (closing the ingestion connection
         // cancels its pending requests) is an unavailable frontier,
         // exactly as a missed read is; only the action's own propagates.
-        val frontier = agentOptionalRead(unavailable = { failure ->
+        val observed = agentOptionalRead(unavailable = { failure ->
             diagnostics?.invoke("agent_send_frontier_unavailable", AgentIngestionDiagnostics.failure(failure))
-            unavailable
+            null
         }) {
             withTimeoutOrNull(2_000) {
-                if (source == null) return@withTimeoutOrNull unavailable
-                val context = freshAuthority.coreBinding
-                val (host, connection) = nativeConnection(endpoint, context.optInt("agentPID", -1).takeIf { it > 1 },
-                    context.optJSONObject("incarnation")?.optString("rawValue") ?: "")
-                val existing = host.threads[detail.row.key]?.handle
-                val handle = existing ?: run {
-                    val nativeLocator = source.provider in setOf("codex", "opencode") && source.transcriptRef.startsWith("native:")
-                    val resolved = connection.request(JSONObject().put("kind", "resolve").put("provider", source.provider)
-                        .put(if (nativeLocator) "nativeSessionID" else "transcriptRef",
-                            if (nativeLocator) source.transcriptRef.removePrefix("native:") else source.transcriptRef))
-                    check(resolved.end.optString("provider") == leaseProvider &&
-                        resolved.end.optString("sessionID") == leaseThread.getString("providerSessionID")) { "contextIdentityConflict" }
-                    resolved.end.getString("thread")
-                }
-                val reply = connection.request(JSONObject().put("kind", "receipt.frontier").put("thread", handle)
-                    .put("actionID", lease.getString("token")), timeoutMillis = 2_000)
-                requireCurrentNativeConnection(host, connection)
-                val observed = reply.end.getJSONObject("frontier")
-                check(observed.optString("actionID").equals(lease.getString("token"), ignoreCase = true) &&
-                    observed.optString("serviceEpoch") == connection.epoch && observed.optString("provider") == leaseProvider &&
-                    observed.optString("providerSessionID") == leaseThread.getString("providerSessionID")) { "staleBinding" }
-                observed
-            } ?: unavailable
+                observeReceiptFrontier(endpoint, leasedBinding, detail.row.key, leaseProvider, freshAuthority.coreBinding, lease.getString("token"))
+            }
         }
         // Arming precedes the final process/composer proof so a fast
         // receipt cannot be missed; nothing has been written yet, so a
         // baseline that cannot be armed is a clean refusal.
+        val receiptSourceCurrent = observed?.sourceIsCurrent ?: {
+            source == null || isSearchSourceCurrent(endpoint, detail.row.key, source)
+        }
+        if (observed?.isCurrent?.invoke() == false || !receiptSourceCurrent()) {
+            return refuse("receipt_baseline_unavailable", AgentNotSentReason.RECEIPT_UNAVAILABLE, null, false)
+        }
         val armed = try {
-            outgoingPhase("armOutgoing", frontier)
+            outgoingPhase("armOutgoing", observed?.frontier ?: unavailable)
             outgoingPhase("outgoingDispatched")
             true
         } catch (failure: Exception) {
@@ -4739,9 +6691,11 @@ class AgentCenterPresenter(
             override fun assessEmptyComposer(observation: com.bambouville.tessera.agent.platform.AgentTerminalObservation) =
                 composer(observation, requireEmpty = true)
             override fun insertion() = SharedAgentComposerEvidence.insertion(leaseProvider, text)
-            override fun writeRefusal() = preWriteRefusal()?.also { refusal ->
+            override fun writeRefusal(): AgentNotSentReason? {
+                val refusal = preWriteRefusal() ?: if (receiptSourceCurrent()) return null else AgentNotSentReason.RECEIPT_UNAVAILABLE
                 diagnostics?.invoke("agent_composer_guard_refused", mapOf("stage" to "before_insert",
                     "reason" to refusal.code, "written" to "false"))
+                return refusal
             }
             override suspend fun write(input: ByteArray) = endpoint.sendInput(leasedBinding, input).also {
                 if (it is AgentEndpointResult.Success) sendTiming("text_write_ack")
@@ -4761,8 +6715,11 @@ class AgentCenterPresenter(
                     ensureActionActive()
                     preWriteFailure()?.let { return it }
                     val key = if (leaseProvider == "codex" && pending.kind == "queue") AgentSemanticKey.TAB else AgentSemanticKey.RETURN
+                    noteWillSubmit()
                     return endpoint.sendSemanticKey(leasedBinding, key).also {
-                        if (it is AgentEndpointResult.Success) sendTiming("submit_key_ack")
+                        if (it is AgentEndpointResult.Success) {
+                            sendTiming("submit_key_ack")
+                        }
                     }
                 }
                 // Claude reads each attached image before it shows the marker.
@@ -4789,18 +6746,23 @@ class AgentCenterPresenter(
                 val key = if (safeAfter == Assessment.TAB) AgentSemanticKey.TAB else AgentSemanticKey.RETURN
                 ensureActionActive()
                 preWriteFailure()?.let { return it }
+                noteWillSubmit()
                 val sent = endpoint.sendSemanticKey(leasedBinding, key)
-                if (sent !is AgentEndpointResult.Success) return sent
-                sendTiming("submit_key_ack")
+                if (sent is AgentEndpointResult.Success) sendTiming("submit_key_ack")
                 // Claude can swallow Return while reading an image.
                 // Shared presence recognizes the rendered markers too.
-                if (claudeImages && !literalImagePathsOnly && awaitObservation(endpoint, leasedBinding,
+                if (!claudeImages || literalImagePathsOnly) return sent
+                return agentVerifySubmissionDeparture(sent) { noteRetained ->
+                    awaitObservation(endpoint, leasedBinding,
                         attempts = 40, beforeInspect = { currentInputTarget() }) { after ->
-                        agentComposerDeparted(after, SharedAgentComposerEvidence.assess(leaseProvider,
+                        if (!after.authoritative || after.truncated || !after.binding.sameRouteAs(leasedBinding)) return@awaitObservation false
+                        val assessment = SharedAgentComposerEvidence.assess(leaseProvider,
                             after.visibleTail.decodeToString(), after.currentCursorLine, text, pending.kind == "queue",
-                            cursorRow = after.cursorRow))
-                    } == null) return AgentEndpointResult.Failed("verificationFailed")
-                return sent
+                            cursorRow = after.cursorRow)
+                        if (assessment == Assessment.RETURN || assessment == Assessment.TAB) noteRetained()
+                        agentComposerDeparted(after, assessment)
+                    } != null
+                }
             }
         }, writes, knownEditor = leaseProvider in setOf("codex", "claude"), policy = refresh.remainingPolicy(preflightPolicy),
             bypassComposerVerification = pending.bypassComposerVerification)
@@ -4813,6 +6775,7 @@ class AgentCenterPresenter(
                 return refuse(when (delivery.reason) {
                     AgentNotSentReason.ROUTE_CHANGED -> "staleBinding"
                     AgentNotSentReason.TERMINAL_DRAFT -> "terminal_has_unsent_draft"
+                    AgentNotSentReason.RECEIPT_UNAVAILABLE -> "receipt_baseline_unavailable"
                     AgentNotSentReason.UNSUPPORTED_INPUT -> "invalid_input"
                     else -> "terminal_input_not_ready"
                 }, delivery.reason, delivery.attempts, delivery.canSkipComposerVerification(leaseProvider))
@@ -5012,6 +6975,10 @@ class AgentCenterPresenter(
         bindingToken: String? = agentLeaseThreadKey(lease)?.let { key -> lease.optJSONObject("binding")?.tokenKey(key)?.let(bindingTokens::get) },
         threadKey: String? = agentLeaseThreadKey(lease),
     ) {
+        val completion = threadKey?.let(pendingActions::get)?.takeIf {
+            it.leaseToken == lease.optString("token") && it.kind == lease.optString("action") &&
+                agentLeaseThreadKey(lease) == it.threadKey
+        }?.completion
         releasePendingAction(lease, threadKey)
         diagnostics?.invoke("agent_action_finished", mapOf("action" to lease.optString("action"), "result" to code))
         agentActionResultNotice(code)?.let { mutableState.value = mutableState.value.copy(notice = it) }
@@ -5020,10 +6987,12 @@ class AgentCenterPresenter(
         // a stale result over the generic command channel.
         if (bindingToken == null) {
             mutableState.value = mutableState.value.copy(notice = "Terminal action proof is unavailable")
+            completion?.complete(ChangesetReviewDelivery.Unconfirmed)
             return
         }
-        forward(JSONObject().put("v", 1).put("kind", "result").put("bindingToken", bindingToken).put("lease", lease)
+        val accepted = forward(JSONObject().put("v", 1).put("kind", "result").put("bindingToken", bindingToken).put("lease", lease)
             .putOpt("resultOutcome", agentActionResultOutcome(lease.optString("action"), code)))
+        completion?.complete(if (code == "success" && accepted) ChangesetReviewDelivery.Delivered else ChangesetReviewDelivery.Unconfirmed)
     }
 
     private fun releasePendingAction(lease: JSONObject, threadKey: String?) {
@@ -5051,6 +7020,13 @@ class AgentCenterPresenter(
         attempts: Int? = null,
         bindingToken: String? = actionBindingTokens[lease.optString("token")] ?: pendingActions[detail.row.key]?.bindingToken,
     ) {
+        pendingActions[detail.row.key]?.takeIf { it.leaseToken == lease.optString("token") }?.let { review ->
+            val provider = detail.row.providerID.ifEmpty {
+                lease.optJSONObject("threadID")?.optJSONObject("providerID")?.optString("rawValue").orEmpty()
+            }
+            noteReviewSendRefusal(review, agentNotSentNotice(reason, agentNoticeProviderName(provider, detail.row.provider), AgentUnsentDraft.NONE))
+            review.completion?.complete(ChangesetReviewDelivery.NotDelivered)
+        }
         val action = lease.optString("action")
         val currentRuntime = runtime
         if (!enabled || currentRuntime == null || currentRuntime !== actionRuntime) {
@@ -5206,6 +7182,7 @@ class AgentCenterPresenter(
     }
 
     private fun cancelProjectionReads() {
+        cardHandleJobs.values.forEach(Job::cancel); cardHandleJobs.clear()
         initialPrefetchJobs.keys.toList().forEach(::cancelInitialPrefetch)
         pendingProjectionRefreshes.clear()
         pendingHistoryRequests.clear()
@@ -5217,19 +7194,38 @@ class AgentCenterPresenter(
         // old demand or remove a replacement job installed after foregrounding.
         val retired = projectionJobs.values.toList()
         projectionJobs.clear()
+        val firstRetries = firstProjectionRetryJobs.toMap()
+        firstProjectionRetryJobs.clear()
+        // Only interrupted ladders may resume. Exhausted tokens still require
+        // accepted lifecycle progress before Core grants another budget.
+        firstRetries.keys.forEach { firstProjectionRetryTokens.remove(it) }
         retired.forEach(Job::cancel)
+        firstRetries.values.forEach(Job::cancel)
         mutableState.value = mutableState.value.copy(loadingTranscriptThreads = emptySet())
     }
 
     private fun deactivate() {
+        reconnectDemand = AgentReconnectDemand()
+        mutableReconnectSessionIds.value = emptySet()
         mutablePaneAgentProviders.value = emptyMap()
+        mutablePaneThreads.value = emptyMap()
         cancelPromptObservations()
+        titleGenerationJob?.cancel()
+        stopWarmPasses()
+        synchronized(recentOpens) { recentOpens.clear() }
+        pressureBlocked.clear()
         cancelProjectionReads()
         closeIngestionHosts()
         readRetryFailures.clear()
         ingestionScopes.clear()
         attachmentSelection = null
         attachmentJobs.values.toList().forEach(Job::cancel); attachmentJobs.clear()
+        pendingActions.values.forEach { pending ->
+            val mayHaveWritten = pending.leaseToken?.let { actionJobs[it]?.writes?.mayHaveWritten != false } == true
+            pending.completion?.complete(if (mayHaveWritten) ChangesetReviewDelivery.Unconfirmed else ChangesetReviewDelivery.NotDelivered)
+        }
+        reviewPlanDeadlines.values.forEach(Job::cancel); reviewPlanDeadlines.clear()
+        abandonedActionRequests.clear()
         actionJobs.values.forEach { it.job.cancel() }; actionJobs.clear()
         notSentLedger.clear()
         invalidateSendAnyway()
@@ -5239,7 +7235,10 @@ class AgentCenterPresenter(
         promptAnswerChecks.values.forEach { it.cancel() }; promptAnswerChecks.clear()
         readerPlaceChecks.values.forEach { it.cancel() }; readerPlaceChecks.clear()
         readerPlaces.clear(); viewportAnchors.clear()
-        synchronized(presentationHoldLock) { presentationHolds.clear(); heldDetails.clear() }
+        synchronized(presentationHoldLock) { presentationHolds.clear(); heldDetails.clear(); presentedTranscriptPositions.clear() }
+        presentationHoldDeadlines.values.forEach(Job::cancel); presentationHoldDeadlines.clear()
+        presentationHoldDeadlineDueTimes.clear()
+        visibleTranscriptBounds.clear()
         synchronized(questionInputLock) { questionInputs.clear(); questionScreens.clear() }
         observer?.cancel(); observer = null
         sessionObserver?.cancel(); sessionObserver = null
@@ -5253,7 +7252,7 @@ class AgentCenterPresenter(
         retiredOwnerThreads.clear()
         retiredObservationTokens.clear()
         endedConversations.clear()
-        endpointObservers.values.forEach(Job::cancel); endpointObservers.clear()
+        endpointObservers.values.forEach { it.second.cancel() }; endpointObservers.clear()
         tierACandidateJobs.values.forEach(Job::cancel); tierACandidateJobs.clear()
         tierACandidateBindings.forEach { (key, binding) -> removeTierACandidates(key, binding) }
         tierACandidateBindings.clear(); tierACandidates.clear()
@@ -5262,13 +7261,17 @@ class AgentCenterPresenter(
         latestPromptLifecycleSequence.clear(); latestPromptLifecycleNanos.clear()
         pendingTerminalReads.clear()
         directoryProofs.clear(); acknowledgedRecords.clear(); persistedCompletionKeys.clear(); acknowledgedCompletionEpochs.clear()
-        searchJob?.cancel(); searchJob = null; projectionSources.clear()
+        cancelSearchWork()
+        unsupportedPromptScan = null
+        promptScanMarks.clear()
+        projectionSources.clear()
         presentedSearchNeedle = ""; presentedSearchResults = JSONArray()
         bindingTokens.clear(); threadOwners.clear(); pendingActions.clear(); pendingActionRequests.clear(); actionBindingTokens.clear()
         actionRequestOrderReliable.set(true); lastRuntimeEventGeneration = 0L
-        candidateActionsInFlight.clear(); deliveredAttention.clear(); runtime = null
+        candidateActionsInFlight.clear(); runtime = null
         pendingLaunch = null; pendingLifecycleLaunches.clear()
         attentionNotifier?.withdrawAll()
+        deliveredAttention.clear(); inFlightAttention.clear()
         SharedAgentMarkdown.clearCache()
         coordinator.resetRuntime()
         mutableState.value = AgentCenterUiState(loading = false, unavailableReason = "Agent Center is disabled")
@@ -5314,6 +7317,8 @@ class AgentCenterPresenter(
         val composerRetryGeneration: Long = 0,
         val retryDraftSnapshot: String? = null,
         val retryDraftRemainder: String? = null,
+        val completion: CompletableDeferred<ChangesetReviewDelivery>? = null,
+        val beforeWrite: (suspend (String) -> Unit)? = null,
     ) {
         @Volatile var leaseToken: String? = null
     }
@@ -5343,7 +7348,11 @@ class AgentCenterPresenter(
         val transcriptRef: String,
         val bindingToken: String,
         val hostObservation: Boolean = false,
-    )
+    ) {
+        fun sameTranscriptAs(other: ProjectionSource): Boolean =
+            endpointKey == other.endpointKey && binding.sameRouteAs(other.binding) && bindingToken == other.bindingToken &&
+                provider == other.provider && transcriptRef == other.transcriptRef && hostObservation == other.hostObservation
+    }
 
     private data class TierCEndpointConformance(
         val binding: AgentEndpointBinding,
@@ -5360,6 +7369,8 @@ class AgentCenterPresenter(
         /** The registration that supplied the proof, never a replacement with the same key. */
         val endpoint: AgentSessionEndpoint? = null,
     ) {
+        fun wasReplacedBy(current: AgentSessionEndpoint) = endpointKey == current.key && endpoint != null && endpoint !== current
+
         // The lookup key is not JSON: retain the structured snapshot separately
         // so projection/search can recover the proved PID and incarnation.
         val canonicalBinding: String get() = JSONObject(coreBindingJSON).tokenKey()
@@ -5477,6 +7488,13 @@ internal const val AGENT_SEARCH_HOST_RESULTS = 100
 internal const val AGENT_SEARCH_HOSTS = 4
 /** One connection request waits at most this long (`request`'s bound). */
 private const val AGENT_SEARCH_REQUEST_MILLIS = 15_000L
+/** Active time for a whole prompt scan, excluding waits for foreground pages. */
+private const val AGENT_PROMPT_SCAN_MILLIS = 120_000L
+private val PROMPT_SCAN_RETRY_DELAYS = listOf(1_000L, 3_000L, 10_000L, 30_000L)
+private const val MAX_NATIVE_SUBSCRIPTIONS = 64
+private const val AGENT_PROMPT_CACHE_THREADS = 32
+private const val AGENT_PROMPT_LANDING_PAGES = 64
+private const val AGENT_PROMPT_LANDING_NANOS = 30_000_000_000L
 
 /**
  * The needle a search runs: the trimmed query, cut on a character (grapheme)
@@ -5625,6 +7643,9 @@ internal suspend fun runAgentHostSearch(
     }
     return AgentHostSearchOutcome(results, paged, incomplete)
 }
+private const val WARM_PASS_NANOS = 20_000_000_000L
+private const val MAX_INGESTION_RELAYS = 3
+private const val MAX_RETAINED_WINDOWS = 4
 private const val TIER_A_REFRESH_MILLIS = 2_000L
 private const val OCCUPANCY_REFRESH_MILLIS = 5_000L
 /** Transcript items a thread snapshot may hold and still map on Main. */
@@ -5940,6 +7961,7 @@ internal data class AgentLivePromptWatchSnapshot(
     val lifecycleNanos: Long?,
     val lifecycleSequence: Long?,
     val deliveryGeneration: Long?,
+    val surfaceVisible: Boolean = true,
 ) {
     fun elapsedMillis(now: Long): Long = lifecycleNanos?.let { (now - it) / 1_000_000 } ?: 3_000
     fun shouldWatch(now: Long): Boolean = watch || elapsedMillis(now) < 1_500 || displayed
@@ -5985,6 +8007,10 @@ internal suspend fun watchAgentLivePrompt(
         }
         // Check for a newer frame every fast tick even in the slow phase, so
         // that frame restarts the cadence at once, as on iOS.
+        if (elapsed >= 2_000 && !after.surfaceVisible && !after.displayed) {
+            pause(5_000)
+            continue
+        }
         var ticks = if (elapsed < 2_000) 1 else 4
         while (ticks-- > 0) {
             pause(250)

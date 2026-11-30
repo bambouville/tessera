@@ -1,0 +1,1124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tessera — document review</title>
+<style>
+  @font-face{font-family:"JetBrains Mono";
+    src:url("../../../SharedAssets/fonts/font/jetbrains_mono.ttf") format("truetype");
+    font-weight:100 800;font-display:swap}
+  :root{
+    --bg:#000; --panel:#0A0A0A; --input:#141414; --input-soft:#1C1C1E;
+    --fg:#FFF; --fg-muted:rgba(235,235,245,.60); --fg-dim:rgba(235,235,245,.35); --fg-faint:rgba(235,235,245,.18);
+    --accent:#5B9FFF; --accent-soft:rgba(91,159,255,.14);
+    --green:#30D158; --green-soft:rgba(48,209,88,.10);
+    --red:#FF453A; --red-soft:rgba(255,69,58,.10);
+    --amber:#FF9F0A; --amber-soft:rgba(255,159,10,.14);
+    --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.14);
+    --mono:"JetBrains Mono",ui-monospace,"SF Mono",Menlo,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{background:#17181b;font-family:var(--mono);color:var(--fg);-webkit-font-smoothing:antialiased}
+  body{padding-bottom:90px}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+  b{font-weight:500}
+  button{font-family:var(--mono);cursor:pointer}
+
+  /* ---------- page furniture ---------- */
+  .masthead{padding:48px 0 6px}
+  .kick{font-size:10px;letter-spacing:1.4px;text-transform:uppercase;color:var(--fg-dim)}
+  .masthead h1{font-size:26px;font-weight:500;letter-spacing:.2px;margin-top:10px}
+  .lead{font-size:12.5px;line-height:1.78;color:#9a9aa2;margin-top:14px;max-width:880px}
+  .lead b{color:#d5d5dc}
+  .sec{margin-top:44px}
+  .sec-h{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--fg-dim);padding-bottom:10px;
+         border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px}
+  .sec-h .r{margin-left:auto;text-transform:none;letter-spacing:0;color:var(--fg-dim)}
+  .cap{font-size:11px;line-height:1.7;color:#9a9aa2;margin-top:12px;max-width:880px}
+  .cap b{color:#d5d5dc}
+
+  .specbar{display:flex;flex-wrap:wrap;margin-top:18px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--panel)}
+  .specbar > div{flex:1;min-width:190px;padding:12px 16px;border-right:1px solid var(--border)}
+  .specbar > div:last-child{border-right:0}
+  .specbar .k{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim)}
+  .specbar .v{font-size:12.5px;color:var(--fg);margin-top:5px}
+  .specbar .n{font-size:10px;color:var(--fg-dim);margin-top:4px;line-height:1.55}
+
+  /* open questions */
+  .oq{margin-top:18px;border:1px solid rgba(255,159,10,.35);border-radius:10px;background:rgba(255,159,10,.05);padding:14px 16px}
+  .oq h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--amber);font-weight:500}
+  .oq ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:10px 26px}
+  .oq li{font-size:11.5px;line-height:1.6;color:#d5d5dc;padding-left:28px;position:relative}
+  .oq li .n{position:absolute;left:0;top:1px}
+  .oq li span.o{display:block;color:#9a9aa2;font-size:10.5px;margin-top:3px}
+  .oq li span.o b{color:var(--amber);font-weight:400}
+  .qn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:9px;
+      border:1px dashed var(--amber);color:var(--amber);font-size:10px;background:#17181b;flex:none}
+  .qm{position:absolute;z-index:30}
+  .qbox{outline:1px dashed rgba(255,159,10,.7);outline-offset:3px;border-radius:6px}
+
+  /* ---------- device frames ---------- */
+  .boards{display:flex;flex-wrap:wrap;gap:26px;margin-top:18px;align-items:flex-start}
+  .board .lbl{font-size:10px;color:var(--fg-dim);margin-bottom:8px;letter-spacing:.4px;line-height:1.5;min-height:30px}
+  .board.ph{width:320px}
+  .dev{position:relative;background:var(--bg);border:1px solid var(--border-strong);overflow:hidden}
+  .ipad{width:1132px;height:800px;border-radius:26px}
+  .phone{width:320px;height:680px;border-radius:38px}
+  .droid{width:320px;height:680px;border-radius:26px}
+
+  .topbar{height:28px;display:flex;align-items:center;padding:0 16px;font-size:10px;color:var(--fg-dim);border-bottom:1px solid var(--border);gap:8px}
+  .topbar .mid{margin:0 auto;display:flex;align-items:center;gap:6px;color:var(--fg-muted)}
+  .dot{width:6px;height:6px;border-radius:3px;background:var(--green);display:inline-block}
+  .dot.a{background:var(--amber)} .dot.b{background:var(--accent)}
+
+  .ipad .body{display:grid;grid-template-columns:188px minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:calc(100% - 28px)}
+  .side{border-right:1px solid var(--border);background:rgba(210,210,214,.05);display:flex;flex-direction:column}
+  .side .h{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:14px 14px 6px}
+  .side .s{padding:8px 14px;font-size:11px;color:var(--fg-muted);display:flex;align-items:center;gap:8px}
+  .side .s small{display:block;color:var(--fg-dim);font-size:9px;margin-top:2px}
+  .side .nav{margin-top:auto;border-top:1px solid var(--border);display:flex}
+  .side .nav div{flex:1;text-align:center;padding:12px 0 14px;font-size:9.5px;color:var(--fg-dim)}
+  .side .nav div.on{color:var(--fg)}
+  .main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+
+  .tabs{height:44px;display:flex;align-items:center;gap:6px;padding:0 10px;border-bottom:1px solid var(--border)}
+  .tab{height:34px;display:flex;align-items:center;gap:7px;padding:0 12px;border-radius:8px;font-size:11px;color:var(--fg-muted);white-space:nowrap}
+  .tab small{font-size:9px;color:var(--fg-dim)}
+  .tab.on{background:var(--input);color:var(--fg);border:1px solid var(--border)}
+  .tab .u{width:5px;height:5px;border-radius:3px;background:var(--accent)}
+  .glyph{font-family:var(--sans);font-size:12px;color:var(--fg-muted)}
+  .tabs .sp{margin-left:auto;display:flex;gap:14px;padding-right:6px}
+
+  .addr{height:44px;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--border)}
+  .addr .field{flex:1;height:30px;border-radius:7px;background:var(--input);border:.5px solid var(--border);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:11px;color:var(--fg-muted);min-width:0;white-space:nowrap;overflow:hidden}
+  .addr .field b{color:var(--fg);font-weight:400}
+  .seg{display:flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;flex:none}
+  .seg button{background:transparent;border:0;color:var(--fg-muted);font-size:10.5px;padding:7px 11px}
+  .seg button.on{background:var(--input-soft);color:var(--fg)}
+  .seg button + button{border-left:1px solid var(--border)}
+
+  .cs{flex:1;display:grid;grid-template-columns:272px minmax(0,1fr);grid-template-rows:minmax(0,1fr);min-height:0}
+  .files{border-right:1px solid var(--border);overflow:auto}
+  .fh{padding:10px 12px;font-size:10px;color:var(--fg-dim);display:flex;gap:8px;border-bottom:1px solid var(--border);white-space:nowrap}
+  .g{color:var(--green)} .r{color:var(--red)} .am{color:var(--amber)} .ac{color:var(--accent)}
+  .frow{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:11px;border-bottom:1px solid var(--border);cursor:pointer;min-height:44px}
+  .frow.on{background:var(--input)}
+  .frow .st{width:12px;text-align:center;font-size:10px;color:var(--fg-dim);flex:none}
+  .frow .st.A,.frow .st.U{color:var(--green)} .frow .st.D{color:var(--red)} .frow .st.M{color:var(--amber)} .frow .st.R{color:var(--accent)}
+  .frow .p{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fg)}
+  .frow .p i{font-style:normal;color:var(--fg-dim)}
+  .frow .p small{display:block;font-size:9px;color:var(--fg-dim);margin-top:2px}
+  .frow .c{font-size:9.5px;white-space:nowrap;flex:none}
+  .badge{font-size:9px;color:var(--accent);border:1px solid rgba(91,159,255,.4);border-radius:8px;padding:1px 6px;flex:none}
+  .chk{width:16px;height:16px;border-radius:8px;border:1px solid var(--border-strong);flex:none;display:flex;align-items:center;justify-content:center;font-size:9px;color:transparent;font-family:var(--sans)}
+  .chk.on{border-color:var(--fg-dim);color:var(--fg-muted)}
+
+  .diff{display:flex;flex-direction:column;min-width:0;min-height:0}
+  .dh{display:flex;align-items:center;gap:10px;padding:0 12px;height:40px;background:var(--input);border-bottom:1px solid var(--border);font-size:11px;color:var(--fg-muted);white-space:nowrap;flex:none}
+  .dh .path{overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .dh .sp{margin-left:auto;display:flex;gap:12px;align-items:center;font-size:10px;color:var(--fg-dim)}
+  .pill{border:1px solid var(--border);border-radius:11px;padding:3px 9px;font-size:10px;color:var(--fg-muted);background:transparent}
+  .pill.on{color:var(--fg);border-color:var(--border-strong)}
+  .rows{overflow:auto;flex:1;padding:6px 0;font-size:11px}
+  .ln{display:flex;align-items:baseline;line-height:1.75;cursor:pointer;position:relative;white-space:pre}
+  .ln .no{width:38px;text-align:right;color:var(--fg-dim);padding-right:6px;flex:none;font-size:10px;user-select:none}
+  .ln .mk{width:18px;text-align:center;flex:none}
+  .ln .tx{padding-right:16px}
+  .ln.add{background:var(--green-soft);color:var(--green)}
+  .ln.del{background:var(--red-soft);color:var(--red)}
+  .ln.ctx{color:var(--fg-muted)}
+  .ln.hunk{background:var(--input);color:var(--fg-dim);cursor:default;padding:1px 0}
+  .ln.sel{box-shadow:inset 2px 0 0 var(--accent);background:var(--accent-soft)}
+  .ln.sel.add,.ln.sel.del{background:var(--accent-soft)}
+  .wrapx .ln{white-space:pre-wrap;word-break:break-word}
+  .note{margin:6px 12px 8px 62px;border:1px solid var(--border);border-radius:9px;background:var(--panel);padding:9px 11px;font-size:11px;line-height:1.6;color:var(--fg);white-space:normal;max-width:620px}
+  .note .who{font-size:9.5px;color:var(--fg-dim);display:flex;gap:8px;margin-bottom:4px}
+  .note .who .x{margin-left:auto;cursor:pointer}
+  .comp{margin:6px 12px 8px 62px;border:1px solid var(--border-strong);border-radius:9px;background:var(--input);padding:9px 11px;max-width:620px;white-space:normal}
+  .comp .q{font-size:9.5px;color:var(--fg-dim);margin-bottom:6px}
+  .comp textarea{width:100%;background:transparent;border:0;outline:0;color:var(--fg);font-family:var(--mono);font-size:11px;line-height:1.6;resize:none;height:38px}
+  .comp .bt{display:flex;gap:8px;justify-content:flex-end;margin-top:6px;align-items:center}
+  .comp .hint{margin-right:auto;font-size:9.5px;color:var(--fg-dim)}
+  .btn{border:1px solid var(--border-strong);background:transparent;color:var(--fg);border-radius:8px;font-size:10.5px;padding:7px 12px;min-height:30px}
+  .btn.p{background:var(--fg);color:#000;border-color:var(--fg)}
+  .btn.q{color:var(--fg-muted);border-color:var(--border)}
+  .collapsed{margin:14px 12px;border:1px dashed var(--border-strong);border-radius:9px;padding:14px;font-size:11px;color:var(--fg-muted);line-height:1.7;white-space:normal}
+
+  .rbar{height:52px;border-top:1px solid var(--border);display:flex;align-items:center;gap:12px;padding:0 14px;font-size:11px;color:var(--fg-muted);flex:none;background:var(--panel)}
+  .rbar .to{display:flex;align-items:center;gap:6px;border:1px solid var(--border);border-radius:12px;padding:4px 10px;font-size:10px}
+  .rbar .sp{margin-left:auto;display:flex;gap:10px;align-items:center}
+
+  .sheet{position:absolute;inset:0;background:rgba(0,0,0,.55);display:none;align-items:center;justify-content:center;z-index:40}
+  .sheet.on{display:flex}
+  .card{width:620px;max-height:86%;display:flex;flex-direction:column;background:#0f0f10;border:1px solid var(--border-strong);border-radius:14px;overflow:hidden}
+  .card .ch{padding:14px 16px;font-size:12px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)}
+  .card .ch .x{margin-left:auto;color:var(--fg-dim);cursor:pointer;font-family:var(--sans)}
+  .card .cb{padding:14px 16px;overflow:auto}
+  .card label{font-size:9.5px;letter-spacing:.8px;text-transform:uppercase;color:var(--fg-dim);display:block;margin:0 0 6px}
+  .msg{background:var(--input);border:1px solid var(--border);border-radius:9px;padding:11px 12px;font-size:10.5px;line-height:1.65;color:var(--fg-muted);white-space:pre-wrap;word-break:break-word}
+  .ov{width:100%;background:var(--input);border:1px solid var(--border);border-radius:9px;padding:9px 11px;color:var(--fg);font-family:var(--mono);font-size:11px;line-height:1.6;resize:none;height:54px;outline:0;margin-bottom:14px}
+  .card .cf{padding:12px 16px;border-top:1px solid var(--border);display:flex;align-items:center;gap:10px;font-size:10px;color:var(--fg-dim)}
+  .card .cf .sp{margin-left:auto;display:flex;gap:8px}
+  .toast{position:absolute;left:50%;bottom:70px;transform:translateX(-50%);background:#1c1c1e;border:1px solid var(--border-strong);border-radius:16px;padding:8px 14px;font-size:10.5px;color:var(--fg);display:none;z-index:45;white-space:nowrap}
+  .toast.on{display:block}
+
+  /* ---------- phone ---------- */
+  .phone .topbar,.droid .topbar{padding:0 18px}
+  .pnav{height:44px;display:flex;align-items:center;gap:10px;padding:0 14px;border-bottom:1px solid var(--border);font-size:12px}
+  .pnav .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pnav small{display:block;font-size:9px;color:var(--fg-dim);margin-top:1px}
+  .pbody{position:absolute;top:72px;left:0;right:0;bottom:0;display:flex;flex-direction:column}
+  .phone .rows,.droid .rows{font-size:10px}
+  .phone .ln .no,.droid .ln .no{width:26px;font-size:9px}
+  .phone .ln .mk,.droid .ln .mk{width:12px}
+  .phone .note,.droid .note,.phone .comp{margin-left:12px;font-size:10.5px}
+  .pbar{border-top:1px solid var(--border);display:flex;align-items:center;gap:8px;padding:0 12px;height:52px;font-size:10.5px;color:var(--fg-muted);background:var(--panel);flex:none}
+  .pbar .sp{margin-left:auto;display:flex;gap:8px;align-items:center}
+  .tabbar{height:58px;border-top:1px solid var(--border);display:flex;flex:none}
+  .tabbar div{flex:1;text-align:center;font-size:8.5px;color:var(--fg-dim);padding-top:12px}
+  .tabbar div.on{color:var(--fg)}
+  .kb{height:216px;background:#101011;border-top:1px solid var(--border);padding:8px 4px;display:flex;flex-direction:column;gap:7px;flex:none}
+  .kb div{display:flex;gap:5px;justify-content:center}
+  .kb span{height:34px;flex:1;max-width:28px;border-radius:5px;background:#2a2a2d}
+  .kb .w span{max-width:none}
+  .dock{border-top:1px solid var(--border-strong);background:var(--input);padding:8px 12px;flex:none}
+  .dock .q{font-size:9px;color:var(--fg-dim);margin-bottom:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .dock .in{font-size:10.5px;line-height:1.55;color:var(--fg);min-height:32px}
+  .dock .bt{display:flex;justify-content:flex-end;gap:8px;margin-top:6px}
+  .caret{display:inline-block;width:1px;height:12px;background:var(--accent);vertical-align:-2px;margin-left:1px}
+
+  /* agent center entry */
+  .thread{padding:12px 14px;font-size:11px;line-height:1.7;color:var(--fg-muted)}
+  .bub{border:1px solid var(--border);border-radius:10px;background:var(--input);padding:10px 12px;margin-top:10px}
+  .bub .row{display:flex;align-items:center;gap:9px;font-size:10.5px}
+  .bub .row .sp{margin-left:auto}
+  .ed{margin-top:8px;border:1px solid var(--border);border-radius:8px;padding:7px 9px;font-size:10px;color:var(--fg-muted);display:flex;gap:8px}
+  .ed .sp{margin-left:auto}
+  .trow{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--border);font-size:11px}
+  .trow small{display:block;font-size:9px;color:var(--fg-dim);margin-top:2px}
+  .trow .sp{margin-left:auto;font-size:9.5px;white-space:nowrap}
+
+  /* states */
+  .states{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:18px}
+  .state{border:1px solid var(--border);border-radius:10px;background:var(--bg);overflow:hidden}
+  .state .v{height:118px;padding:12px;font-size:10.5px;line-height:1.65;color:var(--fg-muted);display:flex;flex-direction:column;justify-content:center;gap:6px}
+  .state .t{border-top:1px solid var(--border);padding:9px 12px;font-size:10px;color:#9a9aa2;line-height:1.55;background:var(--panel)}
+  .state .t b{color:#d5d5dc;display:block;margin-bottom:2px}
+
+  .how{margin-top:18px;border:1px solid var(--border);border-radius:10px;background:var(--panel);overflow:hidden}
+  .how div{display:grid;grid-template-columns:210px 1fr;border-top:1px solid var(--border);font-size:11px;line-height:1.7}
+  .how div:first-child{border-top:0}
+  .how div b{padding:11px 14px;color:var(--fg);font-weight:400;border-right:1px solid var(--border)}
+  .how div span{padding:11px 14px;color:#9a9aa2}
+  .how code{color:var(--accent);font-family:var(--mono);font-size:10.5px}
+  /* working trees, pickers, entry points */
+  svg.i{width:1em;height:1em;flex:none;fill:none;stroke:currentColor;stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+  .wt{display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--border);background:var(--input);color:var(--fg);font-size:11px;white-space:nowrap}
+  .wt small{font-size:9.5px;color:var(--fg-dim)}
+  .live{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--fg-dim);flex:none}
+  .pop{position:absolute;z-index:35;top:36px;right:0;width:440px;background:#0f0f10;border:1px solid var(--border-strong);border-radius:12px;padding:8px;display:none;white-space:normal}
+  .pop.on{display:block}
+  .pop.up{top:auto;bottom:34px;left:0;right:auto;width:400px}
+  .pop .pt{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:8px 8px 6px}
+  .prow{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:8px;font-size:11px;color:var(--fg);cursor:pointer;min-height:44px}
+  .prow:hover,.prow.on{background:var(--input)}
+  .prow small{display:block;font-size:9.5px;color:var(--fg-dim);margin-top:2px}
+  .prow > div{min-width:0}
+  .prow .sp{margin-left:auto;font-size:9.5px;color:var(--fg-dim);white-space:nowrap;text-align:right}
+  .prow .ck{width:14px;color:var(--accent);font-family:var(--sans);font-size:11px;flex:none}
+  .pop .pf{border-top:1px solid var(--border);margin-top:6px;padding-top:6px}
+  .fsub{font-size:9px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);padding:14px 12px 7px;border-bottom:1px solid var(--border)}
+  .wtrow{display:flex;align-items:center;gap:8px;padding:9px 12px;font-size:11px;border-bottom:1px solid var(--border);cursor:pointer;min-height:44px;color:var(--fg)}
+  .wtrow > div{min-width:0}
+  .wtrow small{display:block;font-size:9px;color:var(--fg-dim);margin-top:2px}
+  .wtrow .sp{margin-left:auto;font-size:9.5px;color:var(--fg-dim);white-space:nowrap}
+  .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:11.5px;color:var(--fg-muted);text-align:center}
+  .empty small{font-size:10px;color:var(--fg-dim)}
+  .acoff .rbar{display:none}
+  .sw{border:1px solid var(--border-strong);border-radius:11px;padding:3px 10px;font-size:10px;color:var(--fg);background:transparent;text-transform:none;letter-spacing:0;margin-right:14px}
+  .boards.wrapb{flex-wrap:wrap}
+  .imenu{width:262px;border-radius:13px;background:rgba(36,36,38,.96);border:.5px solid var(--border-strong);overflow:hidden;font:15px var(--sans);color:var(--fg);margin:12px auto 0}
+  .imenu .mi{display:flex;align-items:center;min-height:44px;padding:0 16px;border-top:.5px solid var(--border)}
+  .imenu .mi:first-child{border-top:0}
+  .imenu .mi .g{margin-left:auto;font-size:15px;color:inherit}
+  .imenu .mi.new{background:rgba(91,159,255,.10)}
+  .imenu .mi.red{color:var(--red)}
+  .imenu .sepr{height:8px;background:rgba(0,0,0,.35);border-top:.5px solid var(--border)}
+  .fpanel{width:300px;height:100%;border-left:1px solid var(--border);background:rgba(210,210,214,.06);display:flex;flex-direction:column;margin-left:auto}
+  .fpanel .fp-h{height:44px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);font-size:11px;color:var(--fg-muted);white-space:nowrap;overflow:hidden}
+  .fpanel .fp-r{display:flex;align-items:center;gap:9px;padding:0 12px;min-height:40px;font-size:11px;border-bottom:1px solid var(--border);color:var(--fg)}
+  .fpanel .fp-r .sp{margin-left:auto;font-size:9.5px;color:var(--fg-dim)}
+  .fpanel .fp-r.chg{background:var(--accent-soft);min-height:44px}
+  /* views: unified / side by side, changes / full file, stepping through changes */
+  .vbar{display:flex;align-items:center;gap:10px;padding:0 12px;height:36px;border-bottom:1px solid var(--border);font-size:10px;color:var(--fg-dim);flex:none;white-space:nowrap;background:var(--panel)}
+  .vbar .seg button{padding:4px 10px;font-size:10px}
+  .vbar .sp{margin-left:auto;display:flex;align-items:center;gap:9px}
+  .vbar .glyph,.dh .glyph[id]{cursor:pointer}
+  .vbar .glyph{font-size:13px}
+  .kbd{display:inline-block;min-width:15px;text-align:center;border:1px solid var(--border-strong);border-radius:4px;padding:0 4px;font-size:9.5px;line-height:15px;color:var(--fg-muted)}
+  .ln.cur{box-shadow:inset 3px 0 0 var(--fg)}
+  .ln.cur.sel{box-shadow:inset 3px 0 0 var(--accent)}
+  .ln.gap{justify-content:center;color:var(--accent);background:var(--input);font-size:10px;padding:2px 0}
+  .sx{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .sx .ln{min-width:0;white-space:pre-wrap;word-break:break-word}
+  .sx .ln + .ln{border-left:1px solid var(--border)}
+  .ln.fill{background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(255,255,255,.04) 6px 7px);cursor:default}
+  .cs.nofiles{grid-template-columns:0 minmax(0,1fr)}
+  .cs.nofiles .files{display:none}
+  .keys{display:flex;flex-wrap:wrap;gap:7px 20px;font-size:10.5px;color:#9a9aa2;margin-top:10px;max-width:880px}
+  /* ---------- document review ---------- */
+  .dr{flex:1;display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:minmax(0,1fr);min-height:0}
+  .doc{overflow:auto;position:relative}
+  .page{position:relative;max-width:640px;margin:0 auto;padding:22px 48px 70px 30px;font-family:var(--sans);font-size:13.5px;line-height:1.65;color:#e4e4ea}
+  .page h1{font-size:22px;font-weight:600;margin:0 0 4px;color:#fff}
+  .page h2{font-size:15px;font-weight:600;margin:20px 0 6px;color:#fff}
+  .page p,.page li{margin:0 0 7px}
+  .page ol,.page ul{padding-left:22px;margin:0 0 8px}
+  .page code{font-family:var(--mono);font-size:11.5px;background:var(--input-soft);border-radius:4px;padding:1px 5px}
+  .page .meta{font-size:11.5px;color:var(--fg-dim);margin-bottom:8px}
+  .page table{border-collapse:collapse;font-size:12.5px;margin:8px 0}
+  .page td,.page th{border:1px solid var(--border-strong);padding:5px 14px;text-align:left}
+  .page th{color:var(--fg-muted);font-weight:500}
+  .page b{font-weight:600;color:#fff}
+  ::highlight(draft){background-color:rgba(91,159,255,.30)}
+  ::highlight(hot){background-color:rgba(91,159,255,.60)}
+  mark.hl{background:rgba(91,159,255,.30);color:inherit;border-radius:2px}
+  mark.sl{background:rgba(91,159,255,.45);color:inherit}
+  .pin{position:absolute;right:14px;width:20px;height:20px;border-radius:10px;background:var(--accent);color:#000;font:600 10.5px var(--mono);display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .selmenu{position:absolute;z-index:20;display:none;background:rgba(44,44,46,.98);border:.5px solid var(--border-strong);border-radius:9px;font:13px var(--sans);white-space:nowrap;color:#fff}
+  .selmenu.on{display:flex}
+  .selmenu span{padding:8px 13px;cursor:pointer}
+  .selmenu span + span{border-left:.5px solid var(--border-strong)}
+  .selmenu span.k{color:var(--accent);font-weight:600}
+  .rail{border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0;background:var(--panel)}
+  .rail .rh{height:36px;display:flex;align-items:center;padding:0 12px;font-size:9.5px;letter-spacing:1px;text-transform:uppercase;color:var(--fg-dim);border-bottom:1px solid var(--border);flex:none}
+  .rail .rl{overflow:auto;flex:1;padding:10px}
+  .rail .hint{font-size:10.5px;line-height:1.6;color:var(--fg-dim);padding:4px 2px 10px}
+  .cm{border:1px solid var(--border);border-radius:9px;background:var(--bg);padding:9px 10px;margin-bottom:9px;font-size:11px;line-height:1.55;cursor:pointer;color:var(--fg)}
+  .cm.hot{border-color:rgba(91,159,255,.7)}
+  .cm.new{border-color:var(--border-strong);background:var(--input);cursor:default}
+  .cm .hd{display:flex;align-items:center;gap:7px;font-size:9.5px;color:var(--fg-dim);margin-bottom:5px;white-space:nowrap}
+  .cm .hd .nb,.nb{width:16px;height:16px;border-radius:8px;background:var(--accent);color:#000;font-weight:600;font-size:9.5px;display:inline-flex;align-items:center;justify-content:center;flex:none}
+  .cm .hd .x{margin-left:auto;cursor:pointer}
+  .cm .qt{border-left:2px solid rgba(91,159,255,.6);padding-left:7px;color:var(--fg-muted);font-size:10.5px;margin-bottom:5px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .cm textarea{width:100%;background:transparent;border:0;outline:0;color:var(--fg);font:11px/1.55 var(--mono);resize:none;height:54px}
+  .cm .bt{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+  .cm .sent{font-size:9.5px;color:var(--green)}
+  .rbar .seg button{padding:5px 10px;font-size:10px}
+  .tool{display:flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:7px;border:1px solid var(--border);background:var(--input);color:var(--fg-muted);font-size:11px;white-space:nowrap;flex:none}
+  .tool.on{color:var(--accent);border-color:rgba(91,159,255,.45);background:var(--accent-soft)}
+  /* a page as the agent built it: its own light styling */
+  .web{background:#fff;color:#1d1d1f;font-family:var(--sans);font-size:12px;line-height:1.5;position:relative;overflow:hidden;padding:18px 44px 18px 22px}
+  .web h3{font-size:17px;font-weight:650}
+  .web .sub{color:#6e6e73;font-size:11px;margin-bottom:12px}
+  .web .cards{display:flex;gap:10px;margin-bottom:14px}
+  .web .cw{flex:1;border:1px solid #e3e3e8;border-radius:9px;padding:9px 11px}
+  .web .cw small{display:block;color:#6e6e73;font-size:10px}
+  .web .cw b{font-size:17px;font-weight:650;color:#1d1d1f}
+  .web .chart{display:flex;align-items:flex-end;gap:12px;height:104px;border:1px solid #e3e3e8;border-radius:9px;padding:12px 16px;margin-bottom:12px;position:relative}
+  .web .chart i{flex:1;background:#0a84ff;border-radius:3px 3px 0 0;display:block}
+  .web .picked{outline:2px dashed #0a84ff;outline-offset:3px}
+  .web mark{background:rgba(10,132,255,.22);color:inherit;border-radius:2px}
+  .web .wbtn{border:1px solid #d2d2d7;border-radius:7px;padding:5px 12px;font:12px var(--sans);background:#f5f5f7;color:#1d1d1f;margin-top:8px}
+  .web .pin{background:#0a84ff;color:#fff}
+  .emenu{position:absolute;display:flex;background:rgba(58,58,60,.98);border-radius:10px;font:12px var(--sans);color:#fff;white-space:nowrap;z-index:5}
+  .emenu span{padding:8px 11px}
+  .emenu span + span{border-left:.5px solid rgba(255,255,255,.18)}
+  .emenu span.k{font-weight:600}
+  .pdoc{flex:1;overflow:hidden;padding:14px 16px;font-family:var(--sans);font-size:12.5px;line-height:1.6;color:#e4e4ea;position:relative}
+  .pdoc h2{font-size:14px;font-weight:600;margin:12px 0 5px;color:#fff}
+  .pdoc h1{font-size:18px;font-weight:600;color:#fff;margin-bottom:4px}
+  .pdoc ol{padding-left:20px}
+  .pdoc li,.pdoc p{margin-bottom:6px}
+  .pdoc code{font-family:var(--mono);font-size:10.5px;background:var(--input-soft);border-radius:4px;padding:1px 4px}
+  .pdoc .nb{vertical-align:1px;margin-left:3px}
+  .json{background:var(--input);border:1px solid var(--border);border-radius:9px;padding:11px 12px;font-size:10.5px;line-height:1.6;color:var(--fg-muted);white-space:pre-wrap;word-break:break-word}
+  @media (max-width:1200px){ .ipadwrap{overflow-x:auto} .oq ol{grid-template-columns:1fr} .states{grid-template-columns:1fr 1fr} }
+  .dec{margin-top:18px;border:1px solid rgba(48,209,88,.3);border-radius:10px;background:rgba(48,209,88,.04);padding:14px 16px}
+  .dec h2{font-size:10px;letter-spacing:1.2px;text-transform:uppercase;color:var(--green);font-weight:500}
+  .dec ol{list-style:none;margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px 26px}
+  .dec li{font-size:11px;line-height:1.6;color:#c5c5cc}
+  .dec li b{color:var(--fg);font-weight:400}
+  .frame-fit{position:relative;max-width:100%;min-width:0;overflow:hidden}
+  .frame-fit > .dev{position:absolute;top:0;left:0}
+  .board{min-width:0;max-width:100%}
+  .boards{flex-wrap:wrap;overflow:visible}
+  .sec-h{flex-wrap:wrap;line-height:1.6}
+  .dec li,.oq li,.cap,.lead,.specbar .n{overflow-wrap:anywhere}
+  .oq li > .qn{position:absolute;left:0;top:1px}
+  @media(max-width:600px){
+    .wrap{padding:0 16px}.masthead{padding-top:28px}.masthead h1{font-size:23px}
+    .oq ol,.dec ol{grid-template-columns:1fr}.sec-h .r{margin-left:0;width:100%}
+    .specbar > div{min-width:100%;border-right:0;border-bottom:1px solid var(--border)}
+    .specbar > div:last-child{border-bottom:0}
+  }
+
+  .ipadwrap{max-width:100%;overflow:visible}
+  .delivery-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px;align-items:start}
+  .delivery-grid > div{min-width:0}.json,.msg{overflow-wrap:anywhere;min-width:0;font-family:var(--mono)}
+  .md-image figcaption{font:9px/1.5 var(--mono);color:var(--fg-dim)}
+  [data-markable]{scroll-margin:40px}
+  .mark-on [data-markable]{cursor:crosshair}
+  .mark-on [data-markable]:hover,.mark-on [data-markable]:focus,.marked{outline:1.5px dashed var(--accent);outline-offset:3px}
+  .saved-note{border-top:1px solid var(--border);padding:10px 12px;font-size:9px;line-height:1.7;color:var(--fg-dim)}
+  .element-crop{position:relative;margin-top:8px;border:1px solid var(--border-strong);border-radius:6px;padding:5px}
+  .element-crop svg{width:100%;height:54px;display:block}.element-crop > span:not(.qn){font-size:8px;overflow-wrap:anywhere;color:var(--fg-dim)}
+  .web svg.chart{display:block;width:100%;padding:0}
+  .scope-head{display:flex;gap:12px;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border);font-size:11px}
+  .element-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;padding:18px;font-size:11px}
+  .element-grid small{display:block;font-size:9px;color:var(--fg-dim);margin-top:8px}
+  .element-grid img,.element-grid svg{display:block;width:100%;height:38px;object-fit:contain}
+  .element-grid table{border-collapse:collapse;width:100%;font-size:10px}.element-grid td,.element-grid th{border:1px solid var(--border-strong);padding:3px 7px;font-weight:400}
+  .element-grid pre{font:10px/1.6 var(--mono);background:var(--input);padding:4px 8px}
+  .element-grid button,.element-grid input{font:11px var(--mono);color:var(--fg);background:var(--input);border:1px solid var(--border-strong);border-radius:6px;padding:7px;max-width:100%}
+  .element-grid a{color:var(--fg-muted)}.scope-foot{font-size:10px;color:var(--fg-muted);padding:0 18px}
+  .saved-body{display:grid;grid-template-columns:minmax(0,1fr) 280px;height:calc(100% - 44px)}
+  .saved-doc{padding:18px;font:13px/1.8 var(--sans)}.saved-doc h3{font-size:16px;margin-bottom:12px}
+  .detached-heading{font-size:9px;color:var(--fg-dim);display:flex;align-items:center;gap:6px;margin:12px 0 8px}
+  .cm .hd{white-space:normal}.addr #markbtn{cursor:pointer}.pin{user-select:none}
+  @media(max-width:600px){.delivery-grid{grid-template-columns:1fr}.states{grid-template-columns:1fr}.how div{grid-template-columns:1fr!important}.how div b{border-right:0;border-bottom:1px solid var(--border)}}
+  @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="masthead">
+    <div class="kick">Tessera · 0.4.2 · mockup</div>
+    <h1>Mark up a document, and send the feedback to an agent</h1>
+    <p class="lead">Most of what an agent hands over for review is not a patch: it is a plan, a write-up or a page. This adds <b>comments on any Markdown file, HTML page or plain-text file</b> open in Artifacts. Select the words or point at the thing, say what you think, and <b>save the review as JSON on the host and send its path to an agent</b>. The JSON names what each comment is about. The file itself is never edited. The first board is live: select text, comment, switch on Mark to select a whole image or table, pick an agent, and preview the host file before sending.</p>
+  </div>
+
+  <div class="specbar">
+    <div><div class="k">works on</div><div class="v">Markdown · pages · text</div><div class="n">rendered Markdown, HTML pages (files and forwarded ports), plain text and code</div></div>
+    <div><div class="k">a comment is</div><div class="v">a quote, a place, your words</div><div class="n">the place is source lines and heading for Markdown and text, the element for a page</div></div>
+    <div><div class="k">reply · agent center</div><div class="v">a file, then a one-line pointer</div><div class="n">preview the message and the host file; a working agent gets the pointer when its turn ends</div></div>
+    <div><div class="k">the document</div><div class="v">is never changed</div><div class="n">comments stay on the tab; timestamped copies live on the device and in the host’s temporary folder</div></div>
+    <div><div class="k">next to</div><div class="v">change-set review</div><div class="n">same comment, picker and send sheet; that one reviews the patch, this one the intent</div></div>
+  </div>
+
+  <div class="dec">
+    <h2>Decided — your answers of 15 November</h2>
+    <ol>
+      <li><b>1 · delivery:</b> save the review JSON on the host and send the agent a one-line pointer to the file.</li>
+      <li><b>2 · marks:</b> hover or tap selects one whole Markdown image or HTML element; the comment names that element.</li>
+      <li><b>3 · note:</b> say what you want in the note; there is no separate decision control.</li>
+      <li><b>4 · text:</b> selecting words always offers Comment beside Copy; only the mark tool is a switch.</li>
+      <li><b>5 · keep:</b> sent comments stay on the tab with their time; reopening after an app restart loads the latest timestamped review; keep the device copy in Tessera’s own storage and the host copy in $TMPDIR/tessera-review/, falling back to /tmp/tessera-review/.</li>
+    </ol>
+  </div>
+
+  <div class="oq">
+    <h2>Open questions — marked on the frames below</h2>
+    <ol>
+      <li><span class="qn">1</span>Where does the saved review live?
+        <span class="o"><b>Drawn:</b> both — the device keeps one in Tessera’s own storage, the host keeps the file in $TMPDIR/tessera-review/. <b>Or:</b> only on the host; the tab loads it back over SSH when it reopens, so it needs a connection.</span></li>
+      <li><span class="qn">2</span>Should each marked element also go to the agent as a picture?
+        <span class="o"><b>Drawn:</b> yes, a PNG crop of the element saved next to the JSON. <b>Or:</b> no, the locator and alt text or excerpt only.</span></li>
+      <li><span class="qn">3</span>The agent has since changed text you commented on.
+        <span class="o"><b>Drawn:</b> those comments move to a “no longer on the page” list at the bottom of the comment rail. <b>Or:</b> they are dropped when the page reloads.</span></li>
+      <li><span class="qn">4</span>What can the stage-1 mark tool select?
+        <span class="o"><b>Drawn:</b> images, tables, code blocks, buttons and links, form fields, whole charts. <b>Or:</b> images only; everything else through text selection.</span></li>
+    </ol>
+  </div>
+
+  <!-- ================= iPad, Markdown ================= -->
+  <div class="sec">
+    <div class="sec-h">A · iPad, landscape — a plan in Markdown <span class="r">live: text selection · whole-element marks · comments · agent · send</span></div>
+    <div class="ipadwrap">
+    <div class="boards"><div class="board">
+      <div class="dev ipad" id="ipad">
+        <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web · ssh + tmux</span><span>100%</span></div>
+        <div class="body">
+          <div class="side">
+            <div class="h">sessions</div>
+            <div class="s"><span class="dot"></span><div>prod-web<small>3 windows · 3 agents</small></div></div>
+            <div class="s"><span class="dot"></span><div>devbox<small>1 window</small></div></div>
+            <div class="h">agents</div>
+            <div class="s"><span class="dot"></span><div>lead<small>claude · waiting for you</small></div></div>
+            <div class="s"><span class="dot a"></span><div>rate limiter<small>claude · working</small></div></div>
+            <div class="s"><span class="dot b"></span><div>flaky test hunt<small>codex · working</small></div></div>
+            <div class="nav"><div>agents</div><div class="on">artifacts</div><div>settings</div></div>
+          </div>
+          <div class="main">
+            <div class="tabs">
+              <div class="tab on"><span class="glyph">▤</span>rate-limits.md <small>prod-web</small><span class="u"></span></div>
+              <div class="tab"><span class="glyph">◎</span>dashboard.html <small>prod-web</small></div>
+              <div class="tab"><span class="glyph">±</span>rate-limit <small>prod-web</small></div>
+              <div class="sp"><span class="glyph">＋</span><span class="glyph">▦</span></div>
+            </div>
+            <div class="addr">
+              <div class="field"><span class="glyph">▤</span><span>prod-web · <b>~/src/acme-web/docs/plans/rate-limits.md</b></span></div>
+              <button class="tool" id="markbtn" aria-pressed="false">Mark: off</button><span class="tool on" id="railbtn" style="cursor:pointer">comments <span id="railn"></span></span>
+              <span class="live"><span class="dot"></span>live</span><span class="glyph">⋯</span>
+            </div>
+            <div class="dr">
+              <div class="doc" id="doc">
+                <div class="page" id="page">
+                  <h1 data-l="1-1">Rate limits for sign-in — plan</h1>
+                  <p class="meta" data-l="3-3">Draft for review · written by lead · 04:58</p>
+                  <h2 data-l="5-5">Goal</h2>
+                  <p data-l="7-8">Stop password guessing on <code>/login</code> without locking real users out. A caller gets <b>5 attempts a minute</b>; the sixth is refused with <code>429</code> and a <code>Retry-After</code> header.</p>
+                  <figure class="md-image"><img id="flow-image" data-markable data-source="./sign-in-flow.svg" data-l="9-9" src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22480%22%20height%3D%2286%22%20viewBox%3D%220%200%20480%2086%22%3E%3Crect%20width%3D%22480%22%20height%3D%2286%22%20fill%3D%22%23141414%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23777%22%20stroke-width%3D%221%22%3E%3Crect%20x%3D%2212%22%20y%3D%2220%22%20width%3D%22120%22%20height%3D%2244%22%20rx%3D%226%22%2F%3E%3Crect%20x%3D%22180%22%20y%3D%2220%22%20width%3D%22120%22%20height%3D%2244%22%20rx%3D%226%22%2F%3E%3Crect%20x%3D%22348%22%20y%3D%2220%22%20width%3D%22120%22%20height%3D%2244%22%20rx%3D%226%22%2F%3E%3Cpath%20d%3D%22M132%2042h48m120%200h48%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23eee%22%20font-family%3D%22monospace%22%20font-size%3D%2212%22%20text-anchor%3D%22middle%22%3E%3Ctext%20x%3D%2272%22%20y%3D%2246%22%3E%2Flogin%3C%2Ftext%3E%3Ctext%20x%3D%22240%22%20y%3D%2246%22%3Erate%20limit%3C%2Ftext%3E%3Ctext%20x%3D%22408%22%20y%3D%2246%22%3Esession%3C%2Ftext%3E%3C%2Fg%3E%3C%2Fsvg%3E" alt="Sign-in flow: login, rate limit, session" width="480" height="86" style="display:block;width:100%;height:auto;margin:12px 0"><figcaption>sign-in-flow.svg · embedded Markdown image</figcaption></figure><h2 data-l="10-10">Approach</h2>
+                  <ol>
+                    <li data-l="12-12">Add a <code>rateLimit</code> middleware in <code>src/server/rateLimit.ts</code> with a pluggable store.</li>
+                    <li data-l="13-13" id="b-key">Count attempts <b>per account</b>, falling back to the address when no account is named.</li>
+                    <li data-l="14-14">Keep counts in memory for now; move to Redis when we run more than one instance.</li>
+                  </ol>
+                  <h2 data-l="16-16">Rollout</h2>
+                  <ol>
+                    <li data-l="18-18" id="b-roll">Ship to 100 % of logins behind the <code>login_rate_limit</code> flag.</li>
+                    <li data-l="19-19">Watch the 429 rate for a day.</li>
+                    <li data-l="20-20">Remove the old throttle.</li>
+                  </ol>
+                  <h2 data-l="22-22">Limits</h2>
+                  <table id="limits-table" data-markable data-l="24-28">
+                    <tr><th>route</th><th>limit</th><th>window</th></tr>
+                    <tr data-l="26-26"><td><code>/login</code></td><td>5</td><td>1 minute</td></tr>
+                    <tr data-l="27-27"><td><code>/reset</code></td><td>3</td><td>10 minutes</td></tr>
+                  </table>
+                  <h2 data-l="29-29">Open points</h2>
+                  <ul>
+                    <li data-l="31-31">What do we tell a locked-out user? Today they only get the status code.</li>
+                    <li data-l="32-32">Do admin sign-ins get a higher limit?</li>
+                  </ul>
+                  <div class="selmenu" id="selmenu"><span data-a="copy">Copy</span><span class="k" data-a="comment">Comment</span><span data-a="look">Look Up</span></div>
+                </div>
+              </div>
+              <div class="rail">
+                <div class="rh">comments</div>
+                <div class="rl" id="rl"></div>
+                <div class="saved-note">Latest review · 15 Nov 05:12<br>Device copy · Tessera storage</div>
+              </div>
+            </div>
+            <div class="rbar">
+              <span id="dcount"></span>
+              <span style="position:relative">
+                <span class="to" id="tobtn" style="cursor:pointer"><span class="dot"></span><span id="toname"></span> ▾</span>
+                <div class="pop up" id="topop"></div>
+              </span>
+              <span class="sp"><button class="btn p" id="send">Send review…</button></span>
+            </div>
+            <div class="toast" id="toast"></div>
+            <div class="sheet" id="sheet">
+              <div class="card" style="width:680px">
+                <div class="ch">Send review <span style="border:1px solid var(--border);border-radius:12px;padding:3px 9px;font-size:10px;color:var(--fg-muted)"><span class="dot"></span> <span id="sheetto"></span></span><span class="x" id="sx">✕</span></div>
+                <div class="cb">
+                  <label>overall note (optional)</label>
+                  <textarea class="ov" id="overall">Good direction. Settle the points below before you start.</textarea>
+                  <label>one-line message to the agent</label>
+                  <div class="msg" id="msg"></div><label style="margin-top:14px">host file contents · <span id="sheetfile"></span></label><pre class="json" id="filepreview"></pre><p class="cap">Device copy: Tessera’s own storage. Host: $TMPDIR/tessera-review/; fallback /tmp/tessera-review/.</p>
+                </div>
+                <div class="cf"><span>if the agent is working, this sends when its turn ends</span>
+                  <span class="sp"><button class="btn q" id="copy">Copy</button><button class="btn p" id="go">Send</button></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div></div>
+    </div>
+    <p class="cap"><b>Commenting.</b> Select any words in the document: the menu that offers Copy offers <b>Comment</b>. The comment opens in the rail on the right with the words quoted; the words stay highlighted and a numbered pin sits in the margin. A selection can run across paragraphs, list items and table cells. Tap a pin or a comment to jump between the two. <b>The rail</b> lists the comments in the document's order and folds away with the button in the address bar. <b>Sending.</b> The same bar as the change-set review: pick the agent (it starts on the agent that wrote the file or opened the tab), add an optional note, preview the pointer and JSON file, then send. A working agent gets it when its turn ends.</p>
+    <p class="cap"><b>While you read, the agent may still be writing.</b> The tab follows the file as it does today. Comments hold on to their quoted words, so they move with the text; comments whose words are gone move to “no longer on the page” at the bottom of the rail. <b>Agent Center off.</b> Document tabs are as they are today: no Comment item, no rail.</p>
+  </div>
+
+  <!-- ================= page + text ================= -->
+  <div class="sec">
+    <div class="sec-h">B · the same on a page, and on plain text</div>
+    <div class="boards">
+      <div class="board"><div class="lbl">B1 · an HTML page the agent built — words, and things that are not words</div>
+        <div class="dev" style="width:744px;height:540px;border-radius:16px;display:flex;flex-direction:column">
+          <div class="tabs">
+            <div class="tab"><span class="glyph">▤</span>rate-limits.md</div>
+            <div class="tab on"><span class="glyph">◎</span>dashboard.html <small>prod-web</small></div>
+          </div>
+          <div class="addr">
+            <div class="field"><span class="glyph">◎</span><span>prod-web · <b>~/src/acme-web/mock/dashboard.html</b></span></div>
+            <span style="position:relative"><button class="tool on" id="htmlmark" aria-pressed="true">Mark: on</button><span class="qn qm" style="right:-7px;top:-10px">4</span></span>
+            <span class="tool on">comments 2</span>
+          </div>
+          <div style="flex:1;display:grid;grid-template-columns:minmax(0,1fr) 250px;min-height:0">
+            <div class="web mark-on" id="htmlpage">
+              <h3>Sign-in health</h3>
+              <div class="sub">Last 24 hours · all regions</div>
+              <div class="cards">
+                <div class="cw"><small>attempts</small><b>18,204</b></div>
+                <div class="cw"><small>refused (429)</small><b>312</b></div>
+                <div class="cw"><small>accounts locked</small><b>0</b></div>
+              </div>
+              <svg data-markable class="chart picked" id="login-chart" viewBox="0 0 300 104" role="img" aria-label="Sign-in refusals, six hourly bars">
+                <g fill="#777"><rect x="18" y="72" width="28" height="20"/><rect x="62" y="65" width="28" height="27"/><rect x="106" y="8" width="28" height="84"/><rect x="150" y="56" width="28" height="36"/><rect x="194" y="61" width="28" height="31"/><rect x="238" y="67" width="28" height="25"/></g>
+              </svg><span class="pin" style="right:12px;top:134px">2</span>
+              <p style="position:relative">Refusals <mark>spike at 09:00, when the office VPN puts everyone behind one address</mark>. Counting by account would fix that for people who are signed in.<span class="pin" style="right:-34px;top:0">1</span></p>
+              <button class="wbtn" data-markable>Export CSV</button> <a href="#" data-markable style="color:inherit;margin-left:8px">Details</a>
+            </div>
+            <div class="rail">
+              <div class="rh">comments</div>
+              <div class="rl">
+                <div class="cm"><div class="hd"><span class="nb">1</span><span>text · paragraph 1</span></div><div class="qt">spike at 09:00, when the office VPN puts everyone behind one address</div>Say how many people that is. If it is most of the 312, the limit is wrong, not the keying.</div>
+                <div class="cm hot"><div class="hd"><span class="nb">2</span><span>element · bar chart</span></div><div class="qt">svg#login-chart · whole chart</div>No axis and no labels: I cannot tell what the bars count. Label the hours and draw the limit as a line.<div class="element-crop"><svg viewBox="0 0 300 104" aria-label="PNG crop preview"><g fill="#999"><rect x="18" y="72" width="28" height="20"/><rect x="62" y="65" width="28" height="27"/><rect x="106" y="8" width="28" height="84"/><rect x="150" y="56" width="28" height="36"/><rect x="194" y="61" width="28" height="31"/><rect x="238" y="67" width="28" height="25"/></g></svg><span>dashboard-20261115-0512-element-2.png</span><span class="qn qm" style="right:2px;top:2px">2</span></div></div>
+              </div>
+            </div>
+          </div>
+        </div></div>
+      <div class="board"><div class="lbl">B2 · plain text and code — by line</div>
+        <div class="dev" style="width:362px;height:470px;border-radius:16px;display:flex;flex-direction:column">
+          <div class="tabs"><div class="tab on"><span class="glyph">▤</span>rollout.txt <small>prod-web</small></div></div>
+          <div class="rows wrapx" style="font-size:10.5px">
+            <div class="ln ctx"><span class="no">1</span><span class="mk"></span><span class="tx">Rollout checklist</span></div>
+            <div class="ln ctx"><span class="no">2</span><span class="mk"></span><span class="tx"> </span></div>
+            <div class="ln ctx"><span class="no">3</span><span class="mk"></span><span class="tx">[x] middleware merged</span></div>
+            <div class="ln ctx"><span class="no">4</span><span class="mk"></span><span class="tx">[x] login route uses it</span></div>
+            <div class="ln ctx sel"><span class="no">5</span><span class="mk"></span><span class="tx">[ ] flag on for everyone</span></div>
+            <div class="ln ctx sel"><span class="no">6</span><span class="mk"></span><span class="tx">[ ] old throttle deleted</span></div>
+            <div class="note" style="margin-left:44px"><div class="who"><span>you · draft · lines 5–6</span></div>Not in this order. Delete the old throttle only after a clean day at 100 %.</div>
+            <div class="ln ctx"><span class="no">7</span><span class="mk"></span><span class="tx">[ ] dashboard shows 429 rate</span></div>
+            <div class="ln ctx"><span class="no">8</span><span class="mk"></span><span class="tx">[ ] support has the wording for a locked-out user</span></div>
+            <div class="ln ctx"><span class="no">9</span><span class="mk"></span><span class="tx"> </span></div>
+            <div class="ln ctx"><span class="no">10</span><span class="mk"></span><span class="tx">Owner: lead</span></div>
+          </div>
+        </div></div>
+    </div>
+    <p class="cap"><b>Pages.</b> Words are selected and commented exactly as in Markdown. Things that are not words need the <b>mark</b> tool, because a tap normally presses the page. With Mark on, hover previews one whole element. Tap selects it and opens a comment. The target is always the whole element. Mark stays on until switched off. This works on a page served from a file and on a page reached through a forwarded port (a running dev server); there the address stands in for the file path. <b>Text and code.</b> Tap a line, tap another to extend, as in the change-set review; a Markdown file shown as source behaves the same way, and its comments are the same comments as in the rendered view.</p>
+  </div>
+
+
+    <div class="boards"><div class="board"><div class="lbl">B3 · Mark on — hover or tap one whole element</div>
+      <div class="dev scope-frame" style="width:744px;height:288px;border-radius:16px">
+        <div class="scope-head"><span>Mark: on · whole elements</span><span class="qn">4</span></div>
+        <div class="element-grid mark-on" id="scope-demo">
+          <div><img data-markable src="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%22480%22%20height%3D%2286%22%20viewBox%3D%220%200%20480%2086%22%3E%3Crect%20width%3D%22480%22%20height%3D%2286%22%20fill%3D%22%23141414%22%2F%3E%3Cg%20fill%3D%22none%22%20stroke%3D%22%23777%22%20stroke-width%3D%221%22%3E%3Crect%20x%3D%2212%22%20y%3D%2220%22%20width%3D%22120%22%20height%3D%2244%22%20rx%3D%226%22%2F%3E%3Crect%20x%3D%22180%22%20y%3D%2220%22%20width%3D%22120%22%20height%3D%2244%22%20rx%3D%226%22%2F%3E%3Crect%20x%3D%22348%22%20y%3D%2220%22%20width%3D%22120%22%20height%3D%2244%22%20rx%3D%226%22%2F%3E%3Cpath%20d%3D%22M132%2042h48m120%200h48%22%2F%3E%3C%2Fg%3E%3Cg%20fill%3D%22%23eee%22%20font-family%3D%22monospace%22%20font-size%3D%2212%22%20text-anchor%3D%22middle%22%3E%3Ctext%20x%3D%2272%22%20y%3D%2246%22%3E%2Flogin%3C%2Ftext%3E%3Ctext%20x%3D%22240%22%20y%3D%2246%22%3Erate%20limit%3C%2Ftext%3E%3Ctext%20x%3D%22408%22%20y%3D%2246%22%3Esession%3C%2Ftext%3E%3C%2Fg%3E%3C%2Fsvg%3E" alt="Sign-in flow" width="210" height="38"><small>Markdown image · HTML img</small></div>
+          <div><table data-markable><tr><th>route</th><th>limit</th></tr><tr><td>/login</td><td>5/min</td></tr></table><small>table</small></div>
+          <div><pre data-markable><code>limit: 5
+window: 60s</code></pre><small>code block</small></div>
+          <div><button data-markable>Export</button> <a data-markable href="#">Details</a><small>button · link</small></div>
+          <div><input data-markable placeholder="Email address" aria-label="Email address"><small>form field</small></div>
+          <div><svg data-markable viewBox="0 0 160 40" role="img" aria-label="Whole sign-in chart"><path d="M4 34 35 24 66 29 97 6 128 15 156 9" fill="none" stroke="currentColor"/></svg><small>whole svg / canvas chart</small></div>
+        </div><div class="scope-foot" id="scope-status">Select an element to attach a comment to all of it.</div>
+      </div></div></div>
+    <p class="cap">Embedded images in Markdown and HTML use the same tool. Tables, code blocks, buttons, links, form fields and whole SVG or canvas charts can also be selected. Text selection always offers Comment beside Copy.</p>
+
+  <!-- ================= what is sent ================= -->
+  <div class="sec">
+    <div class="sec-h">C · what the agent receives</div>
+    <div class="delivery-grid">
+      <div>
+        <div class="cap" style="margin-top:0;margin-bottom:8px"><b>The review of board A</b>, as it stands now. The agent receives only the pointer below. The JSON is saved as the timestamped file it names.</div>
+        <div class="json" id="msgstatic"></div><p class="cap" style="margin-bottom:8px"><b>Contents of <span id="staticfile"></span></b></p><pre class="json" id="jsonstatic"></pre>
+      </div>
+      <div>
+        <div class="cap" style="margin-top:0;margin-bottom:8px"><b>Anchors on a page</b> (board B1): the CSS path, tag, alt text or excerpt, element box, and a PNG crop saved beside the JSON.</div>
+        <pre class="json">{
+  "document": { "path": "/home/dev/src/acme-web/mock/dashboard.html", "kind": "html" },
+  "saved_at": "2026-11-15T05:12:00-05:00",
+  "comments": [{
+    "id": 2,
+    "anchor": {
+      "locator": "#htmlpage &gt; svg#login-chart",
+      "tag": "svg",
+      "excerpt": "Sign-in refusals, six hourly bars",
+      "box": { "x": 22, "y": 132, "width": 398, "height": 104, "unit": "css_px" },
+      "picture": "dashboard-20261115-0512-element-2.png"
+    },
+    "comment": "No axis and no labels: I cannot tell what the bars count. Label the hours and draw the limit as a line."
+  }]
+}</pre>
+        <div class="cap" style="margin-bottom:8px"><b>What each part is for.</b></div>
+        <div class="how" style="margin-top:0">
+          <div style="grid-template-columns:120px 1fr"><b>document</b><span>The full path on the host, the kind, and <code>revision</code>: a fingerprint of the exact bytes you were reading, so the agent can tell whether the file moved on since.</span></div>
+          <div style="grid-template-columns:120px 1fr"><b>anchor.quote</b><span>The words you selected. It is what lets the agent find the place after its own edits, and what makes the comment readable on its own.</span></div>
+          <div style="grid-template-columns:120px 1fr"><b>anchor.lines · heading</b><span>Where the words sit in the source: line numbers, and the headings above them for Markdown.</span></div>
+          <div style="grid-template-columns:120px 1fr"><b>summary</b><span>Your optional note, in your own words.</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= phones ================= -->
+  <div class="sec">
+    <div class="sec-h">D · iPhone and Android</div>
+    <div class="boards">
+      <div class="board ph"><div class="lbl">D1 · reading: highlights, numbers, one bar</div>
+        <div class="dev phone">
+          <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web</span><span>100%</span></div>
+          <div class="pnav"><span class="glyph">‹</span><div class="t">rate-limits.md<small>docs/plans · written by lead</small></div><span class="live"><span class="dot"></span></span><span class="glyph">⋯</span></div>
+          <div class="pbody">
+            <div class="pdoc">
+              <h1>Rate limits for sign-in — plan</h1>
+              <h2>Approach</h2>
+              <ol>
+                <li>Add a <code>rateLimit</code> middleware with a pluggable store.</li>
+                <li>Count attempts <mark class="hl">per account</mark><span class="nb">1</span>, falling back to the address when no account is named.</li>
+                <li>Keep counts in memory for now; move to Redis when we run more than one instance.</li>
+              </ol>
+              <h2>Rollout</h2>
+              <ol>
+                <li><mark class="hl">Ship to 100 % of logins</mark><span class="nb">2</span> behind the <code>login_rate_limit</code> flag.</li>
+                <li>Watch the 429 rate for a day.</li>
+                <li>Remove the old throttle.</li>
+              </ol>
+            </div>
+            <div class="pbar"><span>2 drafts</span><span class="to" style="border:1px solid var(--border);border-radius:12px;padding:4px 9px;font-size:9.5px"><span class="dot"></span> lead ▾</span><span class="sp"><button class="btn p">Send…</button></span></div>
+            <div class="tabbar"><div>hosts</div><div>sessions</div><div>agents</div><div class="on">artifacts</div><div>settings</div></div>
+          </div>
+        </div></div>
+      <div class="board ph"><div class="lbl">D2 · select, then Comment in the system's own menu</div>
+        <div class="dev phone">
+          <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web</span><span>100%</span></div>
+          <div class="pnav"><span class="glyph">‹</span><div class="t">rate-limits.md<small>docs/plans · written by lead</small></div><span class="live"><span class="dot"></span></span><span class="glyph">⋯</span></div>
+          <div class="pbody">
+            <div class="pdoc">
+              <h2 style="margin-top:0">Rollout</h2>
+              <ol>
+                <li><mark class="hl">Ship to 100 % of logins</mark><span class="nb">2</span> behind the <code>login_rate_limit</code> flag.</li>
+                <li>Watch the 429 rate for a day.</li>
+                <li>Remove the old throttle.</li>
+              </ol>
+              <h2>Open points</h2>
+              <ul style="padding-left:20px">
+                <li>What do we tell a <mark class="sl">locked-out user? Today they only get the status code.</mark></li>
+                <li>Do admin sign-ins get a higher limit?</li>
+              </ul>
+              <div style="position:absolute;left:54px;top:104px"><div class="emenu"><span>Copy</span><span class="k">Comment</span><span>Look Up</span><span>›</span></div></div>
+            </div>
+            <div class="pbar"><span>2 drafts</span><span class="to" style="border:1px solid var(--border);border-radius:12px;padding:4px 9px;font-size:9.5px"><span class="dot"></span> lead ▾</span><span class="sp"><button class="btn p">Send…</button></span></div>
+            <div class="tabbar"><div>hosts</div><div>sessions</div><div>agents</div><div class="on">artifacts</div><div>settings</div></div>
+          </div>
+        </div></div>
+      <div class="board ph"><div class="lbl">D3 · the comment docks above the keyboard</div>
+        <div class="dev phone">
+          <div class="topbar"><span>9:41</span><span class="mid"><span class="dot"></span>prod-web</span><span>100%</span></div>
+          <div class="pnav"><span class="glyph">‹</span><div class="t">rate-limits.md<small>docs/plans · written by lead</small></div><span class="live"><span class="dot"></span></span><span class="glyph">⋯</span></div>
+          <div class="pbody">
+            <div class="pdoc">
+              <h2 style="margin-top:0">Open points</h2>
+              <ul style="padding-left:20px">
+                <li>What do we tell a <mark class="sl">locked-out user? Today they only get the status code.</mark></li>
+                <li>Do admin sign-ins get a higher limit?</li>
+              </ul>
+            </div>
+            <div class="dock"><div class="q">Open points · “locked-out user? Today they only get…”</div><div class="in">Decide this before rollout. Draft the wording and put it in the plan<span class="caret"></span></div>
+              <div class="bt"><button class="btn q">Cancel</button><button class="btn p">Add comment</button></div></div>
+            <div class="kb"><div><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div class="w"><span style="flex:1"></span><span style="flex:4"></span><span style="flex:1.4"></span></div></div>
+          </div>
+        </div></div>
+    </div>
+    <p class="cap"><b>No rail on a phone.</b> Numbers sit at the end of each highlight; tapping one opens that comment in a sheet, and the bar's count opens the whole list. <b>Keyboard.</b> The composer rides above the keyboard with the quote on one line; the document scrolls so the selected words stay in view. <b>Android.</b> The text toolbar gains Comment; the list and the agent picker are bottom sheets; Back closes the sheet before it leaves the document. <b>Mark tool.</b> In the ⋯ menu on a phone; targets are whole elements, so a finger is precise enough.</p>
+  </div>
+
+  <!-- ================= states ================= -->
+  <div class="sec">
+    <div class="sec-h">E · states</div>
+    <div class="boards"><div class="board"><div class="lbl">E1 · reopened after an app restart · latest review loaded</div>
+      <div class="dev saved-frame" style="width:744px;height:330px;border-radius:16px">
+        <div class="tabs"><div class="tab on">rate-limits.md <small>latest review · 15 Nov 05:12</small></div><span class="qn">1</span></div>
+        <div class="saved-body"><div class="saved-doc"><h3>Rate limits for sign-in — plan</h3><p>Rollout</p><p><mark class="hl">Ship to 100 % of logins</mark> <span class="nb">2</span></p><p class="cap">Review restored from Tessera’s own storage.<br>Host copy: $TMPDIR/tessera-review/<br>rate-limits-md-20261115-0512.json<br>Fallback folder: /tmp/tessera-review/</p></div>
+          <div class="rail"><div class="rh">comments</div><div class="rl"><div class="cm"><div class="hd"><span class="nb">2</span><span class="sent">sent 05:12 · lead</span></div><div class="qt">Ship to 100 % of logins</div>Start at 5 % and watch for a day.</div><div class="detached-heading">no longer on the page <span class="qn">3</span></div><div class="cm"><div class="hd"><span class="nb">1</span><span class="sent">sent 05:12 · lead</span></div><div class="qt">per account</div>The code counted by address when I reviewed it.</div></div></div>
+        </div>
+      </div></div></div>
+
+    <div class="states">
+      <div class="state"><div class="v" style="position:relative"><div class="cm" style="margin:0;cursor:default"><div class="hd"><span class="nb">2</span><span>Rollout · line 18</span><span class="sent" style="margin-left:auto">sent 05:12 · lead</span></div>Start at 5 % and watch for a day…</div></div><div class="t"><b>Sent</b>Comments stay on the tab as a record of what you asked for, marked “sent 05:12” and kept with the latest saved review.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span class="live"><span class="dot"></span>the file changed · 05:21</span><span class="ac">changes since your review ›</span></div><div class="t"><b>The agent revised it</b>One tap shows the file with its changes since the version you reviewed, in the change-set review's full-file view.</div></div>
+      <div class="state"><div class="v"><div class="cm" style="margin:0;cursor:default"><div class="hd"><span class="nb">1</span><span>Approach · line 13</span><span class="am" style="margin-left:auto">earlier version</span></div><div class="qt">per account</div></div></div><div class="t"><b>No longer on the page</b>The quoted words are gone. The comment keeps its quote and moves to the bottom of the rail.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>no agent to send to</span><span><button class="btn">Copy review</button></span></div><div class="t"><b>No agent running</b>The same message is copied, to paste into a terminal or another tool.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>:5173/settings</span><span style="color:var(--fg-dim)">a page behind a forwarded port</span></div><div class="t"><b>A running page</b>Marked the same way. The review names the address instead of a file, and has no source lines.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>standalone diagram.png · report.pdf</span><span style="color:var(--fg-dim)">no Comment item</span></div><div class="t"><b>Not text</b>Standalone binary files are outside stage 1. An image embedded in Markdown or HTML can be marked as one element.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span class="am">a frame from another site</span><span style="color:var(--fg-dim)">mark unavailable inside this frame</span></div><div class="t"><b>Out of reach on a page</b>Content the page embeds from elsewhere cannot be selected into; stage 1 does not select the frame.</div></div>
+      <div class="state"><div class="v" style="align-items:center;text-align:center"><span>latest review · 15 Nov 05:12</span><span style="color:var(--fg-dim)">Tessera storage · restored after restart</span></div><div class="t"><b>Leaving and coming back</b>Reopening this page, including after an app restart, loads its latest saved review and sent times from the device’s own storage.</div></div>
+    </div>
+  </div>
+
+  <!-- ================= how ================= -->
+  <div class="sec">
+    <div class="sec-h">F · how it works</div>
+    <div class="how">
+      <div><b>Markdown</b><span>The viewer already turns source into blocks; each block keeps the source lines it came from. A selection becomes its quoted words plus the lines and headings of the blocks it touches.</span></div>
+      <div><b>pages</b><span>A small script the app adds to the page reports the selection or one whole selected element: a CSS path, tag, alt/src or excerpt, and its box. Source lines come from finding the words in the file when they occur exactly once. The page's own scripts cannot read your comments.</span></div>
+      <div><b>text and code</b><span>Line numbers and the quoted lines, as in the change-set review.</span></div>
+      <div><b>following the file</b><span>When the file changes, each comment is found again by its quoted words near its old place. Found: it moves. Not found: it moves to “no longer on the page” at the bottom of the rail.</span></div>
+      <div><b>delivery</b><span>The review goes in through the same path as a message typed in the thread, so it works on all four transports and waits for the agent's turn to end. The JSON and element PNGs go to $TMPDIR/tessera-review/ (or /tmp/tessera-review/); only the pointer goes through the thread.</span></div>
+      <div><b>both apps</b><span>Anchors and the JSON are built in the shared core, so iPad, iPhone and Android send the same review for the same marks.</span></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const DOC={path:'/home/dev/src/acme-web/docs/plans/rate-limits.md',kind:'markdown',revision:'sha256:5f1c09e2',modified:'2026-11-15T04:58:11-05:00'};
+const AGENTS=[{id:'lead',sub:'claude · waiting for you · wrote this file'},{id:'rate limiter',sub:'claude · working · .worktrees/rate-limit'},{id:'flaky test hunt',sub:'codex · working · .worktrees/flaky-upload'}];
+let comments=[], to='lead', draft=null, hot=null, pending=null, rail=true, marking=false;
+const $=id=>document.getElementById(id), page=$('page'), doc=$('doc'), menu=$('selmenu');
+const esc=s=>s.replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const blockOf=n=>{ const e=n.nodeType===1?n:n.parentElement; return e&&e.closest('[data-l]'); };
+const linesOf=el=>el.dataset.l.split('-').map(Number);
+function headings(el){
+  let h1=null,h2=null;
+  for(const e of page.querySelectorAll('[data-l]')){
+    if(e.tagName==='H1'){ h1=e.textContent; h2=null; } else if(e.tagName==='H2') h2=e.textContent;
+    if(e===el) break;
+  }
+  return [h1,h2].filter(Boolean);
+}
+function rangeFor(el,quote){
+  const walk=document.createTreeWalker(el,NodeFilter.SHOW_TEXT), refs=[];let text='',space=false;
+  while(walk.nextNode()){
+    const node=walk.currentNode;
+    if(node.parentElement.closest('.pin,.selmenu'))continue;
+    for(let i=0;i<node.data.length;i++){
+      const white=/\s/.test(node.data[i]);
+      if(white&&space)continue;
+      text+=white?' ':node.data[i];refs.push([node,i]);space=white;
+    }
+  }
+  const start=text.indexOf(quote);if(start<0||!quote.length)return null;
+  const end=refs[start+quote.length-1],r=document.createRange();
+  r.setStart(...refs[start]);r.setEnd(end[0],end[1]+1);return r;
+}
+function add(c){
+  const a=c.element||blockOf(c.range.startContainer), b=c.element||blockOf(c.range.endContainer)||a;
+  if(!a) return;
+  c.lines=[linesOf(a)[0],linesOf(b)[1]]; c.heading=headings(a);
+  c.quote=c.element ? (c.element.alt || c.element.getAttribute('aria-label') || c.element.textContent.trim()) : c.range.toString().replace(/\s+/g,' ').trim();
+  comments.push(c);
+  comments.sort((x,y)=>x.range.compareBoundaryPoints(Range.START_TO_START,y.range));
+}
+const place=c=>(c.heading[c.heading.length-1]||'')+' · '+(c.lines[0]===c.lines[1]?'line '+c.lines[0]:'lines '+c.lines[0]+'–'+c.lines[1]);
+function render(){
+  if(window.Highlight&&window.CSS&&CSS.highlights){
+    CSS.highlights.set('draft',new Highlight(...comments.filter(c=>!c.element).map(c=>c.range)));
+    const selected=draft||hot, h=selected&&!selected.element?selected.range:null;
+    if(h) CSS.highlights.set('hot',new Highlight(h)); else CSS.highlights.delete('hot');
+  }
+  page.querySelectorAll('.pin').forEach(p=>p.remove());
+  page.querySelectorAll('[data-markable]').forEach(el=>el.classList.toggle('marked',comments.some(c=>c.element===el)||!!((draft&&draft.element===el)||(hot&&hot.element===el))));
+  const top0=page.getBoundingClientRect().top, scale=page.getBoundingClientRect().width/page.offsetWidth||1; let last=-99;
+  comments.forEach((c,i)=>{
+    let y=(c.element||c.range).getBoundingClientRect().top-top0; y/=scale; if(y-last<22) y=last+22; last=y;
+    const p=document.createElement('span'); p.className='pin'; p.textContent=i+1; p.style.top=y+'px';
+    p.onclick=()=>focus(c); page.appendChild(p);
+  });
+  let h='';
+  if(draft) h+=`<div class="cm new"><div class="hd"><span>new comment · ${esc(place(draft))}</span></div><div class="qt">${esc(draft.quote)}</div>
+      <textarea id="ta" placeholder="comment for the agent"></textarea><div class="bt"><button class="btn q" id="cancel">Cancel</button><button class="btn p" id="addc">Add comment</button></div></div>`;
+  comments.forEach((c,i)=>{ h+=`<div class="cm ${c===hot?'hot':''}" data-i="${i}"><div class="hd"><span class="nb">${i+1}</span><span>${esc(place(c))}</span>${c.sent?`<span class="sent">sent ${esc(c.sent)}</span>`:''}<span class="x" data-del="${i}">remove</span></div><div class="qt">${esc(c.quote)}</div>${esc(c.text)}</div>`; });
+  if(!draft&&!comments.length) h='<div class="hint">No comments yet. Select some words in the document and choose Comment.</div>';
+  else if(!draft) h+='<div class="hint">Select words in the document to add another.</div>';
+  $('rl').innerHTML=h;
+  const n=comments.length;
+  const unsent=comments.filter(c=>!c.sent).length;
+  $('dcount').textContent=n?(unsent?`${unsent} draft · ${n} comments`:`${n} comments · sent 05:12`):'no comments yet';
+  $('railn').textContent=n||'';
+  $('toname').textContent='to '+to;
+  $('topop').innerHTML='<div class="pt">who gets the review</div>'+AGENTS.map(a=>`<div class="prow ${a.id===to?'on':''}" data-a="${a.id}"><span class="ck">${a.id===to?'✓':''}</span><div>${esc(a.id)}<small>${esc(a.sub)}</small></div></div>`).join('')+'<div class="pf"><div class="prow" data-a=""><span class="ck"></span><div>copy the review instead</div></div></div>';
+  const ta=$('ta'); if(ta) ta.focus({preventScroll:true});
+  updatePreview(); persist();
+}
+function focus(c){
+  hot=c; const r=(c.element||c.range).getBoundingClientRect(), d=doc.getBoundingClientRect();
+  if(r.top<d.top+40||r.bottom>d.bottom-40) doc.scrollTop+=(r.top-d.top)/(page.getBoundingClientRect().width/page.offsetWidth||1)-140;
+  render();
+}
+function onSelect(){
+  const s=getSelection();
+  if(marking||!s.rangeCount||s.isCollapsed||!page.contains(s.anchorNode)||!page.contains(s.focusNode)||!blockOf(s.getRangeAt(0).startContainer)){ menu.classList.remove('on'); return; }
+  pending=s.getRangeAt(0).cloneRange();
+  const rs=pending.getClientRects(); if(!rs.length)return; const l=rs[rs.length-1], p=page.getBoundingClientRect(), scale=p.width/page.offsetWidth||1;
+  menu.style.left=Math.max(8,Math.min((l.right-p.left)/scale-90,page.offsetWidth-230))+'px'; menu.style.top=((l.bottom-p.top)/scale+8)+'px';
+  menu.classList.add('on');
+}
+doc.addEventListener('mouseup',()=>setTimeout(onSelect,0));
+doc.addEventListener('touchend',()=>setTimeout(onSelect,0));
+menu.addEventListener('mousedown',e=>e.preventDefault());
+menu.addEventListener('click',e=>{
+  const a=e.target.dataset.a; menu.classList.remove('on');
+  if(a==='comment'&&pending){
+    const b=blockOf(pending.startContainer), e2=blockOf(pending.endContainer)||b;
+    draft={range:pending,lines:[linesOf(b)[0],linesOf(e2)[1]],heading:headings(b),quote:pending.toString().replace(/\s+/g,' ').trim()};
+    hot=null; rail=true; $('ipad').querySelector('.dr').style.gridTemplateColumns=''; $('ipad').querySelector('.rail').style.display='';
+  }
+  getSelection().removeAllRanges(); render();
+});
+$('rl').addEventListener('click',e=>{
+  if(e.target.id==='cancel'){ draft=null; return render(); }
+  if(e.target.id==='addc'){ const t=$('ta').value.trim(); if(t){ add({range:draft.range,element:draft.element,text:t}); } draft=null; return render(); }
+  const d=e.target.closest('[data-del]'); if(d){ const c=comments.splice(+d.dataset.del,1)[0]; if(hot===c) hot=null; return render(); }
+  const c=e.target.closest('.cm[data-i]'); if(c) focus(comments[+c.dataset.i]);
+});
+$('railbtn').onclick=()=>{ rail=!rail; const g=$('ipad').querySelector('.dr'); g.style.gridTemplateColumns=rail?'':'minmax(0,1fr) 0'; g.querySelector('.rail').style.display=rail?'':'none'; $('railbtn').classList.toggle('on',rail); render(); };
+$('tobtn').onclick=e=>{ e.stopPropagation(); $('topop').classList.toggle('on'); };
+$('topop').addEventListener('click',e=>{ const r=e.target.closest('[data-a]'); if(!r) return; $('topop').classList.remove('on'); if(r.dataset.a==='') return done('review copied'); to=r.dataset.a; render(); });
+$('ipad').addEventListener('click',e=>{ if(!e.target.closest('.pop')&&e.target.id!=='tobtn'&&!e.target.closest('#tobtn')) $('topop').classList.remove('on'); });
+const REVIEW_FILE='rate-limits-md-20261115-0512.json';
+const HOST_FILE='$TMPDIR/tessera-review/'+REVIEW_FILE;
+const SAVE_KEY='tessera-review-demo:prod-web:'+DOC.path;
+let restoring=true;
+function elementAnchor(el){
+  const box=el.getBoundingClientRect(), p=page.getBoundingClientRect();
+  const a={locator:'#page > '+(el.parentElement.matches('figure')?'figure.md-image > ':'')+(el.tagName.toLowerCase())+'#'+el.id,tag:el.tagName.toLowerCase()};
+  if(el.alt) a.alt=el.alt;
+  if(el.hasAttribute('src')) a.src=el.dataset.source||el.getAttribute('src');
+  if(!a.alt) a.excerpt=el.getAttribute('aria-label')||el.textContent.trim().replace(/\s+/g,' ').slice(0,180);
+  // Positions are in unscaled document CSS pixels; the outer drawing may be scaled.
+  const scale=page.getBoundingClientRect().width/page.offsetWidth||1;
+  a.box={x:Math.round((box.left-p.left)/scale),y:Math.round((box.top-p.top)/scale),width:Math.round(box.width/scale),height:Math.round(box.height/scale),unit:'css_px'};
+  a.picture=REVIEW_FILE.replace('.json','-element-'+(comments.findIndex(c=>c.element===el)+1)+'.png');
+  return a;
+}
+function review(){
+  const o={tessera_review:1,saved_at:'2026-11-15T05:12:00-05:00',document:{path:DOC.path,kind:DOC.kind,revision:DOC.revision,modified:DOC.modified}};
+  const ov=$('overall').value.trim(); if(ov) o.summary=ov;
+  o.comments=comments.map((c,i)=>({id:i+1,anchor:c.element?elementAnchor(c.element):{heading:c.heading,lines:c.lines,quote:c.quote},comment:c.text,...(c.sent?{sent_at:'2026-11-15T05:12:00-05:00'}:{})}));
+  return o;
+}
+function message(){return `Review of rate-limits.md (${comments.length} comments): ${HOST_FILE}`;}
+function updatePreview(){
+  const json=JSON.stringify(review(),null,2);
+  $('msg').textContent=message(); $('msgstatic').textContent=message();
+  $('filepreview').textContent=json; $('jsonstatic').textContent=json;
+  $('sheetfile').textContent=REVIEW_FILE; $('staticfile').textContent=REVIEW_FILE;
+}
+function persist(){
+  if(restoring) return;
+  const saved={summary:$('overall').value,to,comments:comments.map(c=>({element:c.element?c.element.id:null,quote:c.quote,lines:c.lines,text:c.text,sent:c.sent||null}))};
+  try{localStorage.setItem(SAVE_KEY,JSON.stringify(saved));}catch(e){}
+}
+function markElement(el){
+  const r=document.createRange(); r.selectNode(el);
+  draft={range:r,element:el,lines:linesOf(el),heading:headings(el),quote:el.alt||el.getAttribute('aria-label')||el.textContent.trim()};
+  hot=null;rail=true;$('ipad').querySelector('.dr').style.gridTemplateColumns='';$('ipad').querySelector('.rail').style.display='';
+  getSelection().removeAllRanges();menu.classList.remove('on');render();
+}
+$('markbtn').onclick=()=>{marking=!marking;page.classList.toggle('mark-on',marking);$('markbtn').classList.toggle('on',marking);$('markbtn').setAttribute('aria-pressed',marking);$('markbtn').textContent='Mark: '+(marking?'on':'off');menu.classList.remove('on');};
+page.addEventListener('click',e=>{if(!marking)return;const el=e.target.closest('[data-markable]');if(el){e.preventDefault();markElement(el);}});
+let htmlMarking=true;
+$('htmlmark').onclick=()=>{htmlMarking=!htmlMarking;$('htmlpage').classList.toggle('mark-on',htmlMarking);$('htmlmark').classList.toggle('on',htmlMarking);$('htmlmark').setAttribute('aria-pressed',htmlMarking);$('htmlmark').textContent='Mark: '+(htmlMarking?'on':'off');};
+$('htmlpage').addEventListener('click',e=>{if(!htmlMarking)return;const el=e.target.closest('[data-markable]');if(el){e.preventDefault();$('htmlpage').querySelectorAll('.picked').forEach(x=>x.classList.remove('picked'));el.classList.add('picked');}});
+$('scope-demo').addEventListener('click',e=>{const el=e.target.closest('[data-markable]');if(!el)return;e.preventDefault();$('scope-demo').querySelectorAll('.marked').forEach(x=>x.classList.remove('marked'));el.classList.add('marked');$('scope-status').textContent='Comment on the whole '+el.tagName.toLowerCase()+' element · locator, tag, excerpt or alt/src, box and PNG crop';});
+const sheet=$('sheet'), toast=$('toast');
+$('send').onclick=()=>{ $('sheetto').textContent=to; updatePreview(); sheet.classList.add('on'); };
+$('overall').oninput=()=>{ updatePreview(); persist(); };
+$('sx').onclick=()=>sheet.classList.remove('on');
+function done(t){ sheet.classList.remove('on'); toast.textContent=t; toast.classList.add('on'); setTimeout(()=>toast.classList.remove('on'),2600); }
+$('go').onclick=()=>{ comments.forEach(c=>c.sent='05:12'); hot=null; render(); done('saved '+REVIEW_FILE+' · pointer queued for '+to); };
+$('copy').onclick=()=>done('review copied');
+// Two text comments and one whole Markdown image comment to start from.
+[['b-key','per account','The code counts by address today. Which do you mean? Counting by account lets anyone lock a victim out by guessing at their name.'],
+ ['b-roll','Ship to 100 % of logins','Start at 5 % and watch for a day before going wider.']].forEach(([id,q,t])=>{ const r=rangeFor($(id),q); if(r) add({range:r,text:t}); });
+const image=$('flow-image'), imageRange=document.createRange();imageRange.selectNode(image);
+add({range:imageRange,element:image,text:'Show the refusal path as well as the successful sign-in path.'});
+try{
+  const saved=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');
+  if(saved&&Array.isArray(saved.comments)){
+    comments=[];to=AGENTS.some(a=>a.id===saved.to)?saved.to:'lead';$('overall').value=saved.summary||'';
+    saved.comments.forEach(c=>{
+      const el=c.element?$(c.element):page;
+      if(!el)return;let r;
+      if(c.element){r=document.createRange();r.selectNode(el);}else r=rangeFor(el,c.quote);
+      if(r)add({range:r,element:c.element?el:null,text:c.text,sent:c.sent});
+    });
+  }
+}catch(e){}
+restoring=false;render();
+new ResizeObserver(()=>{if(!draft)render();}).observe(page);
+image.addEventListener('load',()=>{if(!draft)render();});
+
+// Fit each drawing to its column, including the 390 px review viewport.
+document.querySelectorAll('.board > .dev').forEach(frame=>{
+  const width=frame.offsetWidth, height=frame.offsetHeight;
+  const fit=document.createElement('div'); fit.className='frame-fit';
+  frame.before(fit); fit.appendChild(frame); frame.style.position='absolute';
+  const board=fit.parentElement; board.style.width=width+'px'; board.style.maxWidth='100%';
+  function size(){
+    const scale=Math.min(1,board.clientWidth/width);
+    fit.style.width=(width*scale)+'px'; fit.style.height=(height*scale)+'px';
+    frame.style.transform='scale('+scale+')'; frame.style.transformOrigin='top left';
+  }
+  new ResizeObserver(size).observe(board); size();
+});
+
+</script>
+<!-- inline answers (same block in every mock page): pick an option, add a note.
+     Served by docs/mockups/answers-server.py the answers save to answers.json
+     beside this page; opened from disk they stay in this browser. -->
+<style>
+  .oq li span.o .opt{cursor:pointer;border-radius:4px;padding:1px 3px;margin:0 -3px;transition:background .12s,color .12s}
+  .oq li span.o .opt:hover{background:rgba(255,159,10,.10);color:#d5d5dc}
+  .oq li span.o .opt.on{background:rgba(255,159,10,.16);color:var(--fg);box-shadow:inset 0 0 0 1px rgba(255,159,10,.6)}
+  .oq li span.o .opt.on b::before{content:"✓ ";color:var(--amber)}
+  .oq .ans{margin-top:7px}
+  .oq .ans textarea{display:block;width:100%;min-height:38px;resize:vertical;box-sizing:border-box;background:rgba(0,0,0,.35);
+    border:1px solid var(--border-strong);border-radius:6px;color:var(--fg);font:11px/1.55 var(--mono);padding:6px 8px}
+  .oq .ans textarea::placeholder{color:var(--fg-dim)}
+  .oq .ans textarea:focus{outline:none;border-color:rgba(255,159,10,.7)}
+  .oq .oqbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,159,10,.2);
+    font:10.5px/1.5 var(--mono);color:var(--fg-dim)}
+  .oq .oqbar button{font:10.5px var(--mono);color:var(--fg-muted);background:transparent;border:1px solid var(--border-strong);
+    border-radius:6px;padding:5px 10px;cursor:pointer}
+  .oq .oqbar button:hover{color:var(--fg);border-color:rgba(255,255,255,.3)}
+  .oq .oqbar button.send{color:var(--amber);border-color:rgba(255,159,10,.6)}
+  .oq .oqbar .st{flex:1;min-width:200px}
+  .oq .oqbar .st.ok{color:var(--green)}
+</style>
+<script>
+(() => {
+  const box = document.querySelector('.oq');
+  if (!box) return;
+  const parts = location.pathname.split('/').filter(Boolean);
+  const last = parts[parts.length - 1] || '';
+  const page = (/\.html?$/.test(last) ? parts[parts.length - 2] : last) || 'mock';
+  const served = location.protocol === 'http:' || location.protocol === 'https:';
+  const storeKey = 'mock-answers:' + page;
+  const items = [...box.querySelectorAll('ol > li')];
+  let state = { page, title: document.title, submitted: false, answers: [] };
+
+  const textOf = (node) => node.textContent.replace(/\s+/g, ' ').trim();
+  const questionOf = (li) => {
+    const copy = li.cloneNode(true);
+    copy.querySelectorAll('.qn, span.o, .ans').forEach((el) => el.remove());
+    return textOf(copy);
+  };
+
+  // Split each "drawn: … or: …" line into options you can pick.
+  const options = items.map((li, i) => {
+    const o = li.querySelector('span.o');
+    if (!o) return [];
+    const nodes = [...o.childNodes];
+    o.textContent = '';
+    const opts = [];
+    let current = null;
+    let ors = 0;
+    for (const node of nodes) {
+      const label = node.nodeType === 1 && node.tagName === 'B' ? textOf(node).replace(/:$/, '').toLowerCase() : '';
+      if (label === 'drawn' || label === 'or') {
+        current = document.createElement('span');
+        current.className = 'opt';
+        current.dataset.key = label === 'drawn' ? 'drawn' : 'or ' + (++ors);
+        current.title = 'pick this answer (click again to clear)';
+        o.appendChild(current);
+        opts.push(current);
+      }
+      (current || o).appendChild(node);
+    }
+    opts.forEach((opt) => opt.addEventListener('click', () => {
+      const a = answer(i);
+      a.choice = a.choice === opt.dataset.key ? null : opt.dataset.key;
+      render();
+      save();
+    }));
+    return opts;
+  });
+
+  const notes = items.map((li, i) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'ans';
+    const area = document.createElement('textarea');
+    area.rows = 2;
+    area.placeholder = 'your answer, or a note on the option you picked…';
+    area.addEventListener('input', () => { answer(i).note = area.value; save(); });
+    wrap.appendChild(area);
+    li.appendChild(wrap);
+    return area;
+  });
+
+  const bar = document.createElement('div');
+  bar.className = 'oqbar';
+  bar.innerHTML = '<span class="st"></span>' +
+    '<button type="button" class="copy">copy as text</button>' +
+    '<button type="button" class="send">' + (served ? 'done — send to Claude' : 'done — copy for Claude') + '</button>';
+  box.appendChild(bar);
+  const status = bar.querySelector('.st');
+
+  function answer(i) {
+    let a = state.answers.find((x) => x.n === i + 1);
+    if (!a) { a = { n: i + 1, question: questionOf(items[i]), choice: null, choiceText: '', note: '' }; state.answers.push(a); }
+    return a;
+  }
+  function refreshTexts() {
+    state.answers.forEach((a) => {
+      const li = items[a.n - 1];
+      if (!li) return;
+      a.question = questionOf(li);
+      const opt = options[a.n - 1].find((x) => x.dataset.key === a.choice);
+      a.choiceText = opt ? textOf(opt).replace(/^(drawn|or)\s*:?\s*/i, '') : '';
+    });
+    state.answers.sort((x, y) => x.n - y.n);
+  }
+  function render() {
+    options.forEach((opts, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      opts.forEach((opt) => opt.classList.toggle('on', !!a && a.choice === opt.dataset.key));
+    });
+    notes.forEach((area, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      if (document.activeElement !== area) area.value = a ? a.note : '';
+    });
+  }
+  function markdown() {
+    refreshTexts();
+    const lines = ['# ' + document.title + ' — answers', ''];
+    items.forEach((li, i) => {
+      const a = state.answers.find((x) => x.n === i + 1);
+      lines.push((i + 1) + '. ' + questionOf(li));
+      if (a && a.choice) lines.push('   - pick: ' + a.choice + ' — ' + a.choiceText);
+      if (a && a.note.trim()) lines.push('   - note: ' + a.note.trim().replace(/\n/g, '\n     '));
+      if (!a || (!a.choice && !a.note.trim())) lines.push('   - (no answer)');
+    });
+    return lines.join('\n') + '\n';
+  }
+  function setStatus(text, ok) { status.textContent = text; status.classList.toggle('ok', !!ok); }
+  function clock() { return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+
+  let timer = null;
+  function save(immediate) {
+    refreshTexts();
+    state.updated = new Date().toISOString();
+    try { localStorage.setItem(storeKey, JSON.stringify(state)); } catch (e) {}
+    if (!served) { setStatus('saved in this browser · ' + clock() + ' — use "copy" to hand them over'); return Promise.resolve(); }
+    clearTimeout(timer);
+    const post = () => fetch('/answers/' + page, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mock-Answers': '1' }, body: JSON.stringify(state)
+    }).then((r) => {
+      if (!r.ok) throw new Error(r.status);
+      setStatus((state.submitted ? 'sent to Claude' : 'saved to docs/mockups/' + page + '/answers.json') + ' · ' + clock(), true);
+    }).catch(() => setStatus('could not reach the answers server — kept in this browser'));
+    if (immediate) return post();
+    setStatus('saving…');
+    timer = setTimeout(post, 400);
+    return Promise.resolve();
+  }
+  function copy() {
+    const text = markdown();
+    return navigator.clipboard.writeText(text).then(() => true, () => {
+      const area = document.createElement('textarea');
+      area.value = text; document.body.appendChild(area); area.select();
+      const ok = document.execCommand('copy'); area.remove(); return ok;
+    });
+  }
+
+  bar.querySelector('.copy').addEventListener('click', () => copy().then((ok) =>
+    setStatus(ok ? 'copied as text · ' + clock() : 'copy failed', ok)));
+  bar.querySelector('.send').addEventListener('click', () => {
+    state.submitted = true;
+    state.submittedAt = new Date().toISOString();
+    if (served) save(true);
+    else copy().then((ok) => setStatus(ok ? 'copied — paste it to Claude' : 'copy failed', ok));
+  });
+
+  const local = () => { try { return JSON.parse(localStorage.getItem(storeKey) || 'null'); } catch (e) { return null; } };
+  const apply = (saved) => { if (saved && Array.isArray(saved.answers)) state = Object.assign(state, saved, { page }); render(); };
+  if (served) {
+    fetch('/answers/' + page, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : local()))
+      .catch(local)
+      .then((saved) => { apply(saved); setStatus((saved && saved.answers ? 'answers loaded · ' : '') + 'click a “drawn” or “or” to pick it, add a note if you like · saves as you type', true); });
+  } else {
+    apply(local());
+    setStatus('click a “drawn” or “or” to pick it, add a note if you like · opened from disk, so answers stay in this browser');
+  }
+})();
+</script>
+</body>
+</html>

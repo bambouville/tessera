@@ -41,16 +41,16 @@ struct CustomShortcutEditorView: View {
         var id: String { rawValue }
         var title: String {
             switch self {
-            case .everywhere: return String(localized: "everywhere")
-            case .hosts:      return String(localized: "these hosts")
-            case .process:    return String(localized: "this program")
+            case .everywhere: return String(localized: "Everywhere")
+            case .hosts:      return String(localized: "These Hosts")
+            case .process:    return String(localized: "This Program")
             }
         }
         var caption: String {
             switch self {
-            case .everywhere: return String(localized: "every session, every transport")
-            case .hosts:      return String(localized: "pick the hosts it applies to")
-            case .process:    return String(localized: "match the foreground process")
+            case .everywhere: return String(localized: "Every session, every transport")
+            case .hosts:      return String(localized: "Pick the Hosts It Applies To")
+            case .process:    return String(localized: "Match the foreground process")
             }
         }
     }
@@ -115,21 +115,24 @@ struct CustomShortcutEditorView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            Divider().overlay(T.border)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    nameField
-                    triggerSection
-                    actionSection
-                    scopeSection
-                }
-                .padding(20)
-                .frame(maxWidth: 640, alignment: .leading)
+        NavigationStack {
+            Form {
+                nameField
+                triggerSection
+                actionSection
+                scopeSection
             }
+            .formStyle(.grouped)
+            .navigationTitle("Custom Shortcut").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .modifier(NativeButtonStyle(prominent: true))
+                        .disabled(!canSave).accessibilityIdentifier("save-custom-shortcut")
+                }
+            }.stackBoundary()
         }
-        .background(T.presentationBg.ignoresSafeArea())
         .sheet(isPresented: $recording) {
             ChordRecorderSheet(target: .custom(draft.id)) { binding in
                 draft.binding = binding
@@ -141,89 +144,41 @@ struct CustomShortcutEditorView: View {
         }
     }
 
-    // MARK: header
-
-    private var header: some View {
-        HStack(spacing: 14) {
-            Text("custom shortcut")
-                .font(Typography.sheetTitle)
-                .foregroundStyle(T.fg)
-            Spacer(minLength: 0)
-            Button("cancel") { dismiss() }
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgDim)
-                .buttonStyle(.plain)
-            Button { save() } label: {
-                Text("save")
-                    .font(Typography.tesseraMono(size: 12))
-                    .foregroundStyle(canSave ? T.accent : T.fgFaint)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 14)
-                    .background(canSave ? T.accentSoft : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 7))
-            }
-            .buttonStyle(.plain)
-            .disabled(!canSave)
-            .accessibilityIdentifier("save-custom-shortcut")
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 14)
-        .background(T.panelBg)
-    }
-
     // MARK: name
 
     private var nameField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            fieldLabel("name")
-            TextField("tail the deploy log", text: $draft.name)
-                .font(Typography.tesseraMono(size: 12.5))
+        Section("Name") {
+            TextField("Tail the deploy log", text: $draft.name)
+                .font(.body)
                 .textFieldStyle(.plain)
-                .padding(.vertical, 9)
-                .padding(.horizontal, 12)
-                .background(T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.border, lineWidth: 1))
                 .accessibilityIdentifier("custom-shortcut-name")
             // Not decoration: an icon chip carries no readable text, so this is
             // what VoiceOver announces for it.
-            caption("also the VoiceOver label for its chip.")
+            caption("Also the VoiceOver label for its chip.")
         }
     }
 
     // MARK: trigger
 
     private var triggerSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            fieldLabel("trigger")
+        Section("Trigger") {
 
-            Toggle(isOn: $wantsChord) {
-                HStack(spacing: 10) {
-                    Text("keyboard shortcut")
-                        .font(Typography.tesseraMono(size: 12))
-                        .foregroundStyle(T.fg)
-                    if let binding = draft.binding {
-                        KeycapView(text: binding.rendered(appearance.modifierNotation))
-                    }
-                    if wantsChord {
-                        Button(draft.binding == nil ? "record…" : "change…") { recording = true }
-                            .font(Typography.tesseraMono(size: 11))
-                            .foregroundStyle(T.accent)
-                            .buttonStyle(.plain)
-                            .disabled(!HardwareKeyboard.isAttached)
-                    }
-                }
+            Toggle("Keyboard Shortcut", isOn: $wantsChord)
+            if let binding = draft.binding {
+                Text(verbatim: binding.rendered(appearance.modifierNotation))
             }
-            .toggleStyle(.switch)
-            .tint(T.accent)
+            if wantsChord {
+                Button(draft.binding == nil ? "Record…" : "Change…") { recording = true }
+                    .disabled(!HardwareKeyboard.isAttached)
+            }
 
             if wantsChord && !HardwareKeyboard.isAttached {
-                caption("connect a hardware keyboard to record a chord. the chip below works without one.")
+                caption("Connect a hardware keyboard to record a chord. The chip below works without one.")
             }
 
             Toggle(isOn: $wantsChip) {
-                Text("accessory bar chip")
-                    .font(Typography.tesseraMono(size: 12))
+                Text("Accessory Bar Chip")
+                    .font(.body)
                     .foregroundStyle(T.fg)
             }
             .toggleStyle(.switch)
@@ -232,80 +187,41 @@ struct CustomShortcutEditorView: View {
             if wantsChip { chipLabelEditor }
 
             if !wantsChord && !wantsChip {
-                caption("at least one trigger is required — a shortcut with neither can never run.")
+                caption("At least one trigger is required — a shortcut with neither can never run.")
                     .foregroundStyle(T.amber)
             }
         }
     }
 
     private var chipLabelEditor: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            HStack(spacing: 14) {
-                Text("chip label")
-                    .font(Typography.tesseraMono(size: 11))
-                    .foregroundStyle(T.fgMuted)
-
-                Picker("", selection: $labelMode) {
-                    Text("icon").tag(LabelMode.icon)
-                    Text("text").tag(LabelMode.text)
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-
-                Spacer(minLength: 0)
-
-                Text("ON THE BAR")
-                    .font(Typography.tesseraMono(size: 9))
-                    .tracking(0.8)
-                    .foregroundStyle(T.fgFaint)
-                ChipBadge(item: .custom(previewShortcut))
+        Group {
+            Picker("Chip Label", selection: $labelMode) {
+                Text("Icon").tag(LabelMode.icon)
+                Text("Text").tag(LabelMode.text)
             }
-
+            .pickerStyle(.menu)
+            LabeledContent("On the Bar") { ChipBadge(item: .custom(previewShortcut)) }
             if labelMode == .icon {
-                LazyVGrid(
-                    columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 9),
-                    spacing: 6
-                ) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], spacing: 6) {
                     ForEach(Self.curatedSymbols, id: \.self) { name in
                         Button { symbolName = name } label: {
                             Image(systemName: name)
-                                .font(.system(size: 14))
-                                .foregroundStyle(symbolName == name ? T.accent : T.fg)
-                                .frame(maxWidth: .infinity, minHeight: 30)
-                                .background(symbolName == name ? T.accentSoft : T.inputBgSoft)
-                                .clipShape(RoundedRectangle(cornerRadius: 6))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(symbolName == name ? T.accent : T.border, lineWidth: 1)
-                                )
+                                .font(.body)
+                                .foregroundStyle(symbolName == name ? Color.accentColor : .primary)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.borderless)
                         .accessibilityLabel(name)
+                        .accessibilityAddTraits(symbolName == name ? .isSelected : [])
                     }
                 }
-                caption("monochrome SF Symbols — they tint with the theme, which is what keeps the bar reading as chrome. want an emoji instead? switch to text and type one.")
+                caption("Monochrome SF Symbols — they tint with the theme, which is what keeps the bar reading as chrome. Want an emoji instead? Switch to text and type one.")
             } else {
-                HStack(spacing: 11) {
-                    TextField(chipSample, text: $chipText)
-                        .font(Typography.tesseraMono(size: 12))
-                        .textFieldStyle(.plain)
-                        .frame(width: 130)
-                        .padding(.vertical, 7)
-                        .padding(.horizontal, 11)
-                        .background(T.inputBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                        .overlay(RoundedRectangle(cornerRadius: 7).stroke(T.border, lineWidth: 1))
-                    Text("6 characters fit at 44pt · an emoji counts as one")
-                        .font(Typography.tesseraMono(size: 10.5))
-                        .foregroundStyle(T.fgDim)
-                }
-                caption("falls back to the first 6 characters of the name if left empty.")
+                TextField(chipSample, text: $chipText)
+                caption("6 characters fit at 44pt · an emoji counts as one")
+                caption("Falls back to the first 6 characters of the name if left empty.")
             }
         }
-        .padding(12)
-        .background(T.inputBgSoft)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(T.border, lineWidth: 1))
     }
 
     // MARK: action
@@ -318,34 +234,28 @@ struct CustomShortcutEditorView: View {
     private let processSample = "claude"
 
     private var actionSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            fieldLabel("sends")
+        Section("Sends") {
 
             TextField(bodySample, text: $bodyText, axis: .vertical)
-                .font(Typography.tesseraMono(size: 12.5))
+                .font(.system(.body, design: .monospaced))
                 .textFieldStyle(.plain)
                 .lineLimit(1...4)
                 .literalTextInput()
-                .padding(.vertical, 9)
-                .padding(.horizontal, 12)
-                .background(T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.border, lineWidth: 1))
                 .accessibilityIdentifier("custom-shortcut-body")
 
             typographicPunctuationNote(for: $bodyText)
-            caption("typed literally, spaces included.")
+            caption("Typed literally, spaces included.")
 
             Toggle(isOn: $trailingReturn) {
-                Text("press return afterwards")
-                    .font(Typography.tesseraMono(size: 12))
+                Text("Press Return Afterwards")
+                    .font(.body)
                     .foregroundStyle(T.fg)
             }
             .toggleStyle(.switch)
             .tint(T.accent)
 
             if trailingReturn && !bodyText.isEmpty {
-                caption("runs immediately when triggered.")
+                caption("Runs immediately when triggered.")
                     .foregroundStyle(T.amber)
             }
 
@@ -359,33 +269,29 @@ struct CustomShortcutEditorView: View {
         let bytes = currentTokens.encoded(applicationCursor: false)
         return VStack(alignment: .leading, spacing: 4) {
             Text(bytes.map { String(format: "%02X", $0) }.joined(separator: " "))
-                .font(Typography.tesseraMono(size: 10.5))
+                .font(Typography.code(size: 10.5))
                 .foregroundStyle(T.green)
                 .lineLimit(3)
             Text("\(bytes.count) bytes")
-                .font(Typography.tesseraMono(size: 10))
+                .font(.body.monospacedDigit())
                 .foregroundStyle(T.fgDim)
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(T.green.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(T.green.opacity(0.28), lineWidth: 1))
     }
 
     // MARK: scope
 
     private var scopeSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            fieldLabel("where it applies")
+        Section("Where It Applies") {
 
-            Picker("", selection: $scopeKind) {
+            Picker("Where It Applies", selection: $scopeKind) {
                 ForEach(ScopeKind.allCases) { kind in
                     Text(kind.title).tag(kind)
                 }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
 
             caption(resolved: scopeKind.caption)
 
@@ -397,16 +303,11 @@ struct CustomShortcutEditorView: View {
             case .process:
                 VStack(alignment: .leading, spacing: 6) {
                     TextField(processSample, text: $processMatch)
-                        .font(Typography.tesseraMono(size: 12.5))
+                        .font(.system(.body, design: .monospaced))
                         .textFieldStyle(.plain)
                         .literalTextInput()
-                        .padding(.vertical, 9)
-                        .padding(.horizontal, 12)
-                        .background(T.inputBg)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.border, lineWidth: 1))
                     typographicPunctuationNote(for: $processMatch)
-                    caption("literal process name, or a `regex:` prefix — the same matcher swipe-pad profiles use, so an \"approve\" shortcut exists only while an agent is in the foreground.")
+                    caption("Literal process name, or a `regex:` prefix — the same matcher swipe-pad profiles use, so an \"approve\" shortcut exists only while an agent is in the foreground.")
                 }
             }
         }
@@ -427,7 +328,7 @@ struct CustomShortcutEditorView: View {
                             .font(.system(size: 13))
                             .foregroundStyle(selectedHosts.contains(host.id) ? T.accent : T.fgDim)
                         Text(host.name)
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(.body)
                             .foregroundStyle(T.fg)
                         Spacer(minLength: 0)
                     }
@@ -435,16 +336,12 @@ struct CustomShortcutEditorView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .overlay(alignment: .bottom) { Rectangle().fill(T.border).frame(height: 1) }
+
             }
             if hosts.isEmpty {
-                caption("no saved hosts yet.").padding(.vertical, 8)
+                caption("No saved hosts yet.").padding(.vertical, 8)
             }
         }
-        .padding(.horizontal, 12)
-        .background(T.inputBg)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.border, lineWidth: 1))
     }
 
     // MARK: derived state
@@ -524,10 +421,10 @@ struct CustomShortcutEditorView: View {
         if containsTypographicShortcutPunctuation(text.wrappedValue) {
             VStack(alignment: .leading, spacing: 4) {
                 caption("Contains typographic quotes or dashes.")
-                Button("Use straight quotes") {
+                Button("Use Straight Quotes") {
                     text.wrappedValue = straightenedShortcutLiteral(text.wrappedValue)
                 }
-                .font(Typography.tesseraMono(size: 10.5))
+                .font(.body)
                 .foregroundStyle(T.fg)
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("custom-shortcut-straighten")
@@ -537,7 +434,7 @@ struct CustomShortcutEditorView: View {
 
     private func fieldLabel(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(Typography.tesseraMono(size: 11))
+            .font(.body)
             .foregroundStyle(T.fgMuted)
     }
 
@@ -554,8 +451,8 @@ struct CustomShortcutEditorView: View {
 
     private func captionText(_ text: Text) -> Text {
         text
-            .font(Typography.tesseraMono(size: 10.5))
-            .foregroundStyle(T.fgDim)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
     }
 }
 

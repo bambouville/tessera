@@ -115,6 +115,37 @@ class ArtifactWebProfileTest {
         }
     }
 
+    @Test fun oneSshHostKeepsLoopbackCookiesSeparateByPrivateDestination() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        var supported = false
+        instrumentation.runOnMainSync { supported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }
+        assumeTrue("the installed WebView must support MULTI_PROFILE", supported)
+        val host = "test-${UUID.randomUUID()}"
+        val views = mutableListOf<WebView>()
+        var readied = 0
+        try {
+            instrumentation.runOnMainSync {
+                for (destination in listOf("http:build.internal:80", "http:reports.internal:80", "http:build.internal:80")) {
+                    views += createArtifactWebView(instrumentation.targetContext, host, privateDestination = destination) { readied++ }
+                }
+            }
+            awaitMain(instrumentation) { readied == 3 }
+            instrumentation.runOnMainSync {
+                val (build, reports, secondBuild) = views.map { WebViewCompat.getProfile(it).cookieManager }
+                build.setCookie("http://127.0.0.1:43210/", "session=build; Path=/")
+                build.flush()
+                val otherPort = "http://127.0.0.1:43211/"
+                assertTrue(secondBuild.getCookie(otherPort).orEmpty().contains("session=build"))
+                assertNull(reports.getCookie(otherPort))
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                views.forEach(WebView::destroy)
+                deleteArtifactProfile(host)
+            }
+        }
+    }
+
     @Test fun unsupportedProvidersStillCreateAWebViewWithoutClearingCookies() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         var supported = false

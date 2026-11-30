@@ -1,9 +1,9 @@
 {
-  "drop to paste · %lld lines": {
-    "en": { "one": "drop to paste · %lld line", "other": "drop to paste · %lld lines" },
-    "de": { "one": "zum Einfügen ablegen · %lld Zeile", "other": "zum Einfügen ablegen · %lld Zeilen" },
-    "es": { "one": "suelta para pegar · %lld línea", "other": "suelta para pegar · %lld líneas" },
-    "fr": { "one": "déposez pour coller · %lld ligne", "other": "déposez pour coller · %lld lignes" },
+  "Drop to paste · %lld lines": {
+    "en": { "one": "Drop to paste · %lld line", "other": "Drop to paste · %lld lines" },
+    "de": { "one": "Zum Einfügen ablegen · %lld Zeile", "other": "Zum Einfügen ablegen · %lld Zeilen" },
+    "es": { "one": "Suelta para pegar · %lld línea", "other": "Suelta para pegar · %lld líneas" },
+    "fr": { "one": "Déposez pour coller · %lld ligne", "other": "Déposez pour coller · %lld lignes" },
     "ja": { "other": "ドロップしてペースト · %lld 行" },
     "zh-Hans": { "other": "松开以粘贴 · %lld 行" },
     "zh-Hant": { "other": "放開以貼上 · %lld 行" }

@@ -41,7 +41,7 @@ internal class ArtifactPageForwarder(
 ) {
     private data class Held(val isLive: () -> Boolean, val rule: SharedForwardRule, val lease: PortForwardingLease, val canKeep: Boolean)
     private data class Reused(val session: ArtifactLiveForwardingRegistry.Session, val rule: PortForwardRule, val bound: com.bambouville.tessera.forwarding.BoundForwardEndpoint)
-    private data class Key(val hostId: String, val port: Int)
+    private data class Key(val hostId: String, val port: Int, val destination: String = "localhost")
     private class Shared(val held: Held, first: String) {
         val tabs: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply { add(first) }
     }
@@ -56,8 +56,18 @@ internal class ArtifactPageForwarder(
 
     suspend fun load(tab: SharedArtifactTab): ArtifactContent = withContext(ioDispatcher) {
         mutex.withLock {
-            val target = tab.target as? SharedArtifactsTarget.Page
-            val key = target?.let { Key(tab.hostId, it.port) }
+            val through = (tab.target as? SharedArtifactsTarget.Web)?.takeIf { it.throughHost && SharedArtifacts.webPolicy(it.url).privateNetwork }
+            val parsed = through?.let { SharedArtifacts.webPolicy(it.url).destination }
+            // A web target never inherits the artifact loopback default. Fail closed.
+            if (tab.target is SharedArtifactsTarget.Web && parsed == null) {
+                release(tab.id)
+                return@withLock ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding)
+            }
+            val destination = parsed?.host ?: "localhost" // Only explicit Page targets use localhost.
+            val target = tab.target as? SharedArtifactsTarget.Page ?: parsed?.let {
+                SharedArtifactsTarget.Page(it.scheme, it.port, it.path)
+            }
+            val key = target?.let { Key(tab.hostId, it.port, destination) }
             // A tab that moved to another port or host lets go of its old forward.
             if (tabKeys[tab.id] != key) release(tab.id)
             if (target == null || key == null) return@withLock ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding)
@@ -75,7 +85,11 @@ internal class ArtifactPageForwarder(
             if (sessions.isEmpty() && hosts.files(tab.hostId) == null) return@withLock ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding)
             try {
                 val hostRules = rules.observe(tab.hostId).first()
-                val acquired = when (val plan = planForward(target.port, hostRules.map(PortForwardRule::artifactSharedRule))) {
+                val plan = if (through != null) {
+                    val ephemeral = planForward(target.port, emptyList()) as SharedArtifactsForwardPlan.Ephemeral
+                    SharedArtifactsForwardPlan.Ephemeral(ephemeral.rule.copy(bind = ephemeral.rule.bind.copy(port = 0), target = SharedForwardEndpoint(destination, target.port)))
+                } else planForward(target.port, hostRules.map(PortForwardRule::artifactSharedRule))
+                val acquired = when (plan) {
                     is SharedArtifactsForwardPlan.Reuse -> {
                         val id = UUID.fromString(plan.ruleId)
                         val expected = hostRules.firstOrNull { it.id == id }
@@ -144,7 +158,30 @@ internal class ArtifactPageForwarder(
     }
 
     fun canKeep(tabId: String): Boolean = tabKeys[tabId]?.let(shared::get)?.held
-        ?.let { it.canKeep && it.isLive() && it.lease.isOpen.value } == true
+        ?.let { it.rule.target?.host == "localhost" && it.canKeep && it.isLive() && it.lease.isOpen.value } == true
+
+    /** Observe only the lease already owned by this tab; never acquire/restart one. */
+    suspend fun reviewForwardAvailable(tabId: String, url: String): Boolean = withContext(ioDispatcher) {
+        mutex.withLock {
+            val rule = tabKeys[tabId]?.let { shared[it]?.held }?.takeIf { it.isLive() && it.lease.isOpen.value }?.rule
+            val saved = reused[tabId]?.takeIf { entry ->
+                val current = entry.session.states.value[entry.rule.id]
+                val bound = when (val status = current?.status) {
+                    is PortForwardingStatus.Listening -> status.bound
+                    is PortForwardingStatus.Active -> status.bound
+                    else -> null
+                }
+                entry.session.isLive && current?.rule == entry.rule && bound == entry.bound
+            }?.let { it.rule.artifactSharedRule().copy(bind = SharedForwardEndpoint(it.bound.host, it.bound.port)) }
+            val base = (rule ?: saved)?.let(webTarget)?.url ?: return@withLock false
+            // content() preserves the target scheme; the bound authority must still be identical.
+            runCatching {
+                val actual = documentReviewFetchOrigin(url)
+                val local = documentReviewFetchOrigin(base)
+                actual.second == local.second && actual.third == local.third
+            }.getOrDefault(false)
+        }
+    }
 
     /**
      * Saves [tab]'s temporary forward as a rule. Returns every tab that was
@@ -208,6 +245,8 @@ internal class ArtifactPageForwarder(
 
     private fun content(target: SharedArtifactsTarget.Page, rule: SharedForwardRule, ephemeral: Boolean, label: String): ArtifactContent {
         val base = webTarget(rule) ?: return ArtifactContent.Unavailable(ArtifactUnavailable.NoForwarding)
+        // Listener rebasing changes Host/TLS identity. Private name-dependent
+        // services need an origin-preserving adapter; never bypass certificate checks.
         val url = base.url.replaceFirst("${base.scheme}:", "${target.scheme}:").trimEnd('/') + target.path
         return ArtifactContent.ForwardedPage(url, label, ephemeral)
     }

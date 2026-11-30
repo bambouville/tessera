@@ -31,7 +31,7 @@ final class TunnelBrowserProbe: XCTestCase {
         milestone("01-bar")
         chip.tap()
 
-        let sheetTitle = app.staticTexts["active tunnels"]
+        let sheetTitle = app.staticTexts["Active Tunnels"]
         XCTAssertTrue(sheetTitle.waitForExistence(timeout: 10), "the tunnel sheet never opened")
         milestone("02-sheet")
 
@@ -68,11 +68,11 @@ final class TunnelBrowserProbe: XCTestCase {
         XCTAssertTrue(second.waitForExistence(timeout: 20), "the second page never loaded")
         milestone("04-second")
 
-        app.buttons["back"].tap()
+        app.buttons["Back"].tap()
         XCTAssertTrue(heading.waitForExistence(timeout: 20), "back did not return to the index")
         milestone("05-back")
 
-        app.buttons["done"].tap()
+        app.buttons["Done"].tap()
         XCTAssertTrue(
             sheetTitle.waitForExistence(timeout: 10),
             "done should return to the tunnel sheet, not to the terminal"
@@ -84,7 +84,7 @@ final class TunnelBrowserProbe: XCTestCase {
     /// harness's loopback server stands on the far side, and stopping and
     /// starting it is a real listener going away and coming back. The chip's
     /// accessibility value is the glyph's colour as words — green is
-    /// "serving", muted is "nothing serving" — and the screenshots carry the
+    /// "Serving", muted is "Nothing serving" — and the screenshots carry the
     /// colour itself.
     func testTunnelGlyphTracksWhetherAnythingIsServing() throws {
         app.launch()
@@ -95,32 +95,32 @@ final class TunnelBrowserProbe: XCTestCase {
         XCTAssertTrue(toggle.waitForExistence(timeout: 5), "the harness server toggle never appeared")
 
         // Serving cadence is 15s; allow a margin on either side of it.
-        expectValue(chip, "serving", within: 25)
+        expectValue(chip, "Serving", within: 25)
         milestone("11-serving-bar")
 
         toggle.tap()
-        expectValue(chip, "nothing serving", within: 25)
+        expectValue(chip, "Nothing serving", within: 25)
         milestone("12-stopped-bar")
 
         chip.tap()
         XCTAssertTrue(
-            app.staticTexts["listening · nothing serving on remote port 3000"].waitForExistence(timeout: 10),
+            app.staticTexts["Listening · nothing serving on remote port 3000"].waitForExistence(timeout: 10),
             "the sheet should say nothing answers behind the dev-server tunnel"
         )
         XCTAssertTrue(
-            app.staticTexts["listening · 0 active"].exists,
+            app.staticTexts["Listening · 0 active"].exists,
             "the postgres tunnel is never probed and keeps its plain status"
         )
         milestone("13-stopped-sheet")
-        app.buttons["close"].tap()
+        app.buttons["Close"].tap()
 
         toggle.tap()
-        expectValue(chip, "serving", within: 15)
+        expectValue(chip, "Serving", within: 15)
         milestone("14-restarted-bar")
 
         chip.tap()
         XCTAssertTrue(
-            app.staticTexts["serving · 0 active"].waitForExistence(timeout: 10),
+            app.staticTexts["Serving · 0 active"].waitForExistence(timeout: 10),
             "the sheet should say the dev-server tunnel is serving again"
         )
         milestone("15-restarted-sheet")

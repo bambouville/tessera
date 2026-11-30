@@ -60,13 +60,13 @@ internal class ArtifactOpenSubmitter(
 
     fun clearMessage() { message = null }
 
-    fun submit(text: String, hostId: String?) {
+    fun submit(text: String, hostId: String?, picked: Boolean = false) {
         if (submitting || text.isBlank()) return
         submitting = true
         message = null
         scope.launch {
             try {
-                when (val outcome = store.quickOpen(text, hostId, placement())) {
+                when (val outcome = store.quickOpen(text, hostId, placement().let { if (picked && it == ArtifactOpenPlacement.NewTab) ArtifactOpenPlacement.Automatic else it })) {
                     is ArtifactQuickOpenOutcome.Opened -> opened(outcome.tabId)
                     is ArtifactQuickOpenOutcome.Directory -> {
                         onDirectory(outcome.hostId)
@@ -91,8 +91,8 @@ internal class ArtifactOpenSubmitter(
         if (submitting) return
         when (val choice = artifactSuggestionChoice(suggestion)) {
             is ArtifactSuggestionChoice.SwitchTo -> { store.select(choice.tabId); opened(choice.tabId) }
-            is ArtifactSuggestionChoice.Open -> submit(choice.input, choice.hostId)
-            is ArtifactSuggestionChoice.Search -> { onSearch(choice.text); submit(choice.text, hostId) }
+            is ArtifactSuggestionChoice.Open -> submit(choice.input, choice.hostId, picked = true)
+            is ArtifactSuggestionChoice.Search -> { onSearch(choice.text); submit(choice.text, hostId, picked = true) }
             is ArtifactSuggestionChoice.Invalid -> { message = artifactQuickOpenFailure(choice.reason); failed = true }
         }
     }

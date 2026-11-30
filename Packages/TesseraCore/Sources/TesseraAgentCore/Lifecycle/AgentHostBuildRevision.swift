@@ -2,11 +2,11 @@
 // Include in lifecycle installation checksums so a native-only app update is
 // not mistaken for an already-current host installation.
 enum AgentHostBuildRevision {
-    static let sourceSHA256 = "8f3b2935ebcafe3c58b76c63da71578bc4702692da8c0a2b9c9f7703c28842d6"
+    static let sourceSHA256 = "4d6742c07270e28dacfd2306eee565c69bf8a40ef247174b906059e6ba0ddf21"
     static let artifacts = [
-        "darwin-arm64": "75abfa4c445e0fff05765f20125b3fdc53c26065b9b330f04c65546ff48b086b",
-        "darwin-x86_64": "aafd7f7662cf08942ea222758c276c62455e04938d58da11f84af5cb5b238311",
-        "linux-aarch64": "82d027e6ed3d2448689124b6f32168c39d24af8303401153313f91fc49db4289",
-        "linux-x86_64": "58e552d929b46483f12ee5e26a293b601e66960d23cf925fa2fc0963ac6fffbb",
+        "darwin-arm64": "1b4ee09a1ba4b540113c3b745e20458df069d3eaa86c6452233602b96874b24e",
+        "darwin-x86_64": "749a259713714cc04a2033bb05484a3b42ec948954f352d397bf10c83f4063e8",
+        "linux-aarch64": "ef2a7eede3590782bd4599f1402c89768fc58337b418da1e5f2f83812399128d",
+        "linux-x86_64": "6996604f49fee7eaad6a3a185c272999b8f7baeb262f639c6593c99436224a44",
     ]
 }

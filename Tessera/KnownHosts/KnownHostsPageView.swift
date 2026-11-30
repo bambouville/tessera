@@ -22,8 +22,10 @@ struct KnownHostsPageView: View {
     @State private var exportDocument: KnownHostsTextDocument?
     @State private var showExporter = false
     @State private var showImporter = false
+    @State private var importURL: URL?
     @State private var importReview: KnownHostsImportReview?
     @State private var notice: String?
+    @State private var removalCandidate: KnownHostsStore.DisplayRow?
 
     // The table cells render Dynamic-Type-scaling mono text; scale the fixed
     // column widths with it so larger text sizes don't wrap or collide.
@@ -35,7 +37,7 @@ struct KnownHostsPageView: View {
         CompactLayout.isPhone(horizontalSizeClass)
     }
 
-    private enum Filter {
+    private enum Filter: Hashable {
         case all
         case ok
         case stale
@@ -43,34 +45,55 @@ struct KnownHostsPageView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            // Settings' section rail also consumes width on a regular iPad.
-            // Reserve space for the host name beyond the scaled fixed columns.
-            pageContent(usesCompactRows: isPhone
-                || dynamicTypeSize.isAccessibilitySize
-                || geometry.size.width < algoColumnWidth + addedColumnWidth + statusColumnWidth + 260)
-        }
-    }
-
-    private func pageContent(usesCompactRows: Bool) -> some View {
-        ZStack {
-            T.bg.ignoresSafeArea()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-
-                    if changedCount > 0 {
-                        mismatchBanner
-                    }
-
-                    filterChips
-                    table(usesCompactRows: usesCompactRows)
+        List {
+            Section("Known Hosts") {
+                headerActions
+                Picker("Status", selection: $filter) {
+                    Text("All").tag(Filter.all)
+                    Text("Verified").tag(Filter.ok)
+                    Text("Stale").tag(Filter.stale)
+                    Text("Changed").tag(Filter.changed)
                 }
-                .frame(maxWidth: .infinity, alignment: .topLeading)
-                .padding(.bottom, 40)
+                .pickerStyle(.menu)
+            }
+            if changedCount > 0 {
+                Section { Text(verbatim: mismatchMessage).foregroundStyle(.red) }
+            }
+            Section("Known Hosts") {
+                ForEach(filteredRows) { row in
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { expandedIDs.contains(row.id) },
+                        set: { expanded in
+                            if expanded { expandedIDs.insert(row.id) }
+                            else { expandedIDs.remove(row.id) }
+                        }
+                    )) {
+                        expandedDetail(row)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(row.host).font(.system(.body, design: .monospaced))
+                            Text(verbatim: "\(row.algorithm) · \(formatDate(row.firstSeen)) · \(statusLabel(row.status))")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            if row.matchedPeerLabel != nil { Text("Matched Peer").font(.footnote) }
+                        }
+                    }
+                }
             }
         }
+        .listStyle(.insetGrouped)
+        .confirmationDialog("Remove", isPresented: Binding(
+            get: { removalCandidate != nil },
+            set: { if !$0 { removalCandidate = nil } }
+        ), titleVisibility: .visible) {
+            if let row = removalCandidate {
+                Button("Remove", role: .destructive) {
+                    removalCandidate = nil
+                    Task { await remove(row) }
+                }
+            }
+            Button("Cancel", role: .cancel) { removalCandidate = nil }
+        }
+        .stackBoundary()
         .accessibilityIdentifier("known-hosts-page")
         .task { await reload() }
         .fileExporter(
@@ -90,9 +113,15 @@ struct KnownHostsPageView: View {
         .fileImporter(
             isPresented: $showImporter,
             allowedContentTypes: [.plainText, .data],
-            allowsMultipleSelection: false,
-            onCompletion: handleImportSelection
-        )
+            allowsMultipleSelection: false
+        ) { result in
+            do { importURL = try result.get().first }
+            catch { notice = String(localized: "Import Failed: \(error.localizedDescription)") }
+        }
+        .task(id: importURL) {
+            guard let importURL else { return }
+            await prepareImport(from: importURL)
+        }
         .sheet(item: $importReview) { review in
             KnownHostsImportReviewSheet(
                 plan: review.plan,
@@ -127,7 +156,7 @@ struct KnownHostsPageView: View {
                 }
             )
         }
-        .alert("known hosts", isPresented: Binding(
+        .alert("Known Hosts", isPresented: Binding(
             get: { notice != nil },
             set: { if !$0 { notice = nil } }
         )) {
@@ -137,35 +166,9 @@ struct KnownHostsPageView: View {
         }
     }
 
-    private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 8) {
-                headerTitle
-                Spacer(minLength: 8)
-                headerActions
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                headerTitle
-                HStack(spacing: 8) {
-                    headerActions
-                }
-            }
-        }
-        .padding(.top, isPhone ? 14 : 28)
-        .padding(.horizontal, isPhone ? 18 : 40)
-    }
-
-    private var headerTitle: some View {
-        Text("known hosts")
-            .font(Typography.pageTitle)
-            .foregroundStyle(T.fg)
-            .lineLimit(1)
-    }
-
     @ViewBuilder
     private var headerActions: some View {
-        Btn("export", compact: true) {
+        Button("Export") {
             Task { @MainActor in
                 exportDocument = KnownHostsTextDocument(
                     text: await KnownHostsStore.shared.openSSHExportText()
@@ -177,220 +180,18 @@ struct KnownHostsPageView: View {
         .opacity(rows.isEmpty ? 0.45 : 1)
         .accessibilityHint("Exports public host keys and fingerprints as an OpenSSH known hosts file")
 
-        Btn("import", compact: true) {
+        Button("Import") {
             showImporter = true
         }
+        .disabled(importURL != nil)
         .accessibilityHint("Reviews an OpenSSH known hosts file before merging it")
-    }
-
-    private var mismatchBanner: some View {
-        HStack(alignment: .center, spacing: 12) {
-            StatusDot(color: T.red)
-
-            Text(verbatim: mismatchMessage)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fg)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 16)
-        .background(T.red.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(
-            RoundedRectangle(cornerRadius: 8)
-                .stroke(T.red.opacity(0.3), lineWidth: 1)
-        )
-        .padding(.vertical, isPhone ? 14 : 20)
-        .padding(.horizontal, isPhone ? 18 : 40)
-    }
-
-    private var filterChips: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                Chip(text: "all · \(rows.count)", selected: filter == .all) {
-                    filter = .all
-                }
-                Chip(text: "verified", selected: filter == .ok) {
-                    filter = .ok
-                }
-                Chip(text: "stale", selected: filter == .stale) {
-                    filter = .stale
-                }
-                Chip(text: "changed", selected: filter == .changed) {
-                    filter = .changed
-                }
-            }
-        }
-        .scrollIndicators(.hidden)
-        .padding(.vertical, isPhone ? 14 : 20)
-        .padding(.horizontal, isPhone ? 18 : 40)
-    }
-
-    private func table(usesCompactRows: Bool) -> some View {
-        VStack(spacing: 0) {
-            if !usesCompactRows {
-                tableHeader
-            }
-
-            ForEach(filteredRows) { row in
-                Button {
-                    withAnimation(.easeInOut(duration: 0.22)) {
-                        if expandedIDs.contains(row.id) {
-                            expandedIDs.remove(row.id)
-                        } else {
-                            expandedIDs.insert(row.id)
-                        }
-                    }
-                } label: {
-                    if usesCompactRows {
-                        compactTableRow(row)
-                    } else {
-                        tableRow(row)
-                    }
-                }
-                .buttonStyle(.plain)
-
-                if expandedIDs.contains(row.id) {
-                    expandedDetail(row)
-                        .transition(.asymmetric(
-                            insertion: .opacity.combined(with: .move(edge: .top)),
-                            removal: .opacity
-                        ))
-                }
-            }
-        }
-        .padding(.horizontal, isPhone ? 18 : 40)
-    }
-
-    private var tableHeader: some View {
-        HStack(spacing: 0) {
-            Color.clear
-                .frame(width: 20)
-
-            Text("host")
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Text("algo")
-                .frame(width: algoColumnWidth, alignment: .leading)
-
-            Text("added")
-                .frame(width: addedColumnWidth, alignment: .leading)
-
-            Text("status")
-                .frame(width: statusColumnWidth, alignment: .leading)
-
-            Color.clear
-                .frame(width: 28)
-        }
-        .font(Typography.tesseraMono(size: 10))
-        .foregroundStyle(T.fgMuted)
-        .padding(.vertical, 10)
-        .padding(.horizontal, 14)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 1)
-        }
-    }
-
-    private func tableRow(_ row: KnownHostsStore.DisplayRow) -> some View {
-        HStack(spacing: 0) {
-            StatusDot(color: statusColor(row.status))
-                .frame(width: 20, alignment: .leading)
-
-            Text(row.host)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fg)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            if row.matchedPeerLabel != nil {
-                Tag(text: "matched peer", color: T.green.opacity(0.12))
-                    .padding(.trailing, 8)
-            }
-
-            Tag(verbatim: row.algorithm)
-                .frame(width: algoColumnWidth, alignment: .leading)
-
-            Text(formatDate(row.firstSeen))
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgDim)
-                .frame(width: addedColumnWidth, alignment: .leading)
-
-            Text(verbatim: statusLabel(row.status))
-                .font(Typography.tesseraMono(size: 11))
-                .foregroundStyle(statusColor(row.status))
-                .frame(width: statusColumnWidth, alignment: .leading)
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(T.fgMuted)
-                .rotationEffect(.degrees(expandedIDs.contains(row.id) ? 90 : 0))
-                .frame(width: 28, alignment: .center)
-        }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 14)
-        .background(row.status == .changed ? T.red.opacity(0.04) : Color.clear)
-        .contentShape(Rectangle())
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 1)
-        }
-    }
-
-    private func compactTableRow(_ row: KnownHostsStore.DisplayRow) -> some View {
-        HStack(spacing: 10) {
-            StatusDot(color: statusColor(row.status))
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.host)
-                    .font(Typography.tesseraMono(size: 12, weight: .medium))
-                    .foregroundStyle(T.fg)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-
-                HStack(spacing: 7) {
-                    Tag(verbatim: row.algorithm)
-
-                    if row.matchedPeerLabel != nil {
-                        Tag(text: "matched peer", color: T.green.opacity(0.12))
-                    }
-
-                    Text("added \(formatDate(row.firstSeen))")
-                        .font(Typography.tesseraMono(size: 10))
-                        .foregroundStyle(T.fgDim)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 8)
-
-            Text(verbatim: statusLabel(row.status))
-                .font(Typography.tesseraMono(size: 10, weight: .medium))
-                .foregroundStyle(statusColor(row.status))
-
-            Image(systemName: "chevron.right")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(T.fgMuted)
-                .rotationEffect(.degrees(expandedIDs.contains(row.id) ? 90 : 0))
-        }
-        .frame(minHeight: 58)
-        .contentShape(Rectangle())
-        .background(row.status == .changed ? T.red.opacity(0.04) : Color.clear)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 1)
-        }
     }
 
     private func expandedDetail(_ row: KnownHostsStore.DisplayRow) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if row.status == .changed {
-                Text("⚠ remote host identification has changed. man-in-the-middle attack, or server key was rotated.")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("⚠ Remote host identification has changed. Man-in-the-middle attack, or server key was rotated.")
+                    .font(.body)
                     .foregroundStyle(T.red)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 10)
@@ -401,20 +202,20 @@ struct KnownHostsPageView: View {
             }
 
             fingerprintLine(
-                label: "current fingerprint: ",
+                label: "Current Fingerprint: ",
                 value: row.fingerprint,
                 valueColor: T.fg
             )
 
             if let peer = row.matchedPeerLabel {
-                Text("matched \(peer) at trust time")
-                    .font(Typography.tesseraMono(size: 10.5, weight: .medium))
+                Text("Matched \(peer) at trust time")
+                    .font(.body)
                     .foregroundStyle(T.green)
             }
 
             if let previousFingerprint = row.previousFingerprint {
                 fingerprintLine(
-                    label: "previous fingerprint: ",
+                    label: "Previous Fingerprint: ",
                     value: previousFingerprint,
                     valueColor: T.fgDim
                 )
@@ -422,59 +223,39 @@ struct KnownHostsPageView: View {
 
             if let pendingFingerprint = row.pendingFingerprint, row.status == .changed {
                 fingerprintLine(
-                    label: "new fingerprint: ",
+                    label: "New Fingerprint: ",
                     value: pendingFingerprint,
                     valueColor: T.fg
                 )
             }
 
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) {
-                    expandedActions(row)
-                }
-
-                VStack(alignment: .leading, spacing: 8) {
-                    expandedActions(row)
-                }
-            }
-            .padding(.top, 4)
+            expandedActions(row)
         }
-        .padding(.top, 16)
-        .padding(.trailing, isPhone ? 12 : 20)
-        .padding(.bottom, 20)
-        .padding(.leading, isPhone ? 12 : 40)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(T.inputBgSoft)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 1)
-        }
+            .buttonStyle(.borderless)
     }
 
     @ViewBuilder
     private func expandedActions(_ row: KnownHostsStore.DisplayRow) -> some View {
-        Btn("copy fingerprint", compact: true) {
+        Button("Copy Fingerprint") {
             UIPasteboard.general.string = row.fingerprint
         }
 
         if row.status == .changed {
-            Btn("accept new key", style: .primary, compact: true) {
+            Button("Accept New Key") {
                 Task { await acceptNewKey(row) }
             }
         }
 
-        Btn("remove", style: .danger, compact: true) {
-            Task { await remove(row) }
-        }
+        Button("Remove", role: .destructive) { removalCandidate = row }
     }
 
     private func fingerprintLine(label: LocalizedStringKey, value: String, valueColor: Color) -> some View {
         (Text(label)
             .foregroundColor(T.fgMuted)
         + Text(verbatim: value)
+            .font(.system(.body, design: .monospaced))
             .foregroundColor(valueColor))
-            .font(Typography.tesseraMono(size: 11))
+            .font(.body)
             .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
             .textSelection(.enabled)
@@ -518,11 +299,11 @@ struct KnownHostsPageView: View {
     private func statusLabel(_ status: KnownHostsStore.HostStatus) -> String {
         switch status {
         case .ok:
-            return String(localized: "verified", comment: "Known-host row status")
+            return String(localized: "Verified", comment: "Known-host row status")
         case .stale:
-            return String(localized: "stale", comment: "Known-host row status")
+            return String(localized: "Stale", comment: "Known-host row status")
         case .changed:
-            return String(localized: "MISMATCH", comment: "Known-host row status: the host key changed")
+            return String(localized: "Mismatch", comment: "Known-host row status: the host key changed")
         }
     }
 
@@ -556,35 +337,25 @@ struct KnownHostsPageView: View {
         await reload()
     }
 
-    private func handleImportSelection(_ result: Result<[URL], Error>) {
+    @MainActor
+    private func prepareImport(from url: URL) async {
+        defer { if !Task.isCancelled { importURL = nil } }
         do {
-            guard let url = try result.get().first else { return }
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer {
-                if didAccess { url.stopAccessingSecurityScopedResource() }
-            }
-            let maximumImportBytes = 1_048_576
-            let fileSize = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
-            if let fileSize, fileSize > maximumImportBytes {
-                notice = String(localized: "Import failed: known_hosts files must be 1 MiB or smaller.")
-                return
-            }
-            let data = try Data(contentsOf: url)
-            guard data.count <= maximumImportBytes else {
-                notice = String(localized: "Import failed: known_hosts files must be 1 MiB or smaller.")
-                return
-            }
-            guard let text = String(data: data, encoding: .utf8) else {
-                notice = String(localized: "Import failed: the selected file is not UTF-8 text.")
-                return
-            }
-            let plan = KnownHostsOpenSSHCodec.importPlan(
-                text: text,
-                currentRows: rows
+            let plan = try await KnownHostsOpenSSHCodec.importPlan(
+                from: url, existingFingerprints: await KnownHostsStore.shared.fingerprintsByEndpoint
             )
+            guard !Task.isCancelled else { return }
             importReview = KnownHostsImportReview(plan: plan)
         } catch {
-            notice = String(localized: "Import failed: \(error.localizedDescription)")
+            guard !Task.isCancelled else { return }
+            switch error {
+            case CocoaError.fileReadTooLarge:
+                notice = String(localized: "Import failed: known_hosts files must be 1 MiB or smaller.")
+            case CocoaError.fileReadInapplicableStringEncoding:
+                notice = String(localized: "Import failed: the selected file is not UTF-8 text.")
+            default:
+                notice = String(localized: "Import Failed: \(error.localizedDescription)")
+            }
         }
     }
 }
@@ -627,9 +398,9 @@ private struct KnownHostsImportReviewSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                LazyVStack(alignment: .leading, spacing: 4) {
                     Text("Nothing changes until you confirm. Replacements preserve the prior fingerprint in Known Hosts for review.")
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(.body)
                         .foregroundStyle(T.fgDim)
                         .fixedSize(horizontal: false, vertical: true)
 
@@ -641,18 +412,20 @@ private struct KnownHostsImportReviewSheet: View {
                             summaryTags
                         }
                     }
+                    .padding(.vertical, 10)
 
                     if plan.entries.isEmpty {
                         Text("No importable host pins were found.")
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(Typography.ui(size: 12))
                             .foregroundStyle(T.fgDim)
                     } else {
-                        reviewSection("parsed entries") {
-                            ForEach(plan.entries) { entry in
+                        reviewSection("Parsed Entries") {
+                            ForEach(plan.entries.indices, id: \.self) { index in
+                                let entry = plan.entries[index]
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         Text(entry.endpoint)
-                                            .font(Typography.tesseraMono(size: 12, weight: .medium))
+                                            .font(Typography.code(size: 12, weight: .medium))
                                             .foregroundStyle(T.fg)
                                             .lineLimit(1)
                                             .truncationMode(.middle)
@@ -663,13 +436,13 @@ private struct KnownHostsImportReviewSheet: View {
                                         )
                                     }
                                     Text(verbatim: entry.fingerprint)
-                                        .font(Typography.tesseraMono(size: 10))
+                                        .font(Typography.code(size: 10))
                                         .foregroundStyle(T.fgDim)
                                         .textSelection(.enabled)
                                     if entry.action == .replace,
                                        let prior = entry.expectedPriorFingerprint {
-                                        Text("replaces \(prior)")
-                                            .font(Typography.tesseraMono(size: 10))
+                                        Text("Replaces \(Text(prior).font(Typography.code(size: 10)))")
+                                            .font(Typography.ui(size: 10))
                                             .foregroundStyle(T.amber)
                                             .textSelection(.enabled)
                                     }
@@ -680,14 +453,15 @@ private struct KnownHostsImportReviewSheet: View {
                     }
 
                     if !plan.rejections.isEmpty {
-                        reviewSection("rejected lines") {
-                            ForEach(plan.rejections) { rejection in
+                        reviewSection("Rejected Lines") {
+                            ForEach(plan.rejections.indices, id: \.self) { index in
+                                let rejection = plan.rejections[index]
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text("line \(rejection.lineNumber) · \(rejection.reason)")
-                                        .font(Typography.tesseraMono(size: 11, weight: .medium))
+                                    Text("Line \(rejection.lineNumber) · \(rejection.reason)")
+                                        .font(Typography.ui(size: 11, weight: .medium).monospacedDigit())
                                         .foregroundStyle(T.red)
                                     Text(verbatim: rejection.source)
-                                        .font(Typography.tesseraMono(size: 10))
+                                        .font(Typography.code(size: 10))
                                         .foregroundStyle(T.fgDim)
                                         .lineLimit(3)
                                 }
@@ -697,10 +471,10 @@ private struct KnownHostsImportReviewSheet: View {
                     }
 
                     if !plan.warnings.isEmpty {
-                        reviewSection("warnings") {
-                            ForEach(plan.warnings, id: \.self) { warning in
-                                Text(warning)
-                                    .font(Typography.tesseraMono(size: 10))
+                        reviewSection("Warnings") {
+                            ForEach(plan.warnings.indices, id: \.self) { index in
+                                Text(plan.warnings[index])
+                                    .font(Typography.ui(size: 10))
                                     .foregroundStyle(T.amber)
                                     .padding(.vertical, 4)
                             }
@@ -710,11 +484,11 @@ private struct KnownHostsImportReviewSheet: View {
                 .padding(20)
             }
             .background(T.bg.ignoresSafeArea())
-            .navigationTitle("review known hosts import")
+            .navigationTitle("Review Known Hosts Import")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("cancel") {
+                    Button("Cancel") {
                         dismiss()
                         onCancel()
                     }
@@ -723,6 +497,7 @@ private struct KnownHostsImportReviewSheet: View {
                     Button(confirmButtonLabel) {
                         onConfirm()
                     }
+                    .modifier(NativeButtonStyle(prominent: true))
                     .disabled(plan.addCount + plan.replaceCount == 0)
                 }
             }
@@ -741,7 +516,7 @@ private struct KnownHostsImportReviewSheet: View {
 
     private var confirmButtonLabel: String {
         String(
-            localized: "import \(plan.addCount) · replace \(plan.replaceCount)",
+            localized: "Import \(plan.addCount) · Replace \(plan.replaceCount)",
             comment: "known_hosts import confirm button; counts of entries to add and to replace"
         )
     }
@@ -758,7 +533,7 @@ private struct KnownHostsImportReviewSheet: View {
 
     private func summaryTag(_ text: String, color: Color) -> some View {
         Text(verbatim: text)
-            .font(Typography.tesseraMono(size: 10, weight: .medium))
+            .font(Typography.ui(size: 10, weight: .medium).monospacedDigit())
             .foregroundStyle(color)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
@@ -770,13 +545,13 @@ private struct KnownHostsImportReviewSheet: View {
         _ title: LocalizedStringKey,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title)
-                .font(Typography.tesseraMono(size: 11, weight: .medium))
-                .foregroundStyle(T.fgMuted)
-                .textCase(.uppercase)
+        Section {
             content()
+        } header: {
+            Text(title)
+                .font(Typography.ui(size: 11, weight: .medium))
+                .foregroundStyle(T.fgMuted)
+                .padding(.top, 10)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

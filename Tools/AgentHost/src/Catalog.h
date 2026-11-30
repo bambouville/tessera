@@ -31,6 +31,12 @@ public:
     /** Absolute, at most 2048 bytes of UTF-8, no NUL and no dot segments. */
     static bool plainAbsolutePath(const std::string& path);
     Source resolve(const std::string& provider, const std::string& path);
+    static bool supportsWarm(const std::string& provider) { return provider == "claude" || provider == "pi"; }
+    bool allowsWarmPath(const std::string& provider, const std::string& path) const;
+    Source warmSource(const std::string& provider, const std::string& path) const;
+#ifdef TESSERA_CONTINUATION_TESTING
+    inline static size_t testInventoryWalks = 0;
+#endif
     // `listedPath`: the latest inventory walk's spelling of `path`, if it listed it.
     Source identifyCodex(const std::string& sessionID, const std::string& path, uint64_t modified,
                          const std::string& listedPath = {});
@@ -48,6 +54,7 @@ public:
 private:
     struct Root { std::string provider, path; };
     std::vector<Root> roots_;
+    bool underRoot(const std::string& provider, const std::string& path) const;
     std::string codexHome_;
     std::map<std::string, Source> sources_;
     std::map<std::string, std::string> handles_;

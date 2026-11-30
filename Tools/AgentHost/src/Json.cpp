@@ -5,7 +5,7 @@
 #include <stdexcept>
 
 namespace tessera::json {
-static std::string decodeReference(std::string_view reference) {
+std::string decodeReference(std::string_view reference) {
     if (reference.empty() || reference.size() > 4096) throw std::runtime_error("sourceNotAuthorized");
     if (reference[0] == '/') return std::string(reference);
     // Existing lifecycle OSC carries a URL-safe, unpadded path locator. This

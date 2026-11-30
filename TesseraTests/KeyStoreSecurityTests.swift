@@ -13,6 +13,30 @@ final class KeyStoreSecurityTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedHostEditRestoresExistingPasswordsAndRemovesNewCredentials() throws {
+        let context = ModelContext(try TesseraModelContainer.make(inMemory: true))
+        let keychain = InMemoryKeychain()
+        let existing = UUID()
+        // SSH authenticates byte strings, including canonically equivalent spellings.
+        let original = "\u{e9}", replacement = "e\u{301}"
+        try KeychainHelper.setPassword(original, forIdentityID: existing, keychain: keychain.client)
+        var changes = HostEditorCredentialChanges(keychain: keychain.client)
+        let newID = UUID()
+        try changes.setPassword(replacement, for: existing)
+        XCTAssertEqual(try KeychainHelper.password(forIdentityID: existing, keychain: keychain.client).map { Data($0.utf8) }, Data(replacement.utf8))
+        try changes.setPassword("new", for: newID)
+        let host = PersistedHost(name: "fixture", address: "fixture.invalid")
+        context.insert(host)
+        try changes.selectKey(UUID(), name: "picked key", for: host, in: context)
+        try changes.rollBack(in: context)
+        try context.save()
+        XCTAssertEqual(try KeychainHelper.password(forIdentityID: existing, keychain: keychain.client).map { Data($0.utf8) }, Data(original.utf8))
+        XCTAssertNil(try KeychainHelper.password(forIdentityID: newID, keychain: keychain.client))
+        XCTAssertNil(host.identity)
+        XCTAssertTrue(try context.fetch(FetchDescriptor<Identity>()).isEmpty)
+    }
+
+    @MainActor
     func test_deviceEnrollmentProvisioningAuthorizesBeforePublishingProtectedKey() async throws {
         let key = StoredKey(name: "device key", requiresBiometric: true)
         var events: [String] = []

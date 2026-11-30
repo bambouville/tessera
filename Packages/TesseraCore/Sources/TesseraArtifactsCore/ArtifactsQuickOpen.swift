@@ -288,7 +288,9 @@ public enum ArtifactsQuickOpen {
         }
         if result.count == limit { return result }
         result += selectSuggestions(state.tabs, limit: limit - result.count, excluding: result,
-                                    precedes: ArtifactsOverview.recentFirst) { tab in
+                                    precedes: ArtifactsOverview.recentFirst) { original in
+            var tab = original
+            tab.target = original.displayedTarget
             // Every tab's "host:path" holds a colon: a typed port matches pages only.
             if spellsPort { guard case .page = tab.target else { return nil } }
             var searchable = "\(tab.title) \(tab.target.path) \(tab.hostLabel) \(tab.hostLabel):\(tab.target.path)"
@@ -302,14 +304,20 @@ public enum ArtifactsQuickOpen {
             guard needle.isEmpty || matchesPagePort || folded(searchable).contains(needle) else { return nil }
             let intent: ArtifactsQuickOpenIntent
             switch tab.target {
+            case .web: return nil
             case let .page(scheme, port, path):
                 if case let .page(host, newScheme, newPort, _) = parsed,
-                   host == tab.hostID, scheme == newScheme, port == newPort { intent = parsed }
+                   host == tab.hostID, scheme == newScheme, port == newPort {
+                    intent = parsed
+                }
                 else { intent = .page(hostID: tab.hostID, scheme: scheme, port: port, path: path) }
             case let .file(path), let .change(path, _, _): intent = .file(hostID: tab.hostID, path: path)
             }
             return .init(kind: .openTab, title: tab.title, subtitle: "\(tab.hostLabel) · \(tab.target.path)",
-                         intent: intent, tabID: tab.id)
+                         intent: intent, tabID: {
+                             if case let .page(_, _, _, requested) = intent, requested != tab.target.path { return nil }
+                             return tab.id
+                         }())
         }
         if result.count == limit { return result }
         result += selectSuggestions(recents, limit: limit - result.count, excluding: result, precedes: {

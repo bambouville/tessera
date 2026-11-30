@@ -430,7 +430,21 @@ public final class TmuxController {
     /// launch path uses this to keep shell echo/MOTD/bootstrap text out
     /// of SwiftTerm while waiting for control mode or the no-tmux
     /// sentinel.
-    public var suppressPassthroughOutputUntilControlMode = false
+    public var suppressPassthroughOutputUntilControlMode = false {
+        didSet {
+            if !suppressPassthroughOutputUntilControlMode { agentSocketDiagnostic = nil }
+        }
+    }
+
+    @ObservationIgnored private var agentSocketDiagnostic: (
+        scanner: SSHAgentSocketDiagnosticScanner, report: (String) -> Void
+    )?
+
+    /// Observe the marker only during a launch that requested socket setup.
+    public func expectAgentSocketDiagnostic(report: @escaping (String) -> Void) {
+        guard controlPath == .inline, mode == .passthrough, suppressPassthroughOutputUntilControlMode else { return }
+        agentSocketDiagnostic = (SSHAgentSocketDiagnosticScanner(), report)
+    }
 
     /// True after inline tmux control mode has painted real pane bytes
     /// or completed the attach-time capture repaint. Session UI uses
@@ -7113,6 +7127,7 @@ public final class TmuxController {
     private func handlePassthrough(_ chunk: [UInt8]) {
         let detection = controlModeDetector.feed(chunk)
         if !detection.passthroughBytes.isEmpty {
+            observeAgentSocketDiagnostic(detection.passthroughBytes)
             feedPassthrough(ArraySlice(detection.passthroughBytes))
         }
         guard detection.enteredControlMode else { return }
@@ -7125,6 +7140,7 @@ public final class TmuxController {
     private func handlePassthroughCooperatively(_ chunk: [UInt8]) async {
         let detection = controlModeDetector.feed(chunk)
         if !detection.passthroughBytes.isEmpty {
+            observeAgentSocketDiagnostic(detection.passthroughBytes)
             await feedPassthroughCooperatively(ArraySlice(detection.passthroughBytes))
         }
         guard detection.enteredControlMode else { return }
@@ -7132,6 +7148,13 @@ public final class TmuxController {
             controlBytes: detection.controlBytes,
             passthroughByteCount: detection.passthroughBytes.count
         )
+    }
+
+    private func observeAgentSocketDiagnostic(_ bytes: [UInt8]) {
+        guard let outcome = agentSocketDiagnostic?.scanner.feed(bytes),
+              let report = agentSocketDiagnostic?.report else { return }
+        agentSocketDiagnostic = nil
+        report(outcome)
     }
 
     private func feedPassthrough(_ bytes: ArraySlice<UInt8>) {

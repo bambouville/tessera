@@ -53,7 +53,7 @@ final class SessionEndClassificationTests: XCTestCase {
 
     // MARK: - Retry: the transient-marker table
 
-    func test_transientMarkerTableIsTheElevenSharedMarkers() {
+    func test_transientMarkerTableUsesTheSharedNetworkFailures() {
         XCTAssertEqual(
             SessionRetryPolicy.transientFailureMarkers,
             [
@@ -63,8 +63,17 @@ final class SessionEndClassificationTests: XCTestCase {
                 "socket closed",
                 "connection closed",
                 "connection abort",
+                "econnaborted",
+                "econnreset",
+                "enetunreach",
+                "ehostunreach",
                 "network is unreachable",
+                "network unreachable",
+                "host is unreachable",
+                "host unreachable",
+                "no route to host",
                 "network unavailable",
+                "temporary failure in name resolution",
                 "timed out",
                 "timeout",
                 "eof",
@@ -265,5 +274,24 @@ final class SessionEndClassificationTests: XCTestCase {
             XCTAssertTrue(SessionRetryPolicy.permitsAttempt(attempt))
         }
         XCTAssertFalse(SessionRetryPolicy.permitsAttempt(6))
+    }
+
+    func test_quickDropsExhaustTheLadderAndTenSecondsConnectedRestartsIt() {
+        var used = 0
+        func nextDelay(connectedFor: Duration) -> TimeInterval? {
+            if SessionRetryPolicy.isHealthyConnection(connectedFor: connectedFor) { used = 0 }
+            guard SessionRetryPolicy.permitsAttempt(used + 1) else { return nil }
+            used += 1
+            return SessionRetryPolicy.retryDelaySeconds(attempt: used)
+        }
+
+        let quickDrop = Duration.milliseconds(9_999)
+        XCTAssertEqual(nextDelay(connectedFor: quickDrop), 0.25)
+        XCTAssertEqual(nextDelay(connectedFor: quickDrop), 0.5)
+        XCTAssertEqual(nextDelay(connectedFor: quickDrop), 1)
+        XCTAssertEqual(nextDelay(connectedFor: quickDrop), 2)
+        XCTAssertEqual(nextDelay(connectedFor: quickDrop), 4)
+        XCTAssertNil(nextDelay(connectedFor: quickDrop))
+        XCTAssertEqual(nextDelay(connectedFor: .seconds(10)), 0.25)
     }
 }

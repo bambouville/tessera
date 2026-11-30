@@ -1,4 +1,5 @@
 import SwiftUI
+import TesseraArtifactsCore
 
 /// Where an artifact open came from. Sources only describe what they want
 /// opened; the artifacts store decides whether that focuses an existing tab.
@@ -21,10 +22,13 @@ enum ArtifactOpenOrigin: String, Equatable, Sendable {
 struct ArtifactOpenRequest: Equatable, Sendable {
     enum Target: Equatable, Sendable {
         /// An absolute remote path.
+        case web(url: String)
         case file(path: String)
         /// A port on the host's own loopback, as a terminal or the forwarding
         /// chip names it; the store plans the local forward.
         case page(scheme: String, port: Int, path: String)
+        /// A canonical working tree resolved using the live session.
+        case changes(directory: ReviewBytes, file: ReviewBytes?, agent: String?)
         /// An agent edit snapshot.
         case change(path: String, diff: String, summary: String)
     }

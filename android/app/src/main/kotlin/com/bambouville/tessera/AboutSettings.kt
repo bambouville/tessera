@@ -109,9 +109,9 @@ internal fun AboutSettings(modifier: Modifier = Modifier) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             TesseraLogoMark(size = 64.dp)
             Spacer(Modifier.height(16.dp))
-            Text("tessera · v${BuildConfig.VERSION_NAME}", style = TesseraType.rowMeta, color = tokens.fgMuted)
+            Text("Tessera · v${BuildConfig.VERSION_NAME}", style = TesseraType.rowMeta, color = tokens.fgMuted)
             Text(
-                "build ${BuildConfig.VERSION_CODE}",
+                "Build ${BuildConfig.VERSION_CODE}",
                 modifier = Modifier.padding(top = 4.dp),
                 style = TesseraType.rowMeta,
                 color = tokens.fgMuted,
@@ -227,6 +227,7 @@ private fun AboutRow(title: String, icon: ImageVector, monochrome: Boolean = fal
  * because these are required reading rather than UI. Paragraphs are lazy items
  * so the hundred-kilobyte notices file lays out a screen at a time.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun BundledDocumentDialog(document: BundledDocument, onDismiss: () -> Unit) {
     val tokens = LocalTesseraTokens.current
@@ -243,18 +244,15 @@ private fun BundledDocumentDialog(document: BundledDocument, onDismiss: () -> Un
     ) {
         Surface(Modifier.fillMaxSize(), color = tokens.bg) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 60.dp)
-                        .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(document.title(), Modifier.weight(1f), style = TesseraType.section, color = tokens.fg)
-                    TesseraButton(text = stringResource(R.string.app_done), onClick = onDismiss, compact = true)
-                }
-                TesseraHairline()
+                androidx.compose.material3.TopAppBar(
+                    title = { Text(document.title()) },
+                    navigationIcon = {
+                        com.bambouville.tessera.design.TesseraIconButton(
+                            icon = com.bambouville.tessera.design.TesseraIcons.Close,
+                            contentDescription = stringResource(R.string.app_done), onClick = onDismiss)
+                    },
+                    windowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+                )
                 SelectionContainer(Modifier.weight(1f)) {
                     LazyColumn(
                         Modifier.fillMaxSize().testTag(DOCUMENT_TEXT_TAG),

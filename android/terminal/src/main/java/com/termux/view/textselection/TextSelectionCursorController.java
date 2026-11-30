@@ -17,6 +17,7 @@ import androidx.annotation.Nullable;
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.WcWidth;
 import com.bambouville.tessera.terminal.R;
+import com.bambouville.tessera.core.bridge.SharedArtifacts;
 import com.termux.view.TerminalView;
 
 public class TextSelectionCursorController implements CursorController {
@@ -36,6 +37,10 @@ public class TextSelectionCursorController implements CursorController {
     public final int ACTION_MORE = 3;
     public final int ACTION_QUICK_OPEN = 4;
     public final int ACTION_REVEAL = 5;
+    private static final int ACTION_OPEN_LINK = 6;
+    private static final int ACTION_COPY_LINK = 7;
+    private static final int ACTION_BROWSER_LINK = 8;
+    private com.bambouville.tessera.terminal.TerminalLinkDetector.Link mLink;
 
     public TextSelectionCursorController(TerminalView terminalView) {
         this.terminalView = terminalView;
@@ -66,6 +71,15 @@ public class TextSelectionCursorController implements CursorController {
         if (System.currentTimeMillis() - mShowStartTime < 300) {
             return false;
         }
+        return hideNow();
+    }
+
+    /**
+     * Ends the selection even right after it began: for content that has
+     * gone (another pane bound to the view), not for key or touch dismissals.
+     */
+    public boolean hideNow() {
+        if (!isActive()) return false;
 
         mStartHandle.hide();
         mEndHandle.hide();
@@ -95,6 +109,10 @@ public class TextSelectionCursorController implements CursorController {
 
     public void setInitialTextSelectionPosition(MotionEvent event) {
         int[] columnAndRow = terminalView.getColumnAndRow(event, true);
+        // Keep the press-start target even if output changes before choice:
+        // the menu names this host and must not change under the finger.
+        mLink = terminalView.mClient.linkAt(columnAndRow[1], columnAndRow[0]);
+        if (mLink != null) mLink = com.bambouville.tessera.terminal.TerminalLinkDetector.INSTANCE.validate(mLink.getTarget());
         mSelX1 = mSelX2 = columnAndRow[0];
         mSelY1 = mSelY2 = columnAndRow[1];
 
@@ -117,6 +135,14 @@ public class TextSelectionCursorController implements CursorController {
                 int show = MenuItem.SHOW_AS_ACTION_IF_ROOM | MenuItem.SHOW_AS_ACTION_WITH_TEXT;
 
                 ClipboardManager clipboard = (ClipboardManager) terminalView.getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+                if (mLink != null) {
+                    menu.add(Menu.NONE, ACTION_OPEN_LINK, Menu.NONE, terminalView.getResources().getString(R.string.open_terminal_link, mLink.getDisplayHost())).setShowAsAction(show);
+                    menu.add(Menu.NONE, ACTION_COPY_LINK, Menu.NONE, R.string.copy_terminal_link).setShowAsAction(show);
+                    // Keep Open and Copy ahead of the browser fallback on phone toolbars.
+                    if (!SharedArtifacts.INSTANCE.webPolicy(mLink.getTarget()).getLoopback()) {
+                        menu.add(Menu.NONE, ACTION_BROWSER_LINK, Menu.NONE, R.string.open_terminal_link_browser).setShowAsAction(MenuItem.SHOW_AS_ACTION_NEVER);
+                    }
+                }
                 menu.add(Menu.NONE, ACTION_COPY, Menu.NONE, R.string.copy_text).setShowAsAction(show);
                 menu.add(Menu.NONE, ACTION_PASTE, Menu.NONE, R.string.paste_text).setEnabled(clipboard != null && clipboard.hasPrimaryClip()).setShowAsAction(show);
                 String selectedText = getSelectedText();
@@ -141,6 +167,20 @@ public class TextSelectionCursorController implements CursorController {
                 }
 
                 switch (item.getItemId()) {
+                    case ACTION_OPEN_LINK:
+                        String linkToOpen = mLink == null ? null : mLink.getTarget();
+                        terminalView.stopTextSelectionMode();
+                        if (linkToOpen != null) terminalView.mClient.onOpenLink(linkToOpen);
+                        break;
+                    case ACTION_BROWSER_LINK:
+                        String browserLink = mLink == null ? null : mLink.getTarget();
+                        terminalView.stopTextSelectionMode();
+                        if (browserLink != null) terminalView.mClient.onOpenLinkInBrowser(browserLink);
+                        break;
+                    case ACTION_COPY_LINK:
+                        if (mLink != null) terminalView.mTermSession.onCopyTextToClipboard(mLink.getTarget());
+                        terminalView.stopTextSelectionMode();
+                        break;
                     case ACTION_COPY:
                         String selectedText = getSelectedText();
                         terminalView.mTermSession.onCopyTextToClipboard(selectedText);
@@ -221,12 +261,28 @@ public class TextSelectionCursorController implements CursorController {
                     x2 = tmp;
                 }
 
-                int terminalBottom = terminalView.getBottom();
+                int terminalBottom = terminalView.getHeight();
                 int top = y1 + mHandleHeight;
                 int bottom = y2 + mHandleHeight;
                 if (top > terminalBottom) top = terminalBottom;
                 if (bottom > terminalBottom) bottom = terminalBottom;
 
+                // Keep the floating toolbar's anchor in the visible terminal,
+                // including a counter-shifted pane just above the IME.
+                Rect visible = new Rect();
+                if (view.getLocalVisibleRect(visible)) {
+                    Rect window = new Rect();
+                    view.getWindowVisibleDisplayFrame(window);
+                    int[] location = new int[2];
+                    view.getLocationOnScreen(location);
+                    window.offset(-location[0], -location[1]);
+                    if (visible.intersect(window)) {
+                        x1 = Math.max(visible.left, Math.min(x1, visible.right - 1));
+                        x2 = Math.max(x1 + 1, Math.min(x2, visible.right));
+                        top = Math.max(visible.top, Math.min(top, visible.bottom - 1));
+                        bottom = Math.max(top + 1, Math.min(bottom, visible.bottom));
+                    }
+                }
                 outRect.set(x1, top, x2, bottom);
             }
         }, ActionMode.TYPE_FLOATING);

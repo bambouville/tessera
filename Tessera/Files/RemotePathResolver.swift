@@ -59,6 +59,27 @@ enum RemotePathResolver {
         RemotePathGrammar.expand(typed, home: home, cwd: cwd)
     }
 
+    /// A parsed link is already cleaned. Preserve its filename whitespace;
+    /// only home/cwd expansion and lexical dot-segment normalization apply.
+    static func expandExactPath(_ path: String, home: String?, cwd: String?) -> String? {
+        guard !path.isEmpty, !path.unicodeScalars.contains(where: {
+            $0.value <= 0x1F || (0x7F...0x9F).contains($0.value)
+        }) else { return nil }
+        let absolute: String
+        if path == "~" || path.hasPrefix("~/") {
+            guard let home, home.hasPrefix("/") else { return nil }
+            absolute = home + (path == "~" ? "" : "/" + path.dropFirst(2))
+        } else if path.hasPrefix("~") {
+            return nil
+        } else if path.hasPrefix("/") {
+            absolute = path
+        } else {
+            guard let cwd, cwd.hasPrefix("/") else { return nil }
+            absolute = cwd + "/" + path
+        }
+        return lexicallyNormalized(absolute)
+    }
+
     /// "/a/./b/../c/" → "/a/c"; ".." never pops past root.
     static func lexicallyNormalized(_ absolute: String) -> String {
         RemotePathGrammar.lexicallyNormalized(absolute)

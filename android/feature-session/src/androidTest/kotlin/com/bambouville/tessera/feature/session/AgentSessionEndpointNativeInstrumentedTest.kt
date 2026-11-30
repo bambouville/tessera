@@ -181,26 +181,20 @@ class AgentSessionEndpointNativeInstrumentedTest {
                 // A newly attached -CC client can emit its initial attach
                 // response before the first command response. Consume only a
                 // syntactically exact pane address, never an arbitrary line.
-                var addressLine: String? = null
-                repeat(3) {
-                    addressLine = control.send("display-message -p '#{window_id}\t#{pane_id}'").lines
-                        .firstOrNull { it.matches(Regex("@[0-9]+\\t%[0-9]+")) } ?: addressLine
-                    if (addressLine != null) return@repeat
-                }
-                val address = requireNotNull(addressLine).split('\t')
-                val window = address[0]
-                val pane = address[1]
-                val tmuxBinding = AgentEndpointBinding(
-                    AgentSessionKey(UUID.randomUUID().toString(), 2), "fixture-host", AgentEndpointTransport.SSH_TMUX,
-                    fixture.tmuxSession, window, pane,
-                )
+                val addressPattern = Regex("[$][0-9]+\\t@[0-9]+\\t%[0-9]+")
+                val address = (1..3).firstNotNullOf {
+                    control.send("display-message -p '#{session_id}\t#{window_id}\t#{pane_id}'").lines
+                        .firstOrNull(addressPattern::matches)
+                }.split('\t')
+                val (session, window, pane) = address
                 val endpoint = SshAgentSessionEndpoint(
-                    key = tmuxBinding.key, hostID = tmuxBinding.hostID, transport = AgentEndpointTransport.SSH_TMUX,
-                    route = route, tmuxSession = fixture.tmuxSession,
+                    key = AgentSessionKey(UUID.randomUUID().toString(), 2), hostID = "fixture-host",
+                    transport = AgentEndpointTransport.SSH_TMUX, route = route,
                     tmuxControl = TmuxAgentControlPort(control::send),
                     hostAsset = ::packagedHostAsset,
                 )
-                endpoint.updateActiveTmuxTarget(window.removePrefix("@").toInt(), pane.removePrefix("%").toInt())
+                endpoint.updateActiveTmuxTarget(window.drop(1).toInt(), pane.drop(1).toInt(), session.drop(1).toInt())
+                val tmuxBinding = endpoint.binding.value
                 val panePID = control.send("display-message -p -t $pane '#{pane_pid}'").lines
                     .firstNotNullOfOrNull(String::trim)?.toIntOrNull() ?: error("missing pane PID")
                 assertTrue(endpoint.proveProcess(tmuxBinding, panePID, AgentProofProvider.CLAUDE) is AgentEndpointResult.Failed)

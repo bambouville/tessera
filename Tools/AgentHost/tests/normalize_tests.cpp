@@ -1,4 +1,7 @@
 #include "Normalize.h"
+#include "ClaudeChainIndex.h"
+#include <fstream>
+#include <unistd.h>
 #include "Json.h"
 #include "CodexShellDisplay.h"
 #include "CodexReviewDisplay.h"
@@ -200,6 +203,12 @@ int main(int argc, char** argv) {
     assert(completedEnvelope.disposition == "message");
     assert(completedEnvelope.sourceType == "event_msg/item_completed");
     assert(completedEnvelope.json == tessera::normalizeCodexCoreItem(parsed(R"({"type":"AgentMessage","id":"fixture","content":[{"type":"Text","text":"canonical"}]})"), "turn").json);
+    // A dated envelope keeps its event time: apps date file changes by it.
+    const auto datedChange = tessera::normalize("codex", parsed(R"({"timestamp":"2026-11-12T10:00:00.000Z","type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","turn_id":"turn","completed_at_ms":1,"item":{"type":"FileChange","id":"change","changes":{"/w/a.md":{"type":"update","unified_diff":"diff"}}}}})"), false);
+    assert(datedChange.disposition == "message");
+    assert(datedChange.json.find(R"("timestamp":"2026-11-12T10:00:00.000Z")") != std::string::npos);
+    const auto undatedChange = tessera::normalize("codex", parsed(R"({"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","turn_id":"turn","item":{"type":"FileChange","id":"change","changes":{"/w/a.md":{"type":"update","unified_diff":"diff"}}}}})"), false);
+    assert(undatedChange.json.find("timestamp") == std::string::npos);
     for (const auto& unit : {std::string("x"), std::string("é"), std::string("\"\n\\")}) {
         std::string objective;
         while (objective.size() < 10000) objective += unit;
@@ -216,6 +225,9 @@ int main(int argc, char** argv) {
     for (const auto raw : {
         R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn","model_context_window":null}})",
         R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn","reason":"interrupted"}})",
+        // codex-cli 0.167+ shapes (observed in 0.167.2-0.171.0 rollouts).
+        R"({"type":"event_msg","payload":{"type":"task_started","turn_id":"turn","root_turn_id":"turn","started_at":1,"model_context_window":258400,"collaboration_mode_kind":"default","turn_attribution":{"turn_id":"turn"}}})",
+        R"({"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn","reason":"interrupted","root_turn_id":"turn","started_at":1,"completed_at":2,"duration_ms":1000}})",
         R"({"type":"world_state","payload":{"full":true,"state":{"type":"opaque-not-a-message","private":"must not flatten"}}})",
         R"({"type":"inter_agent_communication_metadata","payload":{"trigger_turn":true}})",
         R"({"type":"event_msg","payload":{"type":"thread_goal_updated","threadId":"thread","goal":{"threadId":"thread","objective":"fixture","status":"active","tokensUsed":0,"timeUsedSeconds":0,"createdAt":0,"updatedAt":0}}})",
@@ -241,6 +253,14 @@ int main(int argc, char** argv) {
         R"({"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","turn_id":"turn","started_at_ms":"bad","item":{"type":"AgentMessage","id":"fixture","content":[]}}})",
         R"({"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","turn_id":"turn","item":{"type":"FutureItem","id":"fixture"}}})"
     }) assert(tessera::normalize("codex", parsed(raw), false).disposition == "unclassified");
+    {
+        // An abort in an unknown shape keeps the reason that tells a hand-over from an end.
+        const auto value = tessera::normalize("codex", parsed(R"({"type":"event_msg","timestamp":"2026-11-24T00:31:10.000Z","payload":{"type":"turn_aborted","turn_id":"turn","reason":"replaced","future_field":true}})"), false);
+        const auto output = parsed(value.json.c_str());
+        assert(value.disposition == "unclassified" && tessera::json::text(output, "type") == "unknown" &&
+            tessera::json::text(output, "sourceType") == "turn_aborted" && tessera::json::text(output, "reason") == "replaced" &&
+            tessera::json::text(output, "timestamp") == "2026-11-24T00:31:10.000Z");
+    }
     for (const auto& pair : std::initializer_list<std::pair<const char*, const char*>>{
         {R"({"type":"UserMessage","id":"fixture","content":[{"type":"text","text":"hello"},{"type":"local_image","path":"/fixture.png"}]})",
          R"({"type":"userMessage","id":"fixture","content":[{"type":"text","text":"hello"},{"type":"localImage","path":"/fixture.png"}]})"},
@@ -393,8 +413,47 @@ int main(int argc, char** argv) {
         const auto result = tessera::normalize("claude", parsed(raw), false);
         assert(tessera::json::integer(parsed(result.json.c_str()), "unparsedContentCount") > 0);
     }
-    // The chain index's metadata-only reads decode exactly the chain fields a
-    // display read does.
+    // Display pages and their staging copies must never retain batch proof
+    // arrays: a bounded preview can hide thousands of original tool IDs.
+    for (const bool assistant : {false, true}) {
+        std::string raw = "{\"type\":\"" + std::string(assistant ? "assistant" : "user") +
+            "\",\"uuid\":\"many-tools\",\"message\":{\"id\":\"api\",\"content\":[";
+        for (size_t i = 0; i < 10000; ++i) {
+            if (i) raw += ',';
+            raw += assistant ? "{\"type\":\"tool_use\",\"id\":\"t" + std::to_string(i) + "\",\"name\":\"Read\",\"input\":{}}" :
+                "{\"type\":\"tool_result\",\"tool_use_id\":\"t" + std::to_string(i) + "\",\"content\":\"done\"}";
+        }
+        raw += "]}}"; assert(raw.size() < 1024 * 1024);
+        const auto full = tessera::normalize("claude", parsed(raw.c_str()), false);
+        const auto proof = tessera::normalizeChainMetadata("claude", parsed(raw.c_str()), false);
+        std::cout << "proof-only assistant=" << assistant << " source=" << raw.size()
+            << " displayUses=" << full.chainToolUses.size() << " displayResults=" << full.chainToolResults.size() << std::endl;
+        assert((assistant ? proof.chainToolUses.size() : proof.chainToolResults.size()) == 10000);
+        assert(full.chainToolUses.capacity() == 0 && full.chainToolResults.capacity() == 0 && full.chainMessageID.empty());
+        assert(full.chainHasMessageID == assistant && full.chainHasToolUses == assistant && full.chainHasToolResults == !assistant);
+        char path[] = "/tmp/tessera-normalize-proof-XXXXXX";
+        const auto descriptor = ::mkstemp(path); assert(descriptor >= 0); ::close(descriptor);
+        { std::ofstream file(path); file << raw << '\n'; }
+        tessera::ClaudeChainIndex index;
+        { tessera::JsonlReader reader(path, "claude"); index.refresh(reader, {}); }
+        tessera::JsonlContinuation continuation;
+        continuation.beginSlice(); continuation.testSliceDeadline(false);
+        tessera::JsonlContinuation::Scope scope(continuation);
+        tessera::JsonlReader reader(path, "claude");
+        tessera::PositionedRecord display;
+        index.entry(reader, 0, {}, &display);
+        // The default continuation cache and the admitted display copy both
+        // keep zero proof capacity after sharing compact validation's decode.
+        const auto cached = reader.readRecord(0, raw.size() + 1);
+        assert(reader.recordsDecoded() == 1);
+        for (const auto* value : std::initializer_list<const tessera::NormalizedRecord*>{&display.value, &cached.value}) {
+            assert(value->chainToolUses.capacity() == 0 && value->chainToolResults.capacity() == 0);
+            assert(value->chainMessageID.capacity() == std::string().capacity());
+        }
+        assert(!::unlink(path));
+    }
+    // Display and metadata reads agree on ancestry fields; complete batch
+    // proof stays metadata-only, as the large-tool cases above check.
     const std::string longID(257, 'x');
     for (const auto& [provider, raw] : std::initializer_list<std::pair<const char*, std::string>>{
         {"claude", R"({"type":"user","uuid":"u","parentUuid":"p","message":{"role":"user","content":"hi"}})"},

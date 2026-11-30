@@ -7,7 +7,7 @@
     "zh-Hans": "丢弃",
     "zh-Hant": "捨棄"
   },
-  "Queue upload": {
+  "Queue Upload": {
     "de": "Upload vormerken",
     "es": "Poner en cola",
     "fr": "Mettre en file",
@@ -15,18 +15,18 @@
     "zh-Hans": "加入上传队列",
     "zh-Hant": "加入上傳佇列"
   },
-  "active session": {
-    "de": "aktive Sitzung",
-    "es": "sesión activa",
-    "fr": "session active",
+  "Active session": {
+    "de": "Aktive Sitzung",
+    "es": "Sesión activa",
+    "fr": "Session active",
     "ja": "使用中のセッション",
     "zh-Hans": "当前会话",
     "zh-Hant": "目前的工作階段"
   },
-  "saved host": {
-    "de": "gespeicherter Host",
-    "es": "host guardado",
-    "fr": "hôte enregistré",
+  "Saved host": {
+    "de": "Gespeicherter Host",
+    "es": "Host guardado",
+    "fr": "Hôte enregistré",
     "ja": "保存済みのホスト",
     "zh-Hans": "已保存的主机",
     "zh-Hant": "已儲存的主機"

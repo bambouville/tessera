@@ -170,46 +170,28 @@ struct ChordRecorderSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text("record shortcut")
-                    .font(Typography.tesseraMono(size: 13))
-                    .foregroundStyle(T.fg)
-                Text(verbatim: targetName)
-                    .font(Typography.tesseraMono(size: 10.5))
-                    .foregroundStyle(T.fgDim)
-            }
+        Form {
+            Section("Record Shortcut") {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: targetName)
+                        .font(.body)
+                        .foregroundStyle(T.fgDim)
+                }
 
-            well
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 150)
+                well
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 150)
 
-            HStack(spacing: 8) {
-                Spacer(minLength: 0)
-                Button("cancel") { dismiss() }
-                    .font(Typography.tesseraMono(size: 12))
-                    .foregroundStyle(T.fgDim)
-                    .buttonStyle(.plain)
-
-                if case .ok(let binding) = state {
-                    primaryButton("save", tint: T.accent) {
-                        onSave(binding)
-                        dismiss()
-                    }
-                } else if case .conflict(let binding, _) = state {
-                    primaryButton("record again", tint: T.fgMuted) { reset() }
-                    primaryButton("take it", tint: T.red) {
-                        onSave(binding)
-                        dismiss()
-                    }
+                if case .conflict = state {
+                    Button("Record Again", action: reset)
+                } else if state != .listening, case .ok = state {
+                    EmptyView()
                 } else if state != .listening {
-                    primaryButton("record again", tint: T.fgMuted) { reset() }
+                    Button("Record Again", action: reset)
                 }
             }
         }
-        .padding(18)
-        .frame(minWidth: 340)
-        .background(T.presentationBg)
+        .formStyle(.grouped)
         .background(
             ChordCaptureRepresentable(
                 onCapture: handle,
@@ -218,7 +200,17 @@ struct ChordRecorderSheet: View {
             .frame(width: 1, height: 1)
             .opacity(0.01)
         )
-        .presentationDetents([.height(300)])
+        .modifier(NativeSheetActions(title: Text("Record Shortcut"), onCancel: { dismiss() }) {
+            if case .ok(let binding) = state {
+                Button("Save") { onSave(binding); dismiss() }
+                    .modifier(NativeButtonStyle(prominent: true))
+            } else if case .conflict(let binding, _) = state {
+                Button("Take It", role: .destructive) { onSave(binding); dismiss() }
+                    .modifier(NativeButtonStyle(prominent: true))
+            }
+        })
+        .presentationDetents(UIDevice.current.userInterfaceIdiom == .phone ? [.large] : [.height(360), .large])
+        .stackBoundary()
     }
 
     private var targetName: String {
@@ -245,15 +237,15 @@ struct ChordRecorderSheet: View {
                         bigCap("?", ghost: true)
                     }
                 }
-                message("press the keys you want.\nthey won't reach the terminal while recording.")
+                message("Press the keys you want.\nthey won't reach the terminal while recording.")
 
             case .ok(let binding):
                 bigChord(binding, tint: T.green)
-                message("**free.** nothing else in Tessera uses it, and iPadOS lets it through.")
+                message("**Free.** Nothing else in Tessera uses it, and iPadOS lets it through.")
 
             case .conflict(let binding, let owner):
                 bigChord(binding, tint: T.amber)
-                message("**already used by \"\(owner.title)\".**\nsaving takes it — \(owner.title) becomes unbound until you give it another.")
+                message("**Already used by \"\(owner.title)\".**\nsaving takes it — \(owner.title) becomes unbound until you give it another.")
 
             case .rejected(let binding, let reason):
                 if let binding { bigChord(binding, tint: T.red) }
@@ -261,7 +253,7 @@ struct ChordRecorderSheet: View {
 
             case .nothingArrived:
                 bigCap("⌘", ghost: true)
-                message("**nothing arrived.**\nif you pressed a key with that modifier, iPadOS or the focus engine is keeping it — try a letter or punctuation key with ⌘.")
+                message("**Nothing arrived.**\nif you pressed a key with that modifier, iPadOS or the focus engine is keeping it — try a letter or punctuation key with ⌘.")
             }
         }
         .padding(20)
@@ -305,7 +297,7 @@ struct ChordRecorderSheet: View {
 
     private func bigCap(_ text: String, ghost: Bool = false, tint: Color? = nil) -> some View {
         Text(verbatim: text)
-            .font(Typography.tesseraMono(size: 15, weight: .medium))
+            .font(Typography.ui(size: 15, weight: .medium))
             .foregroundStyle(ghost ? T.fgFaint : (tint ?? T.fg))
             .frame(minWidth: 38, minHeight: 38)
             .padding(.horizontal, 6)
@@ -324,25 +316,11 @@ struct ChordRecorderSheet: View {
     /// `.init(markdown)` gave, and puts every literal in the catalog.
     private func message(_ markdown: LocalizedStringKey) -> some View {
         Text(markdown)
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.ui(size: 11))
             .foregroundStyle(T.fgMuted)
             .multilineTextAlignment(.center)
             .lineSpacing(3)
             .frame(maxWidth: 300)
-    }
-
-    private func primaryButton(_ title: LocalizedStringKey, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(tint)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 14)
-                .background(tint.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(tint.opacity(0.6), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
     }
 
     private func reset() {
@@ -375,7 +353,7 @@ struct ChordRecorderSheet: View {
             // have no function, Delete, Home, End or page keys.
             if surface == .browser, binding.keyEquivalent == nil {
                 state = .rejected(binding, .notCapturable(String(
-                    localized: "the artifacts browser can't take this key. try a letter or a punctuation key."
+                    localized: "The artifacts browser can't take this key. Try a letter or a punctuation key."
                 )))
                 return
             }

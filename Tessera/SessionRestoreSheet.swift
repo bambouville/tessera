@@ -31,6 +31,7 @@ struct SessionRestoreSheet: View {
     var onReopen: () -> Void
     var onNotNow: () -> Void
 
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(\.designTokens) private var T
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -38,12 +39,8 @@ struct SessionRestoreSheet: View {
         VStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                Text("reopen previous connections")
-                    .font(Typography.sheetTitle)
-                    .foregroundStyle(T.fg)
-
                 Text(verbatim: summaryText)
-                    .font(Typography.tesseraMono(size: 13))
+                    .font(Typography.ui(size: 13).monospacedDigit())
                     .foregroundStyle(T.fgMuted)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -52,7 +49,7 @@ struct SessionRestoreSheet: View {
                         HStack(spacing: 8) {
                             StatusDot(color: T.green, pulse: false, size: 6)
                             Text(name)
-                                .font(Typography.tesseraMono(size: 13))
+                                .font(Typography.ui(size: 13))
                                 .foregroundStyle(T.fg)
                                 .lineLimit(1)
                         }
@@ -62,14 +59,14 @@ struct SessionRestoreSheet: View {
 
                 if prompt.skippedCount > 0 {
                     Text(verbatim: skippedText)
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11).monospacedDigit())
                         .foregroundStyle(T.fgDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 Toggle(isOn: $alwaysReopen) {
-                    Text("always reopen")
-                        .font(Typography.tesseraMono(size: 13))
+                    Text("Always Reopen")
+                        .font(Typography.ui(size: 13))
                         .foregroundStyle(T.fg)
                 }
                 .toggleStyle(.switch)
@@ -81,25 +78,13 @@ struct SessionRestoreSheet: View {
                 .frame(maxWidth: .infinity, alignment: .topLeading)
             }
             .scrollIndicators(.visible)
-
-            Rectangle()
-                .fill(T.border)
-                .frame(height: 0.5)
-
-            HStack(spacing: 10) {
-                Btn(style: .primary, action: onReopen) {
-                    Text("reopen")
-                        .font(Typography.tesseraMono(size: 13, weight: .semibold))
-                }
-
-                Btn("not now", style: .default, action: onNotNow)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 16)
             .background(T.presentationBg)
-            .accessibilityElement(children: .contain)
+
         }
-        .background(T.presentationBg)
+        .modifier(NativeSheetActions(title: Text("Reopen Previous Connections"), onCancel: onNotNow) {
+            Button("Reopen", action: onReopen).modifier(NativeButtonStyle(prominent: true))
+        })
+        .stackBoundary()
         .modifier(
             SessionRestorePresentationModifier(
                 fallbackHeight: fallbackPresentationHeight
@@ -151,7 +136,7 @@ private struct SessionRestorePresentationModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
         content
-            .presentationDetents([.height(fallbackHeight), .large])
+            .presentationDetents(UIDevice.current.userInterfaceIdiom == .phone ? [.large] : [.height(fallbackHeight), .large])
             .presentationContentInteraction(.scrolls)
     }
 }

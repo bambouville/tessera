@@ -175,74 +175,74 @@
     "zh-Hans": "不支持的接力架构版本 %lld。",
     "zh-Hant": "不支援的接續結構版本 %lld。"
   },
-  "debug log": {
+  "Debug Log": {
     "de": "Debug-Log",
-    "es": "registro de depuración",
-    "fr": "journal de débogage",
+    "es": "Registro de depuración",
+    "fr": "Journal de débogage",
     "ja": "デバッグログ",
     "zh-Hans": "调试日志",
     "zh-Hant": "除錯日誌"
   },
-  "verbose diagnostics": {
-    "de": "ausführliche Diagnose",
-    "es": "diagnóstico detallado",
-    "fr": "diagnostics détaillés",
+  "Verbose Diagnostics": {
+    "de": "Ausführliche Diagnose",
+    "es": "Diagnóstico detallado",
+    "fr": "Diagnostics détaillés",
     "ja": "詳細な診断",
     "zh-Hans": "详细诊断",
     "zh-Hant": "詳細診斷"
   },
-  "full tmux, mosh, SwipePad, and restore trace": {
-    "de": "vollständige Ablaufverfolgung für tmux, mosh, SwipePad und Wiederherstellung",
-    "es": "traza completa de tmux, mosh, SwipePad y la restauración",
-    "fr": "trace complète de tmux, mosh, SwipePad et de la restauration",
-    "ja": "tmux・mosh・SwipePad・復元の完全なトレース",
-    "zh-Hans": "tmux、mosh、SwipePad 和恢复的完整追踪",
-    "zh-Hant": "tmux、mosh、SwipePad 和回復的完整追蹤"
+  "Full tmux, Mosh, SwipePad, and restore trace": {
+    "de": "Vollständige Ablaufverfolgung für tmux, Mosh, SwipePad und Wiederherstellung",
+    "es": "Traza completa de tmux, Mosh, SwipePad y la restauración",
+    "fr": "Trace complète de tmux, Mosh, SwipePad et de la restauration",
+    "ja": "tmux・Mosh・SwipePad・復元の完全なトレース",
+    "zh-Hans": "tmux、Mosh、SwipePad 和恢复的完整追踪",
+    "zh-Hant": "tmux、Mosh、SwipePad 和回復的完整追蹤"
   },
-  "scroll diagnostics": {
+  "Scroll Diagnostics": {
     "de": "Scroll-Diagnose",
-    "es": "diagnóstico del desplazamiento",
-    "fr": "diagnostics du défilement",
+    "es": "Diagnóstico del desplazamiento",
+    "fr": "Diagnostics du défilement",
     "ja": "スクロールの診断",
     "zh-Hans": "滚动诊断",
     "zh-Hant": "捲動診斷"
   },
-  "include ScrollDiag lines in exported logs": {
+  "Include ScrollDiag lines in exported logs": {
     "de": "ScrollDiag-Zeilen in exportierte Logs aufnehmen",
-    "es": "incluir las líneas ScrollDiag en los registros exportados",
-    "fr": "inclure les lignes ScrollDiag dans les journaux exportés",
+    "es": "Incluir las líneas ScrollDiag en los registros exportados",
+    "fr": "Inclure les lignes ScrollDiag dans les journaux exportés",
     "ja": "書き出すログに ScrollDiag の行を含めます",
     "zh-Hans": "在导出的日志中包含 ScrollDiag 行",
     "zh-Hant": "在輸出的日誌中包含 ScrollDiag 行"
   },
-  "export log": {
+  "Export Log": {
     "de": "Log exportieren",
-    "es": "exportar el registro",
-    "fr": "exporter le journal",
+    "es": "Exportar el registro",
+    "fr": "Exporter le journal",
     "ja": "ログを書き出す",
     "zh-Hans": "导出日志",
     "zh-Hant": "輸出日誌"
   },
-  "upload log": {
+  "Upload Log": {
     "de": "Log hochladen",
-    "es": "subir el registro",
-    "fr": "téléverser le journal",
+    "es": "Subir el registro",
+    "fr": "Téléverser le journal",
     "ja": "ログをアップロード",
     "zh-Hans": "上传日志",
     "zh-Hant": "上傳日誌"
   },
-  "refresh": {
-    "de": "aktualisieren",
-    "es": "actualizar",
-    "fr": "actualiser",
+  "Refresh": {
+    "de": "Aktualisieren",
+    "es": "Actualizar",
+    "fr": "Actualiser",
     "ja": "更新",
     "zh-Hans": "刷新",
     "zh-Hant": "重新整理"
   },
-  "clear": {
-    "de": "leeren",
-    "es": "vaciar",
-    "fr": "effacer",
+  "Clear": {
+    "de": "Leeren",
+    "es": "Vaciar",
+    "fr": "Effacer",
     "ja": "消去",
     "zh-Hans": "清空",
     "zh-Hant": "清空"
@@ -423,50 +423,50 @@
     "zh-Hans": "%lld pt",
     "zh-Hant": "%lld pt"
   },
-  "blur": {
+  "Blur": {
     "de": "Unschärfe",
-    "es": "desenfoque",
-    "fr": "flou",
+    "es": "Desenfoque",
+    "fr": "Flou",
     "ja": "ぼかし",
     "zh-Hans": "模糊",
     "zh-Hant": "模糊"
   },
-  "dim": {
+  "Dim": {
     "de": "Abdunkeln",
-    "es": "atenuar",
-    "fr": "assombrir",
+    "es": "Atenuar",
+    "fr": "Assombrir",
     "ja": "暗さ",
     "zh-Hans": "变暗",
     "zh-Hant": "變暗"
   },
-  "fill": {
+  "Fill": {
     "de": "Füllen",
-    "es": "rellenar",
-    "fr": "remplir",
+    "es": "Rellenar",
+    "fr": "Remplir",
     "ja": "塗りつぶし",
     "zh-Hans": "填充",
     "zh-Hant": "填充"
   },
-  "choose file": {
+  "Choose File": {
     "de": "Datei wählen",
-    "es": "elegir archivo",
-    "fr": "choisir un fichier",
+    "es": "Elegir archivo",
+    "fr": "Choisir un fichier",
     "ja": "ファイルを選択",
     "zh-Hans": "选择文件",
     "zh-Hant": "選擇檔案"
   },
-  "higher keeps text readable; 0% shows the photo untouched.": {
+  "Higher keeps text readable; 0% shows the photo untouched.": {
     "de": "Höhere Werte halten den Text lesbar; bei 0 % wird das Foto unverändert gezeigt.",
-    "es": "un valor más alto mantiene el texto legible; con 0 % se muestra la foto sin alterar.",
-    "fr": "une valeur plus élevée garde le texte lisible ; à 0 %, la photo est affichée telle quelle.",
+    "es": "Un valor más alto mantiene el texto legible; con 0 % se muestra la foto sin alterar.",
+    "fr": "Une valeur plus élevée garde le texte lisible ; à 0 %, la photo est affichée telle quelle.",
     "ja": "値を大きくすると文字が読みやすくなります。0% では写真がそのまま表示されます。",
     "zh-Hans": "数值越高文字越易读；0% 时原样显示照片。",
     "zh-Hant": "數值越高文字越易讀；0% 時原樣顯示照片。"
   },
-  "pick a picture from photos or files — it's downsampled and stored inside the app; the original is never referenced again.": {
+  "Pick a picture from photos or files — it's downsampled and stored inside the app; the original is never referenced again.": {
     "de": "Wähle ein Bild aus „Fotos“ oder „Dateien“ – es wird herunterskaliert und in der App gesichert; das Original wird danach nie wieder herangezogen.",
-    "es": "elige una imagen de Fotos o Archivos: se reduce de tamaño y se guarda dentro de la app; el original no se vuelve a usar.",
-    "fr": "choisissez une image dans Photos ou Fichiers — elle est sous-échantillonnée et stockée dans l'app ; l'original n'est plus jamais utilisé.",
+    "es": "Elige una imagen de Fotos o Archivos: se reduce de tamaño y se guarda dentro de la app; el original no se vuelve a usar.",
+    "fr": "Choisissez une image dans Photos ou Fichiers — elle est sous-échantillonnée et stockée dans l'app ; l'original n'est plus jamais utilisé.",
     "ja": "「写真」または「ファイル」から画像を選んでください。画像は縮小されてアプリ内に保存され、元のファイルが再び参照されることはありません。",
     "zh-Hans": "从「照片」或「文件」中选一张图片 —— 它会被降采样后存入应用内部；此后不再引用原文件。",
     "zh-Hant": "從「照片」或「檔案」中選一張圖片 —— 它會被降取樣後存入 App 內部；此後不再參照原檔案。"

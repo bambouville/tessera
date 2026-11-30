@@ -7,40 +7,38 @@
     "zh-Hans": "打开查找",
     "zh-Hant": "開啟尋找"
   },
-  "out of scope": {
-    "de": "nicht im Geltungsbereich",
-    "es": "fuera de alcance",
-    "fr": "hors périmètre",
+  "Out of scope": {
+    "de": "Nicht im Geltungsbereich",
+    "es": "Fuera de alcance",
+    "fr": "Hors périmètre",
     "ja": "対象外",
     "zh-Hans": "不在适用范围",
     "zh-Hant": "不在適用範圍"
   },
-
-  "taking longer than expected. %@": {
-    "de": "dauert länger als erwartet. %@",
-    "es": "está tardando más de lo esperado. %@",
-    "fr": "prend plus de temps que prévu. %@",
+  "Taking longer than expected. %@": {
+    "de": "Dauert länger als erwartet. %@",
+    "es": "Está tardando más de lo esperado. %@",
+    "fr": "Prend plus de temps que prévu. %@",
     "ja": "予想より時間がかかっています。%@",
     "zh-Hans": "耗时超出预期。%@",
     "zh-Hant": "耗時超出預期。%@"
   },
-  "still %@ — the handshake has not completed.": {
-    "de": "immer noch %@ — der Handshake ist nicht abgeschlossen.",
-    "es": "sigue en %@: el handshake no ha terminado.",
-    "fr": "toujours %@ — le handshake n'est pas terminé.",
+  "Still %@ — the handshake has not completed.": {
+    "de": "Immer noch %@ — der Handshake ist nicht abgeschlossen.",
+    "es": "Sigue en %@: el handshake no ha terminado.",
+    "fr": "Toujours %@ — le handshake n'est pas terminé.",
     "ja": "まだ %@ — ハンドシェイクが完了していません。",
     "zh-Hans": "仍在 %@ — 握手尚未完成。",
     "zh-Hant": "仍在 %@ — 交握尚未完成。"
   },
-  "still %@ — the connection is up but this stage has not completed.": {
-    "de": "immer noch %@ — die Verbindung steht, aber dieser Schritt ist nicht abgeschlossen.",
-    "es": "sigue en %@: la conexión está activa pero esta etapa no ha terminado.",
-    "fr": "toujours %@ — la connexion est établie mais cette étape n'est pas terminée.",
+  "Still %@ — the connection is up but this stage has not completed.": {
+    "de": "Immer noch %@ — die Verbindung steht, aber dieser Schritt ist nicht abgeschlossen.",
+    "es": "Sigue en %@: la conexión está activa pero esta etapa no ha terminado.",
+    "fr": "Toujours %@ — la connexion est établie mais cette étape n'est pas terminée.",
     "ja": "まだ %@ — 接続は確立していますが、この段階が完了していません。",
     "zh-Hans": "仍在 %@ — 连接已建立，但这一步尚未完成。",
     "zh-Hant": "仍在 %@ — 連線已建立，但這一步尚未完成。"
   },
-
   "Timed out completing the SSH handshake. The connection opened but never finished negotiating — often a path-MTU blackhole on the route.": {
     "de": "Zeitüberschreitung beim SSH-Handshake. Die Verbindung kam zustande, wurde aber nie fertig ausgehandelt — oft ein Path-MTU-Blackhole auf der Strecke.",
     "es": "Se agotó el tiempo al completar el handshake SSH. La conexión se abrió pero nunca terminó de negociarse: suele ser un agujero negro de MTU de ruta en el trayecto.",

@@ -3,5 +3,8 @@
         <activity android:name="com.bambouville.tessera.feature.artifacts.ArtifactsVisualHarnessActivity"
             android:exported="true"
             android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity android:name="com.bambouville.tessera.feature.artifacts.ChangesetReviewHarnessActivity"
+            android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity android:name="com.bambouville.tessera.feature.artifacts.DocumentReviewHarnessActivity" android:exported="true" android:theme="@android:style/Theme.Material.NoActionBar" />
     </application>
 </manifest>

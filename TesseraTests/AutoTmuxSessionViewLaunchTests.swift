@@ -36,6 +36,11 @@ final class AutoTmuxSessionViewLaunchTests: XCTestCase {
         try await runMountedLaunch(config: config, label: "sessionview-fresh")
     }
 
+    func test_liveSlowUploadedSnippetRunsOnceAndRestoresTmuxAfterWatchdog() async throws {
+        let config = try Config.load()
+        try await runMountedLaunch(config: config, label: "sessionview-upload", slowUpload: true)
+    }
+
     /// Immediately afterwards, the same host again — the state the user
     /// reports as working ("solved for that host").
     func test_liveSessionViewAutoTmuxOnRepeatConnect() async throws {
@@ -354,15 +359,17 @@ final class AutoTmuxSessionViewLaunchTests: XCTestCase {
         func remote(_ command: String) async throws -> String {
             try await helper.executeConnectedCommand(command)
         }
-        defer {
-            Task { @MainActor in
-                _ = try? await helper.executeConnectedCommand(
-                    "for s in $(tmux list-sessions -F '#{session_name} #{session_group}' 2>/dev/null"
-                        + " | awk '$1 == \"\(name)\" || $2 == \"\(name)\" { print $1 }'); do"
-                        + " tmux kill-session -t \"=$s\"; done; true"
-                )
-                helper.disconnect()
-            }
+        // Awaited after the test, pass or fail. A `defer` that started a Task was never
+        // awaited: when the run ended first the session stayed on the stable fixture,
+        // and two from 2026-11-09 later made the Android native gate's preflight refuse
+        // the account ("refusing to use a pre-existing tmux server").
+        addTeardownBlock { @MainActor in
+            _ = try? await helper.executeConnectedCommand(
+                "for s in $(tmux list-sessions -F '#{session_name} #{session_group}' 2>/dev/null"
+                    + " | awk '$1 == \"\(name)\" || $2 == \"\(name)\" { print $1 }'); do"
+                    + " tmux kill-session -t \"=$s\"; done; true"
+            )
+            helper.disconnect()
         }
         // Numbered lines two rows long on a phone's grid and one row long
         // in a landscape window: tmux repaints history in its own rows at
@@ -586,9 +593,15 @@ final class AutoTmuxSessionViewLaunchTests: XCTestCase {
         config: Config,
         label: String,
         user: String? = nil,
+        slowUpload: Bool = false,
         expectsControlMode: Bool = true,
         keepSession: Bool = false
     ) async throws {
+        let liveSessionID = UUID()
+        let marker = "\"$HOME/.tessera-test-\(liveSessionID.uuidString)\""
+        let snippet = slowUpload
+            ? "printf x >> \(marker)\nsleep 25\n: '" + String(repeating: "x", count: 8192) + "'"
+            : ""
         let host = Host(
             name: "SessionView \(label)",
             address: config.stableHost,
@@ -597,13 +610,16 @@ final class AutoTmuxSessionViewLaunchTests: XCTestCase {
             password: config.password,
             transport: .ssh,
             autoTmux: true,
-            launchMode: .autoTmux
+            launchMode: .autoTmux,
+            startupSnippet: snippet
         )
         await KnownHostsStore.shared.remove(endpoint: "\(config.stableHost):\(config.port)")
         SSHAuthenticationPolicyStore.shared.resetForTesting()
 
         let session = SSHSession(host: host)
-        let liveSessionID = UUID()
+        let store = SessionRestoreStore(key: "tessera.test.launch.\(liveSessionID)")
+        defer { store.clear() }
+        var savedModes: [HostLaunchMode] = []
 
         let sessionRegistry = SessionRegistry()
         let view = mounted(SessionView(
@@ -617,7 +633,14 @@ final class AutoTmuxSessionViewLaunchTests: XCTestCase {
             onRetry: {},
             onSessionEnded: {},
             onSelectSession: { _ in },
-            onOpenSettings: {}
+            onOpenSettings: {},
+            onEffectiveLaunchModeChanged: { mode in
+                guard slowUpload else { return }
+                let snapshot = SessionRestoreSnapshot(liveSessionID: liveSessionID, persistedHostID: host.id,
+                    displayName: host.name, createdAt: Date(), effectiveLaunchMode: mode)
+                store.save(sessions: [snapshot], selectedSessionID: liveSessionID)
+                if let saved = store.load()?.sessions.first?.effectiveLaunchMode { savedModes.append(saved) }
+            }
         ), registry: sessionRegistry, opening: liveSessionID)
 
         let controller = UIHostingController(rootView: view)
@@ -658,6 +681,20 @@ final class AutoTmuxSessionViewLaunchTests: XCTestCase {
             + "state=\(session.state) launchMode=\(session.host.launchMode.rawValue)"
         print(report)
         XCTAssertTrue(ready, "launch overlay never cleared — \(report)")
+        if slowUpload {
+            // The timeout itself drops the overlay. Wait separately for the late handshake.
+            let handshakeDeadline = Date().addingTimeInterval(40)
+            while savedModes.last != .autoTmux, Date() < handshakeDeadline {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            XCTAssertEqual(savedModes, [.customCommand, .autoTmux], report)
+            let runs = try await session.executeConnectedCommand("cat " + marker + "; rm -f " + marker, inShell: false)
+            XCTAssertEqual(runs.trimmingCharacters(in: .whitespacesAndNewlines), "x", report)
+            let log = DiagnosticLogStore.attachmentData().map { String(decoding: $0, as: UTF8.self) } ?? ""
+            let sid = liveSessionID.uuidString.prefix(8)
+            XCTAssertTrue(log.contains("auto-tmux-upload sid=\(sid) result=ready handoffWrites=2"), report)
+            XCTAssertTrue(log.contains("control-mode sid=\(sid)"), report)
+        }
         if !expectsControlMode {
             XCTAssertEqual(
                 session.state,

@@ -75,11 +75,11 @@ struct DuoContextPane: View {
     private var pickerTitle: Text {
         if let tab = displayedTab { return Text(verbatim: tab.title) }
         if let extra = displayedExtra { return Text(extra.title) }
-        return Text("context")
+        return Text("Context")
     }
     private var pageOwner: DuoContextPageOwner { workspacePageOwner ?? localPageOwner }
     private var pageSession: ArtifactPageSession { pageOwner.pageSession }
-    private var pageIdentity: BrowserPageIdentity? { pageSession.pageIdentity(for: displayedTab, store: store) }
+    private var pageIdentity: BrowserPageIdentity? { ArtifactPageSession.pageIdentity(for: displayedTab, store: store) }
     private var presentedSheet: Binding<ArtifactBrowserSheet?> {
         Binding(get: { sheetState.visibleSheet(isLocked: appLockController.isLocked) },
                 set: { sheetState.present($0, isLocked: appLockController.isLocked) })
@@ -105,6 +105,7 @@ struct DuoContextPane: View {
                 } else if let tab = displayedTab {
                     ArtifactTabContentView(store: store, tab: tab,
                         webModel: pageSession.webModel(for: tab, store: store), onRefresh: refresh)
+                        .environment(\.artifactReviewTakesKeys, false)
                         .id(tab.id)
                 } else if let extra = displayedExtra {
                     extra.content()
@@ -177,12 +178,12 @@ struct DuoContextPane: View {
                     .accessibilityAddTraits(resolvedSelection == .tab(tab.id) ? .isSelected : [])
                     .accessibilityIdentifier("duo-context-tab-\(tab.id)")
                 }
-                Button("open…", systemImage: "plus", action: quickOpen)
+                Button("Open…", systemImage: "plus", action: quickOpen)
                     .accessibilityIdentifier("duo-context-open")
                 if let tab = displayedTab, store.shareableFile(for: tab.id) != .none {
                     let share = store.shareableFile(for: tab.id)
                     Button { shareFile(tab) } label: {
-                        Label("share file", systemImage: "square.and.arrow.up")
+                        Label("Share File", systemImage: "square.and.arrow.up")
                         if let reason = share.reason { Text(verbatim: reason) }
                     }
                     .disabled(!share.isReady)
@@ -206,7 +207,7 @@ struct DuoContextPane: View {
                     } else if let extra = displayedExtra {
                         Label(extra.title, systemImage: extra.systemImage)
                     } else {
-                        Label("context", systemImage: "book")
+                        Label("Context", systemImage: "book")
                     }
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
                     Spacer(minLength: 0)
@@ -216,20 +217,20 @@ struct DuoContextPane: View {
                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .accessibilityLabel("choose context")
+            .accessibilityLabel("Choose Context")
             .accessibilityValue(pickerTitle)
             .accessibilityIdentifier("duo-context-picker")
             // The pane's per-tab action, so its sheet hangs off the picker.
             .systemShareSheet(item: $shareRequest) { [$0.fileURL] }
             if let workspace {
-                Button("swap", systemImage: "arrow.left.arrow.right", action: workspace.swap)
+                Button("Swap", systemImage: "arrow.left.arrow.right", action: workspace.swap)
                     .labelStyle(.iconOnly)
                     .frame(width: 36, height: 28)
                     .windowTopTapTarget(workspace.swap)
                     .accessibilityIdentifier("duo-context-swap")
                 if workspace.offersFullScreen {
                     Button(action: workspace.toggleFullScreen) {
-                        Label(workspace.isFullScreen ? LocalizedStringKey("exit full screen") : LocalizedStringKey("full screen"),
+                        Label(workspace.isFullScreen ? LocalizedStringKey("Exit Full Screen") : LocalizedStringKey("Full Screen"),
                               systemImage: workspace.isFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     }
                     .labelStyle(.iconOnly)
@@ -240,7 +241,7 @@ struct DuoContextPane: View {
             }
         }
         .buttonStyle(.plain)
-        .font(Typography.tesseraMonoFixed(size: 10.5))
+        .font(Typography.uiFixed(size: 10.5))
         .foregroundStyle(T.fgMuted)
         .frame(height: 28)
         .artifactsChromeSurface()
@@ -250,13 +251,13 @@ struct DuoContextPane: View {
     private var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "book").font(.system(size: 28, weight: .light)).foregroundStyle(T.fgDim)
-            Text("no context yet").font(Typography.tesseraMono(size: 13)).foregroundStyle(T.fgMuted)
-            Button("open…", systemImage: "plus", action: quickOpen)
+            Text("No context yet").font(Typography.ui(size: 13)).foregroundStyle(T.fgMuted)
+            Button("Open…", systemImage: "plus", action: quickOpen)
                 .frame(minWidth: 60, minHeight: 44)
                 .foregroundStyle(T.fg)
                 .accessibilityIdentifier("duo-context-empty-open")
         }
-        .font(Typography.tesseraMono(size: 12))
+        .font(Typography.ui(size: 12))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityIdentifier("duo-context-empty")
     }
@@ -519,12 +520,12 @@ struct DuoFilesContext: View {
         Group {
             if bridge?.state != .connected || listing.isOffline {
                 VStack(spacing: 12) {
-                    message("files offline", symbol: "folder.badge.questionmark")
+                    message("Files offline", symbol: "folder.badge.questionmark")
                         .accessibilityIdentifier("duo-files-offline")
                     if case .failed(let reason) = bridge?.state {
                         Text(verbatim: reason)
                             .multilineTextAlignment(.center)
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(T.fgMuted)
                             .padding(.horizontal, 16)
                             .accessibilityIdentifier("duo-files-failure")
@@ -532,9 +533,9 @@ struct DuoFilesContext: View {
                     if bridge?.state == .connecting {
                         ProgressView().tint(T.fgDim).frame(minHeight: 44)
                     } else if let onOpenFiles {
-                        Button("open files", systemImage: "folder", action: onOpenFiles)
+                        Button("Open Files", systemImage: "folder", action: onOpenFiles)
                             .buttonStyle(.plain)
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(Typography.ui(size: 12))
                             .foregroundStyle(T.fg)
                             .frame(minWidth: 60, minHeight: 44)
                             .accessibilityIdentifier("duo-files-open")
@@ -544,10 +545,10 @@ struct DuoFilesContext: View {
             } else if let error = listing.error {
                 VStack(spacing: 12) {
                     Text(verbatim: error).multilineTextAlignment(.center)
-                    Button("retry", systemImage: "arrow.clockwise") { refreshRevision &+= 1 }
+                    Button("Retry", systemImage: "arrow.clockwise") { refreshRevision &+= 1 }
                     .frame(minWidth: 60, minHeight: 44)
                 }
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -572,13 +573,13 @@ struct DuoFilesContext: View {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if let directory = listing.directory {
                     Text(verbatim: directory)
-                        .font(Typography.tesseraMono(size: 10))
+                        .font(Typography.code(size: 10))
                         .foregroundStyle(T.fgDim)
                         .lineLimit(2)
                         .padding(12)
                     if let parent = DuoContextPolicy.parentDirectory(directory) {
                         Button { browsedDirectory = parent } label: {
-                            Label("up", systemImage: "chevron.left")
+                            Label("Up", systemImage: "chevron.left")
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                 .padding(.horizontal, 12)
                                 .contentShape(Rectangle())
@@ -589,16 +590,16 @@ struct DuoFilesContext: View {
                 if listing.isLoading {
                     ProgressView().tint(T.fgDim).frame(maxWidth: .infinity, minHeight: 44)
                 } else if listing.entries.isEmpty {
-                    Text("empty directory").foregroundStyle(T.fgDim).padding(12)
+                    Text("Empty directory").foregroundStyle(T.fgDim).padding(12)
                 }
                 ForEach(listing.entries) { entry in
                     Button { open(entry) } label: {
                         HStack(spacing: 8) {
                             Image(systemName: entry.kind == .directory ? "folder" : "doc")
                                 .frame(width: 16)
-                            Text(verbatim: entry.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(verbatim: entry.name).font(Typography.code(size: 11)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                             if markedPaths.contains(entry.path) {
-                                Text(verbatim: "●").font(.system(size: 7)).accessibilityLabel("edited")
+                                Text(verbatim: "●").font(.system(size: 7)).accessibilityLabel("Edited")
                             }
                             if entry.kind == .directory {
                                 Image(systemName: "chevron.right").font(.system(size: 9))
@@ -612,21 +613,22 @@ struct DuoFilesContext: View {
                     .accessibilityIdentifier("duo-files-entry-\(entry.path)")
                 }
                 if listing.isTruncated {
-                    Text("showing the first \(DuoFilesListing.maximumEntries) entries")
-                        .font(Typography.tesseraMono(size: 10))
+                    Text("Showing the first \(DuoFilesListing.maximumEntries) entries")
+                        .font(Typography.ui(size: 10).monospacedDigit())
                         .foregroundStyle(T.fgDim)
                         .padding(12)
                 }
             }
+            .preventHiddenStatusBarScrollToTop()
         }
         .buttonStyle(.plain)
-        .font(Typography.tesseraMono(size: 11))
+        .font(Typography.ui(size: 11))
         .foregroundStyle(T.fgMuted)
     }
 
     private func message(_ title: LocalizedStringKey, symbol: String) -> some View {
         Label(title, systemImage: symbol)
-            .font(Typography.tesseraMono(size: 12))
+            .font(Typography.ui(size: 12))
             .foregroundStyle(T.fgDim)
             .frame(maxWidth: .infinity)
     }

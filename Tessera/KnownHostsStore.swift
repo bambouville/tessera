@@ -132,6 +132,23 @@ actor KnownHostsStore {
     func check(_ key: NIOSSHPublicKey, for endpoint: String) -> VerificationResult {
         let fingerprint = Self.fingerprint(of: key)
         let keyString = String(openSSHPublicKey: key)
+        #if DEBUG
+        // A fingerprint cannot reconstruct a public key. Pin the actual handshake key
+        // only after an exact digest match, then persist through the normal trust store.
+        let fixtures = FixtureConnectConfiguration.decode(
+            ProcessInfo.processInfo.environment["TESSERA_FIXTURE_CONNECT_B64"]
+        )
+        if let expected = fixtures.first(where: { "\($0.address):\($0.resolvedPort)" == endpoint })?.hostKeySHA256
+            ?? FixtureConnectConfiguration.pendingPin(for: endpoint),
+           let pin = FixtureConnectConfiguration.normalizedFingerprint(expected) {
+            guard fingerprint.replacingOccurrences(of: "SHA256:", with: "").replacingOccurrences(of: "=", with: "") == pin else {
+                return .changed(oldFingerprint: expected, newFingerprint: fingerprint, keyString: keyString)
+            }
+            trust(key, for: endpoint)
+            FixtureConnectConfiguration.consumePin(for: endpoint)
+            return .trusted
+        }
+        #endif
         guard let presented = try? Self.sharedKey(
             keyString: keyString,
             fingerprint: fingerprint
@@ -350,6 +367,8 @@ actor KnownHostsStore {
         )
     }
 
+    var fingerprintsByEndpoint: [String: String] { records.mapValues(\.fingerprint) }
+
     /// Snapshot of the store as display rows for the Known Hosts
     /// page. Sorted by `lastSeen` descending.
     func list() -> [DisplayRow] {
@@ -547,32 +566,27 @@ struct KnownHostsOpenSSHImportPlan: Equatable, Sendable {
         case unchanged
     }
 
-    struct Entry: Identifiable, Equatable, Sendable {
-        let lineNumber: Int
+    struct Entry: Equatable, Sendable {
         let endpoint: String
         let keyString: String
         let fingerprint: String
         let action: Action
         let expectedPriorFingerprint: String?
-
-        var id: String { "\(lineNumber):\(endpoint)" }
     }
 
-    struct Rejection: Identifiable, Equatable, Sendable {
+    struct Rejection: Equatable, Sendable {
         let lineNumber: Int
         let source: String
         let reason: String
-
-        var id: String { "\(lineNumber):\(source):\(reason)" }
     }
 
     let entries: [Entry]
     let rejections: [Rejection]
     let warnings: [String]
 
-    var addCount: Int { entries.count { $0.action == .add } }
-    var replaceCount: Int { entries.count { $0.action == .replace } }
-    var unchangedCount: Int { entries.count { $0.action == .unchanged } }
+    let addCount: Int
+    let replaceCount: Int
+    var unchangedCount: Int { entries.count - addCount - replaceCount }
 }
 
 /// iOS adapter over the shared `OpenSSHKnownHostsCodec` in `TesseraTrustCore`.
@@ -589,24 +603,41 @@ struct KnownHostsOpenSSHImportPlan: Equatable, Sendable {
 ///  * **Localization.** Core reports a rejection *reason*; the user-facing
 ///    sentence is rendered here.
 enum KnownHostsOpenSSHCodec {
+    @concurrent
+    static func importPlan(
+        from url: URL,
+        existingFingerprints: [String: String]
+    ) async throws -> KnownHostsOpenSSHImportPlan {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        let limit = 1_048_576
+        var data = Data()
+        while data.count <= limit {
+            try Task.checkCancellation()
+            guard let bytes = try file.read(upToCount: limit + 1 - data.count), !bytes.isEmpty else { break }
+            data.append(bytes)
+        }
+        guard data.count <= limit else { throw CocoaError(.fileReadTooLarge) }
+        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        return importPlan(text: text, existingFingerprints: existingFingerprints)
+    }
+
     /// Builds a reviewable plan. Nothing is written until
     /// `applyConfirmedOpenSSHImport` runs over the entries the user confirmed.
     static func importPlan(
         text: String,
-        currentRows: [KnownHostsStore.DisplayRow]
+        existingFingerprints: [String: String]
     ) -> KnownHostsOpenSSHImportPlan {
         let plan = OpenSSHKnownHostsCodec.importPlan(
             text: text,
-            existingFingerprints: Dictionary(
-                currentRows.map { ($0.id, $0.fingerprint) },
-                uniquingKeysWith: { first, _ in first }
-            ),
+            existingFingerprints: existingFingerprints,
             validateKey: niosshKeyValidation
         )
         return KnownHostsOpenSSHImportPlan(
             entries: plan.candidates.map { candidate in
                 KnownHostsOpenSSHImportPlan.Entry(
-                    lineNumber: candidate.lineNumber,
                     endpoint: candidate.endpointKey,
                     keyString: candidate.keyString,
                     fingerprint: candidate.fingerprint,
@@ -621,7 +652,9 @@ enum KnownHostsOpenSSHCodec {
                     reason: localizedReason(rejection.reason)
                 )
             },
-            warnings: plan.warnings.map(localizedWarning)
+            warnings: plan.warnings.map(localizedWarning),
+            addCount: plan.addCount,
+            replaceCount: plan.replaceCount
         )
     }
 
@@ -651,29 +684,29 @@ enum KnownHostsOpenSSHCodec {
     ) -> String {
         switch reason {
         case .missingFields:
-            String(localized: "expected host, key type, and public key")
+            String(localized: "Expected host, key type, and public key")
         case .unsupportedMarker:
             String(localized: "OpenSSH marker entries are not supported")
         case .invalidPublicKey:
-            String(localized: "invalid or unsupported OpenSSH public key")
+            String(localized: "Invalid or unsupported OpenSSH public key")
         case .emptyHostField:
-            String(localized: "empty host field")
+            String(localized: "Empty host field")
         case .hashedHost:
-            String(localized: "hashed hosts cannot be mapped to a Tessera endpoint")
+            String(localized: "Hashed hosts cannot be mapped to a Tessera endpoint")
         case .wildcardOrNegatedHost:
-            String(localized: "wildcard and negated hosts are not supported")
+            String(localized: "Wildcard and negated hosts are not supported")
         case .invalidBracketedHostPort:
-            String(localized: "invalid bracketed host and port")
+            String(localized: "Invalid bracketed host and port")
         case .invalidHostOrPort:
-            String(localized: "invalid host or port")
+            String(localized: "Invalid host or port")
         // `.unnormalizableHost` cannot arrive here: this store is keyed by the
         // address as the user typed it, so it imports `.verbatim` and never
         // asks the codec to normalize. It shares the wording rather than
         // introducing a string for a branch iOS cannot reach.
         case .invalidHostField, .unnormalizableHost:
-            String(localized: "invalid host field")
+            String(localized: "Invalid host field")
         case .ambiguousEndpoint:
-            String(localized: "ambiguous: multiple different keys were supplied for this endpoint")
+            String(localized: "Ambiguous: multiple different keys were supplied for this endpoint")
         }
     }
 

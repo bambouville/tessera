@@ -77,7 +77,9 @@ import kotlinx.coroutines.delay
  * opening a host connection. Other scenes retain a labelled stand-in where the
  * surrounding session or tmux chrome is the subject under review.
  */
-enum class SessionHarnessScene(val slug: String, val label: String) {
+enum class SessionHarnessScene(val slug: String, val label: String, val paneState: String? = null) {
+    // The harness opens the first scene by default. It must stay the plain terminal:
+    // a working pane glyph breathes forever, so Compose never idles under tests.
     TerminalConnected("terminal", "terminal"),
     TerminalDisconnected("disconnected", "disconnected"),
     Tmux("tmux", "tmux"),
@@ -90,6 +92,25 @@ enum class SessionHarnessScene(val slug: String, val label: String) {
     HostKeyUnknown("key-new", "key: new"),
     HostKeyChanged("key-changed", "key: changed"),
     HostKeyReverted("key-reverted", "key: reverted"),
+    PaneWorking("pane-working", "pane working", "working"),
+    PaneFinished("pane-finished", "pane finished", "finished"),
+    PaneWaiting("pane-waiting", "pane needs you", "waitingForInput"),
+    PaneFailed("pane-failed", "pane failed", "failed"),
+    PaneIdle("pane-idle", "pane idle", "idle"),
+    PaneReducedMotion("pane-reduced", "pane reduced motion", "working"),
+    PaneOtherWaiting("pane-other-waiting", "pane and other waiting", "working"),
+    PaneOtherWaitingReduced("pane-other-waiting-reduced", "amber working dots", "working"),
+    PaneFinishedOtherWaiting("pane-finished-other-waiting", "finished and other waiting", "finished"),
+    PaneIdleOtherWaiting("pane-idle-other-waiting", "idle and other waiting", "idle"),
+    PaneFailedOtherWaiting("pane-failed-other-waiting", "failed and other waiting", "failed"),
+    PaneMixedOthers("pane-mixed-others", "finished waiting failed others", "working"),
+    PaneOtherFinished("pane-other-finished", "working and other finished", "working"),
+    PaneOtherFailed("pane-other-failed", "working and other failed", "working"),
+    PaneOtherFailedReduced("pane-other-failed-reduced", "red working dots", "working"),
+    PaneFinishedOtherFailed("pane-finished-other-failed", "finished and other failed", "finished"),
+    PaneShellOtherFailed("pane-shell-other-failed", "shell and other failed", "shell"),
+    PaneShellOtherWaiting("pane-shell-other-waiting", "shell and other waiting", "shell"),
+    PaneShellOtherFinished("pane-shell-other-finished", "shell and other finished", "shell"),
 }
 
 private val harnessHost = SavedHost(
@@ -299,6 +320,58 @@ fun SessionVisualHarness(
         onDispose { captureSurface.close() }
     }
 
+    if (scene.paneState != null) {
+        var opened by remember(scene) { mutableStateOf(false) }
+        val own = com.bambouville.tessera.agent.platform.AgentPaneThread("harness-thread", 12, 1,
+            "Tighten retry backoff", "claude", if (scene.paneState == "failed") "unavailable" else scene.paneState,
+            if (scene == SessionHarnessScene.PaneWaiting) "needsYou" else "none",
+            lifecycleEvents = when (scene.paneState) {
+                "failed" -> listOf("StopFailure")
+                "finished" -> listOf("Stop")
+                else -> emptyList()
+            })
+        val otherFailed = scene in setOf(SessionHarnessScene.PaneMixedOthers, SessionHarnessScene.PaneOtherFailed,
+            SessionHarnessScene.PaneOtherFailedReduced, SessionHarnessScene.PaneFinishedOtherFailed, SessionHarnessScene.PaneShellOtherFailed)
+        val otherFinished = scene in setOf(SessionHarnessScene.PaneMixedOthers, SessionHarnessScene.PaneOtherFinished,
+            SessionHarnessScene.PaneShellOtherFinished)
+        val otherWaiting = scene in setOf(SessionHarnessScene.PaneOtherWaiting, SessionHarnessScene.PaneOtherWaitingReduced,
+            SessionHarnessScene.PaneFinishedOtherWaiting, SessionHarnessScene.PaneIdleOtherWaiting,
+            SessionHarnessScene.PaneFailedOtherWaiting, SessionHarnessScene.PaneMixedOthers, SessionHarnessScene.PaneShellOtherWaiting)
+        val agents = ProgramStatusAgentInput(waiting = if (otherWaiting) 1 else 0,
+            finished = if (otherFinished) 1 else 0,
+            panes = buildMap {
+                if (otherWaiting) put(ProgramStatusPaneRef(harnessHost.id, 11), ProgramStatusAgentPane(1, true, false))
+                if (otherFinished)
+                    put(ProgramStatusPaneRef(harnessHost.id, 21), ProgramStatusAgentPane(2, false, true))
+                if (otherFailed)
+                    put(ProgramStatusPaneRef(harnessHost.id, 31), ProgramStatusAgentPane(3, false, false))
+            })
+        val center = remember(scene) { ProgramStatusCenter().apply {
+            // Agent-owned failure comes from its root report, as in production.
+            val reports = if (otherFailed) harnessProgramStatus().terminals
+                .filter { it.terminal == SharedProgramStatusTerminal.Pane(12) }
+                .map { terminal -> terminal.copy(terminal = SharedProgramStatusTerminal.Pane(31),
+                    entries = terminal.entries.map { it.copy(terminal = SharedProgramStatusTerminal.Pane(31), app = "claude") },
+                    primaryEntry = terminal.primaryEntry?.copy(terminal = SharedProgramStatusTerminal.Pane(31), app = "claude")) }
+                else emptyList()
+            publish(harnessHost.id, ProgramStatusSessionState(harnessHost.displayName,
+                SharedProgramStatusSnapshot(1, reports), programStatusPaneLocations(harnessProgramTmux(1))), acknowledge = { _, _ -> })
+        } }
+        Scaffold(topBar = {
+            SessionChrome(host = harnessHost, state = SshSessionUiState.Connected, filesOpen = false,
+                compact = with(density) { LocalWindowInfo.current.containerSize.width.toDp() < 700.dp },
+                paneThread = if (scene.paneState == "shell") null else own, programHostId = harnessHost.id, programStatusCenter = center, programStatusAgents = agents,
+                paneReducedMotionForCapture = scene in setOf(SessionHarnessScene.PaneReducedMotion,
+                    SessionHarnessScene.PaneOtherWaitingReduced, SessionHarnessScene.PaneOtherFailedReduced),
+                onOpenPaneThread = { opened = true }, onOpenAgentCenter = {},
+                onBack = {}, onConnect = {}, onPaste = {}, onToggleFiles = {}, onCloseSession = {})
+        }, containerColor = Color.Black) { padding ->
+            Text(if (opened) "thread · newest" else "pane thread harness", color = tokens.fgMuted,
+                modifier = Modifier.padding(padding).padding(20.dp).testTag("pane-thread-harness-result"))
+        }
+        return
+    }
+
     if (scene == SessionHarnessScene.TerminalConnected) {
         var findOpen by remember { mutableStateOf(false) }
         var findQuery by remember { mutableStateOf("") }
@@ -432,6 +505,15 @@ fun SessionVisualHarness(
             .background(Color.Black),
     ) {
         when (scene) {
+            SessionHarnessScene.PaneWorking, SessionHarnessScene.PaneFinished, SessionHarnessScene.PaneWaiting,
+            SessionHarnessScene.PaneFailed, SessionHarnessScene.PaneIdle, SessionHarnessScene.PaneReducedMotion,
+            SessionHarnessScene.PaneOtherWaiting, SessionHarnessScene.PaneOtherWaitingReduced,
+            SessionHarnessScene.PaneFinishedOtherWaiting, SessionHarnessScene.PaneIdleOtherWaiting,
+            SessionHarnessScene.PaneFailedOtherWaiting, SessionHarnessScene.PaneMixedOthers,
+            SessionHarnessScene.PaneOtherFinished, SessionHarnessScene.PaneOtherFailed,
+            SessionHarnessScene.PaneOtherFailedReduced, SessionHarnessScene.PaneFinishedOtherFailed,
+            SessionHarnessScene.PaneShellOtherFailed, SessionHarnessScene.PaneShellOtherWaiting,
+            SessionHarnessScene.PaneShellOtherFinished -> Unit
             SessionHarnessScene.TerminalConnected,
             SessionHarnessScene.TmuxContinuedElsewhere,
             SessionHarnessScene.LaunchFailed,

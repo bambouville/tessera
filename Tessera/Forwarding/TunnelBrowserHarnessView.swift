@@ -51,7 +51,7 @@ struct TunnelBrowserHarnessView: View {
     private var bar: some View {
         HStack(spacing: 8) {
             Text(verbatim: "tunnel browser harness")
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
             Spacer()
             Button {
@@ -62,7 +62,7 @@ struct TunnelBrowserHarnessView: View {
                 }
             } label: {
                 Text(verbatim: server.isRunning ? "stop server" : "start server")
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.ui(size: 11))
                     .foregroundStyle(T.accent)
             }
             .accessibilityIdentifier("harness-toggle-server")
@@ -85,7 +85,7 @@ struct TunnelBrowserHarnessView: View {
             note("15432 \u{2192} 5432", "listening, postgres — no browse button")
             note("9090 \u{2192} 9090", "idle — addressable but nothing is listening")
             Text(verbatim: server.status)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.accent)
                 .padding(.top, 6)
         }
@@ -96,11 +96,11 @@ struct TunnelBrowserHarnessView: View {
     private func note(_ rule: String, _ expectation: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(verbatim: rule)
-                .font(Typography.tesseraMono(size: 12, weight: .medium))
+                .font(Typography.code(size: 12, weight: .medium))
                 .foregroundStyle(T.fg)
                 .frame(width: 130, alignment: .leading)
             Text(verbatim: expectation)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
         }
     }

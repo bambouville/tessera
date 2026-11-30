@@ -21,6 +21,8 @@ final class AgentLivePromptRuntimeTests: XCTestCase {
         XCTAssertTrue(changed)
         snapshot = try await unwrap(core, id)
         XCTAssertEqual(snapshot.summary.attention, .needsYou)
+        let inputEvent = await core.attentionEvent(for: id, routeToken: .init())
+        XCTAssertEqual(inputEvent?.reason, .input)
         XCTAssertEqual(snapshot.summary.status, .waitingForInput)
         let prompt = try XCTUnwrap(livePrompt(snapshot))
         XCTAssertEqual(prompt.kind, .question)
@@ -785,6 +787,15 @@ final class AgentLivePromptRuntimeTests: XCTestCase {
             Data(#"{"version":9,"provider":"claude","event":"PreToolUse","state":"working","reason":"question","timestampNs":"184467440","sessionId":"session-1","agentPid":42,"transcriptRef":"session_abc","toolUseId":"\#(toolUseID)"}"#.utf8)
         }
         XCTAssertEqual(AgentLifecycleHookEvent.decode(hook("toolu_A"))?.toolUseID, "toolu_A")
+        // A frame's turn crosses the ABI as JSON, whole or not at all.
+        let framed = try XCTUnwrap(AgentLifecycleEnvelope(version: 9, providerID: .codex, event: .postToolUse, status: .working,
+            providerSessionID: "provider-session", agentPID: 42, transcriptRef: "ref", eventSequence: 1,
+            sourceTimestampNanoseconds: 1)).withTurnID("019a-turn")
+        let decoded = try JSONDecoder().decode(AgentLifecycleEnvelope.self, from: JSONEncoder().encode(framed))
+        XCTAssertEqual(decoded.turnID, "019a-turn")
+        XCTAssertEqual(decoded, framed)
+        XCTAssertNil(framed.withTurnID("").turnID)
+        XCTAssertNil(framed.withTurnID(String(repeating: "t", count: 257)).turnID)
         let damaged = try XCTUnwrap(AgentLifecycleHookEvent.decode(hook(longest + "b")), "the frame stays")
         XCTAssertNil(damaged.toolUseID)
 
@@ -2103,6 +2114,387 @@ final class AgentLivePromptRuntimeTests: XCTestCase {
         }
     }
 
+    func testCodexAbortEndsWorkingTurnWithoutUnreadCompletion() async throws {
+        for kind in InterruptPageKind.allCases {
+            for bootstrap in [false, true] {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                if !bootstrap {
+                    _ = await core.apply(page: try interruptPage([interruptRecord(1, text: "Work on this")], kind: kind), to: id)
+                }
+                let before = try await unwrap(core, id)
+                let page = try interruptPage([codexAbortRecord(2)], kind: kind,
+                    operation: bootstrap ? .bootstrap : .updates, version: bootstrap ? 1 : 2,
+                    from: bootstrap || kind == .legacy ? nil : "live1")
+                let result = await core.apply(page: page, to: id)
+                XCTAssertTrue(result.accepted)
+                let stopped = try await unwrap(core, id)
+                XCTAssertEqual(stopped.summary.status, .idle, "\(kind)")
+                XCTAssertEqual(stopped.summary.attention, .none)
+                XCTAssertNil(stopped.unreadCompletionKey)
+                XCTAssertEqual(stopped.deliveryGeneration, before.deliveryGeneration + 1)
+                XCTAssertEqual(stopped.attentionEpoch, before.attentionEpoch)
+                let listed = await core.listSnapshot().threads.first { $0.id == id }
+                XCTAssertEqual(listed?.status, .idle)
+                XCTAssertEqual(listed?.attention, AgentAttention.none)
+                _ = await core.apply(page: page, to: id)
+                let replayed = try await unwrap(core, id)
+                XCTAssertEqual(replayed.deliveryGeneration, stopped.deliveryGeneration)
+                XCTAssertEqual(replayed.summary.status, .idle)
+            }
+        }
+    }
+
+    func testCodexAbortBeforeWorkingHookEndsOnlyItsOwnTurn() async throws {
+        for kind in InterruptPageKind.allCases {
+            let core = AgentCenterRuntime(), id = thread(.codex)
+            await core.register(summary(id), binding: binding())
+            let abortTime = interruptTurnNanos + 2_000_000_000
+            let page = try interruptPage([codexAbortRecord(2, at: abortTime, native: true)], kind: kind)
+            let admitted = await core.apply(page: page, to: id)
+            XCTAssertTrue(admitted.accepted, "\(kind)")
+            await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos, turn: "turn")
+            let stopped = try await unwrap(core, id)
+            XCTAssertEqual(stopped.summary.status, .idle, "\(kind)")
+            XCTAssertEqual(stopped.summary.attention, .none)
+            await apply(core, .codex, .userPromptSubmit, .working, 2, hint: nil, at: abortTime + 1_000_000_000, turn: "next")
+            _ = await core.apply(page: page, to: id)
+            let next = try await unwrap(core, id)
+            XCTAssertEqual(next.summary.status, .working, "\(kind)")
+        }
+    }
+
+    func testEarlyCodexAbortCanFenceTheFirstLatePostToolUse() async throws {
+        let core = AgentCenterRuntime(), id = thread(.codex)
+        await core.register(summary(id), binding: binding())
+        let abortTime = interruptTurnNanos + 2_000_000_000
+        _ = await core.apply(page: try interruptPage([codexAbortRecord(2, at: abortTime, native: true)], kind: .window), to: id)
+        await apply(core, .codex, .postToolUse, .working, 1, hint: nil, at: abortTime + 10_000_000, turn: "turn")
+        let stopped = try await unwrap(core, id)
+        XCTAssertEqual(stopped.summary.status, .idle)
+    }
+
+    func testCodexAbortClearsPromptAndFencesStaleCaptures() async throws {
+        for kind in InterruptPageKind.allCases {
+            let core = AgentCenterRuntime(), id = thread(.codex)
+            await core.register(summary(id), binding: binding())
+            await apply(core, .codex, .preToolUse, .working, 1, hint: .deferredQuestion, at: interruptTurnNanos)
+            let observed = await core.observeLivePrompt(request(.codex, F.codexAsync2Collapsed), threadID: id,
+                binding: binding(), observedLifecycleSequence: 1)
+            XCTAssertTrue(observed)
+            let waiting = try await unwrap(core, id)
+            XCTAssertNotNil(livePrompt(waiting))
+            XCTAssertEqual(waiting.summary.attention, .needsYou)
+            let result = await core.apply(page: try interruptPage([codexAbortRecord(1)], kind: kind), to: id)
+            XCTAssertTrue(result.accepted)
+            let stopped = try await unwrap(core, id)
+            XCTAssertEqual(stopped.summary.status, .idle)
+            XCTAssertEqual(stopped.summary.attention, .none)
+            XCTAssertEqual(stopped.summary.livePromptWatch, false)
+            XCTAssertNil(livePrompt(stopped))
+            XCTAssertNil(stopped.unreadCompletionKey)
+            let stale = await core.observeLivePrompt(request(.codex, F.codexAsync2Collapsed), threadID: id,
+                binding: binding(), observedGeneration: waiting.deliveryGeneration, onDisplay: true)
+            XCTAssertFalse(stale)
+            await core.replaceBinding(nil, for: id)
+            await core.register(summary(id), binding: binding())
+            await apply(core, .codex, .preToolUse, .working, 2, hint: .deferredQuestion, at: interruptTurnNanos)
+            let reconnected = try await unwrap(core, id)
+            XCTAssertEqual(reconnected.summary.status, .idle)
+            XCTAssertEqual(reconnected.summary.attention, .none)
+            XCTAssertNil(reconnected.unreadCompletionKey)
+        }
+    }
+
+    func testCodexAbortHistoryAndHeadBackfillCannotEndLaterWork() async throws {
+        for kind in InterruptPageKind.allCases {
+            for history in [true, false] where history || kind != .ingestion {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                let newest = interruptRecord(2, text: "Newer work", role: .assistant)
+                _ = await core.apply(page: try interruptPage([newest], kind: kind), to: id)
+                let before = try await unwrap(core, id)
+                // Its timestamp passes the frame fence, but history is not live evidence.
+                let page = try interruptPage(history ? [codexAbortRecord(1)] : [codexAbortRecord(1), newest],
+                    kind: kind, operation: history ? .history : .updates, version: 2,
+                    from: history ? before.cursor : kind == .legacy ? nil : "live1")
+                let result = await core.apply(page: page, to: id)
+                XCTAssertTrue(result.accepted)
+                let after = try await unwrap(core, id)
+                XCTAssertEqual(after.summary.status, .working, "\(kind), history=\(history)")
+                XCTAssertEqual(after.deliveryGeneration, before.deliveryGeneration)
+            }
+        }
+    }
+
+    func testCodexAbortRequiresNewerTimestampAndKnownRootFrame() async throws {
+        let times: [(UInt64?, UInt64?)] = [(nil, interruptTurnNanos + 1_000_000_000),
+            (interruptTurnNanos, interruptTurnNanos - 1_000_000_000),
+            (interruptTurnNanos, interruptTurnNanos), (interruptTurnNanos, nil)]
+        for kind in InterruptPageKind.allCases {
+            for (rootTime, abortTime) in times {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: rootTime)
+                _ = await core.apply(page: try interruptPage([codexAbortRecord(1, at: abortTime)], kind: kind), to: id)
+                let after = try await unwrap(core, id)
+                XCTAssertEqual(after.summary.status, .working, "\(kind)")
+            }
+        }
+    }
+
+    func testCodexAbortFencesDelayedFramesAndNewPromptStartsWorkAgain() async throws {
+        for kind in InterruptPageKind.allCases {
+            for (event, status) in [(AgentLifecycleEventKind.preToolUse, AgentStatus.working),
+                                    (.stop, .finished), (.sessionEnd, .unavailable), (.wrapperExit, .unavailable)] {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                let records = [codexAbortRecord(1, at: interruptTurnNanos + 2_000_000_000)]
+                _ = await core.apply(page: try interruptPage(records, kind: kind), to: id)
+                let stopped = try await unwrap(core, id)
+                XCTAssertEqual(stopped.summary.status, .idle)
+                for (sequence, delay): (UInt64, UInt64) in [(2, 1_000_000_000), (3, 2_000_000_000)] {
+                    await apply(core, .codex, event, status, sequence, hint: nil, at: interruptTurnNanos + delay)
+                    let delayed = try await unwrap(core, id)
+                    XCTAssertEqual(delayed.summary.status, .idle, "\(kind) \(event)")
+                    XCTAssertEqual(delayed.summary.attention, .none)
+                    XCTAssertNil(delayed.unreadCompletionKey)
+                    XCTAssertEqual(delayed.deliveryGeneration, stopped.deliveryGeneration)
+                }
+                await apply(core, .codex, .userPromptSubmit, .working, 4, hint: nil, at: interruptTurnNanos + 3_000_000_000)
+                let resumed = try await unwrap(core, id)
+                XCTAssertEqual(resumed.summary.status, .working)
+                _ = await core.apply(page: try interruptPage(records, kind: kind, epoch: "resumed"), to: id)
+                let replayed = try await unwrap(core, id)
+                XCTAssertEqual(replayed.summary.status, .working)
+                XCTAssertEqual(replayed.deliveryGeneration, resumed.deliveryGeneration)
+            }
+        }
+    }
+
+    /// Esc at a Codex approval (peer v35, Android): the declined call's
+    /// PostToolUse ran in the same instant as the turn's abort, stamped after
+    /// it, and reached the device first or second. Either way the turn ends.
+    func testCodexAbortedTurnsOwnLaterFrameCannotKeepItWorking() async throws {
+        let abortTime = interruptTurnNanos + 2_000_000_000
+        for kind in InterruptPageKind.allCases {
+            for frameFirst in [false, true] {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos, turn: "turn")
+                await apply(core, .codex, .permissionRequest, .waitingForInput, 2, hint: nil,
+                            at: interruptTurnNanos + 1_000_000_000, turn: "turn")
+                func declined() async {
+                    await apply(core, .codex, .postToolUse, .working, 3, hint: nil, at: abortTime + 20_000_000, turn: "turn")
+                }
+                if frameFirst { await declined() }
+                let page = try interruptPage([codexAbortRecord(1, at: abortTime, native: true)], kind: kind)
+                let applied = await core.apply(page: page, to: id)
+                XCTAssertTrue(applied.accepted)
+                if !frameFirst { await declined() }
+                let stopped = try await unwrap(core, id)
+                XCTAssertEqual(stopped.summary.status, .idle, "\(kind) frameFirst=\(frameFirst)")
+                XCTAssertEqual(stopped.summary.attention, .none)
+                XCTAssertNil(stopped.unreadCompletionKey)
+                await apply(core, .codex, .userPromptSubmit, .working, 4, hint: nil, at: abortTime + 1_000_000_000, turn: "next")
+                let resumed = try await unwrap(core, id)
+                XCTAssertEqual(resumed.summary.status, .working, "\(kind) the next turn")
+            }
+        }
+    }
+
+    /// Only the aborted turn's own frames are let off: a newer frame of
+    /// another turn, or one that names none, still means later work.
+    func testCodexAbortOlderThanAnotherTurnsFrameStillCannotEndIt() async throws {
+        let abortTime = interruptTurnNanos + 2_000_000_000
+        for kind in InterruptPageKind.allCases {
+            for frameTurn in [String?.some("next"), nil] {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos, turn: "turn")
+                await apply(core, .codex, .userPromptSubmit, .working, 2, hint: nil, at: abortTime + 20_000_000, turn: frameTurn)
+                _ = await core.apply(page: try interruptPage([codexAbortRecord(1, at: abortTime, native: true)], kind: kind), to: id)
+                let after = try await unwrap(core, id)
+                XCTAssertEqual(after.summary.status, .working, "\(kind) \(frameTurn ?? "no turn")")
+            }
+        }
+        // And once a turn's abort has ended it, another turn's later frame starts work.
+        let core = AgentCenterRuntime(), id = thread(.codex)
+        await core.register(summary(id), binding: binding())
+        await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos, turn: "turn")
+        _ = await core.apply(page: try interruptPage([codexAbortRecord(1, at: abortTime, native: true)], kind: .legacy), to: id)
+        let stopped = try await unwrap(core, id)
+        XCTAssertEqual(stopped.summary.status, .idle)
+        await apply(core, .codex, .preToolUse, .working, 2, hint: nil, at: abortTime + 20_000_000)
+        let resumed = try await unwrap(core, id)
+        XCTAssertEqual(resumed.summary.status, .working)
+    }
+
+    /// The aborted turn's late frame can land after the next turn has begun
+    /// (a queued message starts it at once): the abort is older than that
+    /// turn's frame, so it can't end it. Nor can an abort from before the
+    /// first frame seen of a turn that reuses its ID (a counter restarted
+    /// with a new process).
+    func testCodexAbortCannotEndTheTurnAfterItOrATurnReusingItsID() async throws {
+        let abortTime = interruptTurnNanos + 2_000_000_000
+        for kind in InterruptPageKind.allCases {
+            let core = AgentCenterRuntime(), id = thread(.codex)
+            await core.register(summary(id), binding: binding())
+            await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos, turn: "turn")
+            await apply(core, .codex, .userPromptSubmit, .working, 2, hint: nil, at: abortTime + 10_000_000, turn: "next")
+            await apply(core, .codex, .postToolUse, .working, 3, hint: nil, at: abortTime + 40_000_000, turn: "turn")
+            _ = await core.apply(page: try interruptPage([codexAbortRecord(1, at: abortTime, native: true)], kind: kind), to: id)
+            let next = try await unwrap(core, id)
+            XCTAssertEqual(next.summary.status, .working, "\(kind) the next turn keeps working")
+
+            let reused = AgentCenterRuntime(), reusedID = thread(.codex)
+            await reused.register(summary(reusedID), binding: binding())
+            await apply(reused, .codex, .userPromptSubmit, .working, 1, hint: nil, at: abortTime + 1_000_000_000, turn: "turn")
+            await apply(reused, .codex, .postToolUse, .working, 2, hint: nil, at: abortTime + 2_000_000_000, turn: "turn")
+            _ = await reused.apply(page: try interruptPage([codexAbortRecord(1, at: abortTime, native: true)], kind: kind), to: reusedID)
+            let after = try await unwrap(reused, reusedID)
+            XCTAssertEqual(after.summary.status, .working, "\(kind) an abort from before the turn began")
+        }
+    }
+
+    func testCodexAbortRetainedRevisionCanEndTurn() async throws {
+        for kind in [InterruptPageKind.ingestion, .window] {
+            let core = AgentCenterRuntime(), id = thread(.codex)
+            await core.register(summary(id), binding: binding())
+            await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+            let metadata = AgentProjectionRecord(sequence: 2, recordID: "metadata", record: .object(["type": .string("metadata")]))!
+            _ = await core.apply(page: try interruptPage([interruptRecord(1, text: "Work on this"), metadata], kind: kind), to: id)
+            let window = kind == .window ? try AgentIngestionWindowTransaction(lane: .revisions, version: 2) : nil
+            let page = AgentProjectionPage(sourceIdentity: "source", from: "live1", records: [codexAbortRecord(1, revision: 2)],
+                cursor: nil, hasMore: false, ingestion: AgentIngestionRange(epoch: "interrupts", requestID: "revision",
+                    operation: .updates, liveCursor: "live2", window: window)!)!
+            let result = await core.apply(page: page, to: id)
+            XCTAssertTrue(result.accepted)
+            let after = try await unwrap(core, id)
+            XCTAssertEqual(after.summary.status, .idle)
+            XCTAssertEqual(after.summary.attention, .none)
+        }
+    }
+
+    func testCodexAbortRevisionIsNotShadowedByRetainedStaleAbort() async throws {
+        for kind in [InterruptPageKind.ingestion, .window] {
+            let core = AgentCenterRuntime(), id = thread(.codex)
+            await core.register(summary(id), binding: binding())
+            await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos + 5_000_000_000)
+            let oldAbort = codexAbortRecord(2)
+            _ = await core.apply(page: try interruptPage([interruptRecord(1, text: "Work on this"), oldAbort], kind: kind), to: id)
+            let before = try await unwrap(core, id)
+            XCTAssertEqual(before.summary.status, .working)
+            let window = kind == .window ? try AgentIngestionWindowTransaction(lane: .revisions, version: 2) : nil
+            let page = AgentProjectionPage(sourceIdentity: "source", from: "live1", records: [
+                codexAbortRecord(1, at: interruptTurnNanos + 6_000_000_000, revision: 2)],
+                cursor: nil, hasMore: false, ingestion: AgentIngestionRange(epoch: "interrupts", requestID: "revision",
+                    operation: .updates, liveCursor: "live2", window: window)!)!
+            let result = await core.apply(page: page, to: id)
+            XCTAssertTrue(result.accepted)
+            let after = try await unwrap(core, id)
+            XCTAssertEqual(after.summary.status, .idle)
+            XCTAssertEqual(after.deliveryGeneration, before.deliveryGeneration + 1)
+        }
+    }
+
+    /// A paginated rollout's reader (Agent Host CodexHistoryIndex) turns a row it can't
+    /// classify into a dated diagnostic named by envelope and payload type. An abort in
+    /// a shape newer than the reader still ends the turn unless its reason is a hand-over;
+    /// no other diagnostic does, and an undated one can't be ordered against the turn's frames.
+    func testCodexAbortInTheNativeReadersDiagnosticFormEndsTheTurn() async throws {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let after = formatter.string(from: Date(timeIntervalSince1970: Double(interruptTurnNanos + 1_000_000_000) / 1_000_000_000))
+        for kind in InterruptPageKind.allCases {
+            for (sourceType, timestamp, reason, ends) in [("event_msg/turn_aborted", Optional(after), String?.none, true),
+                                                          ("event_msg/turn_aborted", Optional(after), "interrupted", true),
+                                                          // A hand-over to a running task is not an end.
+                                                          ("event_msg/turn_aborted", Optional(after), "replaced", false),
+                                                          ("turn_aborted", Optional(after), "review_ended", false),
+                                                          ("event_msg/task_started", Optional(after), nil, false),
+                                                          ("event_msg/turn_aborted", nil, nil, false)] {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                var body: [String: AgentJSONValue] = ["type": .string("unknown"), "provider": .string("codex"),
+                                                      "sourceType": .string(sourceType)]
+                if let timestamp { body["timestamp"] = .string(timestamp) }
+                if let reason { body["reason"] = .string(reason) }
+                let record = AgentProjectionRecord(sequence: 1, recordID: "diagnostic-1", record: .object(body))!
+                _ = await core.apply(page: try interruptPage([record], kind: kind), to: id)
+                let state = try await unwrap(core, id)
+                XCTAssertEqual(state.summary.status, ends ? .idle : .working, "\(kind) \(sourceType) \(timestamp ?? "undated") \(reason ?? "-")")
+            }
+        }
+    }
+
+    func testCodexAbortExcludesChildRecordsAndConversations() async throws {
+        for kind in InterruptPageKind.allCases {
+            for attributes in [["isSidechain": AgentJSONValue.bool(true)], ["isSubagent": .bool(true)]] {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                _ = await core.apply(page: try interruptPage([codexAbortRecord(1, attributes: attributes)], kind: kind), to: id)
+                let after = try await unwrap(core, id)
+                XCTAssertEqual(after.summary.status, .working)
+            }
+            let core = AgentCenterRuntime(), id = thread(.codex)
+            await core.register(summary(id), binding: binding())
+            let envelope = AgentLifecycleEnvelope(version: 9, providerID: .codex, event: .userPromptSubmit, status: .working,
+                providerSessionID: id.providerSessionID, agentPID: 42, transcriptRef: "ref", agentID: "child",
+                eventSequence: 1, sourceTimestampNanoseconds: interruptTurnNanos)!
+            let proof = AgentLifecycleBindingProof(hostID: hostID, binding: binding(), sourceIdentity: "route", processIDs: [42])
+            let accepted = await core.applyLifecycle(envelope, proof: proof, expectedSourceIdentity: "route")
+            XCTAssertEqual(accepted, .accepted(threadID: id))
+            _ = await core.apply(page: try interruptPage([codexAbortRecord(1)], kind: kind), to: id)
+            let after = try await unwrap(core, id)
+            XCTAssertEqual(after.summary.status, .working)
+        }
+    }
+
+    func testCodexAbortAcceptsEveryReasonAndTypedFormOnlyForCodex() async throws {
+        for kind in InterruptPageKind.allCases {
+            // The Python fallback carries no reason; a typed record may. A replaced or
+            // review-ended turn hands over to a running task, so it stays working.
+            for reason in ["interrupted", "budget_limited", "other", "replaced", "review_ended"] {
+                let ends = reason != "replaced" && reason != "review_ended"
+                for shape in ["system", "unknown", "typed"] {
+                    let core = AgentCenterRuntime(), id = thread(.codex)
+                    await core.register(summary(id), binding: binding())
+                    await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                    let record = shape == "system"
+                        ? codexAbortRecord(1, attributes: ["text": .string("Turn interrupted: \(reason)")], native: true)
+                        : codexAbortRecord(1, attributes: ["reason": .string(reason)], typed: shape == "typed")
+                    _ = await core.apply(page: try interruptPage([record], kind: kind), to: id)
+                    let after = try await unwrap(core, id)
+                    XCTAssertEqual(after.summary.status, ends ? .idle : .working, "\(kind) \(shape) \(reason)")
+                }
+            }
+            // A Codex status line that is not an abort ends nothing.
+            for text in ["Turn started", "Goal active: ship", "Turn interrupted"] {
+                let core = AgentCenterRuntime(), id = thread(.codex)
+                await core.register(summary(id), binding: binding())
+                await apply(core, .codex, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                _ = await core.apply(page: try interruptPage([codexAbortRecord(1,
+                    attributes: ["text": .string(text)], native: true)], kind: kind), to: id)
+                let after = try await unwrap(core, id)
+                XCTAssertEqual(after.summary.status, .working, "\(kind) \(text)")
+            }
+            for provider in [AgentProviderID.claude, .kimi] {
+                let core = AgentCenterRuntime(), id = thread(provider)
+                await core.register(summary(id), binding: binding())
+                await apply(core, provider, .userPromptSubmit, .working, 1, hint: nil, at: interruptTurnNanos)
+                _ = await core.apply(page: try interruptPage([codexAbortRecord(1)], kind: kind), to: id)
+                let after = try await unwrap(core, id)
+                XCTAssertEqual(after.summary.status, .working)
+            }
+        }
+    }
+
     // MARK: Helpers
 
     private enum InterruptPageKind: CaseIterable { case legacy, ingestion, window }
@@ -2115,6 +2507,28 @@ final class AgentLivePromptRuntimeTests: XCTestCase {
         var body = attributes
         body["type"] = .string("message"); body["role"] = .string(role.rawValue)
         body["blocks"] = .array([.object(["type": .string("text"), "text": .string(text)])] + extraBlocks)
+        if let timestamp {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            body["timestamp"] = .string(formatter.string(from: Date(timeIntervalSince1970: Double(timestamp) / 1_000_000_000)))
+        }
+        return AgentProjectionRecord(sequence: sequence, recordID: "interrupt-\(sequence)", record: .object(body), revision: revision)!
+    }
+
+    private func codexAbortRecord(_ sequence: UInt64, at timestamp: UInt64? = 1_793_124_117_000_000_000,
+                                  attributes: [String: AgentJSONValue] = [:], typed: Bool = false,
+                                  native: Bool = false, revision: UInt64 = 1) -> AgentProjectionRecord {
+        var body = attributes
+        if native {
+            // The bundled Agent Host's shape (Tools/AgentHost/src/Normalize.cpp).
+            body["type"] = .string("system")
+            if body["text"] == nil { body["text"] = .string("Turn interrupted: interrupted") }
+            body["turnID"] = .string("turn")
+        } else {
+            body["type"] = .string(typed ? "turn_aborted" : "unknown")
+            body["provider"] = .string("codex")
+            if !typed { body["sourceType"] = .string("turn_aborted") }
+        }
         if let timestamp {
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -2158,13 +2572,15 @@ final class AgentLivePromptRuntimeTests: XCTestCase {
     @discardableResult
     private func apply(_ core: AgentCenterRuntime, _ provider: AgentProviderID, _ event: AgentLifecycleEventKind,
                        _ status: AgentStatus, _ sequence: UInt64, hint: AgentLifecycleInputHint?,
-                       at sourceTime: UInt64? = nil, call: String? = nil, pid: Int? = 42) async -> AgentLifecycleAcceptance {
+                       at sourceTime: UInt64? = nil, call: String? = nil, pid: Int? = 42,
+                       turn: String? = nil) async -> AgentLifecycleAcceptance {
         let proof = AgentLifecycleBindingProof(hostID: hostID, binding: binding(pid: pid), sourceIdentity: "route",
                                                processIDs: Set(pid.map { [$0] } ?? []))
         let envelope = AgentLifecycleEnvelope(version: 9, providerID: provider, event: event, status: status,
             providerSessionID: "provider-session", agentPID: pid, transcriptRef: "ref", eventSequence: sequence,
             sourceTimestampNanoseconds: sourceTime)!
-        return await core.applyLifecycle(envelope.withInputHint(hint, toolUseID: call), proof: proof, expectedSourceIdentity: "route")
+        return await core.applyLifecycle(envelope.withInputHint(hint, toolUseID: call).withTurnID(turn), proof: proof,
+                                         expectedSourceIdentity: "route")
     }
 
     private func request(_ provider: AgentProviderID, _ fixture: F.Fixture) -> AgentPromptObservationRequest {

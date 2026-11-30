@@ -4,128 +4,121 @@
     <!-- Agent Center transcript selection menu; the terminal selection toolbar's items. -->
     <string name="agent_selection_open_in_artifacts">Open in Artifacts</string>
     <string name="agent_selection_reveal_in_files">Reveal in Files</string>
-    <!-- A waiting thread row's foldable answers, worded as on iOS. The label marks a folded row
-         whose thread is open in the detail pane beside the list; the others name the chevron. -->
-    <string name="agent_row_answer_beside">answer beside</string>
-    <string name="agent_row_answers_fold">fold answers</string>
-    <string name="agent_row_answers_show">show answers</string>
 
     <!-- Agent Center list. -->
-    <string name="agent_center_title">agents</string>
-    <string name="agent_center_ok" tools:ignore="ButtonCase,Typos">ok</string>
+    <string name="agent_center_title">Agents</string>
+    <string name="agent_center_ok">OK</string>
     <string name="agent_center_send_anyway">Send anyway</string>
-    <string name="agent_center_spawn_agent">spawn agent</string>
-    <string name="agent_center_fork_agent">fork agent</string>
-    <string name="agent_center_interrupt_agent">interrupt agent</string>
-    <string name="agent_center_search_placeholder">search agents</string>
-    <string name="agent_center_search_clear">clear agent search</string>
+    <string name="agent_center_spawn_agent">Spawn agent</string>
+    <string name="agent_center_fork_agent">Fork agent</string>
+    <string name="agent_center_interrupt_agent">Interrupt agent</string>
+    <string name="agent_center_search_placeholder">Search agents</string>
+    <string name="agent_center_search_clear">Clear agent search</string>
     <!-- The list's grouping segments: by attention, or by host. -->
-    <string name="agent_center_grouping_attention">attention</string>
-    <string name="agent_center_grouping_host">host</string>
+    <string name="agent_center_grouping_attention">Attention</string>
+    <string name="agent_center_grouping_host">Host</string>
     <plurals name="agent_center_search_hosts_unavailable">
         <item quantity="one">%d connected host could not be fully searched</item>
         <item quantity="other">%d connected hosts could not be fully searched</item>
     </plurals>
-    <string name="agent_center_loading">loading agent center…</string>
-    <string name="agent_center_unavailable_title">agents unavailable</string>
-    <string name="agent_center_no_matches_title">no transcript matches</string>
+    <string name="agent_center_loading">Loading Agent Center…</string>
+    <string name="agent_center_unavailable_title">Agents unavailable</string>
+    <string name="agent_center_no_matches_title">No transcript matches</string>
     <string name="agent_center_no_matches_body">Available connected-host transcripts did not contain this query.</string>
     <!-- A search result whose thread is no longer listed. -->
-    <string name="agent_center_search_result_untitled">agent thread</string>
-    <string name="agent_center_empty_title">no live agents</string>
+    <string name="agent_center_search_result_untitled">Agent thread</string>
+    <string name="agent_center_empty_title">No live agents</string>
     <string name="agent_center_empty_body">Connect an SSH, SSH+tmux, Mosh, or Mosh+tmux session with an available agent integration.</string>
     <!-- Live agent terminals with no proven conversation identity. -->
-    <string name="agent_center_live_terminals">live terminals</string>
-    <string name="agent_center_open_terminal">open terminal</string>
+    <string name="agent_center_live_terminals">Live terminals</string>
+    <string name="agent_center_open_terminal">Open terminal</string>
     <string name="agent_center_candidate_identity_unavailable">Transcript identity unavailable; review in terminal.</string>
     <string name="agent_center_open_terminal_to_answer">Open terminal to answer</string>
     <!-- Group headers when grouped by attention; the status words also describe a row to accessibility. -->
-    <string name="agent_center_needs_you">needs you</string>
-    <string name="agent_center_working">working</string>
-    <string name="agent_center_finished">finished</string>
-    <string name="agent_center_recent">recent</string>
-    <string name="agent_center_unlabeled_host">unlabeled host</string>
-    <string name="agent_center_needs_input">needs input</string>
-    <string name="agent_center_idle">idle</string>
-    <string name="agent_center_unavailable">unavailable</string>
-    <string name="agent_center_needs_your_attention">needs your attention</string>
+    <string name="agent_center_needs_you">Needs you</string>
+    <string name="agent_center_working">Working</string>
+    <string name="agent_center_finished">Finished</string>
+    <string name="agent_center_recent">Recent</string>
+    <string name="agent_center_unlabeled_host">Unlabeled host</string>
+    <string name="agent_center_needs_input">Needs input</string>
+    <string name="agent_center_idle">Idle</string>
+    <string name="agent_center_unavailable">Unavailable</string>
+    <string name="agent_center_needs_your_attention">Needs your attention</string>
     <!-- A thread forked from another one. -->
-    <string name="agent_center_fork">fork</string>
+    <string name="agent_center_fork">Fork</string>
     <!-- %1$s: the number of queued messages. -->
     <string name="agent_center_queued">%1$s queued</string>
     <!-- %1$s: a host's display name. -->
-    <string name="agent_center_host">host %1$s</string>
+    <string name="agent_center_host">Host %1$s</string>
     <!-- %1$s: the whole percent of the context window used. -->
     <string name="agent_center_context_percent">%1$s%% context</string>
     <!-- %1$s: line counts such as "+14 −3". -->
     <string name="agent_center_line_changes">%1$s changes</string>
     <!-- A row's last activity, in compact relative form. -->
-    <string name="agent_center_time_now">now</string>
+    <string name="agent_center_time_now">Now</string>
     <string name="agent_center_time_minutes_ago">%1$dm ago</string>
     <string name="agent_center_time_hours_ago">%1$dh ago</string>
     <string name="agent_center_time_days_ago">%1$dd ago</string>
-    <string name="agent_center_time_in_minutes">in %1$dm</string>
-    <string name="agent_center_time_in_hours">in %1$dh</string>
-    <string name="agent_center_time_in_days">in %1$dd</string>
+    <string name="agent_center_time_in_minutes">In %1$dm</string>
+    <string name="agent_center_time_in_hours">In %1$dh</string>
+    <string name="agent_center_time_in_days">In %1$dd</string>
 
     <!-- Agent Center thread detail. -->
-    <string name="agent_center_select_title">select an agent</string>
+    <string name="agent_center_select_title">Select an agent</string>
     <string name="agent_center_select_body">Choose a live agent from the list.</string>
-    <string name="agent_center_back_to_agents">back to agents</string>
+    <string name="agent_center_back_to_agents">Back to agents</string>
     <string name="agent_center_retry">Retry</string>
     <string name="agent_center_live_updates_paused">Live updates paused while this history view is retained.</string>
     <string name="agent_center_return_to_latest">Return to latest</string>
-    <string name="agent_center_loading_conversation">loading conversation…</string>
-    <string name="agent_center_projection_unavailable">live projection is unavailable</string>
-    <string name="agent_center_live_preview_gap">live preview · awaiting missing text</string>
-    <string name="agent_center_live_preview_syncing">live preview · syncing transcript</string>
-    <string name="agent_center_loading_messages">loading messages</string>
+    <string name="agent_center_loading_conversation">Loading conversation…</string>
+    <string name="agent_center_copy_message">Copy message</string>
+    <string name="agent_center_copied">Copied</string>
+    <string name="agent_center_projection_unavailable">Live projection is unavailable</string>
+    <string name="agent_center_live_preview_gap">Live preview · awaiting missing text</string>
+    <string name="agent_center_live_preview_syncing">Live preview · syncing transcript</string>
+    <string name="agent_center_loading_messages">Loading messages</string>
     <!-- A message the reader sent, below the transcript until the transcript shows it. -->
-    <string name="agent_center_outgoing_sending">sending…</string>
-    <string name="agent_center_outgoing_queueing">queueing…</string>
-    <string name="agent_center_outgoing_awaiting_receipt">sent · waiting for transcript…</string>
-    <string name="agent_center_outgoing_sent_unconfirmed">sent · transcript receipt unavailable</string>
-    <string name="agent_center_outgoing_unconfirmed">receipt unconfirmed · check terminal before retrying</string>
+    <string name="agent_center_outgoing_sending">Sending…</string>
+    <string name="agent_center_outgoing_queueing">Queueing…</string>
+    <string name="agent_center_outgoing_awaiting_receipt">Sent · waiting for transcript…</string>
+    <string name="agent_center_outgoing_sent_unconfirmed">Sent · transcript receipt unavailable</string>
+    <string name="agent_center_outgoing_unconfirmed">Receipt unconfirmed · check terminal before retrying</string>
     <!-- The detail header's terminal route; %1$s is a tmux session, window or pane identifier. -->
-    <string name="agent_center_route_session">session %1$s</string>
-    <string name="agent_center_route_pane">pane %1$s</string>
+    <string name="agent_center_route_session">Session %1$s</string>
+    <string name="agent_center_route_pane">Pane %1$s</string>
     <!-- %1$s: one of the permission modes below. -->
-    <string name="agent_center_permission_mode">mode %1$s</string>
+    <string name="agent_center_permission_mode">Mode %1$s</string>
     <string name="agent_center_permission_default">default</string>
     <string name="agent_center_permission_auto">auto</string>
     <string name="agent_center_permission_plan">plan</string>
     <string name="agent_center_permission_read_only">read only</string>
-    <string name="agent_center_collapse">collapse</string>
-    <string name="agent_center_details">details</string>
-    <string name="agent_center_open_as_tab">open as a tab</string>
-    <!-- Transcript card headings (shown in capitals). %1$s: a tool name or a file path. -->
-    <string name="agent_center_block_thinking">thinking</string>
-    <string name="agent_center_block_tool_call">tool call</string>
-    <string name="agent_center_block_tool_call_named">tool call · %1$s</string>
-    <string name="agent_center_block_tool_result">tool result</string>
-    <string name="agent_center_block_workflow">workflow</string>
-    <string name="agent_center_block_subagents">subagents</string>
-    <string name="agent_center_block_change">change</string>
-    <string name="agent_center_block_change_named">change · %1$s</string>
-    <string name="agent_center_block_completed">completed</string>
-    <string name="agent_center_block_context_compacted">context compacted</string>
-    <string name="agent_center_block_permission">permission</string>
-    <string name="agent_center_block_question">question</string>
-    <string name="agent_center_block_queued_message">queued message</string>
-    <string name="agent_center_block_system">system</string>
-    <string name="agent_center_block_attachment">attachment</string>
-    <string name="agent_center_block_unsupported">unsupported event</string>
+    <string name="agent_center_collapse">Collapse</string>
+    <string name="agent_center_details">Details</string>
+    <string name="agent_center_open_as_tab">Open as a tab</string>
+    <!-- Transcript card headings. -->
+    <string name="agent_center_block_tool_call">Tool call</string>
+    <string name="agent_center_block_workflow">Workflow</string>
+    <string name="agent_center_block_subagents">Subagents</string>
+    <string name="agent_center_block_completed">Completed</string>
+    <string name="agent_center_block_context_compacted">Context compacted</string>
+    <string name="agent_center_block_permission">Permission</string>
+    <string name="agent_center_block_question">Question</string>
+    <string name="agent_center_block_answered">Answered</string>
+    <string name="agent_center_block_queued_message">Queued message</string>
+    <string name="agent_center_block_system">System</string>
+    <string name="agent_center_block_attachment">Attachment</string>
+    <string name="agent_center_block_unsupported">Unsupported event</string>
 
     <!-- A question or permission prompt waiting for the reader. -->
-    <string name="agent_center_needs_your_answer">needs your answer</string>
+    <string name="agent_center_needs_your_answer">Needs your answer</string>
     <plurals name="agent_center_questions_waiting">
         <item quantity="one">%d question waiting</item>
         <item quantity="other">%d questions waiting</item>
     </plurals>
     <string name="agent_center_codex_keeps_working">Codex keeps working while they wait</string>
     <string name="agent_center_agent_keeps_working">The agent keeps working while this waits</string>
-    <string name="agent_center_less">less</string>
-    <string name="agent_center_more">more</string>
+    <string name="agent_center_less">Less</string>
+    <string name="agent_center_more">More</string>
     <!-- %1$s: the answer text already typed in the terminal. -->
     <string name="agent_center_in_terminal">In the terminal: %1$s</string>
     <string name="agent_center_prompt_next">Next</string>
@@ -135,48 +128,48 @@
     <string name="agent_center_prompt_send">Send</string>
 
     <!-- The composer below a thread. -->
-    <string name="agent_center_uploading_attachment">uploading attachment</string>
-    <string name="agent_center_add_attachment">add attachment</string>
+    <string name="agent_center_uploading_attachment">Uploading attachment</string>
+    <string name="agent_center_add_attachment">Add attachment</string>
     <string name="agent_center_attach_file">File</string>
     <string name="agent_center_attach_photo">Photo</string>
-    <string name="agent_center_composer_placeholder">message…</string>
-    <string name="agent_center_composer_placeholder_disabled">open terminal to continue</string>
-    <string name="agent_center_sending_message">sending message</string>
-    <string name="agent_center_dictate_message">dictate message</string>
-    <string name="agent_center_dictation_unavailable">on-device dictation unavailable</string>
-    <string name="agent_center_send">send</string>
-    <string name="agent_center_queue_options">queue options</string>
+    <string name="agent_center_composer_placeholder">Message…</string>
+    <string name="agent_center_composer_placeholder_disabled">Open terminal to continue</string>
+    <string name="agent_center_sending_message">Sending message</string>
+    <string name="agent_center_dictate_message">Dictate message</string>
+    <string name="agent_center_dictation_unavailable">On-device dictation unavailable</string>
+    <string name="agent_center_send">Send</string>
+    <string name="agent_center_queue_options">Queue options</string>
     <string name="agent_center_queue_message">Queue message</string>
     <string name="agent_center_control_key_paste">Control-key paste requires Open terminal.</string>
 
     <!-- The spawn and fork sheet. -->
     <string name="agent_center_spawn_unadvertised">This live endpoint does not currently advertise spawn.</string>
     <string name="agent_center_fork_unadvertised">This live endpoint does not currently advertise fork.</string>
-    <string name="agent_center_launch_provider">provider</string>
+    <string name="agent_center_launch_provider">Provider</string>
     <!-- %1$s: the host; %2$s: the tmux session. -->
     <string name="agent_center_launch_target">Target: %1$s · %2$s</string>
-    <string name="agent_center_launch_task">task</string>
-    <string name="agent_center_launch_task_placeholder">instruction</string>
-    <string name="agent_center_launch_name">name (optional)</string>
-    <string name="agent_center_launch_name_placeholder">agent name</string>
-    <string name="agent_center_launch_directory">directory</string>
-    <string name="agent_center_launch_directory_placeholder">choose a proven directory</string>
-    <string name="agent_center_launch_directory_proven">currently proven for this pane</string>
-    <string name="agent_center_launch_directory_must_match">must exactly match a currently proven directory</string>
-    <string name="agent_center_launch_placement">placement</string>
-    <string name="agent_center_launch_new_window">new window</string>
-    <string name="agent_center_launch_split_right">split right</string>
-    <string name="agent_center_launch_split_down">split down</string>
+    <string name="agent_center_launch_task">Task</string>
+    <string name="agent_center_launch_task_placeholder">Instruction</string>
+    <string name="agent_center_launch_name">Name (optional)</string>
+    <string name="agent_center_launch_name_placeholder">Agent name</string>
+    <string name="agent_center_launch_directory">Directory</string>
+    <string name="agent_center_launch_directory_placeholder">Choose a proven directory</string>
+    <string name="agent_center_launch_directory_proven">Currently proven for this pane</string>
+    <string name="agent_center_launch_directory_must_match">Must exactly match a currently proven directory</string>
+    <string name="agent_center_launch_placement">Placement</string>
+    <string name="agent_center_launch_new_window">New window</string>
+    <string name="agent_center_launch_split_right">Split right</string>
+    <string name="agent_center_launch_split_down">Split down</string>
     <!-- %1$s: the tmux window; %2$s: the tmux pane. -->
-    <string name="agent_center_launch_split_target">Window %1$s · pane %2$s</string>
-    <string name="agent_center_launch_isolation">isolation</string>
-    <string name="agent_center_launch_current_worktree">current worktree</string>
-    <string name="agent_center_launch_new_worktree">new worktree</string>
-    <string name="agent_center_launch_branch">branch</string>
+    <string name="agent_center_launch_split_target">Window %1$s · Pane %2$s</string>
+    <string name="agent_center_launch_isolation">Isolation</string>
+    <string name="agent_center_launch_current_worktree">Current worktree</string>
+    <string name="agent_center_launch_new_worktree">New worktree</string>
+    <string name="agent_center_launch_branch">Branch</string>
     <string name="agent_center_launch_unavailable">Launch execution is unavailable until this app binds a generation-safe endpoint executor.</string>
-    <string name="agent_center_launch_cancel" tools:ignore="ButtonCase">cancel</string>
-    <string name="agent_center_launch_spawn">spawn</string>
-    <string name="agent_center_launch_fork">fork</string>
+    <string name="agent_center_launch_cancel">Cancel</string>
+    <string name="agent_center_launch_spawn">Spawn</string>
+    <string name="agent_center_launch_fork">Fork</string>
 
     <!-- Notices. The presenter keeps these in English and the notice dialog shows them
          translated, so each English text must match the presenter's exactly. -->
@@ -253,4 +246,80 @@
     <string name="agent_center_notice_send_anyway_unverified">Send anyway skips prompt verification.</string>
     <!-- Two whole sentences of one notice, in order. -->
     <string name="agent_center_notice_sentences">%1$s %2$s</string>
+    <string name="agent_open_in_browser">Open in browser</string>
+    <string name="agent_center_changesets">Working trees changed</string>
+
+    <string name="agent_status_help">Agent status colours</string>
+    <string name="agent_status_dots">Thread dots</string>
+    <string name="agent_status_pane">Pane glyph</string>
+    <string name="agent_status_counts">Other panes</string>
+    <string name="agent_status_working_blinks">Working · blinks</string>
+    <string name="agent_status_working">Working</string>
+    <string name="agent_status_finished">Finished</string>
+    <string name="agent_status_waiting">Needs you / waiting for input</string>
+    <string name="agent_status_not_running">Idle / not running</string>
+    <string name="agent_status_needs_you">Needs you</string>
+    <string name="agent_status_other_waiting">Another agent waiting</string>
+    <string name="agent_status_failed">Failed</string>
+    <string name="agent_status_idle">Idle</string>
+    <string name="agent_status_n_waiting">N waiting</string>
+    <string name="agent_status_n_failed">N failed</string>
+    <string name="agent_status_n_finished">N finished</string>
+    <string name="agent_status_blink_note">A working dot blinks, even when amber. With reduce motion, it glows.</string>
+    <string name="agent_status_motion_note">The working pane glyph breathes; with reduce motion, ••• appears below it.</string>
+    <string name="agent_status_compact_note">Compact layouts hide other-pane counts. Only this agent sets the glyph colour.</string>
+    <string name="agent_center_info">Info</string>
+    <string name="agent_center_changes">Changes</string>
+    <string name="agent_center_review_comments">Review comments</string>
+    <string name="agent_center_interrupt">Interrupt</string>
+    <string name="agent_center_fork_thread">Fork thread</string>
+    <string name="agent_center_shell_command">Shell command</string>
+    <string name="agent_center_running_command">Running command…</string>
+    <string name="agent_center_shell_exit">Exit %1$d</string>
+
+    <!-- Material thread rows, quiet activity rows and permission answers. %1$s: a command or a file name. -->
+    <string name="agent_center_row_actions">Thread actions</string>
+    <string name="agent_center_row_waiting_permission">Waiting for permission</string>
+    <string name="agent_center_row_waiting_permission_command">Waiting for permission: %1$s</string>
+    <string name="agent_center_permission_allow">Allow</string>
+    <string name="agent_center_permission_always_allow">Always allow</string>
+    <string name="agent_center_permission_deny">Deny</string>
+    <string name="agent_center_group_threads">Group threads</string>
+    <string name="agent_center_activity_thought">Thought</string>
+    <string name="agent_center_activity_read">Read %1$s</string>
+    <string name="agent_center_activity_read_file">Read file</string>
+    <string name="agent_center_activity_edited">Edited %1$s</string>
+    <string name="agent_center_activity_edited_file">Edited file</string>
+    <string name="agent_center_activity_result">Result</string>
+    <string name="agent_center_activity_result_truncated">Result · truncated</string>
+    <!-- Permission card headings. %1$s: the agent's name (Claude, Codex), or agent_center_permission_agent. -->
+    <string name="agent_center_permission_agent">Agent</string>
+    <string name="agent_center_permission_title_command">Allow %1$s to run this command?</string>
+    <string name="agent_center_permission_title_edit">Allow %1$s to make this edit?</string>
+    <string name="agent_center_permission_title_create">Allow %1$s to create this file?</string>
+    <string name="agent_center_permission_title_fetch">Allow %1$s to fetch this page?</string>
+    <string name="agent_center_permission_title_read">Allow %1$s to read this file?</string>
+    <string name="agent_center_permission_title_tool">Allow %1$s to use this tool?</string>
+    <string name="agent_center_permission_title_continue">Allow %1$s to continue?</string>
+    <string name="agent_prompt_bar_count_loaded">%1$s/%2$s loaded</string>
+    <string name="agent_prompt_bar_spoken">Prompt %1$s of %2$s: %3$s</string>
+    <string name="agent_prompt_bar_spoken_loaded">Prompt %1$s of %2$s loaded: %3$s</string>
+    <string name="agent_prompt_bar_spoken_more">Prompt %1$s of %2$s or more: %3$s</string>
+    <string name="agent_prompt_bar_show">show this prompt in the conversation</string>
+    <string name="agent_prompt_previous">Previous prompt</string>
+    <string name="agent_prompt_next">Next prompt</string>
+    <string name="agent_prompt_all">All prompts</string>
+    <string name="agent_prompt_list_title">Prompts</string>
+    <string name="agent_prompt_filter">Filter prompts</string>
+    <string name="agent_prompt_filter_clear">Clear prompt filter</string>
+    <string name="agent_prompt_loading">Loading earlier prompts</string>
+    <string name="agent_prompt_note_loaded_only">Earlier prompts appear as history loads. Update the Agent Host to list the whole session.</string>
+    <string name="agent_prompt_note_capped">%1$s prompts listed. Older ones aren\'t: scroll the conversation up to read them.</string>
+    <string name="agent_prompt_note_incomplete">Some earlier prompts couldn\'t be listed. Scroll the conversation up to read them.</string>
+    <string name="agent_prompt_row_spoken">Prompt %1$s: %2$s</string>
+    <string name="agent_prompt_copy">Copy prompt</string>
+    <string name="agent_prompt_copy_preview">Copy preview</string>
+    <string name="agent_prompt_show_less">Show less</string>
+    <string name="agent_prompt_show_whole">Show the whole prompt</string>
+    <string name="agent_prompt_tap_to_read">Tap to read the whole prompt in the conversation.</string>
 </resources>

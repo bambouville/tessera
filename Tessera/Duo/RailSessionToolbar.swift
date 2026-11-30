@@ -21,7 +21,7 @@ struct RailContextToggle: View {
     let action: () -> Void
 
     var body: some View {
-        RailToggle(title: "context", systemImage: "book", isOn: isOn, action: action)
+        RailToggle(title: "Context", systemImage: "book", isOn: isOn, action: action)
     }
 }
 
@@ -44,7 +44,7 @@ struct RailSessionToolbar: ToolbarContent {
     var body: some ToolbarContent {
         if sessionID != nil {
             ToolbarItem(placement: .cancellationAction) {
-                Button("back", systemImage: "chevron.left", action: onBack)
+                Button("Back", systemImage: "chevron.left", action: onBack)
                     .railGlyph()
                     .accessibilityIdentifier("duo-rail-back")
             }
@@ -60,7 +60,7 @@ struct RailSessionToolbar: ToolbarContent {
             #endif
         } else {
             ToolbarItem(placement: .primaryAction) {
-                Button("new host", systemImage: "plus", action: onNewHost)
+                Button("New Host", systemImage: "plus", action: onNewHost)
                     .railGlyph()
                     .accessibilityIdentifier("duo-rail-new-host")
             }
@@ -82,12 +82,9 @@ struct RailSessionToolbar: ToolbarContent {
                 .visibilityPriority(.high)
         }
         if let actions = selectedActions {
-            // Often needed, so standard priority: the tabs fold to make room
-            // for them, and they go into ⋯ before the items above when the
-            // rail is short. At low priority they would never earn a slot.
-            ToolbarItem(placement: .primaryAction) { findToggle(actions) }
-            ToolbarItem(placement: .primaryAction) { filesToggle(actions) }
             ToolbarOverflowMenu {
+                findToggle(actions)
+                filesToggle(actions)
                 overflowActions(actions).railGlyph()
             }
         }
@@ -104,13 +101,12 @@ struct RailSessionToolbar: ToolbarContent {
             ToolbarItem(placement: .primaryAction) { contextButton }
         }
         if let actions = selectedActions {
-            ToolbarItem(placement: .secondaryAction) { findToggle(actions) }
             overflowItem(actions)
         }
     }
 
     private var switcherButton: some View {
-        Button("switcher", systemImage: "chevron.down") {
+        Button("Switcher", systemImage: "chevron.down") {
             SessionRailPolicy.openSwitcher(sessionID: sessionID, actions: actions, fallback: onOpenPalette)
         }
             .railGlyph()
@@ -124,20 +120,20 @@ struct RailSessionToolbar: ToolbarContent {
     }
 
     private func newWindowButton(_ actions: SessionRailActions) -> some View {
-        Button("new tmux window", systemImage: "plus", action: actions.createTmuxWindow)
+        Button("New tmux Window", systemImage: "plus", action: actions.createTmuxWindow)
             .railGlyph()
             .accessibilityIdentifier("duo-rail-new-window")
     }
 
     private func findToggle(_ actions: SessionRailActions) -> some View {
-        RailToggle(title: "find", systemImage: "magnifyingglass", isOn: actions.findOpen,
+        RailToggle(title: "Find", systemImage: "magnifyingglass", isOn: actions.findOpen,
                    action: actions.toggleFind)
             .railGlyph()
             .accessibilityIdentifier("duo-rail-find")
     }
 
     private func filesToggle(_ actions: SessionRailActions) -> some View {
-        RailToggle(title: "files", systemImage: "folder", isOn: actions.filesOpen,
+        RailToggle(title: "Files", systemImage: "folder", isOn: actions.filesOpen,
                    action: actions.toggleFiles)
             .railGlyph()
             .accessibilityIdentifier("duo-rail-files")
@@ -146,10 +142,11 @@ struct RailSessionToolbar: ToolbarContent {
     private func overflowItem(_ actions: SessionRailActions) -> some ToolbarContent {
         ToolbarItem(placement: .secondaryAction) {
             Menu {
+                findToggle(actions)
                 filesToggle(actions)
                 overflowActions(actions)
             } label: {
-                Label("more", systemImage: "ellipsis")
+                Label("More", systemImage: "ellipsis")
             }
             .railGlyph()
             .accessibilityIdentifier("duo-rail-overflow")
@@ -159,15 +156,15 @@ struct RailSessionToolbar: ToolbarContent {
     @ViewBuilder
     private func overflowActions(_ actions: SessionRailActions) -> some View {
         if actions.hasForwarding {
-            Button("port forwards", systemImage: "arrow.left.arrow.right", action: actions.showForwarding)
+            Button("Port Forwards", systemImage: "arrow.left.arrow.right", action: actions.showForwarding)
                 .accessibilityIdentifier("duo-rail-forwarding")
         }
         if actions.hasContinuity {
-            Button("continue on another device", systemImage: "laptopcomputer.and.iphone",
+            Button("Continue on Another Device", systemImage: "laptopcomputer.and.iphone",
                    action: actions.showContinuity)
                 .accessibilityIdentifier("duo-rail-continuity")
         }
-        Button("disconnect", systemImage: "xmark", role: .destructive, action: actions.disconnect)
+        Button("Disconnect", systemImage: "xmark", role: .destructive, action: actions.disconnect)
             .accessibilityIdentifier("duo-rail-disconnect")
     }
 }

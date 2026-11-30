@@ -118,8 +118,8 @@ fi
 recorder_pid=$!
 test_classes=com.bambouville.tessera.feature.agentcenter.AgentIngestionWindowInstrumentedTest,com.bambouville.tessera.feature.agentcenter.AgentContextPoolInstrumentedTest,com.bambouville.tessera.feature.agentcenter.AgentDetectedConversationInstrumentedTest,com.bambouville.tessera.feature.agentcenter.AgentIntegrationRecoveryInstrumentedTest
 scenes='deep-history history-with-live-head history-with-resegmentation forward-history latest chat-initial-bottom chat-same-record-growth chat-detached-before chat-detached-growth chat-returned-to-latest chat-coalesced-tools short-transcript-filled'
-# Window 8 + context pool 9 + detected 5 + integration recovery 6.
-expected_tests=28
+# Window 8 + context pool 10 + detected 5 + integration recovery 7.
+expected_tests=30
 if [[ "${TESSERA_AGENT_DETECTED_TEST:-0}" == 1 ]]; then
     test_classes=com.bambouville.tessera.feature.agentcenter.AgentDetectedConversationInstrumentedTest
     scenes=''
@@ -134,7 +134,7 @@ fi
 if [[ "${TESSERA_AGENT_COMPOSE_TESTS:-0}" == 1 ]]; then
     test_classes=com.bambouville.tessera.feature.agentcenter.AgentCenterComposeTest,com.bambouville.tessera.feature.agentcenter.AgentTranscriptSiblingUpdateInstrumentedTest
     scenes='read-preparing read-verifying read-failed'
-    expected_tests=36
+    expected_tests=49
 fi
 "$adb" -s "$serial" shell am instrument -w -r \
     -e class "$test_classes" \

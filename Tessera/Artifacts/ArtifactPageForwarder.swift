@@ -41,17 +41,22 @@ final class ArtifactPageForwarder {
         let forwarder: PortForwarder
         let remotePort: UInt16
         var ephemeral: Bool
+        /// The tab's destination host, not the forwarder rule's spelling of it:
+        /// a reused or seeded loopback rule may say 127.0.0.1 for localhost.
+        var remoteHost = "localhost"
     }
     /// One tab-owned forward per source and remote port.
     private struct ForwardKey: Hashable {
         let sessionID: UUID
         let manager: ObjectIdentifier
         let remotePort: UInt16
+        let remoteHost: String
 
-        init(_ source: ArtifactSSHSource, remotePort: UInt16) {
+        init(_ source: ArtifactSSHSource, remotePort: UInt16, remoteHost: String = "localhost") {
             sessionID = source.sessionID
             manager = ObjectIdentifier(source.manager)
             self.remotePort = remotePort
+            self.remoteHost = remoteHost
         }
     }
     /// A forward being started for one or more tabs. Each waiting tab holds
@@ -65,18 +70,40 @@ final class ArtifactPageForwarder {
         weak var forwarder: PortForwarder?
         init(task: Task<PortForwarder, Error>) { self.task = task }
     }
+    private final class ProxyLease {
+        let id = UUID()
+        let source: ArtifactSSHSource
+        let proxy: ArtifactThroughHostProxy
+        var tabs: [String: ArtifactsSOCKSEndpoint] = [:]
+        var claims: [String: UUID] = [:]
+        init(source: ArtifactSSHSource, proxy: ArtifactThroughHostProxy) { self.source = source; self.proxy = proxy }
+    }
+    @ObservationIgnored private let proxyFactory: @MainActor (ArtifactSSHSource) -> ArtifactThroughHostProxy
+
+    init(proxyFactory: @escaping @MainActor (ArtifactSSHSource) -> ArtifactThroughHostProxy = { source in
+        ArtifactThroughHostProxy(hostID: source.hostID) { [weak manager = source.manager] destination in
+            guard let manager else { throw CancellationError() }
+            return try await manager.openArtifactTunnel(destination)
+        }
+    }) { self.proxyFactory = proxyFactory }
+
+    private var proxyHosts: [String: ProxyLease] = [:]
+    private var proxyTabs: [String: ProxyLease] = [:]
+
     private var leases: [String: Lease] = [:]
     @ObservationIgnored private var pending: [ForwardKey: PendingForward] = [:]
 
     #if DEBUG
     @ObservationIgnored private var harnessSources: Set<UUID> = []
 
+    func harnessAddSource(_ source: ArtifactSSHSource) { harnessSources.insert(source.sessionID) }
+
     /// Seeds a lease without a client or listener, alongside the forwarding
     /// manager's harnessInsert and the forwarder's harnessForceState.
     func harnessInsert(_ tab: ArtifactTab, source: ArtifactSSHSource, forwarder: PortForwarder, ephemeral: Bool) {
-        guard case let .page(_, port, _) = tab.target else { return }
+        guard let (_, remoteHost, port, _) = Self.destination(tab) else { return }
         harnessSources.insert(source.sessionID)
-        leases[tab.id] = Lease(source: source, forwarder: forwarder, remotePort: port, ephemeral: ephemeral)
+        leases[tab.id] = Lease(source: source, forwarder: forwarder, remotePort: port, ephemeral: ephemeral, remoteHost: remoteHost)
     }
     #endif
 
@@ -103,8 +130,20 @@ final class ArtifactPageForwarder {
     }
 
     func content(for tab: ArtifactTab) -> ArtifactContent? {
-        guard case .page = tab.target, let lease = leases[tab.id] else { return nil }
-        guard isAvailable(lease.source), isValid(lease) else {
+        if case let .web(raw, true) = tab.target {
+            guard let lease = proxyTabs[tab.id] else { return nil }
+            guard isAvailable(lease.source), !lease.proxy.isStopped,
+                  lease.tabs[tab.id] == ArtifactsSOCKS.endpoint(url: raw), let url = URL(string: raw) else {
+                close(tab.id)
+                return nil
+            }
+            guard lease.proxy.isRunning else { return nil } // listener may still be binding
+            return .forwardedPage(url: url, ruleLabel: tab.hostLabel, isEphemeral: true)
+        }
+        guard let (_, remoteHost, port, _) = Self.destination(tab), let lease = leases[tab.id] else { return nil }
+        // A tab navigated to another destination must not keep showing the
+        // previous host's or port's forward.
+        guard isAvailable(lease.source), isValid(lease), lease.remoteHost == remoteHost, lease.remotePort == port else {
             close(tab.id)
             return nil
         }
@@ -114,15 +153,28 @@ final class ArtifactPageForwarder {
         case .listening, .active: break
         }
         guard let address = Self.url(for: tab, localPort: lease.forwarder.rule.bind.port) else {
-            return .unavailable(.failed(String(localized: "this page address is invalid")))
+            return .unavailable(.failed(String(localized: "This page address is invalid")))
         }
         let label = lease.forwarder.rule.label
         return .forwardedPage(url: address, ruleLabel: label.isEmpty ? tab.title : label, isEphemeral: lease.ephemeral)
     }
 
+    static func destination(_ tab: ArtifactTab) -> (String, String, UInt16, String)? {
+        switch tab.target {
+        case let .page(scheme, port, path): return (scheme, "localhost", port, path)
+        case let .web(raw, true):
+            guard ArtifactsWebPolicy.isPrivate(raw), let destination = ArtifactsWebPolicy.destination(raw) else { return nil }
+            return (destination.scheme, destination.host, destination.port, destination.path)
+        default: return nil
+        }
+    }
+
     static func url(for tab: ArtifactTab, localPort: UInt16) -> URL? {
-        guard case let .page(scheme, _, path) = tab.target, localPort > 0,
-              ["http", "https"].contains(scheme), let location = URLComponents(string: path) else { return nil }
+        // Rule 5 alone uses a rebased listener URL. Through-host web pages
+        // always request their original URL through the authenticated proxy.
+        guard case .page = tab.target, let destination = destination(tab), localPort > 0 else { return nil }
+        let (scheme, _, _, path) = destination
+        guard ["http", "https"].contains(scheme), let location = URLComponents(string: path) else { return nil }
         var url = URLComponents()
         // Both iOS listeners bind IPv4 loopback, including when a saved rule
         // spells its bind as localhost or ::1. Use the actual listener here.
@@ -136,11 +188,40 @@ final class ArtifactPageForwarder {
         return url.url
     }
 
+    /// Persist remote identity, never the temporary local listener's port.
+    static func committedURL(_ url: URL, for tab: ArtifactTab, loadedURL: URL) -> URL? {
+        guard case let .page(scheme, port, _) = tab.target,
+              ArtifactPageSession.sameOrigin(url, loadedURL),
+              let location = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var remote = location
+        remote.scheme = scheme
+        remote.host = "localhost"
+        remote.port = Int(port)
+        guard let result = remote.url, tab.target.acceptsWebNavigation(result.absoluteString) else { return nil }
+        return result
+    }
+
+    /// Rebase a persisted same-origin location onto this tab's current lease.
+    static func readingURL(for tab: ArtifactTab, loadedURL: URL) -> URL? {
+        guard case .page = tab.target, let current = tab.currentURL,
+              tab.target.acceptsWebNavigation(current),
+              let location = URLComponents(string: current),
+              var local = URLComponents(url: loadedURL, resolvingAgainstBaseURL: false) else { return nil }
+        local.percentEncodedPath = location.percentEncodedPath
+        local.percentEncodedQuery = location.percentEncodedQuery
+        local.percentEncodedFragment = location.percentEncodedFragment
+        return local.url
+    }
+
     func open(_ tab: ArtifactTab, rules: [PortForwardRule], sources: [ArtifactSSHSource]) async throws {
+        if case let .web(raw, true) = tab.target {
+            try await openProxy(tab, url: raw, sources: sources)
+            return
+        }
         if let lease = leases[tab.id], !isValid(lease, rules: rules) { close(tab.id) }
         if case .forwardedPage? = content(for: tab) { return }
         close(tab.id)
-        guard case let .page(_, port, _) = tab.target else { return }
+        guard let (_, _, port, _) = Self.destination(tab) else { return }
         let candidates = Self.orderedSources(
             sources.filter { $0.hostID == tab.hostID && isAvailable($0) },
             sessionHint: tab.sessionHint
@@ -175,6 +256,55 @@ final class ArtifactPageForwarder {
         }
     }
 
+    func proxy(for tab: ArtifactTab) -> ArtifactThroughHostProxy? {
+        guard case .web(_, true) = tab.target, case .forwardedPage? = content(for: tab) else { return nil }
+        return proxyTabs[tab.id]?.proxy
+    }
+
+    private func openProxy(_ tab: ArtifactTab, url: String, sources: [ArtifactSSHSource]) async throws {
+        guard let endpoint = ArtifactsSOCKS.endpoint(url: url), ArtifactsWebPolicy.isPrivate(url) else {
+            throw ArtifactPageForwardError.ruleNotRunning
+        }
+        if case .forwardedPage? = content(for: tab) { return }
+        close(tab.id)
+        let lease: ProxyLease
+        if let current = proxyHosts[tab.hostID], current.proxy.isRunning, !current.proxy.isStopped, isAvailable(current.source) {
+            lease = current
+        } else if let current = proxyHosts[tab.hostID], !current.proxy.isRunning, !current.proxy.isStopped,
+                  !current.tabs.isEmpty, isAvailable(current.source) {
+            // A second concurrent open can share the listener still binding.
+            lease = current
+        } else {
+            guard let source = Self.orderedSources(sources.filter { $0.hostID == tab.hostID && isAvailable($0) }, sessionHint: tab.sessionHint).first else {
+                throw ArtifactPageForwardError.noSSHSession
+            }
+            let proxy = proxyFactory(source)
+            lease = ProxyLease(source: source, proxy: proxy)
+            proxyHosts[tab.hostID] = lease
+            source.manager.registerArtifactProxy(lease.id) { [weak proxy] in proxy?.stop() }
+        }
+        let claim = UUID()
+        lease.tabs[tab.id] = endpoint
+        lease.claims[tab.id] = claim
+        proxyTabs[tab.id] = lease
+        lease.proxy.setAllowed(Set(lease.tabs.values))
+        do {
+            try await lease.proxy.start()
+            guard !Task.isCancelled, proxyTabs[tab.id] === lease,
+                  lease.tabs[tab.id] == endpoint, lease.claims[tab.id] == claim, isAvailable(lease.source), lease.proxy.isRunning else {
+                throw CancellationError()
+            }
+        } catch {
+            // A superseded open must never close a newer tab lease.
+            if proxyTabs[tab.id] === lease, lease.claims[tab.id] == claim { close(tab.id) }
+            throw error
+        }
+    }
+
+    func stopThroughHost() {
+        for id in Array(proxyTabs.keys) { close(id) }
+    }
+
     static func orderedSources(_ sources: [ArtifactSSHSource], sessionHint: String?) -> [ArtifactSSHSource] {
         sources.sorted {
             if $0.isFileBridge != $1.isFileBridge { return !$0.isFileBridge }
@@ -186,11 +316,11 @@ final class ArtifactPageForwarder {
     }
 
     private func openEphemeral(_ tab: ArtifactTab, rule: PortForwardRule, source: ArtifactSSHSource) async throws {
-        guard case let .page(_, port, _) = tab.target else { return }
-        let key = ForwardKey(source, remotePort: port)
+        guard let (_, remoteHost, port, _) = Self.destination(tab) else { return }
+        let key = ForwardKey(source, remotePort: port, remoteHost: remoteHost)
         // Another tab on this port already holds a running forward.
         if let shared = sharedEphemeral(key) {
-            leases[tab.id] = Lease(source: source, forwarder: shared, remotePort: port, ephemeral: true)
+            leases[tab.id] = Lease(source: source, forwarder: shared, remotePort: port, ephemeral: true, remoteHost: remoteHost)
             return
         }
         let start: PendingForward
@@ -211,14 +341,14 @@ final class ArtifactPageForwarder {
             throw CancellationError()
         }
         if let previous = leases[tab.id], previous.forwarder !== forwarder { close(tab.id) }
-        leases[tab.id] = Lease(source: source, forwarder: forwarder, remotePort: port, ephemeral: true)
+        leases[tab.id] = Lease(source: source, forwarder: forwarder, remotePort: port, ephemeral: true, remoteHost: remoteHost)
     }
 
     /// A tab-owned forward another tab leases on this source and port, while
     /// it still listens.
     private func sharedEphemeral(_ key: ForwardKey) -> PortForwarder? {
         leases.values.first { lease in
-            guard lease.ephemeral, ForwardKey(lease.source, remotePort: lease.remotePort) == key,
+            guard lease.ephemeral, ForwardKey(lease.source, remotePort: lease.remotePort, remoteHost: lease.remoteHost) == key,
                   isAvailable(lease.source) else { return false }
             switch lease.forwarder.state {
             case .listening, .active: return true
@@ -238,6 +368,11 @@ final class ArtifactPageForwarder {
     }
 
     func reconcile(sources: [ArtifactSSHSource], rulesByHost: [String: [PortForwardRule]]? = nil) {
+        for (tabID, lease) in proxyTabs {
+            if !sources.contains(where: { $0.sessionID == lease.source.sessionID && $0.manager === lease.source.manager && isAvailable($0) }) {
+                close(tabID)
+            }
+        }
         for (tabID, lease) in leases {
             let available = sources.contains {
                 $0.sessionID == lease.source.sessionID && $0.manager === lease.source.manager && isAvailable($0)
@@ -249,8 +384,18 @@ final class ArtifactPageForwarder {
 
     /// Releases the tab's lease. A tab-owned forward stops with its last tab.
     func close(_ tabID: String) {
+        if let lease = proxyTabs.removeValue(forKey: tabID) {
+            lease.tabs[tabID] = nil
+            lease.claims[tabID] = nil
+            lease.proxy.setAllowed(Set(lease.tabs.values))
+            if lease.tabs.isEmpty {
+                if proxyHosts[lease.source.hostID] === lease { proxyHosts[lease.source.hostID] = nil }
+                lease.source.manager.unregisterArtifactProxy(lease.id)
+                lease.proxy.stop()
+            }
+        }
         guard let lease = leases.removeValue(forKey: tabID), lease.ephemeral, !isLeased(lease.forwarder) else { return }
-        let key = ForwardKey(lease.source, remotePort: lease.remotePort)
+        let key = ForwardKey(lease.source, remotePort: lease.remotePort, remoteHost: lease.remoteHost)
         // A tab still to lease this listener from its start keeps it alive;
         // a start of a replacement listener does not hold this one.
         if let start = pending[key], start.waiters > 0, start.forwarder === lease.forwarder { return }
@@ -259,7 +404,7 @@ final class ArtifactPageForwarder {
     }
 
     func canKeepAsRule(_ tabID: String) -> Bool {
-        guard let lease = leases[tabID], lease.ephemeral, !lease.source.isFileBridge, isAvailable(lease.source) else { return false }
+        guard let lease = leases[tabID], lease.remoteHost == "localhost", lease.ephemeral, !lease.source.isFileBridge, isAvailable(lease.source) else { return false }
         switch lease.forwarder.state {
         case .listening, .active: return lease.forwarder.rule.bind.port > 0
         case .idle, .error: return false
@@ -323,7 +468,7 @@ final class ArtifactEphemeralListener {
                         if let actual = listener.port?.rawValue, actual > 0 {
                             continuation.resume(returning: Bound(port: actual, connections: stream))
                         } else {
-                            continuation.resume(throwing: PortListenerError.bindFailed(String(localized: "no local port was assigned")))
+                            continuation.resume(throwing: PortListenerError.bindFailed(String(localized: "No local port was assigned")))
                             listener.cancel()
                         }
                     case let .failed(error), let .waiting(error):

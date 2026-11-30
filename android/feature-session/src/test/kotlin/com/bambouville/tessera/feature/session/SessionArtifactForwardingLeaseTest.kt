@@ -160,7 +160,9 @@ class SessionArtifactForwardingLeaseTest {
             val closed = async { withTimeout(3_000) { lease.isOpen.first { !it } } }
             client.live = false
             assertFalse(closed.await())
-            assertFalse(runtime.lease.isOpen.value)
+            // close() publishes isOpen=false before it closes the runtime lease on the watch's
+            // IO thread, so the collector can wake first: wait for the runtime lease too.
+            assertFalse(withTimeout(3_000) { runtime.lease.isOpen.first { !it } })
             assertEquals(0, client.connections.get())
         } finally { lease.close() }
     }

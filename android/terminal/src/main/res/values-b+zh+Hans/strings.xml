@@ -7,4 +7,7 @@
   <string name="reveal_selected_path">在“文件”中显示</string>
   <string name="terminal_page_up">上翻页</string>
   <string name="terminal_page_down">下翻页</string>
+  <string name="open_terminal_link">打开 %1$s</string>
+  <string name="copy_terminal_link">复制链接</string>
+    <string name="open_terminal_link_browser">在浏览器中打开</string>
 </resources>

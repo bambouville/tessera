@@ -303,13 +303,13 @@
     "zh-Hans": "创建分支需要连接源智能体的 tmux 窗格。",
     "zh-Hant": "建立分支需要連線至來源智慧體的 tmux 窗格。"
   },
-  "Agent Center is disabled in Experimental Settings.": {
-    "de": "Agent Center ist in den experimentellen Einstellungen deaktiviert.",
-    "es": "Agent Center está desactivado en los ajustes experimentales.",
-    "fr": "Agent Center est désactivé dans les réglages expérimentaux.",
-    "ja": "実験的機能の設定で Agent Center が無効になっています。",
-    "zh-Hans": "Agent Center 已在实验性功能设置中停用。",
-    "zh-Hant": "Agent Center 已在實驗性功能設定中停用。"
+  "Agent Center is disabled in Settings → agents.": {
+    "de": "Agent Center ist unter Einstellungen → Agenten deaktiviert.",
+    "es": "Agent Center está desactivado en ajustes → agentes.",
+    "fr": "Agent Center est désactivé dans réglages → agents.",
+    "ja": "設定 → エージェントで Agent Center が無効になっています。",
+    "zh-Hans": "Agent Center 已在设置 → 智能体中停用。",
+    "zh-Hant": "Agent Center 已在設定 → 智慧體中停用。"
   },
   "The draft changed before sending. Review it and send again.": {
     "de": "Der Entwurf hat sich vor dem Senden geändert. Prüfe ihn und sende erneut.",
@@ -495,20 +495,20 @@
     "zh-Hans": "已取消。",
     "zh-Hant": "已取消。"
   },
-  "Installs Tessera's Agent Center helpers on this host. Plain mosh cannot carry agent status; agents in this terminal show without it.": {
-    "de": "Installiert die Agent Center-Helfer von Tessera auf diesem Host. Reines mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.",
+  "Installs Tessera's Agent Center helpers on this host. Plain Mosh cannot carry agent status; agents in this terminal show without it.": {
+    "de": "Installiert die Agent Center-Helfer von Tessera auf diesem Host. Reines Mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.",
     "es": "Instala los componentes auxiliares de Agent Center de Tessera en este host. Mosh sin tmux no puede transmitir el estado de los agentes; los agentes de este terminal se muestran sin él.",
-    "fr": "Installe les utilitaires Agent Center de Tessera sur cet hôte. Le mosh simple ne peut pas transmettre l'état des agents ; les agents de ce terminal s'affichent sans lui.",
-    "ja": "このホストに Tessera の Agent Center ヘルパーをインストールします。素の mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。",
-    "zh-Hans": "在此主机上安装 Tessera 的 Agent Center 辅助程序。纯 mosh 无法传递智能体状态，此终端中的智能体将不显示状态。",
-    "zh-Hant": "在此主機上安裝 Tessera 的 Agent Center 輔助程式。純 mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。"
+    "fr": "Installe les utilitaires Agent Center de Tessera sur cet hôte. Le Mosh simple ne peut pas transmettre l'état des agents ; les agents de ce terminal s'affichent sans lui.",
+    "ja": "このホストに Tessera の Agent Center ヘルパーをインストールします。素の Mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。",
+    "zh-Hans": "在此主机上安装 Tessera 的 Agent Center 辅助程序。纯 Mosh 无法传递智能体状态，此终端中的智能体将不显示状态。",
+    "zh-Hant": "在此主機上安裝 Tessera 的 Agent Center 輔助程式。純 Mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。"
   },
-  "Updates Tessera's Agent Center helpers on this host. Plain mosh cannot carry agent status; agents in this terminal show without it.": {
-    "de": "Aktualisiert die Agent Center-Helfer von Tessera auf diesem Host. Reines mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.",
+  "Updates Tessera's Agent Center helpers on this host. Plain Mosh cannot carry agent status; agents in this terminal show without it.": {
+    "de": "Aktualisiert die Agent Center-Helfer von Tessera auf diesem Host. Reines Mosh kann keinen Agentenstatus übertragen; Agenten in diesem Terminal werden ohne ihn angezeigt.",
     "es": "Actualiza los componentes auxiliares de Agent Center de Tessera en este host. Mosh sin tmux no puede transmitir el estado de los agentes; los agentes de este terminal se muestran sin él.",
-    "fr": "Met à jour les utilitaires Agent Center de Tessera sur cet hôte. Le mosh simple ne peut pas transmettre l'état des agents ; les agents de ce terminal s'affichent sans lui.",
-    "ja": "このホストの Tessera の Agent Center ヘルパーを更新します。素の mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。",
-    "zh-Hans": "更新此主机上 Tessera 的 Agent Center 辅助程序。纯 mosh 无法传递智能体状态，此终端中的智能体将不显示状态。",
-    "zh-Hant": "更新此主機上 Tessera 的 Agent Center 輔助程式。純 mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。"
+    "fr": "Met à jour les utilitaires Agent Center de Tessera sur cet hôte. Le Mosh simple ne peut pas transmettre l'état des agents ; les agents de ce terminal s'affichent sans lui.",
+    "ja": "このホストの Tessera の Agent Center ヘルパーを更新します。素の Mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。",
+    "zh-Hans": "更新此主机上 Tessera 的 Agent Center 辅助程序。纯 Mosh 无法传递智能体状态，此终端中的智能体将不显示状态。",
+    "zh-Hant": "更新此主機上 Tessera 的 Agent Center 輔助程式。純 Mosh 無法傳遞智慧體狀態，此終端機中的智慧體將不顯示狀態。"
   }
 }

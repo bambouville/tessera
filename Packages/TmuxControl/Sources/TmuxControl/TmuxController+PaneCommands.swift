@@ -61,7 +61,12 @@ public extension TmuxController {
         else { return }
         preemptMoshPaneBorderSplit(forTargeting: paneId)
 
-        sendPaneOperationCommand(TmuxWindowCommands.splitPane(paneId, horizontal: axis == .horizontal, before: before))
+        let environmentSessionID = controlPath == .inline ? ownSessionId : nil
+        sendPaneOperationCommand(TmuxWindowCommands.splitPane(
+            paneId, horizontal: axis == .horizontal, before: before,
+            sessionID: environmentSessionID,
+            windowID: environmentSessionID == nil ? nil : windows.first(where: { $0.panes.contains(where: { $0.id == paneId }) })?.id
+        ))
     }
 
     func selectPane(_ paneId: PaneId) {

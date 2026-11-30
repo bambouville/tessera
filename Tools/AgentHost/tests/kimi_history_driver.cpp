@@ -2,6 +2,7 @@
 #include "KimiHistoryIndex.h"
 #include "Json.h"
 #include <iostream>
+#include <cstdlib>
 #include <sys/resource.h>
 
 namespace {
@@ -50,26 +51,41 @@ int main(int argc, char** argv) {
         tessera::KimiHistoryIndex index;
         tessera::JsonlContinuation continuation; tessera::JsonlContinuation::Scope scope(continuation);
         std::unique_ptr<tessera::JsonlReader> reader;
-        uint64_t bytesRead = 0, yields = 0;
-        auto resume = [&](const auto& operation) {
+        uint64_t bytesRead = 0, yields = 0, checks = 0;
+        const auto forced = std::getenv("TESSERA_KIMI_WORK_SLICE");
+        const uint64_t yieldChecks = forced ? std::stoull(forced) : 0;
+        const std::function<bool()> cancelled = [&] {
+            if (yieldChecks && ++checks % yieldChecks == 0) continuation.testSliceDeadline(true);
+            return false;
+        };
+        using Clock = tessera::JsonlContinuation::Clock;
+        Clock::duration replayTime{}, yieldedReplayTime{};
+        auto resume = [&](const auto& operation, bool replay = false) {
             for (;;) {
-                continuation.beginSlice(1);
+                const auto before = replayTime;
+                continuation.beginSlice(1, replay ? &replayTime : nullptr);
+                if (yieldChecks) continuation.testSliceDeadline(false);
                 reader = std::make_unique<tessera::JsonlReader>(argv[1], "kimi", -1, std::function<bool()>{}, tessera::KimiHistoryIndex::metadata);
                 try { operation(*reader); bytesRead += reader->bytesRead(); return; }
                 catch (const std::runtime_error& error) {
                     bytesRead += reader->bytesRead();
                     if (std::string(error.what()) != "readPending" || ++yields > 100000) throw;
+                    if (replay) yieldedReplayTime += replayTime - before;
                 }
             }
         };
-        resume([&](auto& source) { index.refresh(source, {}, argc >= 3 ? std::stoull(argv[2]) : 128 * 1024 * 1024); });
+        resume([&](auto& source) { index.refresh(source, cancelled, argc >= 3 ? std::stoull(argv[2]) : 128 * 1024 * 1024); });
+        const auto buildBytes = bytesRead;
+        std::vector<std::string> pageBytes;
         // `shrink <budget>`: every page, then the page a quarter of the way
         // in again, read right after a refresh at the smaller budget.
         const bool shrink = argc == 5 && std::string(argv[3]) == "shrink";
         std::vector<std::string> selected;
         auto read = [&](size_t first, size_t count, std::vector<std::string>& rows) {
             std::vector<tessera::KimiHistoryIndex::Materialized> page;
-            resume([&](auto& source) { page = index.materialize(source, first, count); });
+            const auto before = bytesRead;
+            resume([&](auto& source) { page = index.materialize(source, first, count, cancelled); }, true);
+            pageBytes.push_back(std::to_string(bytesRead - before));
             for (const auto& item : page) {
                 tessera::json::Object row; row.number("offset", item.entry.start); row.boolean("interrupted", item.interrupted);
                 rows.push_back(row.finish());
@@ -81,12 +97,16 @@ int main(int argc, char** argv) {
         for (size_t first = start; first < end; first += 100) read(first, std::min<size_t>(100, end - first), selected);
         tessera::json::Object output; output.number("count", index.size()); output.raw("selected", tessera::json::array(selected));
         if (shrink) {
-            resume([&](auto& source) { index.refresh(source, {}, std::stoull(argv[4])); });
+            resume([&](auto& source) { index.refresh(source, cancelled, std::stoull(argv[4])); });
             output.number("refreshedBytes", index.bytes());
             const auto before = bytesRead;
             std::vector<std::string> rows; read(index.size() / 4, std::min<size_t>(100, index.size() - index.size() / 4), rows);
             output.raw("shrunkPage", tessera::json::array(rows)); output.number("shrunkPageBytes", bytesRead - before);
         }
+        output.number("sourceBytes", reader->size());
+        output.number("replayNs", std::chrono::duration_cast<std::chrono::nanoseconds>(replayTime).count());
+        output.number("yieldedReplayNs", std::chrono::duration_cast<std::chrono::nanoseconds>(yieldedReplayTime).count());
+        output.number("buildBytes", buildBytes); output.raw("pageBytes", tessera::json::array(pageBytes));
         output.number("bytesRead", bytesRead); output.number("yields", yields); output.number("indexBytes", index.bytes());
         rusage usage{}; ::getrusage(RUSAGE_SELF, &usage);
 #ifdef __APPLE__

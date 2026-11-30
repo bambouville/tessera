@@ -32,10 +32,12 @@ public struct ExecCommandStream {
                 stderr.finish(throwing: error)
             case .channelSuccess:
                 ()
-            case .exit(0):
+            case .exit(.signal):
+                ()
+            case .exit(.status(0)):
                 stdout.finish()
                 stderr.finish()
-            case .exit(let status):
+            case .exit(.status(let status)):
                 stdout.finish(throwing: SSHClient.CommandFailed(exitCode: status))
                 stderr.finish(throwing: SSHClient.CommandFailed(exitCode: status))
             }
@@ -51,11 +53,21 @@ public enum ExecCommandOutput {
     case stderr(ByteBuffer)
 }
 
+/// Remote exit evidence from an authenticated SSH channel request.
+public enum TTYRemoteExit: Equatable, Sendable {
+    case status(Int)
+    case signal
+}
+
 /// An async sequence that provides TTY output data
 @available(macOS 15.0, *)
 public struct TTYOutput: AsyncSequence {
     internal let sequence: AsyncThrowingStream<ExecCommandOutput, Error>
     internal var diagnostics: TTYOutputDiagnostics? = nil
+    internal var exit: NIOLockedValueBox<TTYRemoteExit?>? = nil
+    /// Authenticated remote PTY termination, once the server has sent it.
+    /// A completed stream alone can also mean the carrier was lost.
+    public var remoteExit: TTYRemoteExit? { exit?.withLockedValue { $0 } }
     public typealias Element = ExecCommandOutput
 
     public struct AsyncIterator: AsyncIteratorProtocol {
@@ -103,6 +115,13 @@ public struct TTYStdinWriter {
         try await channel.close()
     }
 
+    /// Abort an exec command that is still consuming stdin. Queue SSH EOF
+    /// before CLOSE without waiting behind a blocked write or a peer's reply.
+    public func cancelCommandWithOpenInput() {
+        channel.close(mode: .output, promise: nil)
+        channel.close(promise: nil)
+    }
+
     /// Send SSH EOF for stdin while preserving stdout/stderr until the remote
     /// command exits. Closing the whole child here would discard its response.
     public func closeInput() async throws {
@@ -127,7 +146,7 @@ final class ExecCommandHandler: ChannelDuplexHandler, Sendable {
         case stdout(ByteBuffer)
         case stderr(ByteBuffer)
         case eof(Error?)
-        case exit(Int)
+        case exit(TTYRemoteExit)
     }
 
     typealias InboundIn = SSHChannelData
@@ -160,7 +179,9 @@ final class ExecCommandHandler: ChannelDuplexHandler, Sendable {
         case is NIOSSH.ChannelFailureEvent:
             onOutput(context.channel, .eof(CitadelError.channelFailure))
         case let status as SSHChannelRequestEvent.ExitStatus:
-            onOutput(context.channel, .exit(status.exitStatus))
+            onOutput(context.channel, .exit(.status(status.exitStatus)))
+        case is SSHChannelRequestEvent.ExitSignal:
+            onOutput(context.channel, .exit(.signal))
         default:
             self.logger.debug("Received unknown channel event in command handler: \(event)")
             context.fireUserInboundEventTriggered(event)
@@ -297,12 +318,17 @@ extension SSHClient {
     internal func _executeCommandStream(
         environment: [SSHChannelRequestEvent.EnvironmentRequest] = [],
         mode: CommandMode,
+        agentForwarding: SSHAgentForwarding? = nil,
         outputDiagnostics: TTYOutputDiagnostics? = nil
-    ) async throws -> (channel: Channel, output: AsyncThrowingStream<ExecCommandOutput, Error>) {
+    ) async throws -> (
+        channel: Channel,
+        output: AsyncThrowingStream<ExecCommandOutput, Error>,
+        exit: NIOLockedValueBox<TTYRemoteExit?>
+    ) {
         let (stream, streamContinuation) = AsyncThrowingStream<ExecCommandOutput, Error>.makeStream()
 
         let hasReceivedChannelSuccess = NIOLockedValueBox<Bool>(false)
-        let exitCode = NIOLockedValueBox<Int?>(nil)
+        let exit = NIOLockedValueBox<TTYRemoteExit?>(nil)
 
         let handler = ExecCommandHandler(logger: logger) { channel, output in
             switch output {
@@ -316,7 +342,7 @@ extension SSHClient {
                 self.logger.debug("EOF triggered, ending the command stream.")
                 if let error {
                     streamContinuation.finish(throwing: error)
-                } else if let exitCode = exitCode.withLockedValue({ $0 }), exitCode != 0 {
+                } else if case .status(let exitCode)? = exit.withLockedValue({ $0 }), exitCode != 0 {
                     streamContinuation.finish(throwing: CommandFailed(exitCode: exitCode))
                 } else {
                     streamContinuation.finish()
@@ -330,9 +356,12 @@ extension SSHClient {
                     channel.writeAndFlush(commandData, promise: nil)
                     hasReceivedChannelSuccess.withLockedValue({ $0 = true })
                 }
-            case .exit(let status):
+            case .exit(.status(let status)):
                 self.logger.debug("Process exited with status code \(status). Will await on EOF for correct exit")
-                exitCode.withLockedValue({ $0 = status })
+                exit.withLockedValue { $0 = .status(status) }
+            case .exit(.signal):
+                self.logger.debug("Process exited by signal. Will await EOF.")
+                exit.withLockedValue { if $0 == nil { $0 = .signal } }
             }
         }
 
@@ -342,33 +371,59 @@ extension SSHClient {
                 channel.pipeline.addHandlers(handler)
             }
 
-            eventLoop.scheduleTask(in: .seconds(15)) {
-                createChannel.fail(CitadelError.channelCreationFailed)
-            }
-
-            return createChannel.futureResult
+            return Self.waitForSessionChannel(createChannel.futureResult)
         }.get()
 
-        for env in environment {
-            try await channel.triggerUserOutboundEvent(env)
-        }
+        return try await withTaskCancellationHandler {
+            do {
+                try Task.checkCancellation()
+                if let agentForwarding {
+                    try await requestAgentForwarding(agentForwarding, on: channel)
+                }
 
-        switch mode {
-        case .pty(let request):
-            try await channel.triggerUserOutboundEvent(request)
-            fallthrough
-        case .tty:
-            try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(
-                wantReply: true
-            ))
-        case .command(let command):
-            try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(
-                command: command,
-                wantReply: true
-            ))
-        }
+                for env in environment {
+                    try await channel.triggerUserOutboundEvent(env)
+                }
 
-        return (channel, stream)
+                switch mode {
+                case .pty(let request):
+                    try await channel.triggerUserOutboundEvent(request)
+                    fallthrough
+                case .tty:
+                    try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true))
+                case .command(let command):
+                    try await channel.triggerUserOutboundEvent(SSHChannelRequestEvent.ExecRequest(command: command, wantReply: true))
+                }
+                return (channel, stream, exit)
+            } catch {
+                agentForwarding?.retire()
+                channel.close(promise: nil)
+                throw error
+            }
+        } onCancel: {
+            // Cancellation can arrive after OPEN and before withExec/withPTY
+            // acquires the child. No caller is available yet to close it.
+            if case .command = mode {
+                TTYStdinWriter(channel: channel).cancelCommandWithOpenInput()
+            } else {
+                channel.close(promise: nil)
+            }
+        }
+    }
+
+    // A late CHANNEL_OPEN_CONFIRMATION still creates a real sshd session.
+    // Time out the caller independently so it can release that child on arrival.
+    static func waitForSessionChannel(_ opening: EventLoopFuture<Channel>) -> EventLoopFuture<Channel> {
+        let result = opening.eventLoop.makePromise(of: Channel.self)
+        let deadline = opening.eventLoop.scheduleTask(in: .seconds(15)) {
+            opening.whenSuccess { $0.close(promise: nil) }
+            result.fail(CitadelError.channelCreationFailed)
+        }
+        opening.whenComplete { outcome in
+            deadline.cancel()
+            result.completeWith(outcome)
+        }
+        return result.futureResult
     }
 
     /// Creates a pseudo-terminal (PTY) session and executes the provided closure with input/output streams
@@ -382,11 +437,14 @@ extension SSHClient {
         _ request: SSHChannelRequestEvent.PseudoTerminalRequest,
         environment: [SSHChannelRequestEvent.EnvironmentRequest] = [],
         outputDiagnostics: TTYOutputDiagnostics? = nil,
+        agentForwarding: SSHAgentForwarding? = nil,
         perform: (_ inbound: TTYOutput, _ outbound: TTYStdinWriter) async throws -> Void
     ) async throws {
-        let (channel, output) = try await _executeCommandStream(
+        defer { agentForwarding?.retire() }
+        let (channel, output, exit) = try await _executeCommandStream(
             environment: environment,
             mode: .pty(request),
+            agentForwarding: agentForwarding,
             outputDiagnostics: outputDiagnostics
         )
 
@@ -395,11 +453,13 @@ extension SSHClient {
         }
 
         do {
-            let inbound = TTYOutput(sequence: output, diagnostics: outputDiagnostics)
+            let inbound = TTYOutput(sequence: output, diagnostics: outputDiagnostics, exit: exit)
             try await perform(inbound, TTYStdinWriter(channel: channel))
+            agentForwarding?.retire()
             try await close()
         } catch {
-            try await close()
+            agentForwarding?.retire()
+            try? await close()
             throw error
         }
     }
@@ -434,7 +494,7 @@ extension SSHClient {
         environment: [SSHChannelRequestEvent.EnvironmentRequest] = [],
         perform: (_ inbound: TTYOutput, _ outbound: TTYStdinWriter) async throws -> Void
     ) async throws {
-        let (channel, output) = try await _executeCommandStream(
+        let (channel, output, _) = try await _executeCommandStream(
             environment: environment,
             mode: .tty(command: nil)
         )
@@ -491,7 +551,7 @@ extension SSHClient {
         environment: [SSHChannelRequestEvent.EnvironmentRequest] = [],
         perform: (_ inbound: TTYOutput, _ outbound: TTYStdinWriter) async throws -> Void
     ) async throws {
-        let (channel, output) = try await _executeCommandStream(
+        let (channel, output, _) = try await _executeCommandStream(
             environment: environment,
             mode: .command(command)
         )

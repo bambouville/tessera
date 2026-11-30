@@ -45,9 +45,9 @@ struct CrossDevicePairingView: View {
 
     private var flowTitle: LocalizedStringKey {
         switch coordinator.presentationPurpose {
-        case .continueSession: "continue on another device"
-        case .setUpAndContinue: "set up & continue"
-        default: "bring your setup with you"
+        case .continueSession: "Continue on Another Device"
+        case .setUpAndContinue: "Set Up & Continue"
+        default: "Bring Your Setup with You"
         }
     }
 
@@ -55,7 +55,7 @@ struct CrossDevicePairingView: View {
         VStack(alignment: .leading, spacing: 24) {
             switch coordinator.phase {
             case .showingOffer:
-                SetupFlowHeading("Scan with your other device", detail: "Open Tessera → Settings → sync & continuity on the other device. On Apple, tap “scan pairing code.” On Android, tap “pair another device,” then “scan pairing code.” Keep both devices on the same network.", symbol: "qrcode.viewfinder")
+                SetupFlowHeading("Scan with Your Other Device", detail: "Open Tessera → Settings → Sync & Continuity on the other device. On Apple, tap “Scan Pairing Code.” On Android, tap “pair another device,” then “scan pairing code.” Keep both devices on the same network.", symbol: "qrcode.viewfinder")
                 if let text = coordinator.qrText,
                    let image = try? PairingQRCodeRenderer.image(forCanonicalText: text, side: 360) {
                     Image(uiImage: image)
@@ -71,14 +71,14 @@ struct CrossDevicePairingView: View {
                 Label("Next, compare a six-digit code on both screens.", systemImage: "lock.shield")
                     .font(.subheadline).foregroundStyle(T.fgMuted)
             case .connecting:
-                SetupFlowHeading("Connecting your devices", detail: "Keep Tessera open on both devices. A security code will appear when the encrypted channel is ready.", symbol: "ipad.and.iphone")
-                SetupFlowProgress(title: "preparing a local pairing channel")
+                SetupFlowHeading("Connecting Your Devices", detail: "Keep Tessera open on both devices. A security code will appear when the encrypted channel is ready.", symbol: "ipad.and.iphone")
+                SetupFlowProgress(title: "Preparing a local pairing channel")
             case .transferring:
-                SetupFlowHeading("Keep both devices open", detail: "Follow the current instruction below. Both devices must stay open until the transfer finishes.", symbol: "arrow.triangle.2.circlepath")
+                SetupFlowHeading("Keep Both Devices Open", detail: "Follow the current instruction below. Both devices must stay open until the transfer finishes.", symbol: "arrow.triangle.2.circlepath")
                 SetupFlowProgress(title: operationTitle)
             case .waitingForSetupChoice:
-                SetupFlowHeading("Choose on the sending device", detail: "Your devices are verified. Choose the hosts and data to copy on the device sending setup; the receiving device will review them next.", symbol: "checklist")
-                SetupFlowProgress(title: "waiting for setup selection")
+                SetupFlowHeading("Choose on the Sending Device", detail: "Your devices are verified. Choose the hosts and data to copy on the device sending setup; the receiving device will review them next.", symbol: "checklist")
+                SetupFlowProgress(title: "Waiting for setup selection")
             case .compareSAS(let sas):
                 verification(sas, waiting: false)
             case .waitingForPeerSAS(let sas):
@@ -89,21 +89,21 @@ struct CrossDevicePairingView: View {
                 recipientImport(checklist)
             case .completed(let receipt):
                 if receipt?.hasUnverifiedAccess == true {
-                    SetupFlowHeading("Setup copied", detail: "Some hosts still need access setup. Review the results below before connecting.", symbol: "checklist")
+                    SetupFlowHeading("Setup Copied", detail: "Some hosts still need access setup. Review the results below before connecting.", symbol: "checklist")
                 } else {
-                    SetupFlowHeading("You’re ready", detail: receipt == nil
+                    SetupFlowHeading("You’re Ready", detail: receipt == nil
                             ? "Your devices have finished this transfer."
                             : "Your devices have finished this transfer. Review the results below.", symbol: "checkmark.circle")
                 }
                 if let receipt { self.receiptView(receipt) }
-                Button("done") {
+                Button("Done") {
                     let showsHosts = coordinator.finishedReceivingSetup
                     coordinator.dismiss()
                     if showsHosts { onReceivedSetupFinished() }
                 }.buttonStyle(.borderedProminent).controlSize(.large)
             case .failed(let message):
-                SetupFlowHeading("pairing stopped", resolvedDetail: message, symbol: "exclamationmark.triangle")
-                Button("done") { coordinator.dismiss() }.buttonStyle(.bordered).controlSize(.large)
+                SetupFlowHeading("Pairing Stopped", resolvedDetail: message, symbol: "exclamationmark.triangle")
+                Button("Done") { coordinator.dismiss() }.buttonStyle(.bordered).controlSize(.large)
             case .idle, .scanning:
                 EmptyView()
             }
@@ -132,7 +132,7 @@ struct CrossDevicePairingView: View {
         BootstrapConsentCard {
             VStack(alignment: .leading, spacing: 10) {
                 BootstrapConsentLabel(
-                    receipt.direction == .sent ? "COPIED TO THE PAIRED DEVICE" : "IMPORTED FROM THE PAIRED DEVICE"
+                    receipt.direction == .sent ? "Copied to the Paired Device" : "Imported from the Paired Device"
                 )
                 ForEach(receipt.hosts) { host in
                     SetupHostAccessRow(name: host.name, outcome: host.presentationOutcome)
@@ -144,11 +144,11 @@ struct CrossDevicePairingView: View {
                         localized: "\(receipt.optionalCategoryCount) optional data categories selected",
                         comment: "Pairing receipt line. Pluralized on the category count."
                     ))
-                    .font(Typography.tesseraMono(size: 10.5))
+                    .font(Typography.ui(size: 10.5).monospacedDigit())
                     .foregroundStyle(T.fgDim)
                 }
                 Text("No passwords or private keys were transferred.")
-                    .font(Typography.tesseraMono(size: 10.5))
+                    .font(Typography.ui(size: 10.5))
                     .foregroundStyle(T.green)
             }
         }
@@ -156,24 +156,24 @@ struct CrossDevicePairingView: View {
 
     @ViewBuilder
     private func recipientImport(_ checklist: [BootstrapCredentialChecklistItem]) -> some View {
-        Text("import paired setup")
-            .font(Typography.tesseraMono(size: 16, weight: .medium))
+        Text("Import Paired Setup")
+            .font(Typography.ui(size: 16, weight: .medium))
             .foregroundStyle(T.fg)
         Text("These hosts were approved by the other device. You will use this device's own key; passwords and private keys are not imported.")
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.ui(size: 11))
             .foregroundStyle(T.fgMuted)
             .fixedSize(horizontal: false, vertical: true)
 
         BootstrapConsentCard {
             VStack(alignment: .leading, spacing: 10) {
-                BootstrapConsentLabel("HOSTS BEING IMPORTED")
+                BootstrapConsentLabel("Hosts Being Imported")
                 ForEach(checklist) { item in
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "server.rack")
                             .frame(width: 18)
                             .foregroundStyle(T.fgMuted)
                         Text(verbatim: item.hostName)
-                            .font(Typography.tesseraMono(size: 13))
+                            .font(Typography.ui(size: 13))
                             .foregroundStyle(T.fg)
                         Spacer()
                     }
@@ -181,7 +181,7 @@ struct CrossDevicePairingView: View {
             }
         }
 
-        Button("import setup") { coordinator.approveBootstrapRecipientImport() }
+        Button("Import Setup") { coordinator.approveBootstrapRecipientImport() }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("pairing.import")
     }
@@ -194,7 +194,7 @@ struct CrossDevicePairingView: View {
         case .granting: "Installing and verifying the recipient key"
         case .recordingAccess: "Recording verified access on both devices"
         case .awaitingConnection: "Waiting for the other device to connect"
-        default: "finishing the approved transfer"
+        default: "Finishing the approved transfer"
         }
     }
 
@@ -205,23 +205,23 @@ struct CrossDevicePairingView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("scan pairing code")
+                            Text("Scan Pairing Code")
                                 .font(.headline)
                             Spacer()
-                            Button("cancel") { coordinator.cancel() }
+                            Button("Cancel") { coordinator.cancel() }
                         }
                         .foregroundStyle(T.fg)
                         Text("Point the camera at the QR code in Tessera on your other device.")
                             .font(.subheadline).foregroundStyle(T.fgMuted)
-                        DisclosureGroup("Enter a pairing code instead", isExpanded: $showsManualEntry) {
+                        DisclosureGroup("Enter a Pairing Code Instead", isExpanded: $showsManualEntry) {
                             HStack(alignment: .center, spacing: 12) {
-                                TextField("paste pairing text", text: $manualText, axis: .vertical)
+                                TextField("Paste pairing text", text: $manualText, axis: .vertical)
                                     .accessibilityIdentifier("pairing.manual-text")
                                     .textInputAutocapitalization(.never)
                                     .autocorrectionDisabled()
                                     .textFieldStyle(.roundedBorder)
                                     .lineLimit(2...4)
-                                Button("use code") { _ = scanner.submitManualText(manualText) }
+                                Button("Use Code") { _ = scanner.submitManualText(manualText) }
                                     .buttonStyle(.bordered)
                                     .fixedSize()
                                     .frame(minHeight: 44)
@@ -240,7 +240,7 @@ struct CrossDevicePairingView: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .frame(maxHeight: geometry.size.height * (showsManualEntry ? 0.75 : 0.35))
-                .background(T.bg.opacity(0.96))
+                .modifier(PairingScannerChrome())
             }
         }
         .onAppear {
@@ -251,4 +251,16 @@ struct CrossDevicePairingView: View {
         }
     }
 
+}
+
+private struct PairingScannerChrome: ViewModifier {
+    // The standalone QR review scene bypasses RootView's environments.
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
+    @Environment(\.designTokens) private var T
+    @State private var standaloneAppearance = AppearancePreferences()
+
+    func body(content: Content) -> some View {
+        content.floatingGlass((appearance ?? standaloneAppearance).chromeMaterial, tint: T.sidebarBg,
+                       solidFill: T.opaquePanelBg, in: Rectangle())
+    }
 }

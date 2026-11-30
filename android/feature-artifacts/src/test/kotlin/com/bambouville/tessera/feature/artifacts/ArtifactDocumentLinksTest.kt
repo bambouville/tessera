@@ -31,7 +31,7 @@ class ArtifactDocumentLinksTest {
             ArtifactDocumentLinkRoute.Open(ArtifactOpenRequest.Page("h1", "http", 3000, "/x#y", ArtifactOpenOrigin.DocumentLink, "s1")),
             route(SharedArtifactsDocumentLink.Page("http", 3000, "/x#y")),
         )
-        assertEquals(ArtifactDocumentLinkRoute.External, route(SharedArtifactsDocumentLink.External))
+        assertEquals(ArtifactDocumentLinkRoute.Refused, route(SharedArtifactsDocumentLink.External))
         assertEquals(ArtifactDocumentLinkRoute.Refused, route(SharedArtifactsDocumentLink.Refused))
         assertEquals(ArtifactDocumentLinkRoute.Ignored, route(SharedArtifactsDocumentLink.Ignored))
     }
@@ -46,6 +46,11 @@ class ArtifactDocumentLinksTest {
     @Test fun theSharedCoreResolvesRelativePathsAndLocalhostPages() {
         val state = CoreBridge.inspect()
         assumeTrue("host-built shared core unavailable: $state", state is CoreBridgeState.Ready)
+        for (link in listOf("#setup", "guide.md#setup", "file:///work/atlas/docs/guide.md#setup")) {
+            assertEquals(ArtifactDocumentLinkRoute.Ignored, artifactDocumentLinkRoute(link, tab(), null))
+        }
+        assertEquals(ArtifactDocumentLinkRoute.Open(ArtifactOpenRequest.File("h1", "/docs/cafe\u0301.md", ArtifactOpenOrigin.DocumentLink, "s1")),
+            artifactDocumentLinkRoute("cafe%CC%81.md#top", tab(SharedArtifactsTarget.File("/docs/café.md")), null))
         assertEquals(
             ArtifactDocumentLinkRoute.Open(ArtifactOpenRequest.File("h1", "/work/atlas/README.md", ArtifactOpenOrigin.DocumentLink, "s1")),
             artifactDocumentLinkRoute("../README.md#setup", tab(), null),
@@ -54,7 +59,7 @@ class ArtifactDocumentLinksTest {
             ArtifactDocumentLinkRoute.Open(ArtifactOpenRequest.Page("h1", "http", 3000, "/billing", ArtifactOpenOrigin.DocumentLink, "s1")),
             artifactDocumentLinkRoute("http://localhost:3000/billing", tab(), null),
         )
-        assertEquals(ArtifactDocumentLinkRoute.External, artifactDocumentLinkRoute("https://example.com", tab(), null))
+        assertEquals(ArtifactDocumentLinkRoute.Open(ArtifactOpenRequest.Web("h1", "https://example.com", ArtifactOpenOrigin.DocumentLink, "s1")), artifactDocumentLinkRoute("https://example.com", tab(), null))
         assertEquals(ArtifactDocumentLinkRoute.Refused, artifactDocumentLinkRoute("javascript:alert(1)", tab(), null))
     }
 }

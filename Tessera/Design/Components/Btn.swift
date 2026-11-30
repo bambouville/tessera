@@ -9,14 +9,14 @@ struct Btn<Label: View>: View {
     var style: BtnStyle = .default
     var compact: Bool = false
     var full: Bool = false
+    var role: ButtonRole?
     @ViewBuilder var label: () -> Label
-
-    @Environment(\.designTokens) private var T
 
     init(
         style: BtnStyle = .default,
         compact: Bool = false,
         full: Bool = false,
+        role: ButtonRole? = nil,
         action: @escaping () -> Void,
         @ViewBuilder label: @escaping () -> Label
     ) {
@@ -24,6 +24,7 @@ struct Btn<Label: View>: View {
         self.style = style
         self.compact = compact
         self.full = full
+        self.role = role ?? (style == .danger ? .destructive : nil)
         self.label = label
     }
 
@@ -37,46 +38,46 @@ struct Btn<Label: View>: View {
         style: BtnStyle = .default,
         compact: Bool = false,
         full: Bool = false,
+        role: ButtonRole? = nil,
         action: @escaping () -> Void
     ) where Label == Text {
         self.action = action
         self.style = style
         self.compact = compact
         self.full = full
+        self.role = role ?? (style == .danger ? .destructive : nil)
         self.label = { Text(titleKey) }
     }
 
-    private var colors: (bg: Color, fg: Color, border: Color) {
-        switch style {
-        case .primary:
-            // JSX hardcodes white-on-black (dark-mode-only prototype). For light
-            // mode we invert via T.fg / T.bg so the button stays visible against
-            // the page background.
-            let primaryFg: Color = T.isLight ? .white : .black
-            return (T.fg, primaryFg, T.fg)
-        case .default:
-            return (T.inputBg, T.fg, T.border)
-        case .danger:
-            return (.clear, T.red, T.red)
-        }
-    }
-
     var body: some View {
-        Button(action: action) {
+        Button(role: role, action: action) {
             label()
-                .font(Typography.tesseraMono(size: 13))
-                .foregroundStyle(colors.fg)
-                .padding(.horizontal, compact ? 12 : 16)
-                .padding(.vertical, compact ? 6 : 10)
                 .frame(maxWidth: full ? .infinity : nil)
-                .background(colors.bg)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 6)
-                        .stroke(colors.border, lineWidth: 1)
-                )
         }
-        .buttonStyle(.plain)
+        .modifier(NativeButtonStyle(prominent: style == .primary))
+        .controlSize(compact ? .small : .large)
+        .buttonBorderShape(.capsule)
+        .frame(minWidth: compact ? nil : 44, minHeight: compact ? nil : 44)
+        .modifier(DestructiveButtonTint(destructive: role == .destructive))
+    }
+}
+
+/// One material-aware style for app buttons and sheet confirmation actions.
+/// Keep the availability branch here so iOS 18 always uses system bordered styles.
+struct NativeButtonStyle: ViewModifier {
+    var prominent = false
+    @Environment(\.designTokens) private var T
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        let button = content.buttonBorderShape(.capsule)
+        if #available(iOS 26, *), T.controlMaterial == .liquidGlass {
+            if prominent { button.buttonStyle(.glassProminent) }
+            else { button.buttonStyle(.glass) }
+        } else {
+            if prominent { button.buttonStyle(.borderedProminent) }
+            else { button.buttonStyle(.bordered) }
+        }
     }
 }
 
@@ -112,4 +113,11 @@ private struct BtnPreviewPalette: View {
         BtnPreviewPalette(mode: .light)
     }
     .padding()
+}
+
+private struct DestructiveButtonTint: ViewModifier {
+    var destructive: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if destructive { content.tint(.red) } else { content }
+    }
 }

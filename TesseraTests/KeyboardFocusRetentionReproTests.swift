@@ -123,6 +123,7 @@ final class KeyboardFocusRetentionReproTests: XCTestCase {
         let terminal = TesseraResponderAwareTerminalView(
             frame: CGRect(x: 0, y: 0, width: 400, height: 300)
         )
+        terminal.withoutSoftwareKeyboard()
         offscreen.rootViewController?.view.addSubview(terminal)
 
         XCTAssertFalse(
@@ -243,6 +244,7 @@ final class KeyboardFocusRetentionReproTests: XCTestCase {
         let terminal = TesseraResponderAwareTerminalView(
             frame: CGRect(x: 0, y: 0, width: 400, height: 300)
         )
+        terminal.withoutSoftwareKeyboard()
         window.rootViewController?.view.addSubview(terminal)
         XCTAssertTrue(terminal.becomeFirstResponder())
 
@@ -302,6 +304,7 @@ final class KeyboardFocusRetentionReproTests: XCTestCase {
         let terminal = TesseraResponderAwareTerminalView(
             frame: CGRect(x: 0, y: 0, width: 400, height: 300)
         )
+        terminal.withoutSoftwareKeyboard()
         first.rootViewController?.view.addSubview(terminal)
         XCTAssertTrue(terminal.becomeFirstResponder())
 
@@ -333,6 +336,7 @@ final class KeyboardFocusRetentionReproTests: XCTestCase {
         let terminal = TesseraResponderAwareTerminalView(
             frame: CGRect(x: 0, y: 0, width: 400, height: 300)
         )
+        terminal.withoutSoftwareKeyboard()
         window.rootViewController?.view.addSubview(terminal)
         XCTAssertTrue(terminal.becomeFirstResponder())
 
@@ -433,7 +437,9 @@ final class KeyboardFocusRetentionReproTests: XCTestCase {
         let background = TesseraResponderAwareTerminalView(
             frame: CGRect(x: 0, y: 0, width: 400, height: 300)
         )
+        background.withoutSoftwareKeyboard()
         let foreground = TesseraResponderAwareTerminalView(frame: background.frame)
+        foreground.withoutSoftwareKeyboard()
         window.rootViewController?.view.addSubview(background)
         window.rootViewController?.view.addSubview(foreground)
 
@@ -528,3 +534,17 @@ final class KeyboardFocusRetentionReproTests: XCTestCase {
 //   global idiom did not resign a live terminal in a synthetic key window. The
 //   "and nothing brings it back" half still needs the full app, but the premise
 //   that focus is lost at lock time now needs a device check first.
+
+extension TesseraResponderAwareTerminalView {
+    /// These tests put a terminal first responder in a window of their own.
+    /// A real software keyboard rising for it also re-lays out the app's
+    /// shell underneath, and on a landscape iPad that shell's keyboard insets
+    /// can then re-lay out without end (the 7-minute unit-lane hangs): a
+    /// keyboard for a responder in a second window, which the app itself
+    /// never has. None of these tests is about the keyboard, so, as
+    /// `ModifierStateTests` does, give the terminal none.
+    func withoutSoftwareKeyboard() {
+        inputAccessoryView = nil
+        inputView = UIView(frame: .zero)
+    }
+}

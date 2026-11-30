@@ -24,6 +24,9 @@ final class AppleSessionCommandFacadeTests: XCTestCase {
         let background = TesseraResponderAwareTerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 300))
         let foreground = TesseraResponderAwareTerminalView(frame: background.frame)
         let field = UITextField(frame: CGRect(x: 0, y: 320, width: 300, height: 44))
+        // No software keyboard: see `withoutSoftwareKeyboard()`.
+        background.withoutSoftwareKeyboard(); foreground.withoutSoftwareKeyboard()
+        field.inputView = UIView(frame: .zero)
         for view in [background, foreground, field] {
             window.rootViewController?.view.addSubview(view)
         }
@@ -1750,8 +1753,9 @@ final class AppleSessionCommandFacadeTests: XCTestCase {
         // still queued. A FIFO regression would drain all chunks first and
         // report a backlog of zero here.
         XCTAssertGreaterThan(orderedBacklogAtFirstSend ?? 0, floodChunkCount / 2)
-        // The overtaken output is delayed, never dropped or reordered.
-        await assertEventually(timeout: .seconds(10)) {
+        // The overtaken output is delayed, never dropped or reordered. This
+        // is not a latency bound: a loaded machine needed more than 10 s.
+        await assertEventually(timeout: .seconds(60)) {
             recorder.terminalChunks.count == floodChunkCount
         }
         XCTAssertEqual(recorder.terminalChunks.first, Data([0x00]))

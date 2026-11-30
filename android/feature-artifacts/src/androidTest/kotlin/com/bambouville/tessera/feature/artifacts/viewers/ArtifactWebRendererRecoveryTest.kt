@@ -76,7 +76,7 @@ class ArtifactWebRendererRecoveryTest {
         }
         val first = loaded(interceptor.pageUrl, "first", reads = 1)
         loseRenderer(crashed = true)
-        compose.onNodeWithText("this page did not answer").assertIsDisplayed()
+        compose.onNodeWithText("This page did not answer").assertIsDisplayed()
         compose.runOnIdle {
             assertFalse(controller.goBack())
             assertFalse(controller.goForward())
@@ -144,7 +144,7 @@ class ArtifactWebRendererRecoveryTest {
         compose.runOnIdle { reloadToken.longValue++ }
         assertSame(first, loaded(interceptor.pageUrl, "first", reads = 2))
         loseRenderer(crashed = true)
-        compose.onNodeWithContentDescription("reload").performClick()
+        compose.onNodeWithContentDescription("Reload").performClick()
         val second = loaded(interceptor.pageUrl, "first", reads = 3)
         assertNotSame(first, second)
         loseRenderer(crashed = false)
@@ -231,7 +231,7 @@ class ArtifactWebRendererRecoveryTest {
         compose.waitForIdle()
         compose.runOnIdle {
             assertNull(findWebView(compose.activity.window.decorView))
-            assertEquals("this page did not answer", state.get()?.failure)
+            assertEquals("This page did not answer", state.get()?.failure)
             assertFalse(checkNotNull(state.get()).isLoading)
         }
         // The oracle counts work, rather than timing how fast a reload is.

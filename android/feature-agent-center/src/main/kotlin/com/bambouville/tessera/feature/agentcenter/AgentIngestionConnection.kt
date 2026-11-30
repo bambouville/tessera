@@ -12,6 +12,7 @@ import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,12 +53,28 @@ internal class AgentIngestionConnection private constructor(
     parent: CoroutineScope,
     private val diagnostics: ((String, Map<String, String>) -> Unit)?,
 ) : AutoCloseable {
+    /** This connection among all this process opened: a host's service
+     * epoch outlives its connections, and work done on one can need doing
+     * again on the next. */
+    val serial: Long = serials.incrementAndGet()
     /** [recordIDs]: each page record's ID by its order. */
     data class Reply(val end: JSONObject, val wire: ByteArray? = null, val inventory: List<JSONObject> = emptyList(),
         val sourceIdentity: String? = null, val firstOrder: String? = null,
-        val recordIDs: Map<java.math.BigInteger, String> = emptyMap())
-    data class WindowCommit(val snapshot: JSONObject, val accepted: Boolean)
+        val recordIDs: Map<java.math.BigInteger, String> = emptyMap(),
+        /** When the transaction's first frame arrived (System.nanoTime), 0 for single-frame replies. */
+        val beganNanos: Long = 0L,
+        val timing: ReadTiming = ReadTiming())
+    /** A read's wall clock: permit wait plus busy backoff, admission retries,
+     * the wait for its first page frame (host queue + read + transit) and the
+     * rest of its stream. Content-free. */
+    data class ReadTiming(val busyRetries: Int = 0, val queuedNanos: Long = 0L, val hostWaitNanos: Long = 0L,
+                          val streamNanos: Long = 0L, val frameBytes: Int = 0)
+    sealed interface WatchPage
+    object ParkedPage : WatchPage
+    data class WindowCommit(val snapshot: JSONObject, val accepted: Boolean, val isCurrent: () -> Boolean = { true },
+                            val acknowledged: () -> Unit = {}) : WatchPage
     private class Transaction(val inventoryPage: Boolean) {
+        val began = System.nanoTime()
         val bytes = ByteArrayOutputStream()
         var frames = 0
         val inventory = mutableListOf<JSONObject>()
@@ -77,6 +94,7 @@ internal class AgentIngestionConnection private constructor(
     }
     private val readProgress = mutableMapOf<String, ReadProgress>()
     private val pendingThreads = mutableMapOf<String, String>()
+    private val reclaimableReads = mutableSetOf<String>()
     private data class SubscriptionRequest(val thread: String, var revoked: Boolean = false)
     private val pendingSubscriptions = mutableMapOf<String, SubscriptionRequest>()
     private val subscribedThreads = mutableSetOf<String>()
@@ -95,15 +113,22 @@ internal class AgentIngestionConnection private constructor(
     @Volatile private var epochValue: String? = null
     val epoch: String get() = checkNotNull(epochValue)
     val isClosed: Boolean get() = closed.get()
+    fun canRetire(allowSubscriptions: Boolean): Boolean = requests.get() == 0 && synchronized(lock) {
+        activeWatches.isEmpty() && pendingSubscriptions.isEmpty() && (allowSubscriptions || subscribedThreads.isEmpty())
+    }
     var contextScope: String? = null; private set
     var supportsPiSessions: Boolean = false; private set
     var supportsOpenCodeSessions: Boolean = false; private set
     var supportsKimiSessions: Boolean = false; private set
     var supportsReadProgress: Boolean = false; private set
+    var supportsWarm: Boolean = false; private set
+    private var supportsReadTiming = false
     /** The host scans transcripts for a query itself (`search.v1`). */
     var supportsSearch: Boolean = false; private set
     /** The host reads a window page around a search match (`window.seek.v1`). */
     var supportsWindowSeek: Boolean = false; private set
+    /** The host lists a thread's user prompts (`prompts.v1`). */
+    var supportsPrompts: Boolean = false; private set
     /** Largest viewport this host accepts in `window.ack` (from its hello). */
     var maxWindowSegments: Int = LEGACY_WINDOW_SEGMENTS; private set
     fun supportsProvider(provider: String): Boolean = when (provider) {
@@ -114,10 +139,13 @@ internal class AgentIngestionConnection private constructor(
         else -> false
     }
     @Volatile var onPage: (suspend (String, Reply) -> Boolean)? = null
-    @Volatile var onWindowPage: (suspend (String, Reply) -> WindowCommit?)? = null
+    @Volatile var wantsWatchPage: (String) -> Boolean = { true }
+    @Volatile var onWindowPage: (suspend (String, Reply) -> WatchPage?)? = null
     private val windowLimits = java.util.concurrent.ConcurrentHashMap<String, Int>()
-    @Volatile var onResync: (suspend (String) -> Unit)? = null
+    @Volatile var onClosed: (() -> Unit)? = null
+    @Volatile var onResync: (suspend (String, SharedAgentReadStatus?) -> Unit)? = null
     @Volatile var onCapacity: (suspend (String) -> Unit)? = null
+    @Volatile var reclaimForWatch: ((String, SharedAgentReadStatus) -> Boolean)? = null
     @Volatile var onReadStatus: (suspend (String, SharedAgentReadStatus) -> Unit)? = null
     @Volatile var onReadComplete: (suspend (String) -> Unit)? = null
     // Latest accepted progress per thread (request id), so a terminal
@@ -125,6 +153,10 @@ internal class AgentIngestionConnection private constructor(
     private data class DisplayedReadProgress(val id: String, val sequence: ULong, val bytes: ULong)
     private val displayedReadProgress = mutableMapOf<String, DisplayedReadProgress>()
     internal fun isSubscribed(thread: String): Boolean = synchronized(lock) { !isClosed && thread in subscribedThreads }
+
+    fun committingWatch(thread: String): Boolean = synchronized(lock) { thread in activeWatches }
+
+    suspend fun awaitWatchCommit(thread: String) { synchronized(lock) { activeWatches[thread] }?.await() }
 
     private suspend fun finishReadProgress(id: String, thread: String) {
         val finished = synchronized(lock) {
@@ -135,6 +167,7 @@ internal class AgentIngestionConnection private constructor(
     }
 
     companion object {
+        private val serials = java.util.concurrent.atomic.AtomicLong()
         internal fun validateTransactionFrame(inventoryPage: Boolean, kind: String, frames: Int, bytes: Int, totalBytes: Int) {
             when (kind) {
                 "inventory.begin", "inventory.thread", "inventory.end" -> require(inventoryPage)
@@ -198,16 +231,16 @@ internal class AgentIngestionConnection private constructor(
         private const val INLINE_PARSE_BYTES = 16 * 1024
 
         suspend fun open(endpoint: AgentSessionEndpoint, scope: CoroutineScope, contextPID: Int? = null, contextScope: String? = null,
-                         diagnostics: ((String, Map<String, String>) -> Unit)? = null): AgentIngestionConnection {
+                         diagnostics: ((String, Map<String, String>) -> Unit)? = null, speculative: Boolean = false): AgentIngestionConnection {
             val binding = endpoint.ingestionBinding
             val hello = JSONObject().put("kind", "hello").put("id", "hello").put("v", 3)
             if (contextScope != null) {
                 require(contextScope.matches(Regex("[0-9a-f]{16}"))); hello.put("contextScope", contextScope)
             } else contextPID?.let { require(it > 1); hello.put("contextPID", it) }
             val opened = endpoint.execute(binding, AgentExecRequest("tessera-agent-host",
-                frame(hello)))
+                frame(hello), existingCarrierOnly = speculative))
             val stream = (opened as? AgentEndpointResult.Success)?.value ?: run {
-                diagnostics?.invoke("agent_ingestion_open_failed", mapOf("stage" to "exec", "code" to "execUnavailable",
+                if (!speculative) diagnostics?.invoke("agent_ingestion_open_failed", mapOf("stage" to "exec", "code" to "execUnavailable",
                     "resultType" to opened.javaClass.simpleName, "transport" to binding.transport.name))
                 error("execUnavailable")
             }
@@ -233,6 +266,12 @@ internal class AgentIngestionConnection private constructor(
                 connection.supportsWindowSeek = reply.end.getJSONArray("capabilities").let { values ->
                     (0 until values.length()).any { values.opt(it) == "window.seek.v1" }
                 }
+                connection.supportsPrompts = reply.end.getJSONArray("capabilities").let { values ->
+                    (0 until values.length()).any { values.opt(it) == "prompts.v1" }
+                }
+                val capabilities = reply.end.getJSONArray("capabilities")
+                connection.supportsWarm = (0 until capabilities.length()).any { capabilities.opt(it) == "warm.v1" }
+                connection.supportsReadTiming = (0 until capabilities.length()).any { capabilities.opt(it) == "read.timing.v1" }
                 connection.maxWindowSegments = helloMaxWindowSegments(reply.end)
                 diagnostics?.invoke("agent_ingestion_opened", mapOf("transport" to binding.transport.name,
                     "contextPID" to (contextPID != null).toString(), "reusedScope" to (contextScope != null).toString(), "protocol" to "3",
@@ -242,7 +281,7 @@ internal class AgentIngestionConnection private constructor(
                     try {
                         while (!connection.isClosed) {
                             delay(10_000)
-                            connection.request(JSONObject().put("kind", "heartbeat"))
+                            connection.requestNow(JSONObject().put("kind", "heartbeat"), 15_000)
                         }
                     } catch (failure: Throwable) { connection.reportFailure("heartbeat", failure); connection.close() }
                 }
@@ -261,7 +300,8 @@ internal class AgentIngestionConnection private constructor(
         }
     }
 
-    suspend fun request(fields: JSONObject, timeoutMillis: Long = 15_000): Reply {
+    suspend fun request(fields: JSONObject, timeoutMillis: Long = 15_000, beforeWrite: () -> Boolean = { true },
+                        onReadRefused: () -> Unit = {}, reclaimWindow: (suspend () -> Boolean)? = null): Reply {
         require(timeoutMillis in 1..15_000)
         if (requests.incrementAndGet() > 16) { requests.decrementAndGet(); error("ingestion request budget") }
         var control: String? = null
@@ -272,35 +312,68 @@ internal class AgentIngestionConnection private constructor(
                 synchronized(lock) { check(activeControls.add(thread)) { "controlBusy" } }
                 control = thread
             }
-            return if (kind in setOf("resolve", "inventory", "window.read", "summary")) {
-                reads.withPermit {
-                    var attempt = 0
-                    while (true) {
-                        try { return@withPermit requestNow(fields, timeoutMillis) }
-                        catch (failure: IllegalStateException) {
-                            // The server rejected admission, so no read or
-                            // transaction was started. Retry only that code,
-                            // bounded, cancellable, and with a fresh request ID.
-                            if (failure.message != "busy" || attempt == 4) throw failure
-                            delay(50L shl attempt++)
+            if (kind in setOf("resolve", "inventory", "window.read", "summary", "search")) {
+                var attempt = 0
+                var queued = 0L
+                var reclaimed = false
+                // Even under the permit a read can meet `busy`: the host counts
+                // this client's pending ACKs and controls against the same two
+                // slots while a cold index slice runs. Eight retries, backoff
+                // capped at 400 ms (about 2.35 s), outlast several slices.
+                val retries = if (kind == "search") 7 else 8
+                while (true) {
+                    val waited = System.nanoTime()
+                    try {
+                        return reads.withPermit {
+                            val sent = System.nanoTime(); queued += sent - waited
+                            val reply = requestNow(fields, timeoutMillis, reclaimWindow != null, beforeWrite)
+                            val now = System.nanoTime()
+                            val began = reply.beganNanos.takeIf { it >= sent } ?: now
+                            reply.copy(timing = ReadTiming(attempt, queued, began - sent, now - began, reply.wire?.size ?: 0))
                         }
                     }
-                    @Suppress("UNREACHABLE_CODE") error("unreachable")
+                    catch (failure: IllegalStateException) {
+                        // Admission started no work. Yield the permit while a
+                        // watch or the other thread's last read drains.
+                        if ((failure is AgentIngestionReadFailure || failure is AgentIngestionRemoteError) &&
+                            failure.message in setOf("busy", "sourceMissing", "sourceNotAuthorized", "sourceUnavailable",
+                                "sourceHandleExpired", "windowCapacity")) onReadRefused()
+                        if (failure.message == "windowCapacity" && reclaimWindow != null) {
+                            if (!reclaimed && reclaimWindow()) { reclaimed = true; continue }
+                            if (failure is AgentIngestionReadFailure) onReadStatus?.invoke(fields.getString("thread"), failure.status)
+                        }
+                        if (failure.message != "busy" || attempt == retries) throw failure
+                        val slept = System.nanoTime()
+                        delay(50L shl (if (kind == "search") attempt else minOf(attempt, 3)))
+                        attempt++
+                        queued += System.nanoTime() - slept
+                    }
                 }
-            } else requestNow(fields, timeoutMillis)
+            }
+            return requestNow(fields, timeoutMillis, beforeWrite = beforeWrite)
         } finally {
             control?.let { synchronized(lock) { activeControls.remove(it) } }
             requests.decrementAndGet()
         }
     }
 
-    private suspend fun requestNow(fields: JSONObject, timeoutMillis: Long): Reply {
+    suspend fun warm(targets: org.json.JSONArray, beforeWrite: () -> Boolean) {
+        if (!supportsWarm) return
+        requestNow(JSONObject().put("kind", "warm").put("targets", targets).put("recent", if (targets.length() < 2) 1 else 0),
+            15_000, beforeWrite = beforeWrite)
+    }
+
+    private suspend fun requestNow(fields: JSONObject, timeoutMillis: Long, reclaimCapacity: Boolean = false,
+                                   beforeWrite: () -> Boolean = { true }): Reply {
         check(!isClosed && endpoint.isCurrentIngestion(binding))
-        val id = UUID.randomUUID().toString()
+        val uuid = UUID.randomUUID().toString()
+        val id = if (fields.optString("kind") == "window.ack") "window_ack_$uuid" else uuid
         val started = System.nanoTime()
         val deferred = CompletableDeferred<Reply>()
         val wireFields = JSONObject(fields.toString()).put("id", id)
         wireFields.remove("readProgress")
+        wireFields.remove("readTiming")
+        if (supportsReadTiming && fields.optString("kind") == "window.read") wireFields.put("readTiming", true)
         val thread = fields.optString("thread")
         val progress = if (supportsReadProgress && thread.isNotEmpty() &&
             fields.optString("kind") in setOf("window.read", "summary", "bootstrap", "history", "updates")) {
@@ -311,12 +384,14 @@ internal class AgentIngestionConnection private constructor(
         val control = fields.optString("kind") in setOf("subscribe", "unsubscribe", "window.release")
         var writeAttempted = false
         var completed = false
+        var abandoned = false
         var previousWatchPause: Boolean? = null
         if (fields.optString("kind") == "subscribe" && fields.optString("interest") == "fast")
             wireFields.put("limit", windowLimits[thread] ?: 100)
         synchronized(lock) {
             check(!isClosed); pending[id] = deferred
             pendingThreads[id] = thread
+            if (reclaimCapacity) reclaimableReads.add(id)
             if (fields.optString("kind") == "subscribe") pendingSubscriptions[id] = SubscriptionRequest(thread)
             if (progress != null) readProgress[id] = progress
         }
@@ -338,6 +413,7 @@ internal class AgentIngestionConnection private constructor(
                 }
                 watch?.await()
                 send(frame(wireFields)) {
+                    check(beforeWrite()) { "requestDeferred" }
                     writeAttempted = true
                     synchronized(lock) { progress?.sent = true }
                 }
@@ -363,7 +439,8 @@ internal class AgentIngestionConnection private constructor(
             // A cancelled control may already have changed remote ownership.
             // Retire only this duplex child instead of leaving an untracked
             // subscription alive until the whole app is relaunched.
-            if (control && writeAttempted && failure is kotlinx.coroutines.CancellationException) close()
+            abandoned = writeAttempted && (failure is CancellationException || !deferred.isCompleted)
+            if (control && abandoned) close()
             reportFailure("request", failure, mapOf("request" to id,
                 "operation" to fields.optString("kind").takeIf { it in setOf("resolve", "inventory", "window.read", "summary",
                     "subscribe", "unsubscribe", "window.release", "heartbeat", "bootstrap", "history", "receipt.frontier") }.orEmpty(),
@@ -376,16 +453,15 @@ internal class AgentIngestionConnection private constructor(
                 synchronized(lock) { if (wasPaused) pausedWatches.add(thread) else pausedWatches.remove(thread) }
             }
             synchronized(lock) {
+                reclaimableReads.remove(id)
                 pending.remove(id); pendingThreads.remove(id); pendingSubscriptions.remove(id); readProgress.remove(id)?.advanced?.close()
             }; deferred.cancel()
             // Timeout/cancellation has no terminal wire reply. End only this
             // request's displayed progress, even in a cancelled caller; a
             // newer read or a typed failure keeps its own presentation.
             withContext(kotlinx.coroutines.NonCancellable) { finishReadProgress(id, thread) }
-            if (!deferred.isCompleted || deferred.isCancelled) {
-                if (fields.optString("kind") == "window.read") scope.launch {
-                    try { cancelWindow(id, fields.getString("thread")) } catch (_: Throwable) { close() }
-                }
+            if (abandoned && fields.optString("kind") == "window.read" && !isClosed) withContext(kotlinx.coroutines.NonCancellable) {
+                try { cancelWindow(id, thread) } catch (_: Throwable) { close() }
             }
         }
     }
@@ -419,10 +495,31 @@ internal class AgentIngestionConnection private constructor(
         val viewport = checkpoint.getJSONArray("viewportSegmentIDs")
         // Never ask a host to retain more pages than its hello accepts.
         require(viewport.length() in 1..maxWindowSegments) { "invalidWindowAck" }
-        send(frame(JSONObject().put("kind", "window.ack").put("id", UUID.randomUUID().toString())
-            .put("thread", reply.end.getString("thread")).put("transaction", reply.end.getString("id"))
-            .put("windowVersion", checkpoint.getLong("version"))
-            .put("viewport", viewport).put("head", checkpoint.getString("headSegmentID"))))
+        val thread = reply.end.getString("thread")
+        val fields = JSONObject().put("kind", "window.ack").put("thread", thread).put("transaction", reply.end.getString("id"))
+            .put("windowVersion", checkpoint.getLong("version")).put("viewport", viewport).put("head", checkpoint.getString("headSegmentID"))
+        val ack = requestNow(fields, 15_000).end
+        check(ack.optString("kind") == "window.acked" && ack.optString("thread") == thread &&
+            ack.getLong("windowVersion") == checkpoint.getLong("version") &&
+            ack.getString("liveCursor") == checkpoint.getString("liveCursor")) { "invalidWindowAck" }
+    }
+
+    suspend fun cancelUnacknowledgedWindow(reply: Reply, failure: Exception, isCurrent: () -> Boolean) {
+        if (isClosed) return
+        val thread = reply.end.getString("thread")
+        try {
+            cancelWindow(reply.end.getString("id"), thread)
+            if (!isCurrent()) return
+            val status = (failure as? AgentIngestionReadFailure)?.status ?: checkNotNull(SharedAgentReadStatus.decode(
+                JSONObject().put("v", 1).put("state", "retryable").put("domain", "host").put("recovery", "retryRead")
+                    .put("code", if (failure.message == "busy") "busy" else "windowAckFailed")))
+            onResync?.invoke(thread, status)
+        } catch (_: Exception) { close() }
+    }
+
+    suspend fun releaseWindow(thread: String) {
+        val ack = request(JSONObject().put("kind", "window.release").put("thread", thread)).end
+        check(ack.getString("kind") == "window.released" && ack.getString("thread") == thread)
     }
 
     suspend fun cancelWindow(transaction: String, thread: String) {
@@ -533,12 +630,18 @@ internal class AgentIngestionConnection private constructor(
                 pendingSubscriptions.values.filter { it.thread == thread }.forEach { it.revoked = true }
                 displayedReadProgress.remove(thread)
             }
+            // A rejected ACK can emit this reset before the matching error. Its waiter
+            // cancels the staged transaction and protects the reader before rebootstrap.
+            if (status != null && !value.has("code") && value.optString("reason") == status.code && synchronized(lock) {
+                    pendingThreads.any { (id, handle) -> id.startsWith("window_ack_") && handle == thread }
+                }) return
             if (status != null) {
+                if (status.code == "windowCapacity" && reclaimForWatch?.invoke(thread, status) == true) return
                 onReadStatus?.invoke(thread, status)
-                if (status.recovery == "rebootstrap") onResync?.invoke(thread)
+                if (status.recovery == "rebootstrap") onResync?.invoke(thread, null)
             } else {
                 if (priorProgress != null) onReadComplete?.invoke(thread)
-                onResync?.invoke(thread)
+                onResync?.invoke(thread, null)
             }
             return
         }
@@ -568,7 +671,7 @@ internal class AgentIngestionConnection private constructor(
                     send(frame(JSONObject().put("kind", "ack").put("id", UUID.randomUUID().toString()).put("requestID", id)))
                 } else {
                     send(frame(JSONObject().put("kind", "unsubscribe").put("id", UUID.randomUUID().toString()).put("thread", thread)))
-                    onResync?.invoke(thread)
+                    onResync?.invoke(thread, null)
                 }
             }
             return
@@ -605,7 +708,7 @@ internal class AgentIngestionConnection private constructor(
             if (kind != "page.end" && kind != "inventory.end") return
             pages.remove(id)
             val reply = Reply(value, if (kind == "page.end") transaction.bytes.toByteArray() else null, transaction.inventory,
-                transaction.sourceIdentity, transaction.firstOrder, transaction.recordIDs)
+                transaction.sourceIdentity, transaction.firstOrder, transaction.recordIDs, transaction.began)
             if (kind == "page.end") finishReadProgress(id, value.getString("thread"))
             val waiter = synchronized(lock) { pending.remove(id) }
             if (waiter != null) waiter.complete(reply)
@@ -617,9 +720,27 @@ internal class AgentIngestionConnection private constructor(
                         else CompletableDeferred<Unit>().also { activeWatches[thread] = it }
                     }
                     if (completion == null) { cancelWindow(id, thread); return }
+                    fun finishWatch() {
+                        synchronized(lock) { activeWatches.remove(thread, completion) }
+                        completion.complete(Unit)
+                    }
+                    var awaitingAck = false
                     try {
-                    val commit = onWindowPage?.invoke(thread, reply)
-                    if (commit?.accepted == true) acknowledgeWindow(reply, commit.snapshot)
+                    if (!wantsWatchPage(thread)) { cancelWindow(id, thread); return }
+                    val result = onWindowPage?.invoke(thread, reply)
+                    if (result === ParkedPage) { cancelWindow(id, thread); return }
+                    val commit = result as? WindowCommit
+                    if (commit?.accepted == true) {
+                        awaitingAck = true
+                        scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                            try {
+                                acknowledgeWindow(reply, commit.snapshot)
+                                commit.acknowledged()
+                            } catch (failure: Exception) {
+                                cancelUnacknowledgedWindow(reply, failure, commit.isCurrent)
+                            } finally { finishWatch() }
+                        }
+                    }
                     else if (commit != null) {
                         cancelWindow(id, thread)
                         if (windowLimits[thread] == 1) {
@@ -636,18 +757,16 @@ internal class AgentIngestionConnection private constructor(
                     }
                     else {
                         cancelWindow(id, thread)
+                        if (!wantsWatchPage(thread)) return
                         send(frame(JSONObject().put("kind", "unsubscribe").put("id", UUID.randomUUID().toString()).put("thread", thread)))
-                        onResync?.invoke(thread)
+                        onResync?.invoke(thread, null)
                     }
-                    } finally {
-                        synchronized(lock) { activeWatches.remove(thread, completion) }
-                        completion.complete(Unit)
-                    }
+                    } finally { if (!awaitingAck) finishWatch() }
                 } else if (onPage?.invoke(thread, reply) == true) {
                     send(frame(JSONObject().put("kind", "ack").put("id", UUID.randomUUID().toString()).put("requestID", id)))
                 } else {
                     send(frame(JSONObject().put("kind", "unsubscribe").put("id", UUID.randomUUID().toString()).put("thread", thread)))
-                    onResync?.invoke(thread)
+                    onResync?.invoke(thread, null)
                 }
             }
             return
@@ -663,7 +782,8 @@ internal class AgentIngestionConnection private constructor(
                 synchronized(lock) {
                     if (displayedReadProgress[thread]?.id == id) displayedReadProgress.remove(thread)
                 }
-                if (!thread.isNullOrEmpty()) onReadStatus?.invoke(thread, status)
+                if (!id.startsWith("window_ack_") && !thread.isNullOrEmpty() && !(status.code == "windowCapacity" && synchronized(lock) { id in reclaimableReads }))
+                    onReadStatus?.invoke(thread, status)
                 waiter.completeExceptionally(AgentIngestionReadFailure(status))
             } else waiter.completeExceptionally(AgentIngestionRemoteError(AgentIngestionDiagnostics.code(value.optString("code"))))
         }
@@ -690,6 +810,7 @@ internal class AgentIngestionConnection private constructor(
         }
         waiters.forEach { it.cancel() }; progress.forEach { it.advanced.close() }
         hello.cancel(); scope.cancel()
+        onClosed?.invoke()
         // Ownership is fenced synchronously above. Blocking SSH channel
         // teardown is independent of the cancelled reader/UI scope.
         CoroutineScope(Dispatchers.IO).launch {

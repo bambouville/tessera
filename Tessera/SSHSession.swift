@@ -5,6 +5,8 @@ import NIOCore
 import NIOSSH
 import PortForwarding
 import TesseraCore
+import TesseraSessionCore
+import TmuxControlCore
 
 /// Owns the Citadel `SSHClient` for a single host and exposes a simple
 /// input/output byte interface the UI can bind to.
@@ -82,10 +84,56 @@ enum SSHHandshakePromptGate {
     }
 }
 
+/// Teardown consumes only the generation it captured before suspension.
+struct SSHAgentCapabilitySlot<Capability> {
+    struct Entry { let owner: UUID; let capability: Capability }
+    private(set) var current: Entry?
+    mutating func install(owner: UUID, capability: Capability) { current = Entry(owner: owner, capability: capability) }
+    mutating func take(owner: UUID) -> Capability? {
+        guard current?.owner == owner else { return nil }
+        let capability = current?.capability
+        current = nil
+        return capability
+    }
+}
+
 @MainActor
 public final class SSHSession: ObservableObject, TerminalSession {
 
     public let host: Host
+    private var agentSessionVisible = false
+    private var agentCapability = SSHAgentCapabilitySlot<SSHAgentForwarding>()
+    private var agentOwner: UUID? { agentCapability.current?.owner }
+
+    func setAgentSessionVisible(_ visible: Bool) {
+        agentSessionVisible = visible
+        if !visible, let agentOwner { SSHAgentAdmission.shared.cancel(owner: agentOwner) }
+    }
+
+    private func retireAgentForwarding(owner: UUID?) {
+        guard let owner, let forwarding = agentCapability.take(owner: owner) else { return }
+        SSHAgentAdmission.shared.cancel(owner: owner)
+        forwarding.retire()
+    }
+
+    private func makeAgentForwarding(attemptID: UUID) -> SSHAgentForwarding? {
+        guard activeAppleSessionAttemptID == attemptID, !Task.isCancelled else { return nil }
+        retireAgentForwarding(owner: agentOwner)
+        guard SSHAgentDeviceStore.shared.shouldRequest(host: host) else { return nil }
+        let owner = UUID()
+        let forwarding = SSHAgentForwarding(maximumChannels: SSHAgentPolicy.maximumChannels) { [weak self] channel in
+            channel.pipeline.addHandler(SSHAgentChannelHandler(owner: owner) { [weak self] in
+                guard let self, self.agentOwner == owner, self.state == .connected else { return nil }
+                var snapshot = await SSHAgentDeviceStore.shared.snapshot(host: self.host, visible: self.agentSessionVisible, live: true)
+                guard self.agentOwner == owner, self.state == .connected else { return nil }
+                snapshot?.policy.sessionVisible = self.agentSessionVisible
+                return snapshot
+            })
+        }
+        agentCapability.install(owner: owner, capability: forwarding)
+        return forwarding
+    }
+
     // Internal (not private) so the session view can hand the same
     // auth-gating flags to the per-host FileBridge, which reuses this
     // session's credential resolution for its own SSH connection.
@@ -99,6 +147,11 @@ public final class SSHSession: ObservableObject, TerminalSession {
     public let portForwarderManager: PortForwarderManager
 
     @Published public private(set) var state: SessionState = .idle
+    struct ReconnectFailure {
+        let wake: ConnectivityRetryWake.Snapshot
+        let wasHealthy: Bool
+    }
+    private(set) var reconnectFailure: ReconnectFailure?
     /// Monotonic identity of the interactive PTY child channel. A poisoned
     /// inline tmux command stream can replace this child without redoing the
     /// authenticated SSH connection, exec probes, Files bridge, or forwards.
@@ -203,7 +256,9 @@ public final class SSHSession: ObservableObject, TerminalSession {
     /// Writer for the current interactive child channel. Closing it replaces
     /// only the PTY and unblocks a wedged NIO `writeAndFlush`; the parent SSH
     /// client remains authenticated and continues owning its other channels.
-    private var activeTTYWriter: TTYStdinWriter?
+    @Published private var activeTTYWriter: TTYStdinWriter?
+    var readyPTYGeneration: Int? { activeTTYWriter == nil ? nil : interactivePTYGeneration }
+    var ptyAgentForwardingAccepted: Bool? { agentCapability.current?.capability.isAccepted }
     private var interactivePTYRecoveryPendingGeneration: Int?
 
     /// Wall-clock budget for everything before `.connected`: TCP connect,
@@ -294,6 +349,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
         let attemptID = preparedAppleSessionAttemptID ?? UUID()
         preparedAppleSessionAttemptID = nil
         activeAppleSessionAttemptID = attemptID
+        reconnectFailure = nil
         state = .connecting
         DiagnosticLogStore.appendSSH(
             "connect start transport=\(host.transport.rawValue) launchMode=\(host.launchMode.rawValue) authKind=\(authKindDescription(for: host)) biometricRequired=\(requireBiometric) secureEnclave=\(isSecureEnclave)"
@@ -444,6 +500,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
 
     /// Cancel the session and transition to `.disconnected`.
     public func disconnect() {
+        retireAgentForwarding(owner: agentOwner)
         // Resume any pending host key verification with rejection
         // so the CheckedContinuation doesn't leak.
         if let pending = pendingHostKeyVerification {
@@ -465,6 +522,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
         runTask = nil
         preparedAppleSessionAttemptID = nil
         activeAppleSessionAttemptID = nil
+        reconnectFailure = nil
         state = .disconnected
         DiagnosticLogStore.appendSSH("disconnect requested")
         Task {
@@ -511,7 +569,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
             )
             return snapshot
         } catch {
-            SwipePadDiagnostics.log("plain-ssh detect failed error='\(error)'")
+            SwipePadDiagnostics.log("plain-ssh detect failed errorKind=\(DiagnosticLogStore.sshErrorKind(of: error)) error='\(error)'")
             return nil
         }
     }
@@ -543,6 +601,77 @@ public final class SSHSession: ObservableObject, TerminalSession {
         )
         let bytes = output.readBytes(length: output.readableBytes) ?? []
         return String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// Keep the exec child (and its cleanup trap) alive while the shell claims
+    /// the script. A stalled child close must not hold the launch watchdog.
+    func withUploadedTmuxLaunch(_ command: String, perform: @MainActor (TypedLaunchSequencer) async -> Void) async throws {
+        guard readyPTYGeneration != nil, case .connected = state, let client else { throw FileBridgeError.notConnected }
+        let (ready, receipt) = AsyncThrowingStream<TypedLaunchSequencer, Error>.makeStream()
+        let worker = Task.detached(priority: .userInitiated) {
+            do {
+                try Task.checkCancellation()
+                try await Self.uploadTmuxLaunch(command, client: client, receipt: receipt)
+                receipt.finish(throwing: FileBridgeError.notConnected)
+            } catch { receipt.finish(throwing: error) }
+        }
+        let deadline = Task {
+            do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            receipt.finish(throwing: FileBridgeError.notConnected)
+        }
+        defer { deadline.cancel(); worker.cancel() }
+        for try await launch in ready {
+            deadline.cancel()
+            try Task.checkCancellation()
+            await perform(launch)
+            return
+        }
+        throw CancellationError()
+    }
+
+    private nonisolated static func uploadTmuxLaunch(_ command: String, client: SSHClient,
+        receipt: AsyncThrowingStream<TypedLaunchSequencer, Error>.Continuation) async throws {
+        let upload = TmuxLaunchUpload(text: command)
+        try await client.withExec(upload.command) { inbound, writer in
+            try await withTaskCancellationHandler {
+                try Task.checkCancellation()
+                var sentPayload = false
+                var output = Data()
+                var chunks = inbound.makeAsyncIterator()
+                while let part = try await chunks.next() {
+                    guard case .stdout(let buffer) = part else { continue }
+                    guard buffer.readableBytes <= 16_384 - output.count else {
+                        try? await writer.closeInput()
+                        throw FileBridgeError.notConnected
+                    }
+                    output.append(contentsOf: buffer.readableBytesView)
+                    // A forced shell can ignore the exec request and interpret stdin.
+                    if !sentPayload, output.range(of: upload.readyMarker) != nil {
+                        try Task.checkCancellation()
+                        try await writer.write(ByteBuffer(bytes: upload.payload))
+                        sentPayload = true
+                    }
+                    if sentPayload, let launch = upload.handoff(from: output) {
+                        receipt.yield(launch)
+                        // The helper exits as soon as the PTY has claimed the file.
+                        while try await chunks.next() != nil {}
+                        return
+                    }
+                }
+            } onCancel: {
+                writer.cancelCommandWithOpenInput()
+            }
+        }
+    }
+
+    func executeChangesetCommand(_ command: String, maximumBytes: Int, stdin: Data? = nil) async throws -> ChangesetExecOutput {
+        guard case .connected = state, let client else { throw FileBridgeError.notConnected }
+        let attempt = activeAppleSessionAttemptID
+        let output = try await ChangesetRawExec.run(client: client, command: command, maximumBytes: maximumBytes, stdin: stdin)
+        guard case .connected = state, self.client === client, activeAppleSessionAttemptID == attempt else {
+            throw FileBridgeError.notConnected
+        }
+        return output
     }
 
     func executeAgentInstallationCommand(_ command: String) async throws -> String {
@@ -599,13 +728,29 @@ public final class SSHSession: ObservableObject, TerminalSession {
     // MARK: - Connection lifecycle
 
     private func run(attemptID: UUID) async {
+        let retryWake = ConnectivityRetryWake.shared.snapshot
         let fallbackHost = host
         let requireBiometric = self.requireBiometric
         let isSecureEnclave = self.isSecureEnclave
         var didConnect = false
         var connectedClient: SSHClient?
         var connectedChain: EstablishedSSHChain?
+        var interactiveOutput: TTYOutput?
+        var connectedSince: ContinuousClock.Instant?
+        var interactiveUseEndedAt: ContinuousClock.Instant?
         let startedAt = Date()
+
+        func transportLoss() -> ReconnectFailure {
+            let endedAt = interactiveUseEndedAt ?? .now
+            let wasHealthy = connectedSince.map {
+                SessionRetryPolicy.isHealthyConnection(connectedFor: $0.duration(to: endedAt))
+            } ?? false
+            return ReconnectFailure(
+                wake: wasHealthy ? ConnectivityRetryWake.shared.snapshot : retryWake,
+                wasHealthy: wasHealthy
+            )
+        }
+
         do {
             DiagnosticLogStore.appendSSH("connect step=auth-resolve")
             let (chain, connectedHost) = try await withPendingSSHConnectionAttempt { [self] in
@@ -644,13 +789,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
                 self.interactivePTYRecoveryPendingGeneration = nil
                 self.state = .connected
             }
-            Task.detached(priority: .utility) { [weak self, client] in
-                guard let result = await OSDetectionProbe.run(on: client) else {
-                    return
-                }
-                await self?.assignDetectionResult(result)
-            }
-
+            let firstPTYGeneration = interactivePTYGeneration
             let rulesToAttach = connectedHost.portForwardRules
             await MainActor.run {
                 self.portForwarderManager.attach(to: client, rules: rulesToAttach)
@@ -670,20 +809,40 @@ public final class SSHSession: ObservableObject, TerminalSession {
                 let ptyGeneration = await MainActor.run {
                     self.interactivePTYGeneration
                 }
+                let forwarding = makeAgentForwarding(attemptID: attemptID)
+                let forwardingOwner = forwarding == nil ? nil : agentOwner
+                interactiveOutput = nil
+                interactiveUseEndedAt = nil
                 do {
                     let readDiagnostics = DiagnosticLogStore.isVerboseEnabled ? TTYOutputDiagnostics() : nil
-                    try await client.withPTY(ptyRequest, outputDiagnostics: readDiagnostics) {
+                    try await client.withPTY(ptyRequest, outputDiagnostics: readDiagnostics, agentForwarding: forwarding) {
                         (ttyOutput: TTYOutput, stdinWriter: TTYStdinWriter) in
+                        interactiveOutput = ttyOutput
+                        // Measure from the first interactive PTY on this carrier.
+                        if connectedSince == nil { connectedSince = .now }
                         await MainActor.run {
                             guard self.activeAppleSessionAttemptID == attemptID,
                                   self.interactivePTYGeneration == ptyGeneration
                             else { return }
                             self.activeTTYWriter = stdinWriter
+                            // Even the optional detection exec must leave the first
+                            // session slot for the PTY on a MaxSessions=1 host.
+                            if ptyGeneration == firstPTYGeneration {
+                                Task(priority: .utility) { [weak self] in
+                                    guard let result = await OSDetectionProbe.run(on: client),
+                                          let self, self.activeAppleSessionAttemptID == attemptID else { return }
+                                    self.assignDetectionResult(result)
+                                }
+                            }
                             DiagnosticLogStore.appendSSH(
                                 "interactive-pty ready generation=\(ptyGeneration)"
                             )
                         }
+                        defer {
+                            if let forwardingOwner { SSHAgentAdmission.shared.cancel(owner: forwardingOwner) }
+                        }
                         do {
+                            defer { interactiveUseEndedAt = .now }
                             try await self.runShellLoops(
                                 ttyOutput: ttyOutput,
                                 stdinWriter: stdinWriter,
@@ -706,6 +865,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
                         }
                     }
                 } catch {
+                    retireAgentForwarding(owner: forwardingOwner)
                     let willRecover = await MainActor.run {
                         self.advanceInteractivePTYRecoveryIfCurrent(
                             attemptID: attemptID,
@@ -715,6 +875,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
                     if willRecover { continue }
                     throw error
                 }
+                retireAgentForwarding(owner: forwardingOwner)
 
                 let willRecover = await MainActor.run {
                     self.advanceInteractivePTYRecoveryIfCurrent(
@@ -731,6 +892,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
                 connectedClient: connectedClient,
                 connectedChain: connectedChain
             ) { return }
+            let failure = transportLoss()
             await self.portForwarderManager.detach()
             await chain.closeAll()
             await MainActor.run {
@@ -739,6 +901,13 @@ public final class SSHSession: ObservableObject, TerminalSession {
                     self.upstreamClients = []
                 }
                 if self.activeAppleSessionAttemptID == attemptID {
+                    // Read the live exit record after withPTY has closed the
+                    // channel. The peer can send it as the close is in flight.
+                    if !Task.isCancelled, Self.shouldRecoverAfterPTYEnd(
+                        remoteExit: interactiveOutput?.remoteExit, openedPTY: interactiveOutput != nil
+                    ) {
+                        self.reconnectFailure = failure
+                    }
                     self.state = .disconnected
                 }
             }
@@ -763,6 +932,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
                     self.upstreamClients = []
                 }
                 guard self.activeAppleSessionAttemptID == attemptID else { return }
+                if timedOut { self.reconnectFailure = ReconnectFailure(wake: retryWake, wasHealthy: false) }
                 self.state = timedOut
                     ? .failed(
                         String(
@@ -776,19 +946,18 @@ public final class SSHSession: ObservableObject, TerminalSession {
                 "connect result=\(timedOut ? "handshake-timeout" : "cancelled") didConnect=\(didConnect) durationMs=\(Self.durationMs(since: startedAt))"
             )
         } catch {
+            let failure = transportLoss()
             if await restartTransportAfterInteractiveRecoveryIfNeeded(
                 attemptID: attemptID,
                 connectedClient: connectedClient,
                 connectedChain: connectedChain
             ) { return }
             await self.portForwarderManager.detach()
-            // Post-connect errors are treated as clean disconnection, not
-            // failure. A Ctrl+D exit throws "Already closed" from somewhere
-            // in Citadel's teardown path after the remote shell ends; a
-            // dropped TCP session throws a NIO channel error. From the
-            // user's perspective both are "the session ended, take me back"
-            // — only pre-connect errors (auth failed, host unreachable)
-            // deserve the red failed banner.
+            // Citadel can throw during teardown even after a real remote exit.
+            // The authenticated exit record takes precedence over that error.
+            let lostTransport = !Task.isCancelled && Self.shouldRecoverAfterPTYEnd(
+                remoteExit: interactiveOutput?.remoteExit, openedPTY: interactiveOutput != nil, error: error
+            )
             if didConnect {
                 if let connectedChain { await connectedChain.closeAll() }
                 await MainActor.run {
@@ -797,6 +966,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
                         self.upstreamClients = []
                     }
                     if self.activeAppleSessionAttemptID == attemptID {
+                        if lostTransport { self.reconnectFailure = failure }
                         self.state = .disconnected
                     }
                 }
@@ -810,6 +980,7 @@ public final class SSHSession: ObservableObject, TerminalSession {
                         self.client = nil
                     }
                     if self.activeAppleSessionAttemptID == attemptID {
+                        if lostTransport { self.reconnectFailure = failure }
                         self.state = .failed(description)
                     }
                 }
@@ -818,6 +989,41 @@ public final class SSHSession: ObservableObject, TerminalSession {
                 )
             }
         }
+    }
+
+    static func shouldRecoverAfterPTYEnd(remoteExit: TTYRemoteExit?, openedPTY: Bool, error: Error? = nil) -> Bool {
+        guard remoteExit == nil else { return false }
+        if let error { return isReconnectableNetworkError(error, openedPTY: openedPTY) }
+        return openedPTY
+    }
+
+    static func isReconnectableNetworkError(_ error: Error, openedPTY: Bool = false) -> Bool {
+        if let hop = error as? SSHChainHopError {
+            return isReconnectableNetworkError(hop.underlying, openedPTY: openedPTY)
+        }
+        if let sshError = error as? NIOSSHError {
+            return isReconnectableNetworkError(sshError.type)
+        }
+        if let channelError = error as? ChannelError {
+            switch channelError {
+            case .alreadyClosed, .ioOnClosedChannel, .eof, .inputClosed, .outputClosed,
+                 .connectTimeout, .writeHostUnreachable:
+                return true
+            default:
+                return false
+            }
+        }
+        if error is AuthResolutionError || error is HostKeyRejectedError ||
+            error is RepeatedHostKeyApprovalError || error is InvalidHostKey ||
+            error is AuthenticationFailed || error is SSHClientError || error is SSHChainError ||
+            error is CitadelError || error is SSHExecError || error is SSHChannelError ||
+            error is CancellationError { return false }
+        return openedPTY || SessionRetryPolicy.isTransientFailureDetail(String(describing: error)) ||
+            SessionRetryPolicy.isTransientFailureDetail(describeSSHError(error))
+    }
+
+    static func isReconnectableNetworkError(_ type: NIOSSHError.ErrorType) -> Bool {
+        type == .tcpShutdown || type == .creatingChannelAfterClosure
     }
 
     /// Consume one internal recovery request and start a fresh authenticated
@@ -1194,5 +1400,37 @@ public final class SSHSession: ObservableObject, TerminalSession {
             return "password"
         }
         return "unknown"
+    }
+}
+
+extension DiagnosticLogStore {
+    /// An SSH error's NIOSSH kind, and a refused channel's numeric reason
+    /// code, so a refused or closed side channel can be told from a timeout;
+    /// other errors by type and case. Never the error's text, which the log
+    /// redacts. The case is written in words (`channel-setup-rejected`): a
+    /// case's prose description would break the line's fields, and the log
+    /// redacts any 22-character run of letters as a key
+    /// (`excessiveVersionLength`).
+    static func sshErrorKind(of error: Error) -> String {
+        guard let ssh = error as? NIOSSHError else { return "\(type(of: error)).\(words(caseName(of: error)))" }
+        let text = String(describing: ssh)
+        let code = text.range(of: #"Reason: [0-9]+"#, options: .regularExpression)
+            .map { "#" + text[$0].dropFirst("Reason: ".count) } ?? ""
+        return "NIOSSHError.\(words(String(describing: ssh.type)))\(code)"
+    }
+
+    private static func words(_ name: String) -> String {
+        var result = ""
+        var previous: Character?
+        for character in name {
+            if character.isUppercase, let previous, previous.isLowercase || previous.isNumber { result.append("-") }
+            if character.isLetter || character.isNumber || character == "#" {
+                result += character.lowercased()
+            } else if result.last != "-" {
+                result.append("-")
+            }
+            previous = character
+        }
+        return result
     }
 }

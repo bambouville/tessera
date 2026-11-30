@@ -15,6 +15,13 @@
 #include <atomic>
 
 namespace tessera {
+struct ReadTiming {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point queued{}, dispatched{};
+    Clock::duration queue{}, run{}, index{};
+    uint64_t slices = 0;
+    void append(std::vector<std::string>& frames) const;
+};
 struct ReadJob {
     uint64_t client = 0; std::string request; bool automatic = false, control = false, urgent = false;
     std::chrono::steady_clock::time_point continuationDeadline{};
@@ -23,6 +30,7 @@ struct ReadJob {
     uint64_t progressSequence = 0;
     std::chrono::steady_clock::time_point lastProgress{};
     uint64_t observationToken = 0;
+    std::optional<ReadTiming> timing{};
 };
 struct ReadResult {
     uint64_t client = 0;
@@ -44,6 +52,19 @@ public:
     explicit ReadWorker(std::string epoch);
     ~ReadWorker();
     bool submit(ReadJob job);
+    struct WarmTarget {
+        std::string provider, path, sessionID;
+        bool refined = false;
+        std::string cacheKey() const { return provider == "pi" ? "pi:" + path : path; }
+        bool sameFile(const WarmTarget& other) const { return provider == other.provider && path == other.path; }
+    };
+    void warm(uint64_t client, std::vector<WarmTarget> targets, bool recent);
+#ifdef TESSERA_CONTINUATION_TESTING
+    // Runs only in the separately compiled worker test driver.
+    inline static std::function<void(JsonlContinuation&, const char*)> testSlice;
+    inline static std::function<std::chrono::steady_clock::time_point()> testWarmNow;
+    friend struct WarmWorkerTest;
+#endif
     std::vector<ReadResult> take();
     std::vector<std::string> takeChanges();
     int notificationFD() const { return notifications_[0]; }
@@ -56,6 +77,39 @@ private:
         std::string thread, identity, direction, providerCursor;
     };
     void run();
+    uint64_t nextObservation();
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point warmNow();
+    struct WarmInterest {
+        std::set<std::string> sessions;
+        size_t priority = 3;
+        bool accepts(const std::string& session) const { return sessions.count("") || sessions.count(session); }
+    };
+    struct WarmCandidate {
+        WarmTarget file;
+        Clock::time_point expires;
+        WarmInterest interest{};
+        std::string confirmedSession{}, identity{};
+        uint64_t token = 0, bytesRead = 0;
+        bool done = false;
+    };
+    void reconcileWarm();
+    void collectRecent();
+    WarmCandidate* nextWarm();
+    enum class WarmResult { yielded, finished, ineligible };
+    WarmResult warmSlice(WarmCandidate& candidate, JsonlContinuation& io);
+    std::vector<WarmCandidate> warm_; // Worker-owned. Started slots survive withdrawal until pass expiry.
+    struct PeerHints {
+        Clock::time_point expires{}, recentAt{};
+        std::vector<WarmTarget> targets;
+        std::optional<WarmTarget> recent;
+    };
+    std::map<uint64_t, PeerHints> peerHints_;
+    Clock::time_point warmUntil_{};
+    Clock::time_point recentInventory_{};
+    std::vector<WarmTarget> recentFiles_;
+    std::atomic_bool interruptWarm_{false};
+    bool warmChanged_ = false, warmDispatched_ = false, needRecent_ = false;
     void notify();
     int notifications_[2] = {-1, -1};
     ReadResult execute(const ReadJob& job);
@@ -88,6 +142,9 @@ private:
         std::vector<std::string> threads;
         std::set<std::string> satisfied;
         size_t next = 0, limit = SIZE_MAX, found = 0;
+        // A prompt scan (`prompts.v1`): one thread's user records and Claude
+        // slash commands, newest first, which the app classifies itself.
+        bool prompts = false;
         // The thread being read: where its next page ends, and the Codex
         // file whose canonical header its first page checked.
         std::string identity, codexPath;
@@ -96,7 +153,7 @@ private:
     };
     std::map<std::string, Search> searches_;
     InventoryWalk sharedInventory_;
-    std::chrono::steady_clock::time_point inventoryRefresh_{};
+    Clock::time_point inventoryCompleted_{};
     InventoryWalk inventory();
     std::mutex mutex_;
     std::condition_variable changed_;

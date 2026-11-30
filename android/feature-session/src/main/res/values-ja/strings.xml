@@ -87,7 +87,7 @@
     <string name="session_integration_missing_title">エージェント連携が未インストールです</string>
     <string name="session_integration_install_message_agent_relaunch">Tessera のヘルパーを今すぐインストールします。このエージェントがライフサイクルフックを読み込んでいない場合は、再起動して状態の報告を有効にしてください。</string>
     <string name="session_integration_install_message_agent_center">Tessera の Agent Center ヘルパーをインストールします。インストールが完了すると、OpenCode または Pi の一覧が自動的に更新されます。</string>
-    <string name="session_integration_install_message_plain_mosh">このホストに Tessera の Agent Center ヘルパーをインストールします。素の mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。</string>
+    <string name="session_integration_install_message_plain_mosh">このホストに Tessera の Agent Center ヘルパーをインストールします。素の Mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。</string>
     <string name="session_integration_install_message_apply">Tessera のローカルフックファイルと PATH シムをインストールし、ここで読み込みます。以降のエージェントは正確な状態を報告します。</string>
     <string name="session_integration_install_message_return_to_shell">Tessera のローカルフックファイルをインストールします。その後、bash または zsh のプロンプトに戻ると、このターミナルで有効になります。</string>
     <string name="session_integration_install_and_enable">インストールして有効にする</string>
@@ -95,7 +95,7 @@
     <string name="session_integration_outdated_title">エージェント連携の更新が必要です</string>
     <string name="session_integration_update_message_agent_relaunch">このエージェントを中断せずに、Tessera のヘルパーをすぐに更新します。既存のフックは次のイベントから新しいスクリプトを使用します。ライフサイクルの状態を引き続き取得できない場合は、エージェントを再起動してフックを読み込んでください。</string>
     <string name="session_integration_update_message_agent_center">Tessera の Agent Center ヘルパーを更新します。インストールが完了すると、OpenCode または Pi の一覧が自動的に更新されます。</string>
-    <string name="session_integration_update_message_plain_mosh">このホストの Tessera の Agent Center ヘルパーを更新します。素の mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。</string>
+    <string name="session_integration_update_message_plain_mosh">このホストの Tessera の Agent Center ヘルパーを更新します。素の Mosh ではエージェントの状態を送れないため、このターミナルのエージェントは状態なしで表示されます。</string>
     <string name="session_integration_update_message_apply">Tessera のローカルフックファイルと PATH シムを更新し、ここで読み込みます。以降のエージェントは正確な状態を報告します。</string>
     <string name="session_integration_update_message_return_to_shell">Tessera のローカルフックファイルを更新します。その後、bash または zsh のプロンプトに戻ると、このターミナルで有効になります。</string>
     <string name="session_integration_update_and_enable">更新して有効にする</string>
@@ -182,11 +182,32 @@
     <string name="session_mosh_preconnect_overflow">Mosh が準備完了前に大量のターミナル出力を生成しました</string>
     <string name="session_mosh_transport_failed">ネイティブの Mosh トランスポートに失敗しました</string>
     <string name="session_mosh_ended_before_ready">ターミナルの準備が整う前に Mosh が終了しました</string>
-    <string name="session_mosh_cleanup_unverified">リモートの mosh-server のクリーンアップを検証できませんでした</string>
+    <string name="session_mosh_cleanup_unverified">リモートの Mosh-server のクリーンアップを検証できませんでした</string>
     <string name="session_tmux_control_writer_unavailable">tmux コントロールの書き込みチャネルを利用できません</string>
     <string name="session_forwarding_side_channel_unavailable">転送用のサイドチャネルを利用できません: %1$s</string>
     <string name="session_forwarding_side_channel_host_key_not_trusted">転送用のサイドチャネルを利用できません: サーバーのホストキーは信頼されませんでした</string>
     <string name="session_forwarding_side_channel_keystore_key_invalidated">転送用のサイドチャネルを利用できません: Android Keystore のキーが無効になりました。代わりのキーを生成して選択してください</string>
     <string name="session_host_key_not_trusted">サーバーのホストキーは信頼されませんでした</string>
     <string name="session_keystore_key_invalidated">Android Keystore のキーが無効になりました。代わりのキーを生成して選択してください</string>
+    <string name="pane_thread_this_pane">このペイン</string>
+    <string name="pane_thread_open">スレッドを開く</string>
+    <string name="pane_thread_idle">待機中</string>
+    <string name="pane_thread_needs_you">対応が必要</string>
+    <string name="pane_thread_state_label">%1$s、%2$s</string>
+    <string name="pane_thread_attention_label">%1$s; %2$s</string>
+    <plurals name="pane_thread_waiting_count">
+        <item quantity="other">%1$d 件待機中</item>
+    </plurals>
+
+    <string name="pane_thread_shortcut_hint">%1$s でスレッドを開く</string>
+
+    <string name="session_bar_more">その他</string>
+    <string name="session_bar_new_window">新規ウインドウ</string>
+    <string name="session_bar_find">ターミナル内を検索</string>
+    <string name="session_bar_tunnels">トンネル</string>
+    <string name="session_bar_continue">別のデバイスで続ける</string>
+    <string name="session_bar_disconnect">切断</string>
+    <plurals name="session_bar_serving">
+        <item quantity="other">%1$d 件が稼働中</item>
+    </plurals>
 </resources>

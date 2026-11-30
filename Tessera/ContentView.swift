@@ -237,6 +237,7 @@ struct ContentView: View {
     /// existing reveal control must still let the user inspect navigation.
     /// This override lasts only until the automatic-collapse boundary changes.
     @State private var agentCenterSidebarTemporarilyRevealed = false
+    @State private var agentCenterUsesSplitStrip = false
     @State private var restorePrompt: SessionRestorePrompt?
     @State private var restoreAlwaysReopen = false
     @State private var didEvaluateStartupRestore = false
@@ -265,6 +266,14 @@ struct ContentView: View {
     /// Restoring writes snapshots, and writing re-evaluates. Without this the
     /// two would recurse through each other once per cohort entry.
     @State private var foregroundRestoreEvaluating = false
+
+    @State private var agentReconnectSessions: Set<UUID> = []
+    @State private var agentReconnectBindingsPending: Set<UUID> = []
+    @State private var sessionReconnectAttempts: [UUID: Int] = [:]
+    @State private var sessionReconnectWaits: [UUID: SessionReconnectWait] = [:]
+    @State private var sessionReconnectTimers: [UUID: Task<Void, Never>] = [:]
+    @State private var automaticSessionStarts: Set<UUID> = []
+    @State private var sessionReconnectAdmissionWake = ConnectivityRetryWake(observesSystemEvents: false)
 
     /// Host key verification request from any connecting session.
     @State private var hostKeyRequest: HostKeyVerificationRequest?
@@ -310,6 +319,7 @@ struct ContentView: View {
     @State private var pendingUnlimitedHostsPrompt: UnlimitedHostsPromptItem?
     @State private var bootstrapQuotaDecision: BootstrapQuotaDecisionItem?
     @State private var pendingBootstrapQuotaDecision: BootstrapQuotaDecisionItem?
+    @State private var automaticAgentPermissionTrigger = AgentNotificationPermissionTrigger.none
     @State private var bootstrapAgentNotificationDenied = false
     @State private var bootstrapNotifications = BootstrapNotificationPermissionDeferral()
     /// The single in-flight entitlement wait behind a manual add. Later taps
@@ -329,8 +339,30 @@ struct ContentView: View {
     @State private var commandPalette = CommandPalette()
     @State private var railActionCenter = SessionRailActionCenter()
     @State private var artifactsStore = ArtifactsStore()
+    @State private var artifactOpener = StableOpenArtifactAction()
+    #if DEBUG
+    @State private var readingFixture: ReadingPlaceShellFixture? = ReadingPlaceShellFixture.isEnabled ? ReadingPlaceShellFixture() : nil
+    #endif
+
+    private var readerAgentModel: AgentCenterV2PresentationModel {
+        #if DEBUG
+        if let readingFixture { return readingFixture.agents }
+        #endif
+        return agentCenterV2.presentation
+    }
+
+    @ViewBuilder
+    private var readerArtifactsRoot: some View {
+        #if DEBUG
+        if let readingFixture { ArtifactsBrowserView(store: readingFixture.artifacts) }
+        else { ArtifactsRootView() }
+        #else
+        ArtifactsRootView()
+        #endif
+    }
+
     @Query private var artifactHosts: [PersistedHost]
-    /// Production starts inert. `onAppear` applies the persisted experimental
+    /// Production starts inert. `onAppear` applies the persisted Agent Center
     /// preference before any registered session source is allowed to discover.
     /// The shared runtime is the only Agent Center reducer in the app shell.
     @State private var agentCenterV2 = AgentCenterV2Coordinator()
@@ -379,6 +411,7 @@ struct ContentView: View {
     @State private var continuityFailureBanner: ContinuityFailureBanner?
     @State private var continuityFailureDismissTask: Task<Void, Never>?
     @State private var keysPagePresentation = KeysPagePresentationState()
+    @State private var settingsReturnItem: SidebarItem?
     @State private var settingsSection: SettingsSection?
 
     private let sessionRestoreStore = SessionRestoreStore()
@@ -616,7 +649,9 @@ struct ContentView: View {
     }
 
     private var contentShell: some View {
-        ZStack(alignment: .leading) {
+        let showsAgentCenterStrip = selectedItem == .agents && appearance.agentCenterEnabled
+            && ChromeStrip.isIPad && agentCenterUsesSplitStrip
+        return ZStack(alignment: .leading) {
             // One detail tree survives the regular/compact shell boundary.
             // SessionView and MoshSessionView own live terminal/tmux state and
             // output-consumer tasks; remounting them on a width change can reset
@@ -733,7 +768,7 @@ struct ContentView: View {
                     .onTapGesture { collapseSidebar() }
                     .transition(.opacity)
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel("hide sidebar")
+                    .accessibilityLabel("Hide Sidebar")
                     .zIndex(1)
             }
 
@@ -743,7 +778,14 @@ struct ContentView: View {
                     selectedItem: $selectedItem,
                     onDisconnectSession: dismiss,
                     onNewHost: createAndEditNewHost,
-                    onCollapse: collapseSidebar
+                    onCollapse: collapseSidebar,
+                    settingsSection: $settingsSection,
+                    artifactCount: artifactsStore.state.tabs.count,
+                    onOpenSettings: openSettings,
+                    onBackFromSettings: closeSettings,
+                    alignsAgentCenterStrip: showsAgentCenterStrip,
+                    // The bottom navigation stays reachable while the split search owns the keyboard.
+                    keepsNavigationAboveKeyboard: showsAgentCenterStrip && readerAgentModel.keyboardFocus == .search
                 )
                 .transition(.move(edge: .leading))
                 .zIndex(2)
@@ -751,7 +793,7 @@ struct ContentView: View {
         }
         // Reveal affordance for regular browse pages when the sidebar is hidden.
         .overlay(alignment: .topLeading) {
-            if !isPhone && !effectiveRegularSidebarVisible && !isSessionSelected && selectedItem != .artifacts {
+            if !isPhone && !effectiveRegularSidebarVisible && !isSessionSelected && !pageLeadsSidebarReveal {
                 sidebarRevealButton
                     .transition(.opacity)
             }
@@ -796,8 +838,15 @@ struct ContentView: View {
         .animation(isRailMode ? nil : .easeInOut(duration: 0.18), value: isCompactOverlaySelected)
         .animation(.easeInOut(duration: 0.24), value: sidebarVisible)
         .animation(.easeInOut(duration: 0.24), value: agentCenterAutomaticallyCollapsesSidebar)
-        .onChange(of: agentCenterAutomaticallyCollapsesSidebar) { _, collapses in
-            if collapses { agentCenterSidebarTemporarilyRevealed = false }
+        .onChange(of: AgentSidebarCollapseContext(
+            selection: selectedItem,
+            automaticallyCollapses: agentCenterAutomaticallyCollapsesSidebar
+        )) { previous, next in
+            // Settings replaces the sidebar's contents, so returning preserves
+            // the user's reveal on narrow regular layouts.
+            if next.automaticallyCollapses, previous.selection != .settings {
+                agentCenterSidebarTemporarilyRevealed = false
+            }
         }
         .stackBoundary()
         // The four chords below come from the user's keymap, not from literals:
@@ -824,7 +873,7 @@ struct ContentView: View {
         )
         .background {
             if appearance.agentCenterEnabled {
-                Button("Toggle Agent Center", action: toggleAgentCenter)
+                Button(ShortcutAction.toggleAgentCenter.title, action: toggleAgentCenter)
                     .storedKeyboardShortcut(.toggleAgentCenter, in: shortcutStore)
                     .opacity(0)
                     .frame(width: 0, height: 0)
@@ -901,48 +950,55 @@ struct ContentView: View {
     }
 
     private var compactNavigationShell: some View {
+        compactRootTabs
+            .modifier(CompactTabBarMinimization())
+            .stackBoundary()
+    }
+
+    private var compactRootTabs: some View {
         TabView(selection: compactTabSelection) {
             compactHostsTab
-                .laptopTabBarHidden(isLaptopShell)
+                .compactTabRoot(hidesTabBar: hidesCompactTabBar) { noteTabBarRequest(.hosts, $0) }
                 .tag(CompactRootTab.hosts)
                 .tabItem {
-                    Label("hosts", systemImage: "server.rack")
+                    Label("Hosts", systemImage: "server.rack")
                 }
 
             compactSessionsTab
-            .laptopTabBarHidden(isLaptopShell)
+            .compactTabRoot(hidesTabBar: hidesCompactTabBar) { noteTabBarRequest(.sessions, $0) }
             .tag(CompactRootTab.sessions)
             .tabItem {
-                Label("sessions", systemImage: "rectangle.stack.fill")
+                Label("Sessions", systemImage: "terminal")
             }
             .badge(compactSessionBadge)
 
             if appearance.agentCenterEnabled {
                 AgentCenterV2RootView(
-                    model: agentCenterV2.presentation,
-                    includesNavigationSidebar: false
+                    model: readerAgentModel,
+                    includesNavigationSidebar: false,
+                    onReaderLayoutChange: updateAgentSurfaceDemand
                 ) { EmptyView() }
-                .laptopTabBarHidden(isLaptopShell)
+                .compactTabRoot(hidesTabBar: hidesCompactTabBar) { noteTabBarRequest(.agents, $0) }
                 .tag(CompactRootTab.agents)
                 .tabItem {
-                    Label("agents", systemImage: "sparkles")
+                    Label("Agents", systemImage: "sparkles")
                 }
                 .badge(compactAgentBadge)
             }
 
-            ArtifactsRootView()
+            readerArtifactsRoot
                 .environment(\.artifactSurfaceVisible, selectedItem == .artifacts)
-                .laptopTabBarHidden(isLaptopShell)
+                .compactTabRoot(hidesTabBar: hidesCompactTabBar) { noteTabBarRequest(.artifacts, $0) }
                 .tag(CompactRootTab.artifacts)
                 .tabItem {
-                    Label("artifacts", systemImage: "square.stack.3d.up")
+                    Label("Artifacts", systemImage: "square.stack.3d.up")
                 }
 
             settingsPage
-                .laptopTabBarHidden(isLaptopShell)
+                .compactTabRoot(hidesTabBar: hidesCompactTabBar) { noteTabBarRequest(.settings, $0) }
                 .tag(CompactRootTab.settings)
                 .tabItem {
-                    Label("settings", systemImage: "gearshape.fill")
+                    Label("Settings", systemImage: "gearshape")
                 }
         }
         .tint(T.accent)
@@ -976,6 +1032,18 @@ struct ContentView: View {
             }
             updateAgentSurfaceDemand()
         }
+    }
+
+    /// Tabs whose pushed page asks to hide the tab bar (an artifact page or an
+    /// Agent Center thread on a phone on its side); the selected one decides.
+    @State private var tabBarRequests: Set<CompactRootTab> = []
+    private var hidesCompactTabBar: Bool {
+        LaptopShellPolicy.compactTabBarHidden(laptopPose: isLaptopShell, selected: compactTabSelection.wrappedValue,
+                                              requesting: tabBarRequests)
+    }
+    private func noteTabBarRequest(_ tab: CompactRootTab, _ hides: Bool) {
+        guard hides != tabBarRequests.contains(tab) else { return }
+        if hides { tabBarRequests.insert(tab) } else { tabBarRequests.remove(tab) }
     }
 
     /// A disappearing Agents tab must never remain the TabView's selection,
@@ -1141,8 +1209,8 @@ struct ContentView: View {
                 .font(.system(size: 28, weight: .light))
                 .foregroundStyle(T.fgDim)
                 .accessibilityHidden(true)
-            Text("select a host")
-                .font(Typography.tesseraMono(size: 13))
+            Text("Select a host")
+                .font(Typography.ui(size: 13))
                 .foregroundStyle(T.fgMuted)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1361,6 +1429,10 @@ struct ContentView: View {
             // already renamed in place by `replaceSlot`.
             for removed in Set(oldIDs).subtracting(newIDs) {
                 showEdges.removeSlot(removed)
+                clearSessionReconnect(removed)
+                agentReconnectSessions.remove(removed)
+                agentReconnectBindingsPending.remove(removed)
+                automaticSessionStarts.remove(removed)
             }
             sessionStateLedger.retain(Set(newIDs))
             sessionRegistry.syncActiveSessions(activeSessions)
@@ -1375,12 +1447,17 @@ struct ContentView: View {
             presentQueuedShareForSelectedHostIfClear(reason: "active-sessions")
         }
         .onChange(of: selectedItem) { oldValue, newValue in
+            if newValue == .settings, oldValue != .settings,
+               SettingsSection.legacyDestination(for: oldValue) == nil {
+                settingsReturnItem = oldValue
+            }
             // The tunnels page left the sidebar: its pages are artifact tabs.
             if newValue == .tunnels {
                 selectedItem = .artifacts
                 return
             }
             if let section = SettingsSection.legacyDestination(for: newValue) {
+                if oldValue != .settings { settingsReturnItem = oldValue }
                 settingsSection = section
                 selectedItem = .settings
                 reconcileCompactPresentation(with: .settings)
@@ -1466,6 +1543,7 @@ struct ContentView: View {
             continuationLifecycleObserver
             hostAccessAdmissionPresenter
             hostAdmissionFailurePresenter
+            automaticAgentNotificationPermissionObserver
         }
         .overlay {
             if let continuationOverlay {
@@ -1500,33 +1578,36 @@ struct ContentView: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if let banner = continuityFailureBanner {
+            #if DEBUG
+            let displayedBanner = continuityFailureBanner
+                ?? (ProcessInfo.processInfo.environment["TESSERA_CHROME_SWEEP_SURFACE"] == "failure-banner"
+                    ? ContinuityFailureBanner(source: .incoming, message: "Capture fixture: continuation failed.") : nil)
+            #else
+            let displayedBanner = continuityFailureBanner
+            #endif
+            if let banner = displayedBanner {
                 Button {
                     continuityFailureDismissTask?.cancel()
                     continuityFailureBanner = nil
                 } label: {
                     // Styled like the app's other transient banners
-                    // (PaneCommandToast, sync-offline capsule): mono type on
+                    // (PaneCommandToast, sync-offline capsule): system type on
                     // DesignTokens surfaces, amber accent for the failure.
                     VStack(alignment: .leading, spacing: 2) {
                         Text(banner.title)
-                            .font(Typography.tesseraMono(size: 13, weight: .medium))
+                            .font(Typography.ui(size: 13, weight: .medium))
                             .foregroundStyle(T.fg)
                         Text(banner.message)
-                            .font(Typography.tesseraMono(size: 11))
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(T.fgMuted)
                     }
                     .multilineTextAlignment(.leading)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(T.panelBg)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(T.amber.opacity(0.55), lineWidth: 1)
-                            )
-                    )
+                    .floatingGlass(appearance.chromeMaterial, tint: T.sidebarBg, solidFill: T.chromeSolidBg,
+                                   in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(T.amber.opacity(0.55), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .padding(.bottom, 18)
@@ -1715,13 +1796,13 @@ struct ContentView: View {
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
             .alert(
-                "couldn't save host",
+                "Couldn't Save Host",
                 isPresented: Binding(
                     get: { hostAdmissionFailureMessage != nil },
                     set: { if !$0 { hostAdmissionFailureMessage = nil } }
                 )
             ) {
-                Button("ok", role: .cancel) {}
+                Button("Ok", role: .cancel) {}
             } message: {
                 Text(hostAdmissionFailureMessage ?? "")
             }
@@ -1755,6 +1836,16 @@ struct ContentView: View {
     private var contentWithAppLifecycle: some View {
         presentedContent
         .onAppear {
+            #if DEBUG
+            if ReadingPlaceShellFixture.isEnabled {
+                didEvaluateStartupRestore = true
+                onboarding.phase = .inactive
+                appearance.agentCenterEnabled = true
+                selectedItem = .artifacts
+                compactPresentation.tab = .artifacts
+                return
+            }
+            #endif
             recoverAbandonedContinuationDraftIfNeeded()
             #if DEBUG
             prepareContinuityHarnessSavedHostIfNeeded()
@@ -1806,7 +1897,7 @@ struct ContentView: View {
         }
         .sheet(isPresented: $bootstrapAgentNotificationDenied) {
             NotificationPermissionDenialSheet(
-                detail: String(localized: "Tessera can't notify you when an off-screen agent finishes or needs input while the app is backgrounded. Turn notifications on in Settings, then come back.")
+                detail: String(localized: "Tessera can't notify you when an off-screen agent finishes, fails or needs input while the app is backgrounded. Turn notifications on in Settings, then come back.")
             )
         }
         .onChange(of: appLockController.isLocked) { _, isLocked in
@@ -1907,7 +1998,12 @@ struct ContentView: View {
             )
         }
         .onChange(of: restorePrompt == nil) { _, cleared in
-            if cleared { maybeBeginOnboarding() }
+            if cleared {
+                #if DEBUG
+                startFixtureConnectionsIfReady()
+                #endif
+                maybeBeginOnboarding()
+            }
         }
         .onChange(of: onboarding.phase) { _, newPhase in
             // The add-host spotlight needs the host list on screen, so drop
@@ -1975,6 +2071,31 @@ struct ContentView: View {
 
     var body: some View {
         contentWithAppLifecycle
+        .task {
+            let wake = ConnectivityRetryWake.shared
+            while !Task.isCancelled {
+                let observed = wake.generation
+                guard await wake.sleep(seconds: nil, unlessSignalledSince: observed) == .signalled else { break }
+                runSessionReconnects()
+            }
+        }
+        .onChange(of: readerAgentModel.reconnectSessionIDs, initial: true) { _, ids in
+            refreshAgentReconnectSessions(ids)
+            runSessionReconnects()
+        }
+        .onChange(of: reconnectableSessionIDs, initial: true) { _, _ in runSessionReconnects() }
+        .onChange(of: foregroundRestoreCohort.map(\.liveSessionID)) { _, _ in runSessionReconnects() }
+        .onChange(of: hasInactivePreservedRestoreSnapshots) { _, _ in runSessionReconnects() }
+        .onChange(of: appPhase.isActive) { _, _ in
+            sessionReconnectAdmissionWake.signal(reason: "app-phase-changed")
+            runSessionReconnects()
+        }
+        .onChange(of: appLockController.isLocked) { _, _ in
+            sessionReconnectAdmissionWake.signal(reason: "lock-changed")
+            runSessionReconnects()
+        }
+        .onChange(of: restorePrompt?.id) { _, _ in runSessionReconnects() }
+        .stackBoundary()
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
             Task { await agentCenterV2.handleMemoryWarning() }
         }
@@ -2030,14 +2151,17 @@ struct ContentView: View {
                 let previous = host.portForwardRulesData
                 let rules = RuleCodec.decode(previous)
                 guard PortForwarding.PortForwardRuleValidator.validate(rule, against: rules) == nil else {
-                    throw FileBridgeError.remoteOperationFailed(String(localized: "this forwarding rule conflicts with an existing rule"))
+                    throw FileBridgeError.remoteOperationFailed(String(localized: "This forwarding rule conflicts with an existing rule"))
                 }
                 host.setPortForwardRules(rules + [rule])
                 do { try modelContext.save() }
                 catch { host.portForwardRulesData = previous; throw error }
             }
-            agentCenterV2.onAgentEditObserved = { hostID, absolutePath in
-                artifactsStore.agentEditObserved(hostID: hostID, absolutePath: absolutePath)
+            agentCenterV2.onChangesetAgentTurnEnded = { hostID in
+                artifactsStore.changesetAgentTurnEnded(hostID: hostID)
+            }
+            agentCenterV2.onAgentEditObserved = { hostID, absolutePath, editedAtMillis in
+                artifactsStore.agentEditObserved(hostID: hostID, absolutePath: absolutePath, editedAtMillis: editedAtMillis)
             }
             agentCenterV2.configureSpeech(controller: dictationController)
             agentCenterV2.onUploadAttachment = { binding, url in
@@ -2092,6 +2216,10 @@ struct ContentView: View {
                 revealAgentCenterOnSelectedThread()
             }
             agentCenterV2.onRevealThread = { _ in
+                if selectedItem != .agents {
+                    agentCenterReturnItem = selectedItem
+                    agentCenterReturnTab = compactPresentation.tab
+                }
                 // The attention chip's row, or its fallback when the agent's
                 // terminal is no longer live. The coordinator has already
                 // selected the thread.
@@ -2159,8 +2287,8 @@ struct ContentView: View {
         }
         .alert(
             uploadCompletionMessage == nil
-                ? String(localized: "upload failed")
-                : String(localized: "upload complete"),
+                ? String(localized: "Upload failed")
+                : String(localized: "Upload complete"),
             isPresented: Binding(
                 get: { uploadFailureMessage != nil || uploadCompletionMessage != nil },
                 set: {
@@ -2171,7 +2299,7 @@ struct ContentView: View {
                 }
             )
         ) {
-            Button("ok", role: .cancel) {}
+            Button("Ok", role: .cancel) {}
         } message: {
             Text(uploadCompletionMessage ?? uploadFailureMessage ?? "")
         }
@@ -2224,6 +2352,7 @@ struct ContentView: View {
                     attemptMoshJumpFallback(liveSessionID: event.liveSessionID)
                     attemptMoshServerLossReconnect(liveSessionID: event.liveSessionID)
                 }
+                updateSessionReconnect(from: event)
             }
             updateContinuationOverlay(for: event)
             // A replay changes nothing below; the inputs these read besides
@@ -2592,7 +2721,7 @@ struct ContentView: View {
                 snapshots: requests.map(\.grantSnapshot),
                 authenticating: {
                     guard case .authenticated = await BiometricGate.evaluate(
-                        reason: String(localized: "Install the paired device key")
+                        reason: String(localized: "Install the Paired Device Key")
                     ) else { throw CancellationError() }
                     try Task.checkCancellation()
                     guard crossDevicePairingCoordinator.isMutationAuthorized(by: mutationFence),
@@ -2704,6 +2833,65 @@ struct ContentView: View {
         }
     }
 
+    /// A discovered conversation or a root-tab visit remains useful even if
+    /// its row/tab goes away while onboarding, a sheet or backgrounding delays us.
+    private var automaticAgentNotificationPermissionObserver: some View {
+        Color.clear
+            .onChange(of: currentAgentPermissionTrigger, initial: true) { _, trigger in
+                if trigger != .none { automaticAgentPermissionTrigger = trigger }
+            }
+            .task(id: automaticAgentPermissionTrigger != .none && scenePhase == .active
+                  && appearance.agentCenterEnabled && appearance.agentCenterNotificationsEnabled) {
+                guard automaticAgentPermissionTrigger != .none, scenePhase == .active,
+                      appearance.agentCenterEnabled, appearance.agentCenterNotificationsEnabled else { return }
+                // Descendant sheets and UIKit pickers are not all shell state.
+                // Poll only while a trigger is pending, including their dismissal
+                // transitions, without consuming the receipt while blocked.
+                while !Task.isCancelled && !appearance.agentNotificationPermissionAutoAsked {
+                    if automaticAgentPermissionEligible {
+                        let outcome = await bellController.requestPermission(beforeAsking: {
+                            guard !Task.isCancelled, automaticAgentPermissionEligible else { return false }
+                            return AgentNotificationPermissionReceipt().claim()
+                        })
+                        if outcome.status != .notDetermined || outcome.prompted { return }
+                    }
+                    do { try await Task.sleep(for: .milliseconds(500)) }
+                    catch { return }
+                }
+            }
+    }
+
+    private var currentAgentPermissionTrigger: AgentNotificationPermissionTrigger {
+        guard appearance.agentCenterEnabled else { return .none }
+        let agentsVisible = isPhone
+            ? compactPresentation.tab == .agents && !isCompactOverlaySelected
+            : selectedItem == .agents
+        if agentsVisible { return .agentsTab }
+        return agentCenterV2.hasDiscoveredAgent ? .firstAgent : .none
+    }
+
+    private var automaticAgentPermissionEligible: Bool {
+        // Any presented controller covers descendant Settings/host/file sheets,
+        // popovers and system pickers as well as the shell-owned blockers.
+        let modalPresented = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .contains { !$0.isHidden && $0.rootViewController?.presentedViewController != nil }
+        return AgentNotificationPermissionPolicy.shouldAsk(
+            enabled: appearance.agentCenterEnabled,
+            notificationsEnabled: appearance.agentCenterNotificationsEnabled,
+            // BellController checks the real OS status before this final,
+            // synchronous eligibility check and receipt claim.
+            permission: .notDetermined,
+            alreadyAutoAsked: appearance.agentNotificationPermissionAutoAsked,
+            appActive: scenePhase == .active && UIApplication.shared.applicationState == .active,
+            blockingUIVisible: artifactPresentationObscured || bootstrapAgentNotificationDenied
+                || modalPresented
+                || UserDefaults.standard.bool(forKey: BootstrapNotificationPermissionDeferral.pendingKey),
+            trigger: automaticAgentPermissionTrigger
+        )
+    }
+
     private func requestBootstrapAgentNotificationPermission() async {
         guard appearance.agentCenterEnabled, appearance.agentCenterNotificationsEnabled else { return }
         if await bellController.requestPermission().deniedBeforeAsking {
@@ -2752,7 +2940,7 @@ struct ContentView: View {
                 through: activity,
                 for: host,
                 authorizationHostID: draft.descriptor.hostID,
-                peerDeviceName: String(localized: "your other device"),
+                peerDeviceName: String(localized: "Your other device"),
                 in: modelContext,
                 defaultKeyUseOwnerAuthentication: appearance.requireBiometricForKeyUse
             )
@@ -2894,14 +3082,17 @@ struct ContentView: View {
                         session: sshSession,
                         liveSessionID: live.id,
                         isActive: isSelected,
+                        waitForConnectAdmission: connectAdmission(for: live.id),
                         reconnectingElsewhere: foregroundRestoreCohort.count(
                             where: { $0.liveSessionID != live.id }
                         ),
                         onUserClosedSession: {
+                            clearSessionReconnect(live.id)
                             retireForegroundRestoreCohortEntry(
                                 live.id,
                                 reason: "user-closed"
                             )
+                            if sshSession.reconnectFailure != nil { removeEndedSession(live.id) }
                         },
                         onToggleSidebar: {
                             withAnimation {
@@ -2942,12 +3133,7 @@ struct ContentView: View {
                             }
                         },
                         onSessionEnded: {
-                            let wasSelected = selectedItem == .session(live.id)
-                            activeSessions.removeAll { $0.id == live.id }
-                            if wasSelected {
-                                selectedItem = nil
-                                sidebarVisible = true
-                            }
+                            removeEndedSession(live.id)
                         },
                         onSelectSession: { id in
                             selectSession(id)
@@ -2970,10 +3156,12 @@ struct ContentView: View {
                         session: moshSession,
                         liveSessionID: live.id,
                         isActive: isSelected,
+                        waitForConnectAdmission: connectAdmission(for: live.id),
                         reconnectingElsewhere: foregroundRestoreCohort.count(
                             where: { $0.liveSessionID != live.id }
                         ),
                         onUserClosedSession: {
+                            clearSessionReconnect(live.id)
                             retireForegroundRestoreCohortEntry(
                                 live.id,
                                 reason: "user-closed"
@@ -3013,12 +3201,7 @@ struct ContentView: View {
                             }
                         },
                         onSessionEnded: {
-                            let wasSelected = selectedItem == .session(live.id)
-                            activeSessions.removeAll { $0.id == live.id }
-                            if wasSelected {
-                                selectedItem = nil
-                                sidebarVisible = true
-                            }
+                            removeEndedSession(live.id)
                         },
                         onSelectSession: { id in
                             selectSession(id)
@@ -3060,9 +3243,13 @@ struct ContentView: View {
                             // empty embedded sidebar here avoids duplicating
                             // it while preserving V2's 300pt list + detail.
                             AgentCenterV2RootView(
-                                model: agentCenterV2.presentation,
-                                includesNavigationSidebar: false
+                                model: readerAgentModel,
+                                includesNavigationSidebar: false,
+                                onNarrowComposition: { agentCenterUsesSplitStrip = !$0 },
+                                onReaderLayoutChange: updateAgentSurfaceDemand
                             ) { EmptyView() }
+                            .environment(\.agentCenterRevealSidebar,
+                                         effectiveRegularSidebarVisible ? nil : DuoSwitcherAction(revealSidebar))
                         } else if isPhone {
                             Color.clear
                         } else {
@@ -3072,10 +3259,12 @@ struct ContentView: View {
                         if isPhone {
                             Color.clear
                         } else {
-                            ArtifactsRootView()
+                            readerArtifactsRoot
                                 .environment(\.artifactSurfaceVisible, selectedItem == .artifacts)
                                 .environment(\.artifactsRevealSidebar,
                                              effectiveRegularSidebarVisible ? nil : DuoSwitcherAction(revealSidebar))
+                                .environment(\.artifactsHideSidebar,
+                                             effectiveRegularSidebarVisible ? DuoSwitcherAction(collapseSidebar) : nil)
                         }
                     case .settings, .keys, .knownHosts, .tunnels:
                         if isPhone {
@@ -3088,10 +3277,13 @@ struct ContentView: View {
                     }
                 }
                 .allowsHitTesting(!showsHostsSplitOverlay || selectedHostsHostID != nil)
-                .padding(.leading, !isPhone && effectiveRegularSidebarVisible ? SessionSidebar.width : 0)
+                .modifier(SidebarUnderlay(width: !isPhone && effectiveRegularSidebarVisible ? SessionSidebar.width : 0,
+                                            glass: appearance.chromeMaterial.resolved == .liquidGlass,
+                                            mirrors: SidebarUnderlayLayout.mirrors(selectedItem)))
                 // The strip for the floating show-sidebar button. The
-                // artifacts browser leads its address bar with it instead.
-                .padding(.top, !isPhone && !sidebarVisible && selectedItem != .artifacts ? 50 : 0)
+                // artifacts address bar and Agent Center's thread list
+                // header lead with it instead.
+                .padding(.top, !isPhone && !sidebarVisible && !pageLeadsSidebarReveal ? 50 : 0)
             }
         }
     }
@@ -3197,7 +3389,6 @@ struct ContentView: View {
                 }
             },
             onSave: {
-                try? modelContext.save()
                 if let draft = continuationDraft, draft.rootHostID == host.id {
                     guard startContinuationConnection(
                         to: host,
@@ -3212,13 +3403,13 @@ struct ContentView: View {
             },
             onDelete: { dismissEditor(host: host, deleteIfDraft: false, force: true) },
             continuationSourceLabel: continuationDraft?.rootHostID == host.id
-                ? String(localized: "your other device") : nil,
+                ? String(localized: "Your other device") : nil,
             continuationAction: continuationDraft?.rootHostID == host.id
                 ? continuationDraft?.descriptor.continuationAction : nil,
             continuationTmuxSessionName: continuationDraft?.rootHostID == host.id
                 ? continuationDraft?.descriptor.tmuxSessionName : nil,
             compactPrimaryTitle: continuationDraft?.rootHostID == host.id
-                ? "add & connect" : "save",
+                ? "Add & Connect" : "Save",
             onAuthorizeFromPeer: continuationEnrollmentAction(for: host)
         )
     }
@@ -3262,6 +3453,12 @@ struct ContentView: View {
         return false
     }
 
+    /// Pages whose own top row leads with show sidebar while it is hidden, in
+    /// place of the shell's floating button and the strip it needs.
+    private var pageLeadsSidebarReveal: Bool {
+        selectedItem == .artifacts || (selectedItem == .agents && appearance.agentCenterEnabled)
+    }
+
     /// Hides the sidebar (backs the in-panel `‹` button).
     private func collapseSidebar() {
         withAnimation(.easeInOut(duration: 0.24)) {
@@ -3299,7 +3496,7 @@ struct ContentView: View {
                 )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("show sidebar")
+        .accessibilityLabel("Show Sidebar")
         .padding(.leading, 14)
         .padding(.top, 14)
     }
@@ -3368,6 +3565,7 @@ struct ContentView: View {
             // this host stay: dependents must fail closed ("jump host no
             // longer exists"), never silently connect direct.
             HostJumpChainResolver.removeOutgoingLink(for: host.id, in: modelContext)
+            try? HostAgentForwardingSettings.remove(for: host.id, in: modelContext)
             modelContext.delete(host)
             try? modelContext.save()
         }
@@ -3387,6 +3585,7 @@ struct ContentView: View {
     /// session; endpoint, identity, key metadata, and global policy are fetched
     /// again immediately before authentication.
     private func configureCurrentSSHAuthenticationPolicy() {
+        SSHAgentDeviceStore.shared.configure(modelContext)
         let context = modelContext
         let preferences = appearance
         SSHAuthenticationPolicyStore.shared.configureCurrentPolicyProvider {
@@ -4376,7 +4575,7 @@ struct ContentView: View {
             return try modelContext.fetchCount(FetchDescriptor<PersistedHost>())
         } catch {
             hostAdmissionFailureMessage = String(
-                localized: "tessera could not read saved hosts. nothing was changed; try again.",
+                localized: "Tessera could not read saved hosts. Nothing was changed; try again.",
                 comment: "Saved-host count could not be read, so admission was blocked"
             )
             DiagnosticLogStore.appendApp(
@@ -4464,7 +4663,11 @@ struct ContentView: View {
     /// the `hasSeenWelcome` + zero-hosts conditions, so this is safe to call on
     /// every appearance.
     private func maybeBeginOnboarding() {
-        // The 0.4.1 card waits behind app lock and a restore prompt, as the
+        #if DEBUG
+        if ReadingPlaceShellFixture.isEnabled { onboarding.phase = .inactive; return }
+        #endif
+
+        // The 0.4.2 card waits behind app lock and a restore prompt, as the
         // welcome waits behind the setup sheet; each re-runs this on clearing.
         guard !appLockController.isLocked, restorePrompt == nil else { return }
         #if DEBUG
@@ -4544,7 +4747,38 @@ struct ContentView: View {
     }
     #endif
 
+    #if DEBUG
+    private func startFixtureConnectionsIfReady() {
+        guard didEvaluateStartupRestore, !appLockController.isLocked, restorePrompt == nil else { return }
+        for (config, hostID) in FixtureConnectDebugLaunch.claimConnections() {
+            guard let host = fetchHost(hostID) else {
+                FixtureConnectDebugLaunch.log(config, result: "error:host-missing")
+                continue
+            }
+            if let existing = activeSessions.first(where: {
+                $0.persistedHostID == hostID && isReusableLiveSession($0)
+            }) {
+                selectedItem = .session(existing.id)
+                sidebarVisible = false
+                showEdges.explicitOpen(existing.id)
+                FixtureConnectDebugLaunch.log(config, result: "skipped")
+                continue
+            }
+            // The landing tiles, sidebar and host editor all use this exact entry point.
+            let started = connect(to: host) != nil
+            FixtureConnectDebugLaunch.log(config, result: started ? "started" : "error:connect-rejected")
+        }
+    }
+    #endif
+
     private func attemptStartupRestoreIfReady() {
+        #if DEBUG
+        defer { startFixtureConnectionsIfReady() }
+        #endif
+        #if DEBUG
+        if ReadingPlaceShellFixture.isEnabled { didEvaluateStartupRestore = true; return }
+        #endif
+
         logRestoreDiag(
             "startup-restore-check didEvaluate=\(didEvaluateStartupRestore) locked=\(appLockController.isLocked) activeCount=\(activeSessions.count) policy=\(effectiveSessionRestorePolicy.rawValue)"
         )
@@ -4722,8 +4956,10 @@ struct ContentView: View {
 
     private func skipPreviousConnections() {
         logRestoreDiag("restore-prompt-not-now clear-store")
+        let declined = restorePrompt?.document.sessions.map(\.liveSessionID) ?? []
+        declined.forEach(clearSessionReconnect)
         retireForegroundRestoreCohortEntries(
-            restorePrompt?.document.sessions.map(\.liveSessionID) ?? [],
+            declined,
             reason: "prompt-not-now"
         )
         restorePrompt = nil
@@ -4837,6 +5073,14 @@ struct ContentView: View {
                     sidebarVisible = true
                 }
                 continue
+            }
+
+            for counterpart in corpses where agentReconnectSessions.contains(counterpart.id) {
+                holdAgentReconnectBinding(for: live.id)
+            }
+            if !preserveSnapshotLiveIDs {
+                sessionReconnectAttempts[live.id] = 0
+                automaticSessionStarts.insert(live.id)
             }
 
             let sourceIDs = resolved.sourceSnapshotIDs.map(shortID).joined(separator: ",")
@@ -6032,7 +6276,10 @@ struct ContentView: View {
                 HostJumpChainResolver.removeOutgoingLink(for: hostID, in: modelContext)
             }
             for hostID in insertedIDs {
-                if let host = fetchHost(hostID) { modelContext.delete(host) }
+                if let host = fetchHost(hostID) {
+                try? HostAgentForwardingSettings.remove(for: host.id, in: modelContext)
+                modelContext.delete(host)
+            }
             }
             try? modelContext.save()
             continuationDraft = nil
@@ -6241,6 +6488,7 @@ struct ContentView: View {
         }
         for hostID in draft.insertedHostIDs {
             if let host = fetchHost(hostID) {
+                try? HostAgentForwardingSettings.remove(for: host.id, in: modelContext)
                 modelContext.delete(host)
             }
         }
@@ -6280,6 +6528,7 @@ struct ContentView: View {
             )
         }
         for host in fetchHosts() where hostIDs.contains(host.id) {
+            try? HostAgentForwardingSettings.remove(for: host.id, in: modelContext)
             modelContext.delete(host)
         }
 
@@ -6520,9 +6769,204 @@ struct ContentView: View {
         if agentCenterReturnItem == .session(oldID) {
             agentCenterReturnItem = .session(newID)
         }
+        if agentReconnectSessions.contains(oldID) {
+            holdAgentReconnectBinding(for: newID)
+        }
         if artifactsReturnItem == .session(oldID) {
             artifactsReturnItem = .session(newID)
         }
+    }
+
+    private var agentReconnectSurfaceVisible: Bool {
+        guard appearance.agentCenterEnabled else { return false }
+        return isPhone
+            ? compactPresentation.tab == .agents && !isCompactOverlaySelected
+            : selectedItem == .agents
+    }
+
+    private var reconnectableSessionIDs: Set<UUID> {
+        var ids = agentReconnectSurfaceVisible ? agentReconnectSessions : []
+        if case .session(let id) = selectedItem { ids.insert(id) }
+        return ids
+    }
+
+    private func refreshAgentReconnectSessions(_ current: Set<UUID>) {
+        let liveIDs = Set(activeSessions.map(\.id))
+        let connectedIDs = Set(activeSessions.filter { sharedState(of: $0) == .connected }.map(\.id))
+        agentReconnectBindingsPending.subtract(current)
+        // Binding invalidation takes the rows away just as the transport
+        // needs them. Keep those exact IDs across an outage, never a route.
+        agentReconnectSessions = current.union(agentReconnectSessions.subtracting(connectedIDs))
+            .union(agentReconnectBindingsPending)
+            .intersection(liveIDs)
+    }
+
+    private func holdAgentReconnectBinding(for id: UUID) {
+        agentReconnectBindingsPending.insert(id)
+        agentReconnectSessions.insert(id)
+    }
+
+    private func removeEndedSession(_ id: UUID) {
+        clearSessionReconnect(id)
+        activeSessions.removeAll { $0.id == id }
+        if selectedItem == .session(id) {
+            selectedItem = nil
+            sidebarVisible = true
+        }
+    }
+
+    private func clearSessionReconnect(_ id: UUID) {
+        sessionReconnectTimers.removeValue(forKey: id)?.cancel()
+        sessionReconnectWaits.removeValue(forKey: id)
+        sessionReconnectAttempts.removeValue(forKey: id)
+    }
+
+    private func updateSessionReconnect(from event: RestoreStateEvent) {
+        guard let live = activeSessions.first(where: { $0.id == event.liveSessionID }),
+              (live.session.terminalSession as AnyObject) === event.source else { return }
+        let id = live.id
+        switch event.state {
+        case .connected:
+            let used = sessionReconnectAttempts[id, default: 0]
+            clearSessionReconnect(id)
+            sessionReconnectAttempts[id] = used
+            return
+        case .failed, .disconnected:
+            break
+        case .idle, .connecting:
+            return
+        }
+        let observed: ConnectivityRetryWake.Snapshot?
+        let delay: TimeInterval?
+        switch live.session {
+        case .ssh(let session):
+            observed = session.reconnectFailure?.wake
+            if session.reconnectFailure?.wasHealthy == true { sessionReconnectAttempts[id] = 0 }
+            if let used = sessionReconnectAttempts[id], SessionRetryPolicy.permitsAttempt(used + 1) {
+                delay = SessionRetryPolicy.retryDelaySeconds(attempt: used + 1)
+            } else {
+                delay = nil
+            }
+        case .mosh(let session):
+            // Bootstrap already spent Mosh's transport-specific retry budget.
+            observed = session.reconnectFailure
+            delay = nil
+        }
+        guard let observed else {
+            clearSessionReconnect(id)
+            return
+        }
+
+        let deadline = delay.map { ContinuousClock.now.advanced(by: .seconds($0)) }
+        sessionReconnectWaits[id] = SessionReconnectWait(observed: observed, deadline: deadline)
+        sessionReconnectTimers.removeValue(forKey: id)?.cancel()
+        if let deadline {
+            sessionReconnectTimers[id] = Task { @MainActor in
+                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+                guard !Task.isCancelled else { return }
+                sessionReconnectTimers.removeValue(forKey: id)
+                runSessionReconnects()
+            }
+        }
+        runSessionReconnects()
+    }
+
+    private func runSessionReconnects() {
+        guard !sessionReconnectWaits.isEmpty, appPhase.isActive, !appLockController.isLocked,
+              !foregroundRestoreEvaluating, restorePrompt == nil else { return }
+        // The foreground edge seeds the cohort before a retry can own a tab.
+        guard !hasInactivePreservedRestoreSnapshots || foregroundRestoreWindowOpenedAt != nil else { return }
+        let inUse = reconnectableSessionIDs
+        let restoring = Set(foregroundRestoreCohort.map(\.liveSessionID))
+        let wake = ConnectivityRetryWake.shared.snapshot
+        for id in sessionReconnectWaits.keys.sorted(by: { $0.uuidString < $1.uuidString }) {
+            guard !restoring.contains(id), let wait = sessionReconnectWaits[id],
+                  let reason = wait.reason(now: .now, current: wake,
+                                           inUse: inUse.contains(id), foreground: appPhase.isActive,
+                                           locked: appLockController.isLocked),
+                  let index = activeSessions.firstIndex(where: { $0.id == id }),
+                  !isReusableLiveSession(activeSessions[index]) else { continue }
+            rebuildForNetworkRecovery(
+                at: index, used: sessionReconnectAttempts[id], wait: wait, reason: reason
+            )
+        }
+    }
+
+    private func rebuildForNetworkRecovery(at index: Int, used: Int?, wait: SessionReconnectWait, reason: String) {
+        let old = activeSessions[index]
+        // Hosts may have opened the same singleton while its old tab was
+        // parked. A custom command or a different pin is a separate session.
+        if let alive = activeSessions.first(where: { candidate in
+            guard candidate.id != old.id, candidate.hostKey == old.hostKey,
+                  candidate.launchMode == old.launchMode, isReusableLiveSession(candidate) else { return false }
+            switch old.launchMode {
+            case .autoTmux:
+                return ContinuationTmuxReusePolicy.mayReuseAutoTmuxSession(
+                    requestedSessionName: old.pinnedSessionName, activeSessionName: candidate.pinnedSessionName
+                )
+            case .pinnedTmux:
+                return old.pinnedSessionName != nil && old.pinnedSessionName == candidate.pinnedSessionName
+            case .customCommand:
+                return false
+            }
+        }) {
+            clearSessionReconnect(old.id)
+            activeSessions.remove(at: index)
+            transferSessionReferences(from: old.id, to: alive.id)
+            return
+        }
+
+        func recoveryHost(_ host: Host) -> Host {
+            guard old.effectiveLaunchMode == .autoTmux, let name = old.pinnedSessionName,
+                  MoshBootstrap.isShellSafeSessionName(name) else { return host }
+            var host = host
+            host.networkRecoveryTmuxSessionName = name
+            return host
+        }
+
+        let session: Session
+        switch old.session {
+        case .ssh(let ssh):
+            guard ssh.reconnectFailure?.wake == wait.observed else { return }
+            session = .ssh(SSHSession(host: recoveryHost(ssh.host), requireBiometric: ssh.requireBiometric,
+                                      isSecureEnclave: ssh.isSecureEnclave))
+        case .mosh(let mosh):
+            guard mosh.reconnectFailure == wait.observed else { return }
+            session = .mosh(mosh.replacementAfterNetworkFailure(host: recoveryHost(mosh.host)))
+        }
+        let replacement = LiveSession(
+            session: session, hostName: old.hostName, persistedHostID: old.persistedHostID,
+            hostKey: old.hostKey, launchMode: old.launchMode, effectiveLaunchMode: old.effectiveLaunchMode,
+            pinnedSessionName: old.pinnedSessionName, createdAt: old.createdAt
+        )
+        clearSessionReconnect(old.id)
+        if let used { sessionReconnectAttempts[replacement.id] = wait.deadline == nil ? used : used + 1 }
+        automaticSessionStarts.insert(replacement.id)
+        activeSessions[index] = replacement
+        transferSessionReferences(from: old.id, to: replacement.id)
+        if reason != "backoff-elapsed" {
+            DiagnosticLogStore.appendSSH("session_reconnect_network_wake reason=\(reason)")
+        }
+        let admission = selectedItem == .session(replacement.id) ? "terminal-presented" : "agent-center-in-use"
+        DiagnosticLogStore.appendSSH("session_reconnect_resumed reason=\(admission)")
+    }
+
+    /// Automatic starts (restore, network recovery) wait for the app to be
+    /// active and unlocked; a user-started session connects at once.
+    private func connectAdmission(for id: UUID) -> (@MainActor () async -> Bool)? {
+        guard automaticSessionStarts.contains(id) else { return nil }
+        let admit: @MainActor () async -> Bool = { await awaitAutomaticSessionStart() }
+        return admit
+    }
+
+    private func awaitAutomaticSessionStart() async -> Bool {
+        let wake = sessionReconnectAdmissionWake
+        while appLockController.isLocked || !appPhase.isActive {
+            guard await wake.sleep(seconds: nil, unlessSignalledSince: wake.generation) == .signalled else {
+                return false
+            }
+        }
+        return !Task.isCancelled
     }
 
     @discardableResult
@@ -6617,7 +7061,7 @@ struct ContentView: View {
                 from: continuationDescriptor,
                 for: hostDTO
             )
-            hostDTO.continuationPeerLabel = String(localized: "your other device")
+            hostDTO.continuationPeerLabel = String(localized: "Your other device")
         }
         // Nearby bootstrap fingerprints are absent by default. When the sender
         // opts into trusted host keys, exact non-conflicting records are
@@ -6861,6 +7305,11 @@ struct ContentView: View {
         } else {
             agentCenterReturnItem = selectedItem
             agentCenterReturnTab = compactPresentation.tab
+            if case .session(let sessionID) = selectedItem,
+               let thread = agentCenterV2.focusedPaneThread(sessionID: sessionID),
+               agentCenterV2.openPaneThread(sessionID: sessionID, paneID: thread.binding.paneID.flatMap(Int.init)) {
+                return
+            }
             selectedItem = .agents
             // Arrive collapsed so the thread list and conversation get the
             // whole width. Every route here is a deliberate "show me Agent
@@ -6889,10 +7338,10 @@ struct ContentView: View {
     }
 
     private var artifactOpenAction: OpenArtifactAction {
-        OpenArtifactAction { request in
-            artifactsStore.syncHosts(artifactsHostDirectory)
+        artifactOpener.update { [artifactsStore, directory = artifactsHostDirectory, present = artifactPresenter] request in
+            artifactsStore.syncHosts(directory)
             guard let tabID = artifactsStore.open(request) else { return }
-            showArtifact(tabID: tabID, hostID: request.hostID)
+            present(tabID, request.hostID)
         }
     }
 
@@ -6900,33 +7349,50 @@ struct ContentView: View {
     /// host and the shell lays the context out; otherwise the artifacts
     /// section.
     private func showArtifact(tabID: String, hostID: UUID?) {
+        artifactPresenter(tabID, hostID)
+    }
+
+    // Capture the routing inputs and bindings, not ContentView (which owns
+    // artifactOpener), so its stored handler cannot retain its own box.
+    private var artifactPresenter: @MainActor (String, UUID?) -> Void {
         let live = activeSessions.first { $0.id == selectedRailSessionID }
-        let destination = hostID.map {
-            DuoContextPolicy.openDestination(
-                docksContext: isRailMode || isLaptopShell, selectedSessionID: live?.id,
-                selectedHostID: live?.session.terminalSession.host.id,
-                requestHostID: $0, arrangement: duoArrangement
-            )
-        } ?? .artifacts
-        switch destination {
-        case .artifacts:
-            showArtifacts()
-        case let .context(sessionID):
-            duoContextSelections[sessionID] = .tab(tabID)
-            duoWorkspaceStates[sessionID] = DuoContextPolicy.revealingContext(
-                duoWorkspaceStates[sessionID] ?? DuoWorkspaceState()
-            )
+        return { [docksContext = isRailMode || isLaptopShell, live, duoArrangement,
+                  selections = $duoContextSelections, states = $duoWorkspaceStates,
+                  showBrowser = artifactBrowserPresenter] tabID, hostID in
+            let destination = hostID.map {
+                DuoContextPolicy.openDestination(
+                    docksContext: docksContext, selectedSessionID: live?.id,
+                    selectedHostID: live?.session.terminalSession.host.id,
+                    requestHostID: $0, arrangement: duoArrangement
+                )
+            } ?? .artifacts
+            switch destination {
+            case .artifacts:
+                showBrowser()
+            case let .context(sessionID):
+                selections.wrappedValue[sessionID] = .tab(tabID)
+                states.wrappedValue[sessionID] = DuoContextPolicy.revealingContext(
+                    states.wrappedValue[sessionID] ?? DuoWorkspaceState()
+                )
+            }
         }
     }
 
     private func showArtifacts() {
-        if selectedItem != .artifacts {
-            artifactsReturnItem = selectedItem
-            artifactsReturnTab = compactPresentation.tab
+        artifactBrowserPresenter()
+    }
+
+    private var artifactBrowserPresenter: @MainActor () -> Void {
+        { [selectedItem = $selectedItem, returnItem = $artifactsReturnItem,
+           returnTab = $artifactsReturnTab, compactPresentation = $compactPresentation, isPhone, sidebarVisible = $sidebarVisible] in
+            if selectedItem.wrappedValue != .artifacts {
+                returnItem.wrappedValue = selectedItem.wrappedValue
+                returnTab.wrappedValue = compactPresentation.wrappedValue.tab
+            }
+            selectedItem.wrappedValue = .artifacts
+            if isPhone { compactPresentation.wrappedValue.tab = .artifacts }
+            else { sidebarVisible.wrappedValue = false }
         }
-        selectedItem = .artifacts
-        if isPhone { compactPresentation.tab = .artifacts }
-        else { sidebarVisible = false }
     }
 
     private func returnFromNavigationToggle(to item: SidebarItem?, tab: CompactRootTab) {
@@ -6960,13 +7426,17 @@ struct ContentView: View {
     }
 
     /// Shows Agent Center on the thread the coordinator already selected.
-    /// Idempotent, unlike `toggleAgentCenter`.
+    /// Idempotent, unlike `toggleAgentCenter`. Like every deliberate "show me
+    /// Agent Center" route (⌘⇧A from a pane with a thread, the attention chip,
+    /// a notification), it arrives with the regular sidebar collapsed so the
+    /// list and conversation get the whole width; the reveal control brings
+    /// navigation back.
     private func revealAgentCenterOnSelectedThread() {
         selectedItem = .agents
         if isPhone {
             compactPresentation.tab = .agents
         } else {
-            sidebarVisible = true
+            sidebarVisible = false
         }
         updateAgentSurfaceDemand()
     }
@@ -6975,11 +7445,10 @@ struct ContentView: View {
         let compactAgentListVisible = isPhone
             && compactPresentation.tab == .agents
             && !isCompactOverlaySelected
-        let demanded = appearance.agentCenterEnabled
-                && (compactAgentListVisible
-                    || (!isPhone && selectedItem == .agents)
-                    || commandPalette.isOpen)
-        agentCenterV2.setSurfaceDemand(demanded)
+        let readerVisible = readerAgentModel.readerLayoutOwner != nil && (compactAgentListVisible || (!isPhone && selectedItem == .agents))
+        let demanded = appearance.agentCenterEnabled && (readerVisible || commandPalette.isOpen)
+        let detail = readerVisible && readerAgentModel.threadDetailVisible ? readerAgentModel.selectedThreadForDetail?.summary.id : nil
+        agentCenterV2.setSurfaceDemand(demanded, restoring: detail)
         if demanded {
             let names = Dictionary(fetchHosts().map { ($0.id, $0.name.isEmpty ? $0.address : $0.name) }, uniquingKeysWith: { _, latest in latest })
             Task { await agentCenterV2.updateHostDisplayLabels(names) }
@@ -7042,9 +7511,29 @@ struct ContentView: View {
     /// background — Settings is a browse page, so reveal the sidebar
     /// layout the same way a sidebar tap on Settings would.
     private func openSettings() {
+        if selectedItem != .settings { settingsReturnItem = selectedItem }
         selectedItem = .settings
         if isPhone {
             compactPresentation.tab = .settings
+        } else if settingsSection == nil {
+            settingsSection = .appearance
+        }
+        sidebarVisible = true
+    }
+
+    private func closeSettings() {
+        // A session can end or a host can be removed while Settings is open.
+        switch settingsReturnItem {
+        case .session(let id) where !activeSessions.contains(where: { $0.id == id }):
+            selectedItem = nil
+        case .host(let id) where fetchHost(id) == nil:
+            selectedItem = nil
+        case .agents where !appearance.agentCenterEnabled:
+            selectedItem = nil
+        case .settings, .keys, .knownHosts, .tunnels:
+            selectedItem = nil
+        default:
+            selectedItem = settingsReturnItem
         }
         sidebarVisible = true
     }
@@ -7198,7 +7687,7 @@ private struct SessionDuoContextPane: View {
         let hostID = live.session.terminalSession.host.id
         DuoContextPane(
             hostID: hostID,
-            extras: [DuoContextExtra(id: "files", title: "files", systemImage: "folder", content: {
+            extras: [DuoContextExtra(id: "files", title: "Files", systemImage: "folder", content: {
                 let slot = DuoContextPolicy.filesSlot(panelOpen: filesPanel?.isOpen == true,
                                                       panelBridgeConnected: panelBridgeConnected,
                                                       connectsUnprompted: filesConnectUnprompted)
@@ -7219,7 +7708,7 @@ private struct SessionDuoContextPane: View {
             })],
             fallbackExtraID: "files", selection: $selection
         )
-        .onReceive(live.session.terminalSession.sessionCommands.workingDirectoryPublisher) { directory = $0 }
+        .onReceive(live.session.terminalSession.sessionCommands.workingDirectoryPublisher) { if directory != $0 { directory = $0 } }
     }
 }
 
@@ -7307,7 +7796,7 @@ private struct CompactSessionsPage: View {
     var body: some View {
         VStack(spacing: 0) {
             DuoTitleSwitcher(identifier: "sessions-title-switcher") {
-                Text("sessions")
+                Text("Sessions")
                     .font(Typography.pageTitle)
                     .foregroundStyle(T.fg)
             }
@@ -7329,8 +7818,8 @@ private struct CompactSessionsPage: View {
     private var sessionList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                Text("active · \(activeSessions.count)")
-                    .font(Typography.tesseraMono(size: 11))
+                Text("Active · \(activeSessions.count)")
+                    .font(Typography.ui(size: 11).monospacedDigit())
                     .tracking(0.4)
                     .foregroundStyle(T.fgMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -7343,12 +7832,12 @@ private struct CompactSessionsPage: View {
                             .font(.system(size: 30, weight: .light))
                             .foregroundStyle(T.fgDim)
 
-                        Text("no active sessions")
-                            .font(Typography.tesseraMono(size: 13))
+                        Text("No active sessions")
+                            .font(Typography.ui(size: 13))
                             .foregroundStyle(T.fgMuted)
 
-                        Text("connect from Hosts; leaving a terminal keeps it running here")
-                            .font(Typography.tesseraMono(size: 11))
+                        Text("Connect from Hosts; leaving a terminal keeps it running here")
+                            .font(Typography.ui(size: 11))
                             .foregroundStyle(T.fgDim)
                             .multilineTextAlignment(.center)
                             .fixedSize(horizontal: false, vertical: true)
@@ -7436,7 +7925,7 @@ private struct CompactSessionRowBody<S: ObservableObject & TerminalSession>: Vie
 
                     VStack(alignment: .leading, spacing: 4) {
                         Text(live.displayLabel(in: allSessions))
-                            .font(Typography.tesseraMono(size: 13, weight: .medium))
+                            .font(Typography.ui(size: 13, weight: .medium))
                             .foregroundStyle(T.fg)
                             .lineLimit(1)
 
@@ -7453,7 +7942,7 @@ private struct CompactSessionRowBody<S: ObservableObject & TerminalSession>: Vie
                                     .layoutPriority(1)
                             }
                         }
-                        .font(Typography.tesseraMono(size: 11))
+                        .font(Typography.ui(size: 11).monospacedDigit())
                     }
 
                     Spacer(minLength: 8)
@@ -7486,9 +7975,9 @@ private struct CompactSessionRowBody<S: ObservableObject & TerminalSession>: Vie
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("disconnect \(live.displayLabel(in: allSessions))")
+            .accessibilityLabel("Disconnect \(live.displayLabel(in: allSessions))")
         }
-        .onReceive(session.sessionCommands.statePublisher) { sharedState = $0 }
+        .onReceive(session.sessionCommands.statePublisher) { if sharedState != $0 { sharedState = $0 } }
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(T.border)
@@ -7510,11 +7999,11 @@ private struct CompactSessionRowBody<S: ObservableObject & TerminalSession>: Vie
 
     private func stateLabel(_ state: SessionState) -> String {
         switch state {
-        case .idle: return String(localized: "idle")
-        case .connecting: return String(localized: "connecting…")
-        case .connected: return String(localized: "connected")
-        case .disconnected: return String(localized: "disconnected")
-        case .failed: return String(localized: "failed")
+        case .idle: return String(localized: "Idle")
+        case .connecting: return String(localized: "Connecting…")
+        case .connected: return String(localized: "Connected")
+        case .disconnected: return String(localized: "Disconnected")
+        case .failed: return String(localized: "Failed")
         }
     }
 
@@ -7715,7 +8204,7 @@ struct CompactNavigationTransitionHarnessView: View {
 
     private var harnessLabels: some View {
         HStack(spacing: 12) {
-            Text(usesSystemSizeClass ? "system" : (widthController.usesCompactWidth ? "compact" : "regular"))
+            Text(verbatim: usesSystemSizeClass ? "system" : (widthController.usesCompactWidth ? "compact" : "regular"))
                 .accessibilityIdentifier("compact-navigation-harness-size")
 
             Text(String(fixtureSSHSession.compactNavigationHarnessSessionTaskStartCount))
@@ -7824,4 +8313,136 @@ struct CompactOverlayHitShape: Shape {
         if let keyboardBar { path.addRect(keyboardBar) }
         return path
     }
+}
+
+/// Makes room for the regular sidebar. A Liquid Glass sidebar floats over
+/// the page: the page's background runs on underneath and iOS 26 mirrors
+/// its content edge into that strip, so the glass has content to refract
+/// and its rounded corners sit on the page rather than on the shell's black.
+/// Frosted and solid sidebars sit beside the page. One structure for every
+/// state: toggling the sidebar must not rebuild the page (a web view, a
+/// transcript's place).
+struct SidebarUnderlay: ViewModifier {
+    let width: CGFloat
+    let glass: Bool
+    /// Whether the page lays out in the leading safe area and has iOS mirror
+    /// it under the glass. Off for pages built on List, Form or
+    /// NavigationStack: UIKit-backed, they extend into a SwiftUI leading
+    /// safe area without insetting their rows, so their content would sit
+    /// under the sidebar. Those pages are padded beside it instead.
+    var mirrors = true
+    @State private var containerInsets = SidebarUnderlayLayout.Insets()
+    @State private var keyboardUp = false
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            let mirrored = glass && mirrors
+            let enabled = mirrored && width > 0
+            let restoration = SidebarUnderlayLayout.restoration(enabled: enabled, container: containerInsets,
+                                                               keyboardUp: keyboardUp)
+            content
+                .environment(\.sidebarUnderlayContainerBottom,
+                             SidebarUnderlayLayout.containerBottom(enabled: enabled, container: containerInsets))
+                .safeAreaPadding(.top, restoration.top)
+                .safeAreaPadding(.bottom, restoration.bottom)
+                .backgroundExtensionEffect(isEnabled: enabled)
+                // Remove vertical safe area at the EFFECT, then restore it at
+                // the content above. Only the leading safe-area strip remains
+                // for iOS to mirror into. Keyboard avoidance stays native.
+                .ignoresSafeArea(.container, edges: enabled ? .vertical : [])
+                .safeAreaPadding(.leading, mirrored ? width : 0)
+                .padding(.leading, mirrored ? 0 : width)
+                .background {
+                    // Outside the expansion: these are the shell's original
+                    // container insets, including in a windowed scene.
+                    GeometryReader { container in
+                        Color.clear
+                            .onChange(of: SidebarUnderlayLayout.Insets(top: container.safeAreaInsets.top,
+                                                                     bottom: container.safeAreaInsets.bottom), initial: true) { _, insets in
+                                if containerInsets != insets { containerInsets = insets }
+                            }
+                    }
+                    .ignoresSafeArea(.keyboard)
+                }
+                .background {
+                    GeometryReader { pane in
+                        Color.clear
+                            // Observe the decision, not each intermediate inset
+                            // in a keyboard animation. No scroll preferences.
+                            .onChange(of: SidebarUnderlayLayout.keyboardIsUp(containerBottom: containerInsets.bottom,
+                                                                           keyboardInclusiveBottom: pane.safeAreaInsets.bottom), initial: true) { _, up in
+                                if keyboardUp != up { keyboardUp = up }
+                            }
+                    }
+                }
+        } else {
+            content.padding(.leading, width)
+        }
+    }
+}
+
+/// Geometry policy only; scrolling does not participate in these readings.
+enum SidebarUnderlayLayout {
+    /// Artifacts and the landing page lay out in the safe area (their web
+    /// views and scroll views inset themselves), so the glass can mirror
+    /// them. Agent Center's thread List, Settings' Forms and the host
+    /// editor's Form cannot: see `SidebarUnderlay.mirrors`.
+    static func mirrors(_ selection: SidebarItem?) -> Bool {
+        switch selection {
+        case .agents, .settings, .keys, .knownHosts, .tunnels, .host: false
+        default: true
+        }
+    }
+
+    struct Insets: Equatable {
+        var top: CGFloat = 0
+        var bottom: CGFloat = 0
+    }
+
+    static func keyboardIsUp(containerBottom: CGFloat, keyboardInclusiveBottom: CGFloat) -> Bool {
+        keyboardInclusiveBottom > max(0, containerBottom) + 1
+    }
+
+    /// The container padding restored to the content. The bottom is dropped
+    /// while the keyboard is up: keyboard avoidance already clears it.
+    static func restoration(enabled: Bool, container: Insets, keyboardUp: Bool) -> Insets {
+        guard enabled else { return Insets() }
+        return Insets(top: max(0, container.top), bottom: keyboardUp ? 0 : max(0, container.bottom))
+    }
+
+    /// The shell's measured container bottom, for descendants that compare
+    /// it with their keyboard-inclusive inset. Their own keyboard-free reader
+    /// can't be trusted under the effect: with the keyboard up, iOS 27 hands
+    /// the ignored container inset back to `.ignoresSafeArea(.keyboard)`, so
+    /// the restored value depends on the OS. Nil when the underlay is off.
+    static func containerBottom(enabled: Bool, container: Insets) -> CGFloat? {
+        enabled ? max(0, container.bottom) : nil
+    }
+}
+
+private struct SidebarUnderlayContainerBottomKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var sidebarUnderlayContainerBottom: CGFloat? {
+        get { self[SidebarUnderlayContainerBottomKey.self] }
+        set { self[SidebarUnderlayContainerBottomKey.self] = newValue }
+    }
+}
+
+/// iOS 18 keeps its system tab bar; iOS 26 follows the native scroll behavior.
+private struct CompactTabBarMinimization: ViewModifier {
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26, *) {
+            content.tabBarMinimizeBehavior(.onScrollDown)
+        } else {
+            content
+        }
+    }
+}
+
+private struct AgentSidebarCollapseContext: Equatable {
+    let selection: SidebarItem?
+    let automaticallyCollapses: Bool
 }

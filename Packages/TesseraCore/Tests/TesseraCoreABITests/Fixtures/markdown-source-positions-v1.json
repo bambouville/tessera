@@ -1,0 +1,273 @@
+[
+  {
+    "name": "nested multiline lists",
+    "source": "- first\n  continued\n  - nested\n    continuation\n- second",
+    "ranges": [
+      {
+        "kind": "unorderedList",
+        "sourceStartLine": 1,
+        "sourceEndLine": 5
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 1,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 1,
+        "sourceEndLine": 2
+      },
+      {
+        "kind": "unorderedList",
+        "sourceStartLine": 3,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 3,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 3,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 5,
+        "sourceEndLine": 5
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 5,
+        "sourceEndLine": 5
+      }
+    ]
+  },
+  {
+    "name": "blockquote containing ordered and unordered lists",
+    "source": "> intro\n>\n> 3. first\n>    continued\n>    - nested\n> 4. second",
+    "ranges": [
+      {
+        "kind": "quote",
+        "sourceStartLine": 1,
+        "sourceEndLine": 6
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 1,
+        "sourceEndLine": 1
+      },
+      {
+        "kind": "orderedList",
+        "sourceStartLine": 3,
+        "sourceEndLine": 6
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 3,
+        "sourceEndLine": 5
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 3,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "unorderedList",
+        "sourceStartLine": 5,
+        "sourceEndLine": 5
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 5,
+        "sourceEndLine": 5
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 5,
+        "sourceEndLine": 5
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 6,
+        "sourceEndLine": 6
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 6,
+        "sourceEndLine": 6
+      }
+    ]
+  },
+  {
+    "name": "indented code",
+    "source": "    let one = 1\n    let two = 2\n\nparagraph",
+    "ranges": [
+      {
+        "kind": "codeBlock",
+        "sourceStartLine": 1,
+        "sourceEndLine": 2
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 4,
+        "sourceEndLine": 4
+      }
+    ]
+  },
+  {
+    "name": "fenced code thematic break setext heading",
+    "source": "```swift\nlet one = 1\nlet two = 2\n```\n\n---\n\nSetext heading\n==============",
+    "ranges": [
+      {
+        "kind": "codeBlock",
+        "sourceStartLine": 1,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "thematicBreak",
+        "sourceStartLine": 6,
+        "sourceEndLine": 6
+      },
+      {
+        "kind": "heading",
+        "sourceStartLine": 8,
+        "sourceEndLine": 9
+      }
+    ]
+  },
+  {
+    "name": "table header rows cells",
+    "source": "| Name | Value |\n| :--- | ---: |\n| 🙂 | 2 |\n| next | 3 |",
+    "ranges": [
+      {
+        "kind": "table",
+        "sourceStartLine": 1,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "tableRow",
+        "sourceStartLine": 1,
+        "sourceEndLine": 1
+      },
+      {
+        "kind": "tableCell",
+        "sourceStartLine": 1,
+        "sourceEndLine": 1
+      },
+      {
+        "kind": "tableCell",
+        "sourceStartLine": 1,
+        "sourceEndLine": 1
+      },
+      {
+        "kind": "tableRow",
+        "sourceStartLine": 3,
+        "sourceEndLine": 3
+      },
+      {
+        "kind": "tableCell",
+        "sourceStartLine": 3,
+        "sourceEndLine": 3
+      },
+      {
+        "kind": "tableCell",
+        "sourceStartLine": 3,
+        "sourceEndLine": 3
+      },
+      {
+        "kind": "tableRow",
+        "sourceStartLine": 4,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "tableCell",
+        "sourceStartLine": 4,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "tableCell",
+        "sourceStartLine": 4,
+        "sourceEndLine": 4
+      }
+    ]
+  },
+  {
+    "name": "multiline image is positioned before rendering placeholders",
+    "source": "before ![first\nsecond](image.png)\nafter\n\n# End",
+    "ranges": [
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 1,
+        "sourceEndLine": 3
+      },
+      {
+        "kind": "heading",
+        "sourceStartLine": 5,
+        "sourceEndLine": 5
+      }
+    ]
+  },
+  {
+    "name": "reference definitions stay in the full document",
+    "source": "[label][ref]\n\nparagraph\n\n[ref]: ../target.md",
+    "ranges": [
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 1,
+        "sourceEndLine": 1
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 3,
+        "sourceEndLine": 3
+      }
+    ],
+    "destinations": [
+      "../target.md"
+    ]
+  },
+  {
+    "name": "emoji and CRLF are original lines",
+    "source": "# 🙂\r\n\r\nfirst 🙂\r\nsecond\r\n\r\n- one\r\n- two\r\n",
+    "ranges": [
+      {
+        "kind": "heading",
+        "sourceStartLine": 1,
+        "sourceEndLine": 1
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 3,
+        "sourceEndLine": 4
+      },
+      {
+        "kind": "unorderedList",
+        "sourceStartLine": 6,
+        "sourceEndLine": 7
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 6,
+        "sourceEndLine": 6
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 6,
+        "sourceEndLine": 6
+      },
+      {
+        "kind": "listItem",
+        "sourceStartLine": 7,
+        "sourceEndLine": 7
+      },
+      {
+        "kind": "paragraph",
+        "sourceStartLine": 7,
+        "sourceEndLine": 7
+      }
+    ]
+  }
+]

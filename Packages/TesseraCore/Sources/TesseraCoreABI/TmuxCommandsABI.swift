@@ -26,7 +26,7 @@ private struct TmuxABIWindowCommandRequest: Codable {
     let detached: Bool?
     let printFormat: String?
     let command: String?
-    /// `selectWindow` only: the issuing client's own session. Present, it
+    /// `selectWindow` and `splitPane`: the issuing client's own session. Present, it
     /// builds the session-qualified tab switch (W2); absent, the legacy bare
     /// `-t @W` that tmux may resolve in a grouped sibling.
     let sessionId: String?
@@ -165,9 +165,16 @@ public func tesseraTmuxWindowCommand(
         command = TmuxWindowCommands.renumber(target: target)
     case .splitPane:
         guard let raw = request.paneId, let id = PaneId(wireValue: raw), let horizontal = request.horizontal,
-              request.windowId == nil, request.target == nil, request.name == nil,
+              request.target == nil, request.name == nil,
               request.detached == nil, request.printFormat == nil, request.command == nil else { return -1 }
-        command = TmuxWindowCommands.splitPane(id, horizontal: horizontal, before: request.before ?? false)
+        if let rawSession = request.sessionId {
+            guard let sessionID = tmuxSessionID(rawSession), let windowID = tmuxWindowID(request.windowId) else { return -1 }
+            command = TmuxWindowCommands.splitPane(id, horizontal: horizontal, before: request.before ?? false,
+                                                  sessionID: sessionID, windowID: windowID)
+        } else {
+            guard request.windowId == nil else { return -1 }
+            command = TmuxWindowCommands.splitPane(id, horizontal: horizontal, before: request.before ?? false)
+        }
     case .sessionGroupQuery:
         guard request.windowId == nil, request.target == nil, request.name == nil,
               request.detached == nil, request.printFormat == nil, request.command == nil else { return -1 }
@@ -175,7 +182,7 @@ public func tesseraTmuxWindowCommand(
     }
     guard let command else { return -1 }
     if request.op != .splitPane && (request.paneId != nil || request.horizontal != nil || request.before != nil) { return -1 }
-    if request.op != .selectWindow && request.sessionId != nil { return -1 }
+    if request.op != .selectWindow && request.op != .splitPane && request.sessionId != nil { return -1 }
     return SharedABI.copyOut(command, outputBytes, outputCapacity)
 }
 

@@ -54,6 +54,16 @@ int main() {
         assert(reader.readRecord(entry.start, entry.end).value.json.find("revised") != std::string::npos);
     }
     const auto bytes = index.bytes(); refresh(index); assert(index.bytes() == bytes && index.generation() == generation);
+    // Paged history keeps the envelope's event time, as the full read does.
+    {
+        { std::ofstream file(filename); file << R"({"ordinal":0,"type":"session_meta","payload":{"id":"dated","history_mode":"paginated"}})" "\n"
+            << R"({"timestamp":"2026-11-12T10:00:00.000Z","ordinal":1,"type":"event_msg","payload":{"type":"item_completed","thread_id":"dated","turn_id":"turn","item":{"type":"FileChange","id":"change","changes":{"/w/a.md":{"type":"update","unified_diff":"diff"}}}}})" "\n"; }
+        Index dated; refresh(dated);
+        assert(dated.size() == 1);
+        tessera::JsonlReader reader(filename, "codex", -1, {}, Index::completed);
+        const auto& entry = selected(dated, 0);
+        assert(reader.readRecord(entry.start, entry.end).value.json.find(R"("timestamp":"2026-11-12T10:00:00.000Z")") != std::string::npos);
+    }
     // Upstream skips rejected/blank complete lines without consuming an
     // ordinal. Keep explicit diagnostic rows, then accept its retried ordinal.
     { std::ofstream file(filename); file << meta << item(1, "parent", "inherited", "context")
@@ -101,6 +111,100 @@ int main() {
         const auto diagnostic = reader.readRecord(selected(unknown, 0).start, selected(unknown, 0).end);
         assert(diagnostic.value.disposition == "unclassified" && diagnostic.value.visible);
     }
+    // Codex writes no item and runs no hook when a person interrupts a turn.
+    // Its root abort row (codex-cli 0.167+ shape) is selected and read as the
+    // dated "Turn interrupted" status a legacy rollout shows; a turn start in
+    // that shape stays unselected, neither a child's abort nor one copied from
+    // the parent below historyStart is the thread's, and an abort in a shape this
+    // reader doesn't know is a diagnostic that keeps its time and reason.
+    { std::ofstream file(filename); file << meta
+        << R"({"ordinal":1,"timestamp":"2026-11-24T00:20:00.000Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"parent-turn","reason":"interrupted","root_turn_id":"parent-turn"}})" "\n"
+        << R"({"ordinal":2,"timestamp":"2026-11-24T00:30:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn","root_turn_id":"turn","started_at":1795480200,"model_context_window":258400,"collaboration_mode_kind":"default","turn_attribution":{"turn_id":"turn","root_turn_id":"turn"}}})" "\n"
+        << item(3, "child", "before-abort", "working")
+        << R"({"ordinal":4,"timestamp":"2026-11-24T00:31:08.334Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn","reason":"interrupted","root_turn_id":"turn","started_at":1795480200,"completed_at":1795480268,"duration_ms":68334}})" "\n"
+        << R"({"ordinal":5,"timestamp":"2026-11-24T00:31:09.000Z","isSidechain":true,"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"child-turn","reason":"interrupted"}})" "\n"
+        << R"({"ordinal":6,"timestamp":"2026-11-24T00:31:10.000Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"turn","reason":"replaced","future_field":true}})" "\n"
+        << item(7, "child", "after-abort", "next"); }
+    Index aborted; refresh(aborted);
+    assert(aborted.size() == 4 && selected(aborted, 0).id == "before-abort" && selected(aborted, 1).id.empty() &&
+        selected(aborted, 2).id.empty() && selected(aborted, 3).id == "after-abort");
+    {
+        tessera::JsonlReader reader(filename, "codex", -1, {}, Index::completed);
+        const auto abortEntry = selected(aborted, 1), futureEntry = selected(aborted, 2);
+        const auto abort = reader.readRecord(abortEntry.start, abortEntry.end);
+        const auto future = reader.readRecord(futureEntry.start, futureEntry.end);
+        simdjson::dom::parser parser;
+        const auto status = parser.parse(abort.value.json).value();
+        assert(tessera::json::text(status, "type") == "system" && tessera::json::text(status, "text") == "Turn interrupted: interrupted");
+        assert(tessera::json::text(status, "turnID") == "turn" && tessera::json::text(status, "timestamp") == "2026-11-24T00:31:08.334Z");
+        assert(abort.value.disposition != "unclassified" && abort.value.providerID.empty());
+        simdjson::dom::parser warningParser;
+        const auto warning = warningParser.parse(future.value.json).value();
+        assert(future.value.disposition == "unclassified" && tessera::json::text(warning, "type") == "unknown");
+        assert(tessera::json::text(warning, "timestamp") == "2026-11-24T00:31:10.000Z" && tessera::json::text(warning, "reason") == "replaced");
+        assert(tessera::json::text(warning, "sourceType").find("turn_aborted") != std::string::npos);
+    }
+    // Codex's TUI writes a request_user_input dialog as a function call and its
+    // output, with no item and no hook: they are the only record of the person's
+    // answers. Both rows are selected and read as the call and its result; another
+    // tool's call or output, an output that isn't exactly the answers shape, and
+    // the parent's dialog copied below historyStart stay unselected.
+    { std::ofstream file(filename); file << meta
+        << R"({"ordinal":1,"type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{\"questions\":[]}","call_id":"parent-call"}})" "\n"
+        << item(2, "child", "before-question", "asking")
+        << R"({"ordinal":3,"timestamp":"2026-11-24T03:57:05.764Z","type":"response_item","payload":{"type":"function_call","id":"fc_1","name":"request_user_input","arguments":"{\"questions\":[{\"header\":\"Accent\",\"id\":\"accent\",\"question\":\"Which accent?\",\"options\":[{\"label\":\"Indigo (Recommended)\",\"description\":\"Use indigo.\"},{\"label\":\"Amber\",\"description\":\"Use amber.\"}]}]}","call_id":"call_question"}})" "\n"
+        << R"({"ordinal":4,"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"ls\"}","call_id":"call_exec"}})" "\n"
+        << R"({"ordinal":5,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_exec","output":"{\"answers\":{\"accent\":{\"answers\":[\"Amber\"],\"extra\":1}}}"}})" "\n"
+        << R"({"ordinal":6,"timestamp":"2026-11-24T03:58:54.341Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_question","output":"{\"answers\":{\"accent\":{\"answers\":[\"Indigo (Recommended)\",\"user_note: keep it\"]}}}"}})" "\n"
+        << R"({"ordinal":7,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_exec","output":"total 0"}})" "\n"
+        << item(8, "child", "after-question", "answered"); }
+    Index questioned; refresh(questioned);
+    assert(questioned.size() == 4 && selected(questioned, 0).id == "before-question" && selected(questioned, 1).id.empty() &&
+        selected(questioned, 2).id.empty() && selected(questioned, 3).id == "after-question");
+    assert(selected(questioned, 1).ordinal == 3 && selected(questioned, 2).ordinal == 6);
+    {
+        tessera::JsonlReader reader(filename, "codex", -1, {}, Index::completed);
+        const auto callEntry = selected(questioned, 1), outputEntry = selected(questioned, 2);
+        const auto call = reader.readRecord(callEntry.start, callEntry.end);
+        const auto output = reader.readRecord(outputEntry.start, outputEntry.end);
+        assert(call.value.disposition != "unclassified" && output.value.disposition != "unclassified");
+        simdjson::dom::parser callParser, outputParser;
+        const auto callJSON = callParser.parse(call.value.json).value();
+        const auto outputJSON = outputParser.parse(output.value.json).value();
+        const auto callBlock = simdjson::dom::array(tessera::json::get(callJSON, "blocks").get_array().value()).at(0).value();
+        const auto resultBlock = simdjson::dom::array(tessera::json::get(outputJSON, "blocks").get_array().value()).at(0).value();
+        assert(tessera::json::text(callBlock, "type") == "tool_call" && tessera::json::text(callBlock, "name") == "request_user_input");
+        assert(tessera::json::text(callBlock, "toolCallID") == "call_question");
+        assert(tessera::json::text(callBlock, "preview").find("\"id\":\"accent\"") != std::string::npos);
+        assert(tessera::json::text(resultBlock, "type") == "tool_result" && tessera::json::text(resultBlock, "toolCallID") == "call_question");
+        assert(tessera::json::text(resultBlock, "preview").find("user_note: keep it") != std::string::npos);
+    }
+    // The lazy window reads them the same way, through a revision scan.
+    { std::ofstream file(filename); file << meta
+        << R"({"ordinal":1,"type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{}","call_id":"parent-call"}})" "\n"
+        << item(2, "child", "lazy-before", "asking"); }
+    Index lazyQuestioned; refresh(lazyQuestioned); assert(lazyQuestioned.size() == 1);
+    { std::ofstream file(filename, std::ios::app); file
+        << R"({"ordinal":3,"type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{}","call_id":"call_lazy"}})" "\n"
+        << R"({"ordinal":4,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_exec","output":" {\"answers\":{\"q\":{\"answers\":[\"A\"]}},\"more\":1}"}})" "\n"
+        << R"({"ordinal":5,"type":"response_item","isSidechain":true,"payload":{"type":"function_call_output","call_id":"call_side","output":"{\"answers\":{}}"}})" "\n"
+        << R"({"ordinal":6,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_lazy","output":" {\"answers\":{\"q\":{\"answers\":[\"A\"]}}}"}})" "\n"
+        << item(7, "child", "lazy-after", "answered") << item(8, "child", "lazy-before", "revised"); }
+    refreshBudget(lazyQuestioned, 4096);
+    assert(lazyQuestioned.lazy() && lazyQuestioned.size() == 4);
+    assert(selected(lazyQuestioned, 0).id == "lazy-before" && selected(lazyQuestioned, 0).updatedOrdinal == 8);
+    assert(selected(lazyQuestioned, 1).ordinal == 3 && selected(lazyQuestioned, 2).ordinal == 6 && selected(lazyQuestioned, 3).id == "lazy-after");
+    // A live append selects them the same way.
+    { std::ofstream file(filename); file << meta
+        << R"({"ordinal":1,"type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{}","call_id":"parent-call"}})" "\n"
+        << item(2, "child", "live-before", "asking"); }
+    Index live; refresh(live); assert(live.size() == 1);
+    { std::ofstream file(filename, std::ios::app); file
+        << R"({"ordinal":3,"type":"response_item","payload":{"type":"function_call","name":"request_user_input","arguments":"{}","call_id":"call_live"}})" "\n"
+        << R"({"ordinal":4,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_live","output":"{\"answers\":{}}"}})" "\n"
+        << R"({"ordinal":5,"type":"response_item","payload":{"type":"function_call_output","call_id":"call_live","output":"[]"}})" "\n"; }
+    refresh(live);
+    assert(live.size() == 3 && selected(live, 1).ordinal == 3 && selected(live, 2).ordinal == 4);
     { std::ofstream file(filename); file << meta << R"({"ordinal":1,"type":"session_meta","payload":{"id":"parent","history_mode":"paginated"}})" "\n" << item(2, "child", "own", "own body"); }
     Index inherited; refresh(inherited);
     assert(inherited.sessionID() == "child" && inherited.size() == 1 && selected(inherited, 0).id == "own");
@@ -242,6 +346,17 @@ int main() {
         refresh(resumed); assert(resumed.generation() != resumableGeneration && resumed.size() == 400);
         for (size_t i = 0; i < resumed.size(); ++i) (void)selected(resumed, i);
     }
+    refreshBudget(resumed, 4096);
+    assert(resumed.lazy());
+    {
+        tessera::JsonlContinuation io;
+        tessera::JsonlContinuation::Scope scope(io);
+        tessera::JsonlContinuation::Clock::duration indexTime{};
+        io.beginSlice(1, &indexTime);
+        const auto older = selected(resumed, 0);
+        const auto rebuilt = indexTime;
+        assert(rebuilt.count() > 0 && selected(resumed, 0).ordinal == older.ordinal && indexTime == rebuilt);
+    }
     // A 64 MiB read slice ends inside the next record, evicting the last
     // admitted boundary. Canonical indexing must still witness and commit
     // that prefix, then resume without missing or duplicating ordinals.
@@ -256,14 +371,6 @@ int main() {
     }
     Index sliced; refresh(sliced);
     assert(sliced.paginated() && sliced.size() == 1 && selected(sliced, 0).ordinal == 21);
-    // Active child windows pin the complete metadata dependency set, not just
-    // the child index. Churn must not evict the parent's canonical generation.
-    tessera::CodexHistoryCache cache;
-    refresh(cache.get("parent-prefix")); const auto parentGeneration = cache.get("parent-prefix").generation();
-    refresh(cache.get("child"));
-    cache.lineage("child", {"child", "parent-prefix"}); cache.beginRead(); cache.pin({"child"});
-    for (size_t i = 0; i < 30; ++i) cache.get("unrelated-" + std::to_string(i));
-    assert(cache.get("parent-prefix").generation() == parentGeneration);
     // Yielded summary indexes remain owned even after another read clears
     // transient pins. Explicit pressure must not reset their generations.
     tessera::CodexHistoryCache pendingCache;

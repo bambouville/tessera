@@ -1,105 +1,69 @@
 // Tessera/Settings/ExperimentalSettingsView.swift
 // Experimental swipe-pad settings: gesture guide, profiles, and voice input.
 import SwiftUI
-import UserNotifications
 import UIKit
 
 struct ExperimentalSettingsView: View {
     @Environment(AppearancePreferences.self) private var appearance
-    @Environment(BellController.self) private var bellController
     @Environment(\.designTokens) private var T
 
     @Bindable var store: SwipePadProfileStore
 
     @State private var expandedProfileIDs: Set<UUID> = [SwipePadProfile.builtInClaudeCodeID]
     @State private var editor: MacroEditorDraft?
-    @State private var showNotificationDenialSheet = false
 
     var body: some View {
         @Bindable var appearance = appearance
 
-        VStack(alignment: .leading, spacing: 0) {
-            SettingsH("experimental")
+        Form {
 
             warningRow
-                .padding(.bottom, 22)
 
-            ToggleRow(
-                title: "agent center",
-                subtitle: "discover Claude and Codex sessions · precise status requires an optional host hook · off by default · disabling does not uninstall host hooks",
-                isOn: $appearance.agentCenterEnabled
-            )
-            .onChange(of: appearance.agentCenterEnabled) { _, enabled in
-                guard enabled, appearance.agentCenterNotificationsEnabled else { return }
-                requestAgentNotificationPermission()
-            }
-            .padding(.bottom, 22)
-
-            ToggleRow(
-                title: "agent attention notifications",
-                subtitle: "iOS notification when an off-screen agent finishes or needs input while Tessera is running in the background · iPadOS may suspend longer sessions",
-                isOn: $appearance.agentCenterNotificationsEnabled
-            )
-            .disabled(!appearance.agentCenterEnabled)
-            .onChange(of: appearance.agentCenterNotificationsEnabled) { _, enabled in
-                if enabled {
-                    requestAgentNotificationPermission()
-                }
-            }
-
-            Text(verbatim: agentNotificationCoordinationText)
-                .font(Typography.tesseraMono(size: 10))
-                .foregroundStyle(
-                    appearance.bellNotificationEnabled ? T.amber : T.fgDim
-                )
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 2)
-                .padding(.bottom, 22)
-
-            ToggleRow(
-                title: "swipe pad",
-                subtitle: "floating thumb-zone puck · 3 discrete gestures · radial macros + on-device dictation",
+            SettingsFormToggle(
+                title: "Swipe Pad",
+                subtitle: "Floating thumb-zone puck · 3 discrete gestures · radial macros + on-device dictation",
                 isOn: $appearance.swipePadEnabled
             )
-            .padding(.bottom, 22)
 
-            Field(label: "gestures") {
+            SettingsFormField(label: "Gestures") {
                 GestureVocabularyCard()
             }
 
-            Field(
-                label: "default corner",
-                sub: "the puck remembers its last position per-orientation. this is just the cold-launch fallback."
+            SettingsFormField(
+                label: "Default Corner",
+                sub: "The puck remembers its last position per-orientation. This is just the cold-launch fallback."
             ) {
                 SegmentedStringPicker(
+                    title: "Default Corner",
                     options: [
-                        ("topLeft", "top left"),
-                        ("topRight", "top right"),
-                        ("bottomLeft", "bottom left"),
-                        ("bottomRight", "bottom right")
+                        ("topLeft", "Top Left"),
+                        ("topRight", "Top Right"),
+                        ("bottomLeft", "Bottom Left"),
+                        ("bottomRight", "Bottom Right")
                     ],
                     selection: $appearance.swipePadCorner,
                     columns: UIDevice.current.userInterfaceIdiom == .phone ? 2 : nil
                 )
             }
 
-            Field(label: "puck size") {
+            SettingsFormField(label: "Puck Size") {
                 SegmentedStringPicker(
+                    title: "Puck Size",
                     options: UIDevice.current.userInterfaceIdiom == .phone
                         ? [
-                            ("compact", "compact · 44pt"),
-                            ("standard", "standard · 52pt")
+                            ("Compact", "Compact · 44pt"),
+                            ("standard", "Standard · 52pt")
                         ]
                         : [
-                            ("compact", "compact · 44pt"),
-                            ("standard", "standard · 52pt"),
-                            ("large", "large · 64pt")
+                            ("Compact", "Compact · 44pt"),
+                            ("standard", "Standard · 52pt"),
+                            ("large", "Large · 64pt")
                         ],
                     selection: $appearance.swipePadSize
                 )
             }
 
-            Field(label: "profiles · evaluated top-to-bottom · first match wins") {
+            SettingsFormField(label: "Profiles · Evaluated Top-to-Bottom · First Match Wins") {
                 ProfileListCard(
                     profiles: store.profiles,
                     expandedProfileIDs: $expandedProfileIDs,
@@ -111,44 +75,39 @@ struct ExperimentalSettingsView: View {
                     .padding(.top, 14)
             }
 
-            SettingsH("voice input")
-                .padding(.top, 10)
 
-            Text("triggered by double tap on the puck. independent of the radial — no swipe required.")
-                .font(Typography.tesseraMono(size: 11))
-                .foregroundStyle(T.fgDim)
-                .lineSpacing(2)
-                .padding(.bottom, 14)
+            Section("Voice Input") {
+                Text("Triggered by double tap on the puck. Independent of the radial — no swipe required.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
 
-            ToggleRow(
-                title: "on-device dictation",
+            SettingsFormToggle(
+                title: "On-Device Dictation",
                 subtitle: dictationSubtitle,
                 isOn: dictationBinding
             )
             .disabled(!isOnDeviceDictationAvailable)
-            .padding(.bottom, 12)
 
-            ToggleRow(
-                title: "commit on silence",
-                subtitle: "auto-send after 1.2s of silence · otherwise double-tap again to send",
+            SettingsFormToggle(
+                title: "Commit on Silence",
+                subtitle: "Auto-send after 1.2s of silence · otherwise double-tap again to send",
                 isOn: $appearance.voiceCommitOnSilence
             )
-            .padding(.bottom, 12)
 
-            ToggleRow(
-                title: "append return",
-                subtitle: "send a ↵ after the transcript hits the terminal",
+            SettingsFormToggle(
+                title: "Append Return",
+                subtitle: "Send a ↵ after the transcript hits the terminal",
                 isOn: $appearance.voiceAppendReturn
             )
-            .padding(.bottom, 12)
 
-            ToggleRow(
-                title: "live waveform on the puck",
-                subtitle: "the puck morphs into a mic+waveform glyph while listening",
+            SettingsFormToggle(
+                title: "Live Waveform on the Puck",
+                subtitle: "The puck morphs into a mic+waveform glyph while listening",
                 isOn: $appearance.voiceWaveformOnPuck
             )
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .formStyle(.grouped)
+        .stackBoundary()
         .sheet(item: $editor) { draft in
             MacroEditorSheet(
                 draft: draft,
@@ -159,48 +118,12 @@ struct ExperimentalSettingsView: View {
                 }
             )
         }
-        .sheet(isPresented: $showNotificationDenialSheet) {
-            NotificationPermissionDenialSheet(
-                detail: String(localized: "Tessera can't notify you when an off-screen agent finishes or needs input while the app is backgrounded. Turn notifications on in Settings, then come back.")
-            )
-        }
-        .task {
-            guard appearance.agentCenterEnabled,
-                  appearance.agentCenterNotificationsEnabled else { return }
-            if await bellController.requestPermission().deniedBeforeAsking { showNotificationDenialSheet = true }
-        }
-    }
-
-    private var agentNotificationCoordinationText: String {
-        if appearance.bellNotificationEnabled {
-            return String(localized: "Terminal-bell background notifications are also enabled by your override. They can duplicate alerts and are less precise because any program can ring BEL. Without a notification server, completions after iPadOS suspends Tessera are recovered when you return.")
-        }
-        return String(localized: "Enabling precise agent alerts automatically turns off terminal-bell background notifications once. You can override that later under Terminal. Without a notification server, completions after iPadOS suspends Tessera are recovered when you return.")
-    }
-
-    private func requestAgentNotificationPermission() {
-        Task {
-            if await bellController.requestPermission().deniedBeforeAsking { showNotificationDenialSheet = true }
-        }
     }
 
     private var warningRow: some View {
-        let amber = Color(red: 1.0, green: 0.62, blue: 0.04)
-
-        return HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text("HEADS UP")
-                .font(Typography.tesseraMono(size: 9, weight: .semibold))
-                .foregroundStyle(amber)
-                .tracking(0.6)
-                .padding(.vertical, 3)
-                .padding(.horizontal, 7)
-                .background(amber.opacity(0.16))
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-
-            Text("features in this section are under active design — keybindings, defaults, and storage layouts may change between releases.")
-                .font(Typography.tesseraMono(size: 11))
-                .foregroundStyle(amber)
-                .fixedSize(horizontal: false, vertical: true)
+        Section("Heads Up") {
+            Text("Features in this section are under active design — keybindings, defaults, and storage layouts may change between releases.")
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -208,7 +131,7 @@ struct ExperimentalSettingsView: View {
         Button {
             let profile = SwipePadProfile(
                 id: UUID(),
-                name: String(localized: "new profile"),
+                name: String(localized: "New Profile"),
                 matchProcess: "",
                 bindings: [:],
                 isBuiltIn: false
@@ -216,19 +139,8 @@ struct ExperimentalSettingsView: View {
             store.upsert(profile)
             expandedProfileIDs.insert(profile.id)
         } label: {
-            Text("+ add profile")
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgMuted)
-                .padding(.vertical, 9)
-                .padding(.horizontal, 14)
-                .background(Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(T.borderStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                )
+            Label("+ Add Profile", systemImage: "plus")
         }
-        .buttonStyle(.plain)
     }
 
     private var isOnDeviceDictationAvailable: Bool {
@@ -237,9 +149,9 @@ struct ExperimentalSettingsView: View {
 
     private var dictationSubtitle: LocalizedStringKey {
         if isOnDeviceDictationAvailable {
-            return "SFSpeechRecognizer · no audio leaves the device · english"
+            return "SFSpeechRecognizer · no audio leaves the device · English"
         }
-        return "not available for your language on this device"
+        return "Not available for your language on this device"
     }
 
     private var dictationBinding: Binding<Bool> {
@@ -270,34 +182,26 @@ private struct GestureVocabularyCard: View {
     @Environment(\.designTokens) private var T
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
             GestureVocabularyRow(
                 glyph: "↗",
-                title: "tap, hold & drag",
-                subtitle: "opens the radial · drag to a direction and release to fire that macro · release in the dead-zone to cancel",
-                tag: "macro"
+                title: "Tap, Hold & Drag",
+                subtitle: "Opens the radial · drag to a direction and release to fire that macro · release in the dead-zone to cancel",
+                tag: "Macro"
             )
-            Divider().background(T.border)
             GestureVocabularyRow(
                 glyph: "··",
-                title: "double tap",
-                subtitle: "starts on-device dictation · puck morphs into a live waveform · tap again or pause to commit",
-                tag: "dictation"
+                title: "Double Tap",
+                subtitle: "Starts on-device dictation · puck morphs into a live waveform · tap again or pause to commit",
+                tag: "Dictation"
             )
-            Divider().background(T.border)
             GestureVocabularyRow(
                 glyph: "⊕",
-                title: "long press",
-                subtitle: "picks up the puck for relocation · drag to any spot and release · snaps to nearest edge",
-                tag: "move"
+                title: "Long Press",
+                subtitle: "Picks up the puck for relocation · drag to any spot and release · snaps to nearest edge",
+                tag: "Move"
             )
         }
-        .background(T.panelBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(T.border, lineWidth: 1)
-        )
     }
 }
 
@@ -312,40 +216,21 @@ private struct GestureVocabularyRow: View {
     @Environment(\.designTokens) private var T
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Text(verbatim: glyph)
-                .font(Typography.tesseraMono(size: glyph == "··" ? 11 : 13, weight: .semibold))
-                .foregroundStyle(T.accent)
-                .frame(width: 28, height: 28)
-                .background(T.accentSoft)
-                .clipShape(Circle())
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(Typography.tesseraMono(size: 13, weight: .medium))
-                    .foregroundStyle(T.fg)
-                Text(subtitle)
-                    .font(Typography.tesseraMono(size: 10.5))
-                    .foregroundStyle(T.fgMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 12)
-
+        LabeledContent {
             Text(tag)
-                .font(Typography.tesseraMono(size: 10, weight: .medium))
-                .textCase(.uppercase)
-                .foregroundStyle(T.accent)
-                .tracking(0.5)
+        } label: {
+            VStack(alignment: .leading) {
+                Text(title)
+                Text(subtitle).font(.footnote).foregroundStyle(.secondary)
+            }
         }
-        .padding(.vertical, 14)
-        .padding(.horizontal, 16)
     }
 }
 
 // MARK: - Segmented string picker
 
 private struct SegmentedStringPicker: View {
+    let title: LocalizedStringKey
     let options: [(value: String, label: LocalizedStringResource)]
     @Binding var selection: String
     var columns: Int? = nil
@@ -353,54 +238,12 @@ private struct SegmentedStringPicker: View {
     @Environment(\.designTokens) private var T
 
     var body: some View {
-        segments
-            .padding(3)
-            .background(T.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay(
-                RoundedRectangle(cornerRadius: 9)
-                    .stroke(T.border, lineWidth: 1)
-            )
-    }
-
-    /// With `columns`, options lay out row-major — pass corner options in
-    /// reading order and the grid becomes a spatial map of the corners.
-    @ViewBuilder private var segments: some View {
-        if let columns, options.count > columns {
-            Grid(horizontalSpacing: 2, verticalSpacing: 2) {
-                ForEach(Array(stride(from: 0, to: options.count, by: columns)), id: \.self) { start in
-                    GridRow {
-                        ForEach(options[start..<min(start + columns, options.count)], id: \.value) { option in
-                            segment(option.label, value: option.value)
-                        }
-                    }
-                }
-            }
-        } else {
-            HStack(spacing: 2) {
-                ForEach(options, id: \.value) { option in
-                    segment(option.label, value: option.value)
-                }
+        Picker(title, selection: $selection) {
+            ForEach(options, id: \.value) { option in
+                Text(option.label).tag(option.value)
             }
         }
-    }
-
-    private func segment(_ label: LocalizedStringResource, value: String) -> some View {
-        let active = selection == value
-        return Button {
-            selection = value
-        } label: {
-            Text(label)
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(active ? T.accent : T.fgMuted)
-                .padding(.vertical, 7)
-                .padding(.horizontal, 12)
-                .frame(maxWidth: .infinity)
-                .background(active ? T.accentSoft : Color.clear)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .pickerStyle(.menu)
     }
 }
 
@@ -415,29 +258,15 @@ private struct ProfileListCard: View {
     @Environment(\.designTokens) private var T
 
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(profiles) { profile in
-                ProfileRow(
-                    profile: profile,
-                    isExpanded: expandedProfileIDs.contains(profile.id),
-                    onToggle: { toggle(profile.id) },
-                    onEdit: { direction in
-                        editor = MacroEditorDraft(profile: profile, direction: direction)
-                    },
-                    onUpdate: onUpdateProfile
-                )
-
-                if profile.id != profiles.last?.id {
-                    Divider().background(T.border)
-                }
-            }
+        ForEach(profiles) { profile in
+            ProfileRow(
+                profile: profile,
+                isExpanded: expandedProfileIDs.contains(profile.id),
+                onToggle: { toggle(profile.id) },
+                onEdit: { direction in editor = MacroEditorDraft(profile: profile, direction: direction) },
+                onUpdate: onUpdateProfile
+            )
         }
-        .background(T.panelBg)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12)
-                .stroke(T.border, lineWidth: 1)
-        )
     }
 
     private func toggle(_ id: UUID) {
@@ -458,100 +287,36 @@ private struct ProfileRow: View {
 
     @Environment(\.designTokens) private var T
 
-    /// Phone cells (~176pt in two columns) can't hold icon + role name +
-    /// key badge without mid-word breaks — and role/macro names are
-    /// user-defined, so no copy fix holds. Full-width rows on phone.
-    private let columns = UIDevice.current.userInterfaceIdiom == .phone
-        ? [GridItem(.flexible(), spacing: 1)]
-        : [
-            GridItem(.flexible(), spacing: 1),
-            GridItem(.flexible(), spacing: 1)
-        ]
-
     var body: some View {
-        VStack(spacing: 0) {
-            Button(action: onToggle) {
-                HStack(alignment: .center, spacing: 12) {
-                    Image(systemName: "chevron.right")
-                        .font(Typography.tesseraMono(size: 10, weight: .semibold))
-                        .foregroundStyle(isExpanded ? T.accent : T.fgFaint)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .frame(width: 16)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 8) {
-                            Text(profile.name)
-                                .font(Typography.tesseraMono(size: 13, weight: .medium))
-                                .foregroundStyle(T.fg)
-
-                            if profile.matchProcess.isEmpty && profile.isBuiltIn {
-                                Text("always on")
-                                    .font(Typography.tesseraMono(size: 9, weight: .semibold))
-                                    .foregroundStyle(T.amber)
-                                    .tracking(0.4)
-                                    .padding(.vertical, 2)
-                                    .padding(.horizontal, 6)
-                                    .background(T.amber.opacity(0.16))
-                                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                            } else if profile.isBuiltIn {
-                                Text("smart default")
-                                    .font(Typography.tesseraMono(size: 9, weight: .semibold))
-                                    .foregroundStyle(T.accent)
-                                    .tracking(0.4)
-                                    .padding(.vertical, 2)
-                                    .padding(.horizontal, 6)
-                                    .background(T.accentSoft)
-                                    .clipShape(RoundedRectangle(cornerRadius: 3))
-                            }
-                        }
-
-                        Text(verbatim: matchText)
-                            .font(Typography.tesseraMono(size: 10.5))
-                            .foregroundStyle(T.fgDim)
-                    }
-
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 14)
-                .padding(.horizontal, 16)
-                .contentShape(Rectangle())
+        DisclosureGroup(isExpanded: Binding(
+            get: { isExpanded },
+            set: { value in if value != isExpanded { onToggle() } }
+        )) {
+            if !profile.isBuiltIn { CustomAgentRuleEditor(profile: profile, onUpdate: onUpdate) }
+            ForEach(SwipeDirection.allCases, id: \.self) { direction in
+                BindingCell(direction: direction, binding: profile.binding(for: direction), onTap: { onEdit(direction) })
             }
-            .buttonStyle(.plain)
-
-            if isExpanded {
-                if !profile.isBuiltIn {
-                    CustomAgentRuleEditor(profile: profile, onUpdate: onUpdate)
-                    Divider().background(T.border)
-                }
-                LazyVGrid(columns: columns, spacing: 1) {
-                    ForEach(SwipeDirection.allCases, id: \.self) { direction in
-                        BindingCell(
-                            direction: direction,
-                            binding: profile.binding(for: direction),
-                            onTap: { onEdit(direction) }
-                        )
-                    }
-                }
-                .background(T.border)
-                .overlay(alignment: .top) {
-                    Rectangle()
-                        .fill(T.border)
-                        .frame(height: 1)
+        } label: {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(profile.name)
+                Text(verbatim: matchText).font(.footnote).foregroundStyle(.secondary)
+                if profile.isBuiltIn {
+                    Text(profile.matchProcess.isEmpty ? "Always on" : "Smart Default")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
         }
-        .background(isExpanded ? T.accentSoft.opacity(0.22) : Color.clear)
     }
 
     private var matchText: String {
         if profile.matchProcess.isEmpty {
-            return String(localized: "catch-all · used whenever no profile above matches the foreground process. all directions unbound by default — bind any to use the puck outside an agent prompt.")
+            return String(localized: "Catch-all · used whenever no profile above matches the foreground process. All directions unbound by default — bind any to use the puck outside an agent prompt.")
         }
         if profile.matchProcess.hasPrefix("regex:") {
             let pattern = String(profile.matchProcess.dropFirst(6))
-            return String(localized: "match: process matches regex /\(pattern)/")
+            return String(localized: "Match: process matches regex /\(pattern)/")
         }
-        return String(localized: "match: process \(profile.matchProcess)")
+        return String(localized: "Match: process \(profile.matchProcess)")
     }
 }
 
@@ -562,63 +327,62 @@ private struct CustomAgentRuleEditor: View {
     @Environment(\.designTokens) private var T
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("profile + agent detection")
-                .font(Typography.tesseraMono(size: 10, weight: .semibold))
+        Group {
+            Text("Profile + Agent Detection")
+                .font(.body)
                 .foregroundStyle(T.fgMuted)
 
-            profileField("name", keyPath: \.name)
-            profileField("process or regex:…", keyPath: \.matchProcess)
+            profileField("Name", keyPath: \.name)
+            profileField("Process or regex:…", keyPath: \.matchProcess)
 
             Toggle(
-                "detect as an agent",
+                "Detect as an Agent",
                 isOn: Binding(
                     get: { profile.agentDetection != nil },
                     set: setAgentDetectionEnabled
                 )
             )
-            .font(Typography.tesseraMono(size: 11))
+            .font(.body)
             .tint(T.accent)
 
             if let rules = profile.agentDetection {
                 ruleField(
-                    "blocking prompt regexes · one per line",
+                    "Blocking prompt regexes · one per line",
                     value: rules.blockingPromptPatterns.joined(separator: "\n"),
                     update: { text in
                         updateRules { $0.blockingPromptPatterns = splitPatterns(text) }
                     }
                 )
                 ruleField(
-                    "idle prompt regexes · one per line",
+                    "Idle prompt regexes · one per line",
                     value: rules.idlePromptPatterns.joined(separator: "\n"),
                     update: { text in
                         updateRules { $0.idlePromptPatterns = splitPatterns(text) }
                     }
                 )
                 ruleField(
-                    "menu option regex · captures marker, number, label, shortcut",
+                    "Menu option regex · captures marker, number, label, shortcut",
                     value: rules.menuOptionPattern,
                     update: { text in updateRules { $0.menuOptionPattern = text } }
                 )
-                HStack(spacing: 8) {
+                Group {
                     compactRuleField(
-                        "response · {index}/{shortcut}",
+                        "Response · {index}/{shortcut}",
                         value: rules.responseTemplate,
                         update: { text in updateRules { $0.responseTemplate = text } }
                     )
                     compactRuleField(
-                        "fallback response",
+                        "Fallback response",
                         value: rules.fallbackResponseTemplate,
                         update: { text in updateRules { $0.fallbackResponseTemplate = text } }
                     )
                 }
-                Text("invalid or incomplete rules degrade to “status unavailable”; Agent Center never guesses controls.")
-                    .font(Typography.tesseraMono(size: 9.5))
+                Text("Invalid or incomplete rules degrade to “status unavailable”; Agent Center never guesses controls.")
+                    .font(.body)
                     .foregroundStyle(T.fgFaint)
             }
         }
-        .padding(14)
-        .background(T.inputBgSoft)
+
     }
 
     private func profileField(
@@ -636,7 +400,7 @@ private struct CustomAgentRuleEditor: View {
                 }
             )
         )
-        .agentRuleFieldStyle(tokens: T)
+        .agentRuleFieldStyle(tokens: T, mono: keyPath != \.name)
     }
 
     private func ruleField(
@@ -684,15 +448,11 @@ private struct CustomAgentRuleEditor: View {
 }
 
 private extension View {
-    func agentRuleFieldStyle(tokens: DesignTokens) -> some View {
+    func agentRuleFieldStyle(tokens: DesignTokens, mono: Bool = true) -> some View {
         self
-            .font(Typography.tesseraMono(size: 10.5))
+            .font(mono ? .system(.body, design: .monospaced) : .body)
             .literalTextInput()
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(tokens.inputBg)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(tokens.border, lineWidth: 1))
+
     }
 }
 
@@ -705,57 +465,23 @@ private struct BindingCell: View {
 
     var body: some View {
         Button(action: onTap) {
-            HStack(alignment: .center, spacing: 12) {
-                Text(direction.arrow)
-                    .font(Typography.tesseraMono(size: 14, weight: .medium))
-                    .foregroundStyle(binding.isBound ? directionColor : directionColor.opacity(0.75))
-                    .frame(width: 28, height: 28)
-                    .background(binding.isBound ? directionColor.opacity(0.16) : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(
-                                binding.isBound ? directionColor.opacity(0.45) : directionColor.opacity(0.35),
-                                style: StrokeStyle(lineWidth: 1, dash: binding.isBound ? [] : [4, 3])
-                            )
-                    )
-
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(binding.isBound ? direction.roleName : String(localized: "not bound"))
-                        .font(Typography.tesseraMono(size: 12, weight: .medium))
-                        .foregroundStyle(binding.isBound ? T.fg : T.fgMuted)
+            LabeledContent {
+                Text(verbatim: binding.isBound ? binding.macro : "+ add")
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            } label: {
+                VStack(alignment: .leading) {
+                    Text(verbatim: direction.arrow + " " + (binding.isBound ? direction.roleName : String(localized: "Not bound")))
                     Text(binding.isBound
-                         ? String(localized: "drag \(direction.rawValue)")
-                         : String(localized: "drag \(direction.rawValue) · petal hidden until set"))
-                        .font(Typography.tesseraMono(size: 10))
-                        .foregroundStyle(T.fgFaint)
-                        .tracking(0.5)
+                         ? String(localized: "Drag \(direction.rawValue)")
+                         : String(localized: "Drag \(direction.rawValue) · petal hidden until set"))
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-
-                Spacer(minLength: 8)
-
-                Text(binding.isBound ? binding.macro : "+ add")
-                    .font(Typography.tesseraMono(size: 11, weight: .medium))
-                    .foregroundStyle(binding.isBound ? T.fgMuted : T.fgFaint)
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 8)
-                    .background(binding.isBound ? T.inputBg : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 5)
-                            .stroke(
-                                binding.isBound ? T.border : T.borderStrong,
-                                style: StrokeStyle(lineWidth: 1, dash: binding.isBound ? [] : [4, 3])
-                            )
-                    )
+                .foregroundStyle(.primary)
             }
-            .padding(.vertical, 14)
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(T.panelBg)
-            .contentShape(Rectangle())
+            .frame(minHeight: 44)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.borderless)
     }
 
     private var directionColor: Color {
@@ -780,10 +506,10 @@ private extension SwipeDirection {
 
     var roleName: String {
         switch self {
-        case .left:  return String(localized: "deny")
-        case .right: return String(localized: "approve")
-        case .up:    return String(localized: "always allow")
-        case .down:  return String(localized: "custom macro")
+        case .left:  return String(localized: "Deny")
+        case .right: return String(localized: "Approve")
+        case .up:    return String(localized: "Always Allow")
+        case .down:  return String(localized: "Custom Macro")
         }
     }
 }
@@ -826,61 +552,28 @@ private struct MacroEditorSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("edit macro")
-                .font(Typography.sheetTitle)
-                .foregroundStyle(T.fg)
-
-            Text("\(draft.profileName) · drag \(draft.direction.rawValue)")
-                .font(Typography.tesseraMono(size: 12))
-                .foregroundStyle(T.fgMuted)
-
-            TextField("macro spec", text: $macro)
-                .font(Typography.tesseraMono(size: 13))
-                .foregroundStyle(T.fg)
-                .literalTextInput()
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(T.inputBg)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7)
-                        .stroke(T.border, lineWidth: 1)
-                )
-
-            Text("macro spec: literal chars, ↵ for Enter, esc/\\e/\\x1b for Escape, \\t/tab, \\r, \\n.")
-                .font(Typography.tesseraMono(size: 11))
-                .foregroundStyle(T.fgDim)
-                .fixedSize(horizontal: false, vertical: true)
-
-            HStack(spacing: 10) {
-                Button {
-                    onSave(macro)
-                } label: {
-                    Text("save")
-                        .font(Typography.tesseraMono(size: 13, weight: .medium))
-                        .foregroundStyle(T.accent)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 16)
-                        .background(T.accentSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(T.accent, lineWidth: 1)
-                        )
+        NavigationStack {
+            Form {
+                Section {
+                    // Single line: Return must not put a raw newline in the macro
+                    // (↵ in the spec is how a macro sends Enter).
+                    TextField("Macro Spec", text: $macro)
+                        .font(.system(.body, design: .monospaced))
+                        .literalTextInput()
+                } header: {
+                    Text("\(draft.profileName) · drag \(draft.direction.rawValue)")
+                } footer: {
+                    Text("Macro spec: literal chars, ↵ for Enter, esc/\\e/\\x1b for Escape, \\t/tab, \\r, \\n.")
                 }
-                .buttonStyle(.plain)
-
-                Button("cancel") { onCancel() }
-                    .font(Typography.tesseraMono(size: 13))
-                    .foregroundStyle(T.fgMuted)
-                    .buttonStyle(.plain)
             }
-
-            Spacer(minLength: 0)
+            .formStyle(.grouped)
+            .navigationTitle("Edit Macro").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { onSave(macro) }.modifier(NativeButtonStyle(prominent: true))
+                }
+            }.stackBoundary()
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(T.presentationBg)
     }
 }

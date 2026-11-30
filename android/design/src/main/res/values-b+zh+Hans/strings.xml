@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="design_font_note_jetbrains_mono">x 高度大，含编程连字</string>
+    <string name="design_font_note_jetbrains_mono">X 高度大，含编程连字</string>
     <string name="design_font_note_fira_code">最丰富的连字集</string>
     <string name="design_font_note_hack">字身宽、无修饰，为小字号设计</string>
     <string name="design_font_note_cascadia_mono">Windows Terminal 的字体，无连字</string>

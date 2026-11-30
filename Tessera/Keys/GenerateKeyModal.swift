@@ -51,23 +51,23 @@ struct GenerateKeyModal: View {
                 .onTapGesture(perform: onClose)
 
             VStack(alignment: .leading, spacing: 0) {
-                Text("generate key")
+                Text("Generate Key")
                     .font(Typography.sheetTitle)
                     .foregroundStyle(T.fg)
                     .padding(.bottom, 20)
 
-                Field(label: "name") {
-                    Input(text: $draft.name, placeholder: "my new key")
+                Field(label: "Name") {
+                    Input(text: $draft.name, placeholder: "My new key")
 
                     if let errorText = draft.errorText {
                         Text(verbatim: errorText)
-                            .font(Typography.tesseraMono(size: 12))
+                            .font(Typography.ui(size: 12))
                             .foregroundStyle(T.red)
                             .padding(.top, 8)
                     }
                 }
 
-                Field(label: "algorithm") {
+                Field(label: "Algorithm") {
                     LazyVGrid(
                         columns: [
                             GridItem(.flexible(), spacing: 8),
@@ -78,13 +78,13 @@ struct GenerateKeyModal: View {
                         algorithmCard(
                             algorithm: .ed25519,
                             title: "Ed25519",
-                            subtitle: "fast, modern default"
+                            subtitle: "Fast, modern default"
                         )
 
                         algorithmCard(
                             algorithm: .ecdsaP256,
                             title: "P-256 Enclave",
-                            subtitle: "device-bound"
+                            subtitle: "Device-bound"
                         )
                     }
                 }
@@ -94,9 +94,9 @@ struct GenerateKeyModal: View {
                 HStack(spacing: 10) {
                     Spacer()
 
-                    Btn("cancel", compact: true, action: onClose)
+                    Btn("Cancel", compact: true, action: onClose)
 
-                    Btn("generate", style: .primary, compact: true) {
+                    Btn("Generate", style: .primary, compact: true) {
                         generate()
                     }
                 }
@@ -115,7 +115,7 @@ struct GenerateKeyModal: View {
             .modifier(KeyModalStage(onDismiss: onClose))
         }
         .onChange(of: draft.name) { _, _ in
-            if draft.errorText == String(localized: "name is required") {
+            if draft.errorText == String(localized: "Name is required") {
                 draft.errorText = nil
             }
         }
@@ -141,14 +141,14 @@ struct GenerateKeyModal: View {
             .padding(.top, -2)
         } else {
             Text("Ed25519 keys are stored in the iOS Keychain and can be exported as a passphrase-encrypted standard OpenSSH recovery file.")
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgDim)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, -2)
         }
 
         ToggleRow(
-            title: "require biometrics or passcode",
+            title: "Require Biometrics or Passcode",
             subtitle: "Face ID/Touch ID or passcode whenever Tessera accesses this key",
             isOn: $draft.protectWithUserPresence
         )
@@ -157,7 +157,7 @@ struct GenerateKeyModal: View {
         Text(draft.algorithm == .ecdsaP256
             ? "The key remains hardware-bound. Tessera enforces this authentication setting before key use, so you can change it later."
             : "This protection is enforced by iOS at the key boundary. It is separate from the recovery-file passphrase.")
-            .font(Typography.tesseraMono(size: 10))
+            .font(Typography.ui(size: 10))
             .foregroundStyle(T.fgDim)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, 20)
@@ -172,11 +172,11 @@ struct GenerateKeyModal: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: title)
-                    .font(Typography.tesseraMono(size: 12, weight: .medium))
+                    .font(Typography.ui(size: 12, weight: .medium))
                     .foregroundStyle(T.fg)
 
                 Text(subtitle)
-                    .font(Typography.tesseraMono(size: 10))
+                    .font(Typography.ui(size: 10))
                     .foregroundStyle(T.fgDim)
             }
             .padding(.vertical, 10)
@@ -196,7 +196,7 @@ struct GenerateKeyModal: View {
     private func generate() {
         let trimmedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty else {
-            draft.errorText = String(localized: "name is required")
+            draft.errorText = String(localized: "Name is required")
             return
         }
 
@@ -255,7 +255,7 @@ struct GenerateKeyModal: View {
 
     private func enclaveNote(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(Typography.tesseraMono(size: 11))
+            .font(Typography.ui(size: 11))
             .foregroundStyle(T.fgDim)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.leading, 10)

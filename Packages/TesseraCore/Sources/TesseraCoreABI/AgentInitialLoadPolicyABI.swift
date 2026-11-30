@@ -1,3 +1,4 @@
+import Foundation
 import TesseraAgentCore
 
 @_cdecl("tessera_agent_process_proof_timeout_milliseconds")
@@ -20,4 +21,18 @@ public func tesseraAgentInitialLoadShouldPrefetch(completedPages: Int32, flags: 
     guard flags & ~7 == 0 else { return 0 }
     return AgentInitialLoadPolicy.shouldPrefetch(completedPages: Int(completedPages),
         hasOlder: flags & 1 != 0, isCurrent: flags & 2 != 0, hasPriorityDemand: flags & 4 != 0) ? 1 : 0
+}
+
+
+/// Pure JSON projection. Two-pass copy-out, negative on malformed input.
+@_cdecl("tessera_pane_thread_chip_project")
+public func tesseraPaneThreadChipProject(inputBytes: UnsafePointer<UInt8>?, inputCount: Int,
+    outputBytes: UnsafeMutablePointer<UInt8>?, outputCapacity: Int) -> Int32 {
+    guard let inputBytes, inputCount > 0, inputCount <= 4096,
+          let input = try? JSONDecoder().decode(PaneThreadChip.Input.self, from: Data(bytes: inputBytes, count: inputCount)),
+          let data = try? JSONEncoder().encode(PaneThreadChip.project(input)) else { return -1 }
+    guard let outputBytes, outputCapacity > 0 else { return Int32(data.count) }
+    guard outputCapacity >= data.count else { return -1 }
+    data.copyBytes(to: outputBytes, count: data.count)
+    return Int32(data.count)
 }

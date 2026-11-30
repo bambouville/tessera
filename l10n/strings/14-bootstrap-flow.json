@@ -1,5 +1,5 @@
 {
-  "Bring your setup with you": {
+  "Bring Your Setup with You": {
     "de": "Nimm deine Einrichtung mit",
     "es": "Llévate tu configuración contigo",
     "fr": "Emportez votre configuration avec vous",
@@ -15,15 +15,15 @@
     "zh-Hans": "从附近的 iPhone 或 iPad 复制主机、跳板路由、端口转发和可迁移的外观设置。是否迁移敏感的主机文本和受信任主机密钥，由发送设备单独决定。密码和私钥绝不会迁移。",
     "zh-Hant": "從鄰近的 iPhone 或 iPad 複製主機、跳板路由、連接埠轉發和可遷移的外觀設定。是否遷移敏感的主機文字和受信任主機金鑰，由傳送裝置單獨決定。密碼和私密金鑰絕不會遷移。"
   },
-  "INHERIT FROM NEARBY": {
-    "de": "VON GERÄT IN DER NÄHE ÜBERNEHMEN",
-    "es": "HEREDAR DE UN DISPOSITIVO CERCANO",
-    "fr": "HÉRITER D'UN APPAREIL PROCHE",
+  "Inherit from Nearby": {
+    "de": "Von gerät in der nähe übernehmen",
+    "es": "Heredar de un dispositivo cercano",
+    "fr": "Hériter d'un appareil proche",
     "ja": "近くのデバイスから引き継ぐ",
     "zh-Hans": "从附近设备继承",
     "zh-Hant": "從鄰近裝置繼承"
   },
-  "Choose your other device": {
+  "Choose Your Other Device": {
     "de": "Wähle dein anderes Gerät",
     "es": "Elige tu otro dispositivo",
     "fr": "Choisissez votre autre appareil",
@@ -55,26 +55,26 @@
     "zh-Hans": "还没有找到设备。两台设备都需要让 Tessera 停留在设置界面。",
     "zh-Hant": "還沒有找到裝置。兩台裝置都需要讓 Tessera 停留在設定畫面。"
   },
-  "tap to connect · name is not trusted": {
-    "de": "zum Verbinden tippen · dem Namen wird nicht vertraut",
-    "es": "toca para conectar · el nombre no es de confianza",
-    "fr": "touchez pour vous connecter · le nom n'est pas fiable",
+  "Tap to connect · name is not trusted": {
+    "de": "Zum Verbinden tippen · dem Namen wird nicht vertraut",
+    "es": "Toca para conectar · el nombre no es de confianza",
+    "fr": "Touchez pour vous connecter · le nom n'est pas fiable",
     "ja": "タップして接続 · 表示名は信頼の根拠になりません",
     "zh-Hans": "轻点以连接 · 名称不可作为信任依据",
     "zh-Hant": "點一下以連線 · 名稱不可作為信任依據"
   },
-  "may need newer Tessera on this device · tap to try": {
-    "de": "braucht auf diesem Gerät vielleicht ein neueres Tessera · zum Versuchen tippen",
-    "es": "puede que este dispositivo necesite una versión más reciente de Tessera · toca para intentarlo",
-    "fr": "cet appareil a peut-être besoin d'une version plus récente de Tessera · touchez pour essayer",
+  "May need newer Tessera on this device · tap to try": {
+    "de": "Braucht auf diesem Gerät vielleicht ein neueres Tessera · zum Versuchen tippen",
+    "es": "Puede que este dispositivo necesite una versión más reciente de Tessera · toca para intentarlo",
+    "fr": "Cet appareil a peut-être besoin d'une version plus récente de Tessera · touchez pour essayer",
     "ja": "このデバイスには新しい Tessera が必要かもしれません · タップして試す",
     "zh-Hans": "本设备可能需要更新版本的 Tessera · 轻点以尝试",
     "zh-Hant": "本裝置可能需要更新版本的 Tessera · 點一下以嘗試"
   },
-  "may need newer Tessera on that device · tap to try": {
-    "de": "braucht auf jenem Gerät vielleicht ein neueres Tessera · zum Versuchen tippen",
-    "es": "puede que ese dispositivo necesite una versión más reciente de Tessera · toca para intentarlo",
-    "fr": "cet autre appareil a peut-être besoin d'une version plus récente de Tessera · touchez pour essayer",
+  "May need newer Tessera on that device · tap to try": {
+    "de": "Braucht auf jenem Gerät vielleicht ein neueres Tessera · zum Versuchen tippen",
+    "es": "Puede que ese dispositivo necesite una versión más reciente de Tessera · toca para intentarlo",
+    "fr": "Cet autre appareil a peut-être besoin d'une version plus récente de Tessera · touchez pour essayer",
     "ja": "そのデバイスには新しい Tessera が必要かもしれません · タップして試す",
     "zh-Hans": "那台设备可能需要更新版本的 Tessera · 轻点以尝试",
     "zh-Hant": "那台裝置可能需要更新版本的 Tessera · 點一下以嘗試"
@@ -223,50 +223,50 @@
     "zh-Hans": "正在校验并导入来自 %@ 的已批准清单。",
     "zh-Hant": "正在檢驗並輸入來自 %@ 的已核准清單。"
   },
-  "RECIPIENT PUBLIC KEY": {
-    "de": "PUBLIC KEY DES EMPFÄNGERS",
-    "es": "CLAVE PÚBLICA DEL DESTINATARIO",
-    "fr": "CLÉ PUBLIQUE DU DESTINATAIRE",
+  "Recipient Public Key": {
+    "de": "Public KEY des empfängers",
+    "es": "Clave pública del destinatario",
+    "fr": "Clé publique du destinataire",
     "ja": "受信側の公開鍵",
     "zh-Hans": "接收方公钥",
     "zh-Hant": "接收方公開金鑰"
   },
-  "OPTIONAL HOST DATA · OFF BY DEFAULT": {
-    "de": "OPTIONALE HOST-DATEN · STANDARDMÄSSIG AUS",
-    "es": "DATOS DE HOST OPCIONALES · DESACTIVADOS POR OMISIÓN",
-    "fr": "DONNÉES D'HÔTE FACULTATIVES · DÉSACTIVÉES PAR DÉFAUT",
+  "Optional Host Data · off by Default": {
+    "de": "Optionale host-daten · standardmässig aus",
+    "es": "Datos de host opcionales · desactivados por omisión",
+    "fr": "Données d'hôte facultatives · désactivées par défaut",
     "ja": "任意のホストデータ · 初期状態はオフ",
     "zh-Hans": "可选主机数据 · 默认关闭",
     "zh-Hant": "選用主機資料 · 預設關閉"
   },
-  "HOST GRANTS": {
-    "de": "HOST-FREIGABEN",
-    "es": "CONCESIONES DE HOST",
-    "fr": "AUTORISATIONS D'HÔTE",
+  "Host Grants": {
+    "de": "Host-freigaben",
+    "es": "Concesiones de host",
+    "fr": "Autorisations d'hôte",
     "ja": "ホストへの付与",
     "zh-Hans": "主机授权",
     "zh-Hant": "主機授權"
   },
-  "launch commands": {
+  "Launch Commands": {
     "de": "Startbefehle",
-    "es": "comandos de inicio",
-    "fr": "commandes de lancement",
+    "es": "Comandos de inicio",
+    "fr": "Commandes de lancement",
     "ja": "起動コマンド",
     "zh-Hans": "启动命令",
     "zh-Hant": "啟動指令"
   },
-  "startup snippets": {
+  "Startup Snippets": {
     "de": "Startskripte",
-    "es": "fragmentos de inicio",
-    "fr": "extraits de démarrage",
+    "es": "Fragmentos de inicio",
+    "fr": "Extraits de démarrage",
     "ja": "起動スニペット",
     "zh-Hans": "启动脚本片段",
     "zh-Hant": "啟動指令片段"
   },
-  "trusted host keys": {
-    "de": "vertrauenswürdige Host-Keys",
-    "es": "claves de host de confianza",
-    "fr": "clés d'hôte de confiance",
+  "Trusted Host Keys": {
+    "de": "Vertrauenswürdige Host-Keys",
+    "es": "Claves de host de confianza",
+    "fr": "Clés d'hôte de confiance",
     "ja": "信頼済みホストキー",
     "zh-Hans": "受信任的主机密钥",
     "zh-Hant": "受信任的主機金鑰"
@@ -311,50 +311,42 @@
     "zh-Hans": "接收设备将信任相同的服务器密钥，不再询问。已有的冲突会被保留以供查看。",
     "zh-Hant": "接收裝置將信任相同的伺服器金鑰，不再詢問。既有的衝突會被保留以供查看。"
   },
-  "HOST ACCESS RECEIPT": {
-    "de": "BELEG ÜBER HOST-ZUGANG",
-    "es": "COMPROBANTE DE ACCESO A HOSTS",
-    "fr": "REÇU D'ACCÈS AUX HÔTES",
+  "Host Access Receipt": {
+    "de": "Beleg über host-zugang",
+    "es": "Comprobante de acceso a hosts",
+    "fr": "Reçu d'accès aux hôtes",
     "ja": "ホストアクセスの記録",
     "zh-Hans": "主机访问回执",
     "zh-Hant": "主機存取回條"
   },
-  "AUTHORIZED": {
-    "de": "AUTORISIERT",
-    "es": "AUTORIZADO",
-    "fr": "AUTORISÉ",
+  "Authorized": {
+    "de": "Autorisiert",
+    "es": "Autorizado",
+    "fr": "Autorisé",
     "ja": "認可済み",
     "zh-Hans": "已授权",
     "zh-Hant": "已授權"
   },
-  "FAILED": {
-    "de": "FEHLGESCHLAGEN",
-    "es": "FALLÓ",
-    "fr": "ÉCHEC",
+  "Failed": {
+    "de": "Fehlgeschlagen",
+    "es": "Falló",
+    "fr": "Échec",
     "ja": "失敗",
     "zh-Hans": "失败",
     "zh-Hant": "失敗"
   },
-  "NOT SELECTED": {
-    "de": "NICHT AUSGEWÄHLT",
-    "es": "NO SELECCIONADO",
-    "fr": "NON SÉLECTIONNÉ",
-    "ja": "未選択",
-    "zh-Hans": "未选择",
-    "zh-Hant": "未選擇"
-  },
-  "NOT IMPORTED": {
-    "de": "NICHT IMPORTIERT",
-    "es": "NO IMPORTADO",
-    "fr": "NON IMPORTÉ",
+  "Not imported": {
+    "de": "Nicht importiert",
+    "es": "No importado",
+    "fr": "Non importé",
     "ja": "未読み込み",
     "zh-Hans": "未导入",
     "zh-Hant": "未輸入"
   },
-  "EXCLUDED": {
-    "de": "AUSGESCHLOSSEN",
-    "es": "EXCLUIDO",
-    "fr": "EXCLU",
+  "Excluded": {
+    "de": "Ausgeschlossen",
+    "es": "Excluido",
+    "fr": "Exclu",
     "ja": "対象外",
     "zh-Hans": "已排除",
     "zh-Hant": "已排除"
@@ -399,7 +391,7 @@
     "zh-Hans": "密码和不可用的凭据无法复用于引导授权。",
     "zh-Hant": "密碼和不可用的憑證無法重複用於啟動授權。"
   },
-  "Nearby setup stopped": {
+  "Nearby Setup Stopped": {
     "de": "Einrichtung in der Nähe abgebrochen",
     "es": "Se detuvo la configuración cercana",
     "fr": "Configuration à proximité interrompue",

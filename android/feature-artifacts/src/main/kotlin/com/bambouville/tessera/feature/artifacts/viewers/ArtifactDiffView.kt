@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.bambouville.tessera.feature.artifacts.rememberArtifactListState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -25,6 +26,7 @@ import com.bambouville.tessera.feature.artifacts.R
 /** Renders an agent edit snapshot without reading the remote file. */
 @Composable
 fun ArtifactDiffView(diff: String, modifier: Modifier = Modifier) {
+    val list = rememberArtifactListState()
     val tokens = LocalTesseraTokens.current
     val lines = remember(diff) { ArtifactDiffParser.parse(diff) }
     val gutter = remember(lines) {
@@ -32,11 +34,11 @@ fun ArtifactDiffView(diff: String, modifier: Modifier = Modifier) {
         (maxOf(4, largest.toString().length) * 8 + 8).dp
     }
     if (lines.isEmpty()) {
-        Text(stringResource(R.string.artifacts_no_changes), modifier.fillMaxSize().background(tokens.bg).imePadding().padding(16.dp), style = TesseraType.code, color = tokens.fgDim)
+        Text(stringResource(R.string.artifacts_no_changes), modifier.fillMaxSize().background(tokens.bg).imePadding().padding(16.dp), style = TesseraType.bodySmall, color = tokens.fgDim)
         return
     }
     SelectionContainer(modifier.fillMaxSize().background(tokens.bg).imePadding()) {
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = list) {
             itemsIndexed(lines, key = { index, _ -> index }) { _, line ->
                 val ink = when (line.kind) {
                     ArtifactDiffLineKind.Added -> tokens.green

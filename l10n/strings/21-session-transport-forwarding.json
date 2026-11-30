@@ -15,18 +15,18 @@
     "zh-Hans": "%@ —— 重新连接",
     "zh-Hant": "%@ —— 重新連線"
   },
-  "continued on another %@": {
-    "de": "auf einem anderen %@ fortgesetzt",
-    "es": "continuado en otro %@",
-    "fr": "poursuivi sur un autre %@",
+  "Continued on another %@": {
+    "de": "Auf einem anderen %@ fortgesetzt",
+    "es": "Continuado en otro %@",
+    "fr": "Poursuivi sur un autre %@",
     "ja": "別の %@ で続行中",
     "zh-Hans": "已在另一台 %@ 上继续",
     "zh-Hant": "已在另一台 %@ 上繼續"
   },
-  "your other device": {
-    "de": "dein anderes Gerät",
-    "es": "tu otro dispositivo",
-    "fr": "votre autre appareil",
+  "Your other device": {
+    "de": "Dein anderes Gerät",
+    "es": "Tu otro dispositivo",
+    "fr": "Votre autre appareil",
     "ja": "もう一方のデバイス",
     "zh-Hans": "你的另一台设备",
     "zh-Hant": "你的另一台裝置"
@@ -159,53 +159,53 @@
     "zh-Hans": "无法解析跳板主机链。",
     "zh-Hant": "無法解析跳板主機鏈。"
   },
-  "the jump chain could not be resolved.": {
+  "The jump chain could not be resolved.": {
     "de": "Die Jump-Kette konnte nicht aufgelöst werden.",
-    "es": "no se pudo resolver la cadena de saltos.",
-    "fr": "impossible de résoudre la chaîne de rebonds.",
+    "es": "No se pudo resolver la cadena de saltos.",
+    "fr": "Impossible de résoudre la chaîne de rebonds.",
     "ja": "踏み台チェーンを解決できませんでした。",
     "zh-Hans": "无法解析跳板链。",
     "zh-Hant": "無法解析跳板鏈。"
   },
-  "path: %@": {
+  "Path: %@": {
     "de": "Pfad: %@",
-    "es": "ruta: %@",
-    "fr": "chemin : %@",
+    "es": "Ruta: %@",
+    "fr": "Chemin : %@",
     "ja": "経路: %@",
     "zh-Hans": "路径：%@",
     "zh-Hant": "路徑：%@"
   },
-  "path: %@ (the jump host's own jump host extends the chain)": {
+  "Path: %@ (the jump host's own jump host extends the chain)": {
     "de": "Pfad: %@ (der eigene Jump-Host des Jump-Hosts verlängert die Kette)",
-    "es": "ruta: %@ (el propio host de salto del host de salto alarga la cadena)",
-    "fr": "chemin : %@ (l'hôte de rebond de l'hôte de rebond prolonge la chaîne)",
+    "es": "Ruta: %@ (el propio host de salto del host de salto alarga la cadena)",
+    "fr": "Chemin : %@ (l'hôte de rebond de l'hôte de rebond prolonge la chaîne)",
     "ja": "経路: %@（踏み台ホスト自身の踏み台がチェーンを延長します）",
     "zh-Hans": "路径：%@（跳板主机自身的跳板会延长这条链）",
     "zh-Hant": "路徑：%@（跳板主機自身的跳板會延長這條鏈）"
   },
-  "connect through another saved host (SSH bastion / ProxyJump).": {
-    "de": "über einen anderen gesicherten Host verbinden (SSH-Bastion / ProxyJump).",
-    "es": "conectar a través de otro host guardado (bastión SSH / ProxyJump).",
-    "fr": "se connecter via un autre hôte enregistré (bastion SSH / ProxyJump).",
+  "Connect through another saved host (SSH bastion / ProxyJump).": {
+    "de": "Über einen anderen gesicherten Host verbinden (SSH-Bastion / ProxyJump).",
+    "es": "Conectar a través de otro host guardado (bastión SSH / ProxyJump).",
+    "fr": "Se connecter via un autre hôte enregistré (bastion SSH / ProxyJump).",
     "ja": "別の保存済みホスト経由で接続します（SSH の踏み台 / ProxyJump）。",
     "zh-Hans": "通过另一台已保存的主机连接（SSH 堡垒机 / ProxyJump）。",
     "zh-Hant": "透過另一台已儲存的主機連線（SSH 堡壘機 / ProxyJump）。"
   },
-  "mosh UDP cannot traverse bastions — if the mosh server is unreachable the session falls back to SSH.": {
-    "de": "mosh-UDP kann Bastionen nicht durchqueren — ist der mosh-Server nicht erreichbar, fällt die Sitzung auf SSH zurück.",
-    "es": "el UDP de mosh no puede atravesar bastiones — si el servidor mosh es inalcanzable, la sesión recurre a SSH.",
-    "fr": "l'UDP de mosh ne peut pas traverser les bastions — si le serveur mosh est injoignable, la session bascule sur SSH.",
-    "ja": "mosh の UDP は踏み台を越えられません。mosh サーバーに到達できない場合、セッションは SSH にフォールバックします。",
-    "zh-Hans": "mosh 的 UDP 无法穿过堡垒机 —— 若 mosh 服务器不可达，会话会回退到 SSH。",
-    "zh-Hant": "mosh 的 UDP 無法穿過堡壘機 —— 若 mosh 伺服器無法連線，工作階段會回退到 SSH。"
+  "Mosh UDP cannot traverse bastions — if the Mosh server is unreachable the session falls back to SSH.": {
+    "de": "Mosh-UDP kann Bastionen nicht durchqueren — ist der mosh-Server nicht erreichbar, fällt die Sitzung auf SSH zurück.",
+    "es": "El UDP de Mosh no puede atravesar bastiones — si el servidor Mosh es inalcanzable, la sesión recurre a SSH.",
+    "fr": "L'UDP de Mosh ne peut pas traverser les bastions — si le serveur Mosh est injoignable, la session bascule sur SSH.",
+    "ja": "Mosh の UDP は踏み台を越えられません。Mosh サーバーに到達できない場合、セッションは SSH にフォールバックします。",
+    "zh-Hans": "Mosh 的 UDP 无法穿过堡垒机 —— 若 Mosh 服务器不可达，会话会回退到 SSH。",
+    "zh-Hant": "Mosh 的 UDP 無法穿過堡壘機 —— 若 Mosh 伺服器無法連線，工作階段會回退到 SSH。"
   },
-  "mosh is unreachable through the jump chain — UDP cannot traverse SSH bastions. Reconnecting over SSH…": {
-    "de": "mosh ist über die Jump-Kette nicht erreichbar — UDP kann SSH-Bastionen nicht durchqueren. Verbindung wird über SSH neu aufgebaut …",
-    "es": "mosh es inalcanzable a través de la cadena de saltos — el UDP no puede atravesar bastiones SSH. Reconectando por SSH…",
-    "fr": "mosh est injoignable via la chaîne de rebonds — l'UDP ne peut pas traverser les bastions SSH. Reconnexion en SSH…",
-    "ja": "踏み台チェーン越しでは mosh に到達できません。UDP は SSH の踏み台を越えられないためです。SSH で再接続しています…",
-    "zh-Hans": "经跳板链无法访问 mosh —— UDP 无法穿过 SSH 堡垒机。正在改用 SSH 重新连接…",
-    "zh-Hant": "經跳板鏈無法存取 mosh —— UDP 無法穿過 SSH 堡壘機。正在改用 SSH 重新連線…"
+  "Mosh is unreachable through the jump chain — UDP cannot traverse SSH bastions. Reconnecting over SSH…": {
+    "de": "Mosh ist über die Jump-Kette nicht erreichbar — UDP kann SSH-Bastionen nicht durchqueren. Verbindung wird über SSH neu aufgebaut …",
+    "es": "Mosh es inalcanzable a través de la cadena de saltos — el UDP no puede atravesar bastiones SSH. Reconectando por SSH…",
+    "fr": "Mosh est injoignable via la chaîne de rebonds — l'UDP ne peut pas traverser les bastions SSH. Reconnexion en SSH…",
+    "ja": "踏み台チェーン越しでは Mosh に到達できません。UDP は SSH の踏み台を越えられないためです。SSH で再接続しています…",
+    "zh-Hans": "经跳板链无法访问 Mosh —— UDP 无法穿过 SSH 堡垒机。正在改用 SSH 重新连接…",
+    "zh-Hant": "經跳板鏈無法存取 Mosh —— UDP 無法穿過 SSH 堡壘機。正在改用 SSH 重新連線…"
   },
   "⚠ %@ connections fail until this is fixed.": {
     "de": "⚠ %@-Verbindungen schlagen fehl, bis das behoben ist.",
@@ -215,13 +215,13 @@
     "zh-Hans": "⚠ 在此问题解决前，%@ 连接都会失败。",
     "zh-Hant": "⚠ 在此問題解決前，%@ 連線都會失敗。"
   },
-  "Could not start mosh: the host accepted the SSH connection but never opened the command channel (15 s). It may be overloaded or limiting sessions.": {
-    "de": "mosh konnte nicht gestartet werden: Der Host hat die SSH-Verbindung angenommen, aber nie den Befehlskanal geöffnet (15 s). Er ist vielleicht überlastet oder begrenzt Sitzungen.",
-    "es": "No se pudo iniciar mosh: el host aceptó la conexión SSH pero nunca abrió el canal de comandos (15 s). Puede estar sobrecargado o limitando sesiones.",
-    "fr": "Impossible de démarrer mosh : l'hôte a accepté la connexion SSH mais n'a jamais ouvert le canal de commande (15 s). Il est peut-être surchargé ou limite les sessions.",
-    "ja": "mosh を起動できませんでした: ホストは SSH 接続を受け入れましたが、コマンドチャネルを開きませんでした（15 秒）。負荷が高いか、セッション数が制限されている可能性があります。",
-    "zh-Hans": "无法启动 mosh：主机接受了 SSH 连接，但始终没有打开命令通道（15 秒）。它可能负载过高或限制了会话数。",
-    "zh-Hant": "無法啟動 mosh：主機接受了 SSH 連線，但始終沒有開啟命令通道（15 秒）。它可能負載過高或限制了工作階段數。"
+  "Could not start Mosh: the host accepted the SSH connection but never opened the command channel (15 s). It may be overloaded or limiting sessions.": {
+    "de": "Mosh konnte nicht gestartet werden: Der Host hat die SSH-Verbindung angenommen, aber nie den Befehlskanal geöffnet (15 s). Er ist vielleicht überlastet oder begrenzt Sitzungen.",
+    "es": "No se pudo iniciar Mosh: el host aceptó la conexión SSH pero nunca abrió el canal de comandos (15 s). Puede estar sobrecargado o limitando sesiones.",
+    "fr": "Impossible de démarrer Mosh : l'hôte a accepté la connexion SSH mais n'a jamais ouvert le canal de commande (15 s). Il est peut-être surchargé ou limite les sessions.",
+    "ja": "Mosh を起動できませんでした: ホストは SSH 接続を受け入れましたが、コマンドチャネルを開きませんでした（15 秒）。負荷が高いか、セッション数が制限されている可能性があります。",
+    "zh-Hans": "无法启动 Mosh：主机接受了 SSH 连接，但始终没有打开命令通道（15 秒）。它可能负载过高或限制了会话数。",
+    "zh-Hant": "無法啟動 Mosh：主機接受了 SSH 連線，但始終沒有開啟命令通道（15 秒）。它可能負載過高或限制了工作階段數。"
   },
   "The remote mosh-server PID was unavailable, so Tessera did not start a second login command automatically.": {
     "de": "Die PID des entfernten mosh-server war nicht verfügbar, daher hat Tessera keinen zweiten Login-Befehl automatisch gestartet.",
@@ -287,138 +287,138 @@
     "zh-Hans": "终端状态已改变，未发送该操作",
     "zh-Hant": "終端機狀態已改變，未傳送該操作"
   },
-  "ssh: connected": {
-    "de": "ssh: verbunden",
-    "es": "ssh: conectado",
-    "fr": "ssh : connecté",
-    "ja": "ssh: 接続済み",
-    "zh-Hans": "ssh：已连接",
-    "zh-Hant": "ssh：已連線"
+  "SSH: connected": {
+    "de": "SSH: verbunden",
+    "es": "SSH: conectado",
+    "fr": "SSH : connecté",
+    "ja": "SSH: 接続済み",
+    "zh-Hans": "SSH：已连接",
+    "zh-Hant": "SSH：已連線"
   },
-  "ssh: disconnected": {
-    "de": "ssh: getrennt",
-    "es": "ssh: desconectado",
-    "fr": "ssh : déconnecté",
-    "ja": "ssh: 未接続",
-    "zh-Hans": "ssh：已断开",
-    "zh-Hant": "ssh：已中斷"
+  "SSH: disconnected": {
+    "de": "SSH: getrennt",
+    "es": "SSH: desconectado",
+    "fr": "SSH : déconnecté",
+    "ja": "SSH: 未接続",
+    "zh-Hans": "SSH：已断开",
+    "zh-Hant": "SSH：已中斷"
   },
-  "mosh: connected": {
-    "de": "mosh: verbunden",
-    "es": "mosh: conectado",
-    "fr": "mosh : connecté",
-    "ja": "mosh: 接続済み",
-    "zh-Hans": "mosh：已连接",
-    "zh-Hant": "mosh：已連線"
+  "Mosh: connected": {
+    "de": "Mosh: verbunden",
+    "es": "Mosh: conectado",
+    "fr": "Mosh : connecté",
+    "ja": "Mosh: 接続済み",
+    "zh-Hans": "Mosh：已连接",
+    "zh-Hant": "Mosh：已連線"
   },
-  "mosh: disconnected": {
-    "de": "mosh: getrennt",
-    "es": "mosh: desconectado",
-    "fr": "mosh : déconnecté",
-    "ja": "mosh: 未接続",
-    "zh-Hans": "mosh：已断开",
-    "zh-Hant": "mosh：已中斷"
+  "Mosh: disconnected": {
+    "de": "Mosh: getrennt",
+    "es": "Mosh: desconectado",
+    "fr": "Mosh : déconnecté",
+    "ja": "Mosh: 未接続",
+    "zh-Hans": "Mosh：已断开",
+    "zh-Hant": "Mosh：已中斷"
   },
-  "tcp control: connected": {
+  "TCP control: connected": {
     "de": "TCP-Steuerkanal: verbunden",
-    "es": "control TCP: conectado",
-    "fr": "contrôle TCP : connecté",
+    "es": "Control TCP: conectado",
+    "fr": "Contrôle TCP : connecté",
     "ja": "TCP コントロール: 接続済み",
     "zh-Hans": "TCP 控制：已连接",
     "zh-Hant": "TCP 控制：已連線"
   },
-  "tcp control: disconnected": {
+  "TCP control: disconnected": {
     "de": "TCP-Steuerkanal: getrennt",
-    "es": "control TCP: desconectado",
-    "fr": "contrôle TCP : déconnecté",
+    "es": "Control TCP: desconectado",
+    "fr": "Contrôle TCP : déconnecté",
     "ja": "TCP コントロール: 未接続",
     "zh-Hans": "TCP 控制：已断开",
     "zh-Hant": "TCP 控制：已中斷"
   },
-  "tcp control: retrying": {
+  "TCP control: retrying": {
     "de": "TCP-Steuerkanal: neuer Versuch",
-    "es": "control TCP: reintentando",
-    "fr": "contrôle TCP : nouvelle tentative",
+    "es": "Control TCP: reintentando",
+    "fr": "Contrôle TCP : nouvelle tentative",
     "ja": "TCP コントロール: 再試行中",
     "zh-Hans": "TCP 控制：正在重试",
     "zh-Hant": "TCP 控制：正在重試"
   },
-  "connecting": {
-    "de": "verbinde",
-    "es": "conectando",
-    "fr": "connexion",
+  "Connecting": {
+    "de": "Verbinde",
+    "es": "Conectando",
+    "fr": "Connexion",
     "ja": "接続中",
     "zh-Hans": "正在连接",
     "zh-Hant": "正在連線"
   },
-  "connecting…": {
-    "de": "verbinde …",
-    "es": "conectando…",
-    "fr": "connexion…",
+  "Connecting…": {
+    "de": "Verbinde …",
+    "es": "Conectando…",
+    "fr": "Connexion…",
     "ja": "接続中…",
     "zh-Hans": "正在连接…",
     "zh-Hant": "正在連線…"
   },
-  "connection failed": {
+  "Connection failed": {
     "de": "Verbindung fehlgeschlagen",
-    "es": "falló la conexión",
-    "fr": "échec de la connexion",
+    "es": "Falló la conexión",
+    "fr": "Échec de la connexion",
     "ja": "接続に失敗しました",
     "zh-Hans": "连接失败",
     "zh-Hant": "連線失敗"
   },
-  "reconnect failed": {
-    "de": "erneutes Verbinden fehlgeschlagen",
-    "es": "falló la reconexión",
-    "fr": "échec de la reconnexion",
+  "Reconnect failed": {
+    "de": "Erneutes Verbinden fehlgeschlagen",
+    "es": "Falló la reconexión",
+    "fr": "Échec de la reconnexion",
     "ja": "再接続に失敗しました",
     "zh-Hans": "重新连接失败",
     "zh-Hant": "重新連線失敗"
   },
-  "not connected": {
-    "de": "nicht verbunden",
-    "es": "sin conexión",
-    "fr": "non connecté",
+  "Not connected": {
+    "de": "Nicht verbunden",
+    "es": "Sin conexión",
+    "fr": "Non connecté",
     "ja": "未接続",
     "zh-Hans": "未连接",
     "zh-Hant": "未連線"
   },
-  "connected · active session": {
-    "de": "verbunden · aktive Sitzung",
-    "es": "conectado · sesión activa",
-    "fr": "connecté · session active",
+  "Connected · active session": {
+    "de": "Verbunden · aktive Sitzung",
+    "es": "Conectado · sesión activa",
+    "fr": "Connecté · session active",
     "ja": "接続済み · セッション実行中",
     "zh-Hans": "已连接 · 会话进行中",
     "zh-Hant": "已連線 · 工作階段進行中"
   },
-  "attaching tmux": {
-    "de": "hänge tmux an",
-    "es": "conectando a tmux",
-    "fr": "attachement de tmux",
+  "Attaching tmux": {
+    "de": "Hänge tmux an",
+    "es": "Conectando a tmux",
+    "fr": "Attachement de tmux",
     "ja": "tmux にアタッチ中",
     "zh-Hans": "正在接入 tmux",
     "zh-Hant": "正在接入 tmux"
   },
-  "attaching pane": {
-    "de": "hänge Bereich an",
-    "es": "conectando al panel",
-    "fr": "attachement du volet",
+  "Attaching pane": {
+    "de": "Hänge Bereich an",
+    "es": "Conectando al panel",
+    "fr": "Attachement du volet",
     "ja": "ペインにアタッチ中",
     "zh-Hans": "正在接入窗格",
     "zh-Hant": "正在接入窗格"
   },
-  "starting tmux": {
-    "de": "starte tmux",
-    "es": "iniciando tmux",
-    "fr": "démarrage de tmux",
+  "Starting tmux": {
+    "de": "Starte tmux",
+    "es": "Iniciando tmux",
+    "fr": "Démarrage de tmux",
     "ja": "tmux を起動中",
     "zh-Hans": "正在启动 tmux",
     "zh-Hant": "正在啟動 tmux"
   },
-  "tmux attach": {
+  "tmux Attach": {
     "de": "tmux anhängen",
-    "es": "conectar a tmux",
-    "fr": "attacher tmux",
+    "es": "Conectar a tmux",
+    "fr": "Attacher tmux",
     "ja": "tmux にアタッチ",
     "zh-Hans": "接入 tmux",
     "zh-Hant": "接入 tmux"
@@ -431,23 +431,23 @@
     "zh-Hans": "tmux 同步已离线",
     "zh-Hant": "tmux 同步已離線"
   },
-  "tmux window": {
+  "tmux Window": {
     "de": "tmux-Fenster",
-    "es": "ventana de tmux",
-    "fr": "fenêtre tmux",
+    "es": "Ventana de tmux",
+    "fr": "Fenêtre tmux",
     "ja": "tmux ウインドウ",
     "zh-Hans": "tmux 窗口",
     "zh-Hant": "tmux 視窗"
   },
-  "named tmux": {
-    "de": "benanntes tmux",
+  "Named tmux": {
+    "de": "Benanntes tmux",
     "es": "tmux con nombre",
     "fr": "tmux nommé",
     "ja": "名前付き tmux",
     "zh-Hans": "具名 tmux",
     "zh-Hant": "具名 tmux"
   },
-  "auto-tmux": {
+  "Auto-tmux": {
     "de": "Auto-tmux",
     "es": "tmux automático",
     "fr": "tmux automatique",
@@ -455,162 +455,154 @@
     "zh-Hans": "自动 tmux",
     "zh-Hant": "自動 tmux"
   },
-  "missing host": {
+  "Missing host": {
     "de": "Host fehlt",
-    "es": "falta el host",
-    "fr": "hôte manquant",
+    "es": "Falta el host",
+    "fr": "Hôte manquant",
     "ja": "ホストがありません",
     "zh-Hans": "缺少主机",
     "zh-Hant": "缺少主機"
   },
-  "queued": {
-    "de": "in Warteschlange",
-    "es": "en cola",
-    "fr": "en file d'attente",
+  "Queued": {
+    "de": "In Warteschlange",
+    "es": "En cola",
+    "fr": "En file d'attente",
     "ja": "待機中",
     "zh-Hans": "排队中",
     "zh-Hant": "排隊中"
   },
-  "failed": {
-    "de": "fehlgeschlagen",
-    "es": "falló",
-    "fr": "échec",
-    "ja": "失敗",
-    "zh-Hans": "失败",
-    "zh-Hant": "失敗"
-  },
-  "cancelled": {
-    "de": "abgebrochen",
-    "es": "cancelado",
-    "fr": "annulé",
+  "Cancelled": {
+    "de": "Abgebrochen",
+    "es": "Cancelado",
+    "fr": "Annulé",
     "ja": "キャンセル済み",
     "zh-Hans": "已取消",
     "zh-Hant": "已取消"
   },
-  "downloading": {
-    "de": "lade herunter",
-    "es": "descargando",
-    "fr": "téléchargement",
+  "Downloading": {
+    "de": "Lade herunter",
+    "es": "Descargando",
+    "fr": "Téléchargement",
     "ja": "ダウンロード中",
     "zh-Hans": "正在下载",
     "zh-Hant": "正在下載"
   },
-  "active": {
-    "de": "aktiv",
-    "es": "activo",
-    "fr": "actif",
+  "Active": {
+    "de": "Aktiv",
+    "es": "Activo",
+    "fr": "Actif",
     "ja": "有効",
     "zh-Hans": "已启用",
     "zh-Hant": "已啟用"
   },
-  "suppressed": {
-    "de": "unterdrückt",
-    "es": "silenciado",
-    "fr": "supprimé",
+  "Suppressed": {
+    "de": "Unterdrückt",
+    "es": "Silenciado",
+    "fr": "Supprimé",
     "ja": "抑制中",
     "zh-Hans": "已抑制",
     "zh-Hant": "已抑制"
   },
-  "armed": {
-    "de": "scharf",
-    "es": "armado",
-    "fr": "armé",
+  "Armed": {
+    "de": "Scharf",
+    "es": "Armado",
+    "fr": "Armé",
     "ja": "待機状態",
     "zh-Hans": "已就绪",
     "zh-Hant": "已就緒"
   },
-  "not armed": {
-    "de": "nicht scharf",
-    "es": "no armado",
-    "fr": "non armé",
+  "Not armed": {
+    "de": "Nicht scharf",
+    "es": "No armado",
+    "fr": "Non armé",
     "ja": "待機していません",
     "zh-Hans": "未就绪",
     "zh-Hant": "未就緒"
   },
-  "try again · %@": {
-    "de": "erneut versuchen · %@",
-    "es": "reintentar · %@",
-    "fr": "réessayer · %@",
+  "Try Again · %@": {
+    "de": "Erneut versuchen · %@",
+    "es": "Reintentar · %@",
+    "fr": "Réessayer · %@",
     "ja": "もう一度試す · %@",
     "zh-Hans": "重试 · %@",
     "zh-Hant": "重試 · %@"
   },
-  "back to the tab bar · session keeps running": {
-    "de": "zurück zur Tab-Leiste · Sitzung läuft weiter",
-    "es": "volver a la barra de pestañas · la sesión sigue activa",
-    "fr": "retour à la barre d'onglets · la session continue",
+  "Back to the tab bar · session keeps running": {
+    "de": "Zurück zur Tab-Leiste · Sitzung läuft weiter",
+    "es": "Volver a la barra de pestañas · la sesión sigue activa",
+    "fr": "Retour à la barre d'onglets · la session continue",
     "ja": "タブバーに戻る · セッションは動き続けます",
     "zh-Hans": "返回标签栏 · 会话继续运行",
     "zh-Hant": "返回標籤列 · 工作階段繼續執行"
   },
-  "session keeps running": {
+  "Session keeps running": {
     "de": "Sitzung läuft weiter",
-    "es": "la sesión sigue activa",
-    "fr": "la session continue",
+    "es": "La sesión sigue activa",
+    "fr": "La session continue",
     "ja": "セッションは動き続けます",
     "zh-Hans": "会话继续运行",
     "zh-Hant": "工作階段繼續執行"
   },
-  "endpoint": {
+  "Endpoint": {
     "de": "Endpunkt",
-    "es": "endpoint",
-    "fr": "point de terminaison",
+    "es": "Endpoint",
+    "fr": "Point de terminaison",
     "ja": "エンドポイント",
     "zh-Hans": "端点",
     "zh-Hant": "端點"
   },
-  "listening · 0 active": {
-    "de": "lauscht · 0 aktiv",
-    "es": "escuchando · 0 activas",
-    "fr": "à l'écoute · 0 active",
+  "Listening · 0 active": {
+    "de": "Lauscht · 0 aktiv",
+    "es": "Escuchando · 0 activas",
+    "fr": "À l'écoute · 0 active",
     "ja": "待ち受け中 · アクティブ 0",
     "zh-Hans": "监听中 · 0 个活动连接",
     "zh-Hant": "監聽中 · 0 個作用中連線"
   },
-  "another rule on this host already uses that local port": {
-    "de": "eine andere Regel auf diesem Host nutzt diesen lokalen Port bereits",
-    "es": "otra regla de este host ya usa ese puerto local",
-    "fr": "une autre règle de cet hôte utilise déjà ce port local",
+  "Another rule on this host already uses that local port": {
+    "de": "Eine andere Regel auf diesem Host nutzt diesen lokalen Port bereits",
+    "es": "Otra regla de este host ya usa ese puerto local",
+    "fr": "Une autre règle de cet hôte utilise déjà ce port local",
     "ja": "このホストの別のルールがそのローカルポートをすでに使用しています",
     "zh-Hans": "此主机上已有另一条规则占用该本地端口",
     "zh-Hant": "此主機上已有另一條規則占用該本地連接埠"
   },
-  "this rule isn't valid on this device": {
-    "de": "diese Regel ist auf diesem Gerät nicht gültig",
-    "es": "esta regla no es válida en este dispositivo",
-    "fr": "cette règle n'est pas valide sur cet appareil",
+  "This rule isn't valid on this device": {
+    "de": "Diese Regel ist auf diesem Gerät nicht gültig",
+    "es": "Esta regla no es válida en este dispositivo",
+    "fr": "Cette règle n'est pas valide sur cet appareil",
     "ja": "このルールはこのデバイスでは無効です",
     "zh-Hans": "此规则在本设备上无效",
     "zh-Hant": "此規則在本裝置上無效"
   },
-  "local port must be at least 1024 (iOS sandbox can't bind below 1024)": {
-    "de": "der lokale Port muss mindestens 1024 sein (die iOS-Sandbox kann unterhalb von 1024 nicht binden)",
-    "es": "el puerto local debe ser 1024 como mínimo (el sandbox de iOS no puede enlazar por debajo de 1024)",
-    "fr": "le port local doit être au moins 1024 (le bac à sable iOS ne peut pas se lier en dessous de 1024)",
+  "Local port must be at least 1024 (iOS sandbox can't bind below 1024)": {
+    "de": "Der lokale Port muss mindestens 1024 sein (die iOS-Sandbox kann unterhalb von 1024 nicht binden)",
+    "es": "El puerto local debe ser 1024 como mínimo (el sandbox de iOS no puede enlazar por debajo de 1024)",
+    "fr": "Le port local doit être au moins 1024 (le bac à sable iOS ne peut pas se lier en dessous de 1024)",
     "ja": "ローカルポートは 1024 以上である必要があります（iOS のサンドボックスは 1024 未満をバインドできません）",
     "zh-Hans": "本地端口至少要为 1024（iOS 沙盒无法绑定 1024 以下的端口）",
     "zh-Hant": "本地連接埠至少要為 1024（iOS 沙箱無法綁定 1024 以下的連接埠）"
   },
-  "ports must be numbers between 1 and 65535": {
+  "Ports must be numbers between 1 and 65535": {
     "de": "Ports müssen Zahlen zwischen 1 und 65535 sein",
-    "es": "los puertos deben ser números entre 1 y 65535",
-    "fr": "les ports doivent être des nombres entre 1 et 65535",
+    "es": "Los puertos deben ser números entre 1 y 65535",
+    "fr": "Les ports doivent être des nombres entre 1 et 65535",
     "ja": "ポートは 1 〜 65535 の数値である必要があります",
     "zh-Hans": "端口必须是 1 到 65535 之间的数字",
     "zh-Hant": "連接埠必須是 1 到 65535 之間的數字"
   },
-  "remote host can't be empty": {
-    "de": "der entfernte Host darf nicht leer sein",
-    "es": "el host remoto no puede estar vacío",
-    "fr": "l'hôte distant ne peut pas être vide",
+  "Remote host can't be empty": {
+    "de": "Der entfernte Host darf nicht leer sein",
+    "es": "El host remoto no puede estar vacío",
+    "fr": "L'hôte distant ne peut pas être vide",
     "ja": "リモートホストを空にはできません",
     "zh-Hans": "远程主机不能为空",
     "zh-Hant": "遠端主機不能為空"
   },
-  "remote port must be between 1 and 65535": {
-    "de": "der entfernte Port muss zwischen 1 und 65535 liegen",
-    "es": "el puerto remoto debe estar entre 1 y 65535",
-    "fr": "le port distant doit être compris entre 1 et 65535",
+  "Remote port must be between 1 and 65535": {
+    "de": "Der entfernte Port muss zwischen 1 und 65535 liegen",
+    "es": "El puerto remoto debe estar entre 1 y 65535",
+    "fr": "Le port distant doit être compris entre 1 et 65535",
     "ja": "リモートポートは 1 〜 65535 の範囲である必要があります",
     "zh-Hans": "远程端口必须介于 1 和 65535 之间",
     "zh-Hant": "遠端連接埠必須介於 1 和 65535 之間"

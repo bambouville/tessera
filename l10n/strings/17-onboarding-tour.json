@@ -31,18 +31,18 @@
     "zh-Hans": "从这里开始。为它命名、填入地址、选择一个 SSH 密钥，然后连接。",
     "zh-Hant": "從這裡開始。為它命名、填入位址、選擇一個 SSH 金鑰，然後連線。"
   },
-  "keys, protected your way": {
+  "Keys, Protected Your Way": {
     "de": "Keys, geschützt wie du willst",
-    "es": "claves, protegidas a tu manera",
-    "fr": "des clés, protégées à votre façon",
+    "es": "Claves, protegidas a tu manera",
+    "fr": "Des clés, protégées à votre façon",
     "ja": "キーを、あなたの方法で保護",
     "zh-Hans": "密钥，按你的方式保护",
     "zh-Hant": "金鑰，依你的方式保護"
   },
-  "tmux windows & panes": {
+  "tmux Windows & Panes": {
     "de": "tmux-Fenster & Bereiche",
-    "es": "ventanas y paneles de tmux",
-    "fr": "fenêtres et volets tmux",
+    "es": "Ventanas y paneles de tmux",
+    "fr": "Fenêtres et volets tmux",
     "ja": "tmux のウインドウとペイン",
     "zh-Hans": "tmux 窗口与窗格",
     "zh-Hant": "tmux 視窗與窗格"
@@ -79,26 +79,26 @@
     "zh-Hans": "触摸中心圆钮，向某个选项滑动并松开即可发送。布局会跟随实时提示；双击中心可开始听写。",
     "zh-Hant": "觸摸中心圓鈕，往某個選項滑動並放開即可送出。版面會跟隨即時提示；點兩下中心可開始聽寫。"
   },
-  "files, beside your shell": {
+  "Files, Beside Your Shell": {
     "de": "Dateien, direkt neben deiner Shell",
-    "es": "archivos, junto a tu shell",
-    "fr": "des fichiers, à côté de votre shell",
+    "es": "Archivos, junto a tu shell",
+    "fr": "Des fichiers, à côté de votre shell",
     "ja": "シェルの隣にファイルを",
     "zh-Hans": "文件，就在 shell 旁边",
     "zh-Hant": "檔案，就在 shell 旁邊"
   },
-  "files from your phone": {
+  "Files from Your Phone": {
     "de": "Dateien vom Telefon aus",
-    "es": "archivos desde tu teléfono",
-    "fr": "des fichiers depuis votre téléphone",
+    "es": "Archivos desde tu teléfono",
+    "fr": "Des fichiers depuis votre téléphone",
     "ja": "iPhone からファイルを",
     "zh-Hans": "在手机上管理文件",
     "zh-Hant": "在手機上管理檔案"
   },
-  "share, in and out": {
+  "Share, In and Out": {
     "de": "Teilen, in beide Richtungen",
-    "es": "compartir, en ambos sentidos",
-    "fr": "partager, dans les deux sens",
+    "es": "Compartir, en ambos sentidos",
+    "fr": "Partager, dans les deux sens",
     "ja": "双方向で共有",
     "zh-Hans": "双向共享",
     "zh-Hant": "雙向分享"
@@ -119,10 +119,10 @@
     "zh-Hans": "把远程文件发送到其他 App，或把本地文件共享到 Tessera 并选择目标主机。原生 iOS 共享表单双向可用。",
     "zh-Hant": "把遠端檔案傳送到其他 App，或把本機檔案分享到 Tessera 並選擇目標主機。原生 iOS 分享工作表雙向可用。"
   },
-  "paste a screenshot": {
-    "de": "einen Screenshot einfügen",
-    "es": "pega una captura de pantalla",
-    "fr": "coller une capture d'écran",
+  "Paste a Screenshot": {
+    "de": "Einen Screenshot einfügen",
+    "es": "Pega una captura de pantalla",
+    "fr": "Coller une capture d'écran",
     "ja": "スクリーンショットを貼り付け",
     "zh-Hans": "粘贴截图",
     "zh-Hant": "貼上截圖"
@@ -151,10 +151,10 @@
     "zh-Hans": "配合妙控键盘，全局操作和上下文相关操作都只需一个组合键：",
     "zh-Hant": "搭配巧控鍵盤，全域操作與情境相關操作都只需一個組合鍵："
   },
-  "terminal controls": {
+  "Terminal Controls": {
     "de": "Terminal-Steuerung",
-    "es": "controles del terminal",
-    "fr": "commandes du terminal",
+    "es": "Controles del terminal",
+    "fr": "Commandes du terminal",
     "ja": "ターミナル操作",
     "zh-Hans": "终端控件",
     "zh-Hant": "終端機控制項"
@@ -167,74 +167,58 @@
     "zh-Hans": "键盘栏把 Escape、方向键、Tab、Control 等 shell 按键放在手边。轻点一次修饰键作用于下一个按键，轻点两次可锁定。",
     "zh-Hant": "鍵盤列把 Escape、方向鍵、Tab、Control 等 shell 按鍵放在手邊。輕點一次修飾鍵套用到下一個按鍵，輕點兩次可鎖定。"
   },
-  "new tmux window": {
-    "de": "neues tmux-Fenster",
-    "es": "nueva ventana de tmux",
-    "fr": "nouvelle fenêtre tmux",
-    "ja": "新しい tmux ウインドウ",
-    "zh-Hans": "新建 tmux 窗口",
-    "zh-Hant": "新增 tmux 視窗"
-  },
-  "close window": {
-    "de": "Fenster schließen",
-    "es": "cerrar ventana",
-    "fr": "fermer la fenêtre",
-    "ja": "ウインドウを閉じる",
-    "zh-Hans": "关闭窗口",
-    "zh-Hant": "關閉視窗"
-  },
-  "switch window": {
+  "Switch Window": {
     "de": "Fenster wechseln",
-    "es": "cambiar de ventana",
-    "fr": "changer de fenêtre",
+    "es": "Cambiar de ventana",
+    "fr": "Changer de fenêtre",
     "ja": "ウインドウを切り替え",
     "zh-Hans": "切换窗口",
     "zh-Hant": "切換視窗"
   },
-  "prev / next window": {
-    "de": "vorheriges / nächstes Fenster",
-    "es": "ventana anterior / siguiente",
-    "fr": "fenêtre précédente / suivante",
+  "Prev / Next Window": {
+    "de": "Vorheriges / nächstes Fenster",
+    "es": "Ventana anterior / siguiente",
+    "fr": "Fenêtre précédente / suivante",
     "ja": "前 / 次のウインドウ",
     "zh-Hans": "上一个 / 下一个窗口",
     "zh-Hant": "上一個 / 下一個視窗"
   },
-  "split pane": {
+  "Split Pane": {
     "de": "Bereich teilen",
-    "es": "dividir panel",
-    "fr": "diviser le volet",
+    "es": "Dividir panel",
+    "fr": "Diviser le volet",
     "ja": "ペインを分割",
     "zh-Hans": "分割窗格",
     "zh-Hant": "分割窗格"
   },
-  "files panel": {
+  "Files Panel": {
     "de": "Dateien-Panel",
-    "es": "panel de archivos",
-    "fr": "panneau des fichiers",
+    "es": "Panel de archivos",
+    "fr": "Panneau des fichiers",
     "ja": "ファイルパネル",
     "zh-Hans": "文件面板",
     "zh-Hant": "檔案面板"
   },
-  "session switcher": {
+  "Session Switcher": {
     "de": "Sitzungswechsler",
-    "es": "selector de sesiones",
-    "fr": "sélecteur de sessions",
+    "es": "Selector de sesiones",
+    "fr": "Sélecteur de sessions",
     "ja": "セッション切り替え",
     "zh-Hans": "会话切换器",
     "zh-Hant": "工作階段切換器"
   },
-  "tap once · next key": {
-    "de": "einmal tippen · nächste Taste",
-    "es": "un toque · siguiente tecla",
-    "fr": "une touche · touche suivante",
+  "Tap once · next key": {
+    "de": "Einmal tippen · nächste Taste",
+    "es": "Un toque · siguiente tecla",
+    "fr": "Une touche · touche suivante",
     "ja": "1 回タップ · 次のキー",
     "zh-Hans": "轻点一次 · 下一个按键",
     "zh-Hant": "輕點一次 · 下一個按鍵"
   },
-  "tap twice · locked": {
-    "de": "zweimal tippen · festgestellt",
-    "es": "dos toques · fijado",
-    "fr": "deux touches · verrouillé",
+  "Tap twice · locked": {
+    "de": "Zweimal tippen · festgestellt",
+    "es": "Dos toques · fijado",
+    "fr": "Deux touches · verrouillé",
     "ja": "2 回タップ · ロック",
     "zh-Hans": "轻点两次 · 已锁定",
     "zh-Hant": "輕點兩次 · 已鎖定"

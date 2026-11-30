@@ -33,6 +33,7 @@ internal fun programStatusAgentInput(
         val previous = panes[ref]
         panes[ref] = ProgramStatusAgentPane(
             windowId = windowId ?: previous?.windowId,
+            provider = row.providerID.takeIf { previous == null },
             needsInput = row.attention == "needsYou" || previous?.needsInput == true,
             unreadCompletion = row.attention == "unreadCompletion" || previous?.unreadCompletion == true,
         )
@@ -49,3 +50,23 @@ private fun SharedAgentValue.ObjectValue.terminalNumber(name: String, prefix: Ch
     (fields[name] as? SharedAgentValue.StringValue)?.value
         ?.removePrefix(prefix.toString())?.takeIf { it.isNotEmpty() && it.all(Char::isDigit) }
         ?.toIntOrNull()
+
+/** Reverse lookup uses the exact existing carrier and the bound terminal, never focused pane. */
+internal fun programStatusForAgentThread(
+    detail: com.bambouville.tessera.feature.agentcenter.AgentThreadDetail,
+    liveSessionIds: Map<String, String>,
+    sessions: Map<String, com.bambouville.tessera.feature.session.ProgramStatusSessionState>,
+    enabled: Boolean,
+    bindingCurrent: Boolean,
+): com.bambouville.tessera.core.bridge.SharedProgramStatusEntry? {
+    if (!enabled || !bindingCurrent) return null
+    val host = liveSessionIds.keys.firstOrNull { detail.targetsLiveSession(it, liveSessionIds[it]) } ?: return null
+    val binding = detail.binding ?: return null
+    val terminal = when ((binding.fields["transport"] as? SharedAgentValue.StringValue)?.value) {
+        "ssh", "mosh" -> com.bambouville.tessera.core.bridge.SharedProgramStatusTerminal.Raw
+        "sshTmux", "moshTmux" -> com.bambouville.tessera.core.bridge.SharedProgramStatusTerminal.Pane(
+            binding.terminalNumber("paneID", '%') ?: return null)
+        else -> return null
+    }
+    return com.bambouville.tessera.feature.agentcenter.currentProgramStatusEntry(sessions[host]?.snapshot?.terminal(terminal))
+}

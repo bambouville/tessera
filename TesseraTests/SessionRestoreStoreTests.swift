@@ -291,7 +291,7 @@ final class OnboardingFixRegressionTests: XCTestCase {
 
         XCTAssertEqual(
             SessionLaunchFailurePresentation.resolve(reason: reason),
-            SessionLaunchFailurePresentation(title: "not connected", isCancellation: true)
+            SessionLaunchFailurePresentation(title: "Not connected", isCancellation: true)
         )
         XCTAssertFalse(reason.contains("HostKeyRejectedError"))
     }
@@ -307,7 +307,7 @@ final class OnboardingFixRegressionTests: XCTestCase {
 
             XCTAssertEqual(
                 SessionLaunchFailurePresentation.resolve(reason: reason),
-                SessionLaunchFailurePresentation(title: "not connected", isCancellation: true),
+                SessionLaunchFailurePresentation(title: "Not connected", isCancellation: true),
                 "hop label \(hopLabel)"
             )
         }
@@ -316,7 +316,7 @@ final class OnboardingFixRegressionTests: XCTestCase {
     func test_realTransportErrorRemainsConnectionFailure() {
         XCTAssertEqual(
             SessionLaunchFailurePresentation.resolve(reason: "Connection timed out"),
-            SessionLaunchFailurePresentation(title: "connection failed", isCancellation: false)
+            SessionLaunchFailurePresentation(title: "Connection failed", isCancellation: false)
         )
     }
 
@@ -328,7 +328,7 @@ final class OnboardingFixRegressionTests: XCTestCase {
             SessionLaunchFailurePresentation.resolve(
                 reason: "The connection cancelled itself while reading the banner."
             ),
-            SessionLaunchFailurePresentation(title: "connection failed", isCancellation: false)
+            SessionLaunchFailurePresentation(title: "Connection failed", isCancellation: false)
         )
     }
 

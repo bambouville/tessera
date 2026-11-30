@@ -19,7 +19,6 @@ final class OnboardingControllerTests: XCTestCase {
         }
     }
 
-
     private func makeController(currentVersion: String = WhatsNewPolicy.version) -> (OnboardingController, AppearancePreferences) {
         let defaults = UserDefaults.standard
         let previous = [
@@ -209,8 +208,8 @@ final class OnboardingControllerTests: XCTestCase {
         XCTAssertEqual(steps[8].kind, .illustration(.shareInOut))
         XCTAssertEqual(steps[9].kind, .illustration(.agentImagePaste))
         XCTAssertEqual(steps[10].kind, .illustration(.phoneControls))
-        XCTAssertEqual(steps[5].title, "files from your phone")
-        XCTAssertEqual(steps[10].title, "terminal controls")
+        XCTAssertEqual(steps[5].title, "Files from Your Phone")
+        XCTAssertEqual(steps[10].title, "Terminal Controls")
         XCTAssertFalse(steps[0].body.contains("⌘"))
         XCTAssertFalse(steps[10].body.contains("Magic Keyboard"))
         XCTAssertTrue(steps[2].body.contains("focused pane fits the phone viewport"))
@@ -241,15 +240,15 @@ final class OnboardingControllerTests: XCTestCase {
         )
     }
 
-    // MARK: - What's new policy and release tour
+    // MARK: - What's new policy and feature card
 
     func test_whatsNewPolicyMatrix() {
         for version in ["0.4.0", "0.4.1", "0.4.2", ""] {
             for lastSeen in ["", "0.4.0", "0.4.1", "0.4.2", "0.4.10", "1.0.0"] {
                 for seenWelcome in [false, true] {
                     for hostCount in [-1, 0, 1, 4] {
-                        let expected = version == "0.4.1"
-                            && ["", "0.4.0"].contains(lastSeen)
+                        let expected = version == "0.4.2"
+                            && ["", "0.4.0", "0.4.1"].contains(lastSeen)
                             && (seenWelcome || hostCount > 0)
                         XCTAssertEqual(
                             WhatsNewPolicy.shouldShowWhatsNew(
@@ -264,18 +263,17 @@ final class OnboardingControllerTests: XCTestCase {
         }
     }
 
-    func test_whatsNewStepFilterUsesWalkthroughOrderAndPhoneOnlyAgentsStep() {
-        let all = OnboardingStep.firstRun(.glyph)
-        XCTAssertEqual(WhatsNewPolicy.walkthroughStepNumbers(isPhone: true), [2, 4, 6, 7, 8, 11])
-        XCTAssertEqual(WhatsNewPolicy.walkthroughStepNumbers(isPhone: false), [2, 6, 7, 8, 11])
-        for isPhone in [false, true] {
-            let expected = WhatsNewPolicy.walkthroughStepNumbers(isPhone: isPhone).map { all[$0 - 1] }
-            let actual = WhatsNewPolicy.walkthroughSteps(all, isPhone: isPhone)
-            XCTAssertEqual(actual.map(\.kind), expected.map(\.kind))
-            XCTAssertEqual(actual.map(\.title), expected.map(\.title))
-        }
-        XCTAssertTrue(WhatsNewPolicy.walkthroughSteps([], isPhone: true).isEmpty)
-        XCTAssertEqual(WhatsNewPolicy.walkthroughSteps(Array(all.prefix(2)), isPhone: false).count, 1)
+    func test_whatsNewCardListsAllEightFeatures() {
+        XCTAssertEqual(WhatsNewCard.features.map(\.id),
+                       ["look", "changes", "comments", "links", "forwarding", "threads", "prompts", "fonts"])
+        XCTAssertEqual(WhatsNewCard.features.map {
+            var title = $0.title
+            title.locale = Locale(identifier: "en")
+            return String(localized: title)
+        }, [
+            "A New Look", "Review an Agent's Changes", "Comment on Docs and Pages", "Tap Terminal Links",
+            "Agent Forwarding", "Pane to Thread", "Prompt Bar", "Icons in Any Font"
+        ])
     }
 
     func test_whatsNewWaitsBehindLockAndSetupWithoutRecordingSeen() {
@@ -333,27 +331,10 @@ final class OnboardingControllerTests: XCTestCase {
         XCTAssertEqual(controller.phase, .touring(1))
     }
 
-    func test_showMeAcknowledgesBeforeTourAndReplayRestoresAllElevenSteps() {
+    func test_aboutCanReopenAcknowledgedCard() {
         let (controller, appearance) = makeController()
         controller.showWhatsNew()
-        controller.startWhatsNewTour(isPhone: true)
-        XCTAssertEqual(appearance.lastSeenWhatsNewVersion, WhatsNewPolicy.version)
-        XCTAssertEqual(controller.phase, .touring(0))
-        XCTAssertEqual(controller.steps.count, 6)
-        XCTAssertEqual(controller.steps.last?.presentation(compact: true).kind, .illustration(.phoneControls))
-        for _ in 0..<6 { controller.next() }
-        XCTAssertEqual(controller.phase, .inactive)
-        controller.startTour()
-        XCTAssertEqual(controller.steps.count, 11)
-        XCTAssertEqual(controller.steps.first?.kind, .spotlight(.addHost, .below))
-    }
-
-    func test_padShowMeOmitsAgentsAndAboutCanReopenAcknowledgedCard() {
-        let (controller, appearance) = makeController()
-        controller.startWhatsNewTour(isPhone: false)
-        XCTAssertEqual(controller.steps.count, 5)
-        XCTAssertFalse(controller.steps.contains { $0.kind == .illustration(.agentCenter) })
-        controller.skip()
+        controller.dismissWhatsNew()
         controller.showWhatsNew()
         XCTAssertEqual(controller.phase, .whatsNew)
         XCTAssertEqual(appearance.lastSeenWhatsNewVersion, WhatsNewPolicy.version)

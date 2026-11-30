@@ -1,5 +1,7 @@
 import XCTest
 import Citadel
+import NIOCore
+import NIOSSH
 import TesseraSessionCore
 @testable import Tessera
 
@@ -389,6 +391,86 @@ final class MoshServerLivenessWatchTests: XCTestCase {
         let outcome = await sleeper.value
         XCTAssertEqual(outcome, .cancelled)
         await waitUntil { wake.sleeperCount == 0 }
+    }
+
+    func test_sessionReconnectParksUntilInUseAndUnlocked() {
+        let now = ContinuousClock.now
+        let observed = ConnectivityRetryWake.Snapshot(
+            generation: 0, networkGeneration: 0, foregroundGeneration: 0, networkAvailable: true
+        )
+        let wait = SessionReconnectWait(observed: observed, deadline: now)
+        XCTAssertNil(wait.reason(now: now, current: observed, inUse: false, foreground: true, locked: false))
+        XCTAssertNil(wait.reason(now: now, current: observed, inUse: true, foreground: false, locked: false))
+        XCTAssertNil(wait.reason(now: now, current: observed, inUse: true, foreground: true, locked: true))
+        XCTAssertEqual(
+            wait.reason(now: now, current: observed, inUse: true, foreground: true, locked: false),
+            "backoff-elapsed"
+        )
+    }
+
+    func test_newNetworkCutsBackoffAndGrantsOneAttemptAfterExhaustion() {
+        let now = ContinuousClock.now
+        let offline = ConnectivityRetryWake.Snapshot(
+            generation: 0, networkGeneration: 0, foregroundGeneration: 0, networkAvailable: false
+        )
+        let foreground = ConnectivityRetryWake.Snapshot(
+            generation: 1, networkGeneration: 0, foregroundGeneration: 1, networkAvailable: false
+        )
+        let online = ConnectivityRetryWake.Snapshot(
+            generation: 2, networkGeneration: 1, foregroundGeneration: 1, networkAvailable: true
+        )
+        let lostAgain = ConnectivityRetryWake.Snapshot(
+            generation: 2, networkGeneration: 1, foregroundGeneration: 1, networkAvailable: false
+        )
+        let backoff = SessionReconnectWait(observed: offline, deadline: now.advanced(by: .seconds(60)))
+        let exhausted = SessionReconnectWait(observed: offline, deadline: nil)
+
+        func reason(_ wait: SessionReconnectWait, _ current: ConnectivityRetryWake.Snapshot) -> String? {
+            wait.reason(now: now, current: current, inUse: true, foreground: true, locked: false)
+        }
+        XCTAssertNil(reason(backoff, offline))
+        XCTAssertEqual(reason(backoff, foreground), "foreground-or-unlock")
+        XCTAssertEqual(reason(backoff, online), "network-available")
+        XCTAssertNil(reason(exhausted, foreground))
+        XCTAssertNil(reason(exhausted, lostAgain))
+        XCTAssertEqual(reason(exhausted, online), "network-available")
+        XCTAssertNil(reason(SessionReconnectWait(observed: online, deadline: nil), online))
+    }
+
+    func test_sshWakeClassifiesNetworkErrorsWithoutRetryingAuthenticationTimeouts() {
+        XCTAssertTrue(SSHSession.isReconnectableNetworkError(POSIXError(.ENETUNREACH)))
+        XCTAssertFalse(SSHSession.isReconnectableNetworkError(
+            AuthResolutionError.biometricFailed(reason: "Authentication timed out")
+        ))
+        XCTAssertFalse(SSHSession.isReconnectableNetworkError(
+            RepeatedHostKeyApprovalError(endpoint: "timeout.example")
+        ))
+    }
+
+    func test_sshWakeClassifiesTypedChannelOpenFailures() {
+        XCTAssertTrue(SSHSession.isReconnectableNetworkError(NIOSSHError.ErrorType.tcpShutdown))
+        XCTAssertTrue(SSHSession.isReconnectableNetworkError(NIOSSHError.ErrorType.creatingChannelAfterClosure))
+        XCTAssertFalse(SSHSession.isReconnectableNetworkError(NIOSSHError.ErrorType.channelSetupRejected))
+        XCTAssertFalse(SSHSession.isReconnectableNetworkError(NIOSSHError.ErrorType.protocolViolation))
+        XCTAssertFalse(SSHSession.isReconnectableNetworkError(NIOSSHError.ErrorType.invalidHostKeyForKeyExchange))
+        XCTAssertFalse(SSHSession.isReconnectableNetworkError(NIOSSHError.ErrorType.invalidUserAuthSignature))
+        XCTAssertTrue(SSHSession.isReconnectableNetworkError(ChannelError.connectTimeout(.seconds(1))))
+        XCTAssertTrue(SSHSession.shouldRecoverAfterPTYEnd(
+            remoteExit: nil, openedPTY: false, error: ChannelError.ioOnClosedChannel
+        ))
+    }
+
+    func test_sshRemoteExitSignalPreventsRecoveryEvenWhenTeardownThrows() {
+        XCTAssertTrue(SSHSession.shouldRecoverAfterPTYEnd(remoteExit: nil, openedPTY: true))
+        XCTAssertTrue(SSHSession.shouldRecoverAfterPTYEnd(
+            remoteExit: nil, openedPTY: true, error: ChannelError.eof
+        ))
+        for remoteExit in [TTYRemoteExit.signal, .status(0), .status(1)] {
+            XCTAssertFalse(SSHSession.shouldRecoverAfterPTYEnd(remoteExit: remoteExit, openedPTY: true))
+            XCTAssertFalse(SSHSession.shouldRecoverAfterPTYEnd(
+                remoteExit: remoteExit, openedPTY: true, error: ChannelError.eof
+            ))
+        }
     }
 
     // MARK: - Helpers

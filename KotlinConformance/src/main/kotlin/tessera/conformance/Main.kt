@@ -197,6 +197,7 @@ private class Conformance(private val vectors: Path) {
     private var groups = 0
 
     fun run() {
+        test("agent shell-command v1 Codable block ABI", ::shellCommandBlocks)
         test("continuation v1 schema, field spellings, and canonical descriptor", ::continuationSchema)
         test("continuation v1 rejection vectors and limits", ::continuationRejections)
         test("tmux topology and repaint vectors", ::tmuxVectors)
@@ -213,6 +214,19 @@ private class Conformance(private val vectors: Path) {
         test("bootstrap transaction v2 receipts, canonical encoding, and v1 delta") { bootstrapTransaction(2) }
         test("session challenge generation, limits, and one-shot responses", ::sessionChallenges)
         println("Kotlin conformance passed: $groups tests, $assertions assertions")
+    }
+
+    private fun shellCommandBlocks() {
+        val vector = parse("agent-block/v1/shell-command.json")
+        checkThat(vector["version"].long() == 1L, "shell block fixture version")
+        val blocks = vector["blocks"].array().map { it.obj()["shellCommand"].obj() }
+        checkThat(blocks.size == 3, "shell block fixture cases")
+        checkThat(blocks[0]["command"].string() == "ls", "command field")
+        checkThat(blocks[0].optional("output") == null && blocks[0].optional("exitCode") == null, "nil fields must be omitted")
+        checkThat(!blocks[0]["outputTruncated"].boolean(), "command-only truncation")
+        checkThat(blocks[1]["output"].string() == "ok" && blocks[1]["exitCode"].long() == 0L, "successful output")
+        checkThat(blocks[2]["output"].string() == "failure\n" && blocks[2]["exitCode"].long() == 7L, "failed output")
+        checkThat(blocks[2]["outputTruncated"].boolean(), "truncated output flag")
     }
 
     /** Independent schema consumer; command planning remains exclusively in Swift. */

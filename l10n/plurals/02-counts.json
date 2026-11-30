@@ -53,11 +53,11 @@
     "zh-Hans": { "other": "跳板链超过 %lld 跳。" },
     "zh-Hant": { "other": "跳板鏈超過 %lld 跳。" }
   },
-  "temp · auto-cleans after %lld d": {
-    "en": { "one": "temp · auto-cleans after %lld d", "other": "temp · auto-cleans after %lld d" },
-    "de": { "one": "temporär · wird nach %lld Tag automatisch aufgeräumt", "other": "temporär · wird nach %lld Tagen automatisch aufgeräumt" },
-    "es": { "one": "temporal · se limpia solo tras %lld día", "other": "temporal · se limpia solo tras %lld días" },
-    "fr": { "one": "temporaire · nettoyé automatiquement après %lld jour", "other": "temporaire · nettoyé automatiquement après %lld jours" },
+  "Temp · auto-cleans after %lld d": {
+    "en": { "one": "Temp · auto-cleans after %lld d", "other": "Temp · auto-cleans after %lld d" },
+    "de": { "one": "Temporär · wird nach %lld Tag automatisch aufgeräumt", "other": "Temporär · wird nach %lld Tagen automatisch aufgeräumt" },
+    "es": { "one": "Temporal · se limpia solo tras %lld día", "other": "Temporal · se limpia solo tras %lld días" },
+    "fr": { "one": "Temporaire · nettoyé automatiquement après %lld jour", "other": "Temporaire · nettoyé automatiquement après %lld jours" },
     "ja": { "other": "一時 · %lld 日後に自動削除" },
     "zh-Hans": { "other": "临时 · %lld 天后自动清理" },
     "zh-Hant": { "other": "暫存 · %lld 天後自動清理" }

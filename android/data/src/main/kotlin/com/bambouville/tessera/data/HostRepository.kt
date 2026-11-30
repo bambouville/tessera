@@ -65,13 +65,13 @@ class AndroidHostRepository private constructor(
             notes = normalized.notes,
             envVars = normalized.envVars,
             startupSnippet = normalized.startupSnippet,
+            agentForwarding = normalized.agentForwarding ?: false,
             createdAtEpochMilliseconds = existing?.createdAtEpochMilliseconds ?: now,
             updatedAtEpochMilliseconds = now,
         )
         require(entity.jumpHostId != entity.id) { appContext.getString(R.string.data_host_jump_through_itself) }
         validateJumpRoute(entity.id, entity.jumpHostId)
-        dao.upsert(entity)
-        return entity.toSavedHost()
+        return dao.savePreservingAgentForwarding(entity, normalized.agentForwarding).toSavedHost()
     }
 
     override suspend fun delete(id: String): Boolean = dao.delete(normalizeUuid(id)) > 0

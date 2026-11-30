@@ -4,6 +4,378 @@ import TesseraAgentCore
 @testable import TesseraCoreABI
 
 final class AgentABITests: XCTestCase {
+    func testShellCommandBlockWireFixtureRoundTrips() throws {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent("ProtocolVectors/agent-block/v1/shell-command.json"))
+        struct Fixture: Decodable { let version: Int; let blocks: [AgentBlock] }
+        let fixture = try JSONDecoder().decode(Fixture.self, from: data)
+        XCTAssertEqual(fixture.version, 1)
+        XCTAssertEqual(fixture.blocks, [
+            .shellCommand(command: "ls", output: nil, exitCode: nil, outputTruncated: false),
+            .shellCommand(command: "printf 'ok'", output: "ok", exitCode: 0, outputTruncated: false),
+            .shellCommand(command: "false", output: "failure\n", exitCode: 7, outputTruncated: true)
+        ])
+        let encoded = try JSONEncoder().encode(fixture.blocks)
+        let expected = try XCTUnwrap((JSONSerialization.jsonObject(with: data) as? [String: Any])?["blocks"] as? NSArray)
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: encoded) as? NSArray, expected)
+        XCTAssertEqual(try JSONDecoder().decode([AgentBlock].self, from: encoded), fixture.blocks)
+    }
+
+    func testWorkingOutgoingHardLimitPublishesWithoutAnotherEventEvenAfterDetachedDeath() async throws {
+        for detachedDeath in [false, true] {
+            let capture = AgentABIEventCapture()
+            let clock = ABIReceiptTestClock()
+            let runtime = AgentABIRuntime(outgoingReceiptPresentationWindow: .zero,
+                outgoingReceiptPresentationLimit: .seconds(7_200),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) }) { capture.receive($0) }
+            defer { runtime.destroy() }
+            let id = thread()
+            var token = bindingToken(runtime, id: id)
+            runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+            runtime.submit(try lifecycleCommand(id, token: token, event: .userPromptSubmit, status: .working).encoded())
+            let request = AgentTextSendRequest(threadID: id, binding: binding(), text: "late working prompt", queueWhenWorking: false)!
+            runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token,
+                action: .send, actionPayload: .init(text: request)).encoded())
+            try await waitForEvents(capture, 5)
+            let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+            let frontier = AgentOutgoingFrontier(actionID: lease.token, serviceEpoch: "epoch", provider: .claude,
+                providerSessionID: id.providerSessionID, sourceIdentity: "jsonl:fixture", sourceEnd: 100, consistency: .observedPrefix)!
+            runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: frontier, lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token, lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .result, bindingToken: token, lease: lease,
+                resultOutcome: AgentActionResultOutcome(status: .verified, action: .send, verification: "sent")!).encoded())
+            try await waitForEvents(capture, 9)
+            if detachedDeath {
+                runtime.submit(try AgentABICommand(kind: .unbind, threadID: id, bindingToken: token).encoded())
+                runtime.submit(try AgentABICommand(kind: .occupancy, occupancy: absentOccupancy()).encoded())
+                try await waitForEvents(capture, 12)
+                // Reconnect inventory cannot recover the missing end hook.
+                token = bindingToken(runtime, id: id)
+                runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+                try await waitForEvents(capture, 14)
+            }
+            let before = try XCTUnwrap(capture.events.last { $0.kind == .threadSnapshot }?.thread)
+            XCTAssertEqual(before.summary.status, .working)
+            XCTAssertEqual(before.outgoingMessages?.count, 1, "working is protected until the hard limit")
+            await clock.waitForSleeps(2)
+            clock.advance(by: .seconds(7_200))
+            let verifiedGeneration = try XCTUnwrap(capture.events.last { $0.code == "verified" }?.generation)
+            await capture.waitForEvent(after: verifiedGeneration) { $0.kind == .threadSnapshot && $0.thread?.outgoingMessages == [] }
+            let expired = try XCTUnwrap(capture.events.last?.thread)
+            XCTAssertEqual(capture.events.last?.kind, .threadSnapshot)
+            XCTAssertEqual(expired.summary.status, .working)
+            XCTAssertEqual(expired.outgoingMessages, [], "the ABI timer must publish without a lifecycle or transcript event")
+            // A late physical receipt still belongs to the hidden send. A
+            // competing send must neither borrow it nor resurrect the bubble.
+            runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token,
+                action: .send, actionPayload: .init(text: request)).encoded())
+            await capture.waitForEvent { $0.kind == .actionPlan && $0.lease?.token != lease.token }
+            let second = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+            let secondFrontier = AgentOutgoingFrontier(actionID: second.token, serviceEpoch: "epoch", provider: .claude,
+                providerSessionID: id.providerSessionID, sourceIdentity: "jsonl:fixture", sourceEnd: 100, consistency: .observedPrefix)!
+            runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: secondFrontier, lease: second).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: second).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token, lease: second).encoded())
+            let record = AgentProjectionRecord(sequence: 1, recordID: "late", record: .object(["type": .string("user"),
+                "text": .string(request.text)]), receiptSourceIdentity: "jsonl:fixture", receiptSourceOffset: 150)!
+            let page = AgentProjectionPage(sourceIdentity: "claude-chain:fixture", records: [record], cursor: nil, hasMore: false,
+                ingestion: .init(epoch: "epoch", requestID: "late", operation: .bootstrap, liveCursor: "late", sourceEnd: 200))!
+            runtime.submit(try AgentABICommand(kind: .projection, threadID: id, bindingToken: token, projection: page).encoded())
+            runtime.submit(try AgentABICommand(kind: .result, bindingToken: token, lease: second,
+                resultOutcome: AgentActionResultOutcome(status: .failed, action: .send)!).encoded())
+            await capture.waitForEvent { $0.kind == .threadSnapshot && $0.code == "failed" }
+            XCTAssertEqual(capture.events.last?.thread?.outgoingMessages?.map(\.status), [.unconfirmed])
+            XCTAssertFalse(capture.events.contains(where: { $0.kind == .commandRejected }))
+            let generations = capture.events.map(\.generation)
+            XCTAssertEqual(generations, generations.sorted())
+        }
+    }
+
+    func testWorkingOutgoingHardLimitCannotPublishAfterDestroy() async throws {
+        for destroyByCommand in [true, false] {
+            let capture = AgentABIEventCapture()
+            let clock = ABIReceiptTestClock()
+            let runtime = AgentABIRuntime(outgoingReceiptPresentationWindow: .zero,
+                outgoingReceiptPresentationLimit: .seconds(7_200),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) }) { capture.receive($0) }
+            defer { runtime.destroy() }
+            let id = thread(), token = bindingToken(runtime, id: id)
+            runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+            runtime.submit(try lifecycleCommand(id, token: token, event: .userPromptSubmit, status: .working).encoded())
+            let request = AgentTextSendRequest(threadID: id, binding: binding(), text: "do not publish", queueWhenWorking: false)!
+            runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token,
+                action: .send, actionPayload: .init(text: request)).encoded())
+            try await waitForEvents(capture, 5)
+            let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+            runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: .unavailable(for: lease), lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .result, bindingToken: token, lease: lease,
+                resultOutcome: AgentActionResultOutcome(status: .verified, action: .send, verification: "sent")!).encoded())
+            try await waitForEvents(capture, 8)
+            await clock.waitForSleeps(2)
+            XCTAssertEqual(runtime.outgoingReceiptPresentationTaskCount, 1)
+            if destroyByCommand {
+                runtime.submit(try AgentABICommand(kind: .destroy).encoded())
+                try await waitForEvents(capture, 9)
+            } else { runtime.destroy() }
+            let afterDestroy = capture.events.count
+            await clock.waitForCancellations(1)
+            clock.advance(by: .seconds(7_200))
+            XCTAssertEqual(runtime.outgoingReceiptPresentationTaskCount, 0)
+            XCTAssertEqual(capture.events.count, afterDestroy, "neither hard-limit callback nor its Core lifetime may publish after destruction")
+        }
+    }
+
+    func testDuplicateVerifiedResultKeepsOneOwnedExpiryTaskUntilDestroy() async throws {
+        for destroyByCommand in [true, false] {
+            let capture = AgentABIEventCapture(), clock = ABIReceiptTestClock()
+            let runtime = AgentABIRuntime(outgoingReceiptPresentationWindow: .zero,
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) }) { capture.receive($0) }
+            defer { runtime.destroy() }
+            let id = thread(), token = bindingToken(runtime, id: id)
+            runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+            runtime.submit(try lifecycleCommand(id, token: token, event: .userPromptSubmit, status: .working).encoded())
+            let request = AgentTextSendRequest(threadID: id, binding: binding(), text: "one sleeper", queueWhenWorking: false)!
+            runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token,
+                action: .send, actionPayload: .init(text: request)).encoded())
+            try await waitForEvents(capture, 5)
+            let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+            runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: .unavailable(for: lease), lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+            let result = try AgentABICommand(kind: .result, bindingToken: token, lease: lease,
+                resultOutcome: AgentActionResultOutcome(status: .verified, action: .send, verification: "sent")!).encoded()
+            runtime.submit(result)
+            try await waitForEvents(capture, 8)
+            await clock.waitForSleeps(2)
+            runtime.submit(result)
+            try await waitForEvents(capture, 9)
+            XCTAssertEqual(runtime.outgoingReceiptPresentationTaskCount, 1)
+            XCTAssertEqual(clock.pendingSleeps, 1, "a replay must not overwrite an earlier sleeper's cancellation handle")
+            if destroyByCommand {
+                runtime.submit(try AgentABICommand(kind: .destroy).encoded())
+                try await waitForEvents(capture, 10)
+            } else { runtime.destroy() }
+            await clock.waitForCancellations(1)
+            XCTAssertEqual(runtime.outgoingReceiptPresentationTaskCount, 0)
+            XCTAssertEqual(clock.pendingSleeps, 0)
+        }
+    }
+
+    func testInternalSummarySnapshotCannotSwallowExpiryThreadPublication() async throws {
+        let gate = AgentReceiptExpiryGate()
+        let capture = AgentABIEventCapture()
+        let clock = ABIReceiptTestClock()
+        let runtime = AgentABIRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+            outgoingReceiptPresentationNow: { clock.now },
+            outgoingReceiptPresentationWait: { deadline in
+                try await clock.sleep(until: deadline)
+                await gate.hold()
+            }) { capture.receive($0) }
+        defer { runtime.destroy(); Task { await gate.release() } }
+        let id = thread(), token = bindingToken(runtime, id: id)
+        runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+        runtime.submit(try lifecycleCommand(id, token: token).encoded())
+        let page = AgentProjectionPage(sourceIdentity: "claude-chain:fixture", records: [], cursor: nil, hasMore: false,
+            ingestion: .init(epoch: "epoch", requestID: "boot", operation: .bootstrap, liveCursor: "boot", sourceEnd: 0))!
+        runtime.submit(try AgentABICommand(kind: .projection, threadID: id, bindingToken: token, projection: page).encoded())
+        let request = AgentTextSendRequest(threadID: id, binding: binding(), text: "no receipt", queueWhenWorking: false)!
+        runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token,
+            action: .send, actionPayload: .init(text: request)).encoded())
+        try await waitForEvents(capture, 6)
+        let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+        runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: .unavailable(for: lease), lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token, lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .result, bindingToken: token, lease: lease,
+            resultOutcome: AgentActionResultOutcome(status: .verified, action: .send, verification: "sent")!).encoded())
+        try await waitForEvents(capture, 10)
+        await clock.waitForSleeps(1)
+        clock.advance(by: .seconds(300))
+        await gate.waitUntilHeld()
+        let wire = try JSONSerialization.data(withJSONObject: ["kind": "summary", "serviceEpoch": "epoch",
+            "thread": "remote", "id": "internal", "revision": "one", "modified": 100, "records": []])
+        runtime.submit(try AgentABICommand(kind: .projection, threadID: id, bindingToken: token,
+            ingestionSummaryWire: wire.base64EncodedString(), ingestionEpoch: "epoch", ingestionThread: "remote",
+            ingestionRequestID: "internal").encoded())
+        try await waitForEvents(capture, 12)
+        XCTAssertEqual(capture.events.last { $0.kind == .projectionApplied }?.code, "summaryApplied")
+        XCTAssertEqual(capture.events.last { $0.kind == .threadSnapshot }?.thread?.outgoingMessages?.count, 1,
+            "the binding-validation snapshot was internal and did not update the displayed thread")
+        await gate.release()
+        try await waitForEvents(capture, 13)
+        XCTAssertEqual(capture.events.last?.kind, .threadSnapshot)
+        XCTAssertEqual(capture.events.last?.thread?.outgoingMessages, [], "the waiter still owes the thread publication")
+    }
+
+    func testOccupancyRetirementPublishesExpiryForRetainedWorkingStatus() async throws {
+        for beforeDeadline in [false, true] {
+            let capture = AgentABIEventCapture()
+            let clock = ABIReceiptTestClock()
+            let runtime = AgentABIRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) }) { capture.receive($0) }
+            defer { runtime.destroy() }
+            let id = thread(), token = bindingToken(runtime, id: id), held = binding()
+            runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+            runtime.submit(try lifecycleCommand(id, token: token, event: .userPromptSubmit, status: .working).encoded())
+            let request = AgentTextSendRequest(threadID: id, binding: held, text: "dead worker", queueWhenWorking: false)!
+            runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token, action: .send, actionPayload: .init(text: request)).encoded())
+            try await waitForEvents(capture, 5)
+            let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+            runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: .unavailable(for: lease), lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .result, bindingToken: token, lease: lease,
+                resultOutcome: AgentActionResultOutcome(status: .verified, action: .send, verification: "sent")!).encoded())
+            try await waitForEvents(capture, 8)
+            await clock.waitForSleeps(1)
+            if !beforeDeadline {
+                clock.advance(by: .seconds(300))
+                await clock.waitForSleeps(2)
+            }
+            runtime.submit(try AgentABICommand(kind: .occupancy, occupancy: .init(hostID: id.hostID,
+                liveSessionID: held.liveSessionID, carrierGeneration: held.carrierGeneration, transport: held.transport,
+                tmuxSession: held.tmuxSession, panes: [], allPaneIDs: [])).encoded())
+            if beforeDeadline {
+                let verifiedGeneration = try XCTUnwrap(capture.events.last { $0.code == "verified" }?.generation)
+                await capture.waitForEvent(after: verifiedGeneration) { $0.kind == .threadSnapshot && $0.thread?.binding == nil }
+                clock.advance(by: .seconds(300))
+            }
+            let verifiedGeneration = try XCTUnwrap(capture.events.last { $0.code == "verified" }?.generation)
+            await capture.waitForEvent(after: verifiedGeneration) { $0.kind == .threadSnapshot && $0.thread?.outgoingMessages == [] }
+            let retired = try XCTUnwrap(capture.events.last { $0.kind == .threadSnapshot }?.thread)
+            XCTAssertNil(retired.binding)
+            XCTAssertEqual(retired.summary.status, .working)
+            XCTAssertEqual(retired.outgoingMessages, [])
+            XCTAssertTrue(capture.retirementEvents.contains { $0.retirements?.contains { $0.reason == .absent } == true })
+        }
+    }
+
+    func testAcknowledgedSubmissionResultSettlesAnInlineImageInTheABI() async throws {
+        let capture = AgentABIEventCapture()
+        let runtime = AgentABIRuntime { capture.receive($0) }
+        defer { runtime.destroy() }
+        let id = thread(), token = bindingToken(runtime, id: id)
+        runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+        runtime.submit(try lifecycleCommand(id, token: token).encoded())
+        let request = AgentTextSendRequest(threadID: id, binding: binding(), text: "\"/tmp/photo.png\" Caption.", queueWhenWorking: false)!
+        runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token, action: .send,
+            actionPayload: .init(text: request)).encoded())
+        await capture.waitForEvent { $0.kind == .actionPlan }
+        let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+        let frontier = AgentOutgoingFrontier(actionID: lease.token, serviceEpoch: "epoch", provider: .claude,
+            providerSessionID: id.providerSessionID, sourceIdentity: "jsonl:fixture", sourceEnd: 100, consistency: .observedPrefix)!
+        runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: frontier, lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token, lease: lease).encoded())
+        let record = AgentProjectionRecord(sequence: 1, recordID: "inline-attachment", record: .object([
+            "type": .string("message"), "provider": .string("claude"), "role": .string("user"), "blocks": .array([
+                .object(["type": .string("text"), "text": .string("Caption.[Image #1]")]),
+                .object(["type": .string("attachment"), "name": .string("Image"), "mediaType": .string("image")])
+            ])]), receiptSourceIdentity: "jsonl:fixture", receiptSourceOffset: 100)!
+        let page = AgentProjectionPage(sourceIdentity: "claude-chain:fixture", records: [record], cursor: nil, hasMore: false,
+            ingestion: .init(epoch: "epoch", requestID: "receipt", operation: .bootstrap, liveCursor: "receipt", sourceEnd: 200))!
+        runtime.submit(try AgentABICommand(kind: .projection, threadID: id, bindingToken: token, projection: page).encoded())
+        let outcome = try XCTUnwrap(AgentActionResultOutcome(status: .submissionAcknowledged, action: .send))
+        XCTAssertNil(AgentActionResultOutcome(status: .submissionAcknowledged, action: .interrupt))
+        XCTAssertNil(AgentActionResultOutcome(status: .submissionAcknowledged, action: .send, verification: "verified"))
+        let result = AgentABICommand(kind: .result, bindingToken: token, lease: lease, resultOutcome: outcome)
+        XCTAssertEqual(try AgentABICommand.decode(result.encoded()), result)
+        runtime.submit(try result.encoded())
+        await capture.waitForEvent { $0.kind == .threadSnapshot && $0.code == "submissionAcknowledged" }
+        let snapshot = capture.events.last { $0.code == "submissionAcknowledged" }?.thread
+        XCTAssertEqual(snapshot?.outgoingMessages?.map(\.status), [.observed])
+        XCTAssertEqual(snapshot?.messages.map(\.recordID), ["inline-attachment"])
+        XCTAssertFalse(capture.events.contains { $0.kind == .commandRejected })
+    }
+
+    func testSubmittedPhaseRequiresALeaseAndCarriesNoTranscriptAuthority() throws {
+        let token = UUID(), lease = AgentActionLease(threadID: thread(), binding: binding(), action: .send)
+        let command = AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token, lease: lease)
+        XCTAssertEqual(try AgentABICommand.decode(command.encoded()), command)
+        XCTAssertThrowsError(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token).encoded())
+        XCTAssertThrowsError(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token,
+            frontier: .unavailable(for: lease), lease: lease).encoded())
+    }
+
+    func testOutgoingExpiryPublishesInOrderAndStopsAtDestroy() async throws {
+        for destroy in [false, true] {
+            let capture = AgentABIEventCapture()
+            let clock = ABIReceiptTestClock()
+            let runtime = AgentABIRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) }) { capture.receive($0) }
+            defer { runtime.destroy() }
+            let id = thread(), token = bindingToken(runtime, id: id)
+            runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+            runtime.submit(try lifecycleCommand(id, token: token).encoded())
+            let request = AgentTextSendRequest(threadID: id, binding: binding(), text: "unreceipted", queueWhenWorking: false)!
+            runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token,
+                action: .send, actionPayload: .init(text: request)).encoded())
+            try await waitForEvents(capture, 5)
+            let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+            runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: .unavailable(for: lease), lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token, lease: lease).encoded())
+            runtime.submit(try AgentABICommand(kind: .result, bindingToken: token, lease: lease,
+                resultOutcome: AgentActionResultOutcome(status: .verified, action: .send, verification: "sent")!).encoded())
+            try await waitForEvents(capture, 9)
+            XCTAssertEqual(capture.events.last?.thread?.outgoingMessages?.map(\.status), [.sentUnconfirmed])
+            await clock.waitForSleeps(1)
+            if destroy {
+                runtime.submit(try AgentABICommand(kind: .destroy).encoded())
+                try await waitForEvents(capture, 10)
+                await clock.waitForCancellations(1)
+                clock.advance(by: .seconds(300))
+                XCTAssertEqual(capture.events.last?.kind, .destroyed)
+                XCTAssertEqual(capture.events.count, 10, "expiry must not publish after destroy")
+            } else {
+                // Other commands may publish while the expiry waits. Its
+                // callback must join that same serialized event stream.
+                for _ in 0..<8 { runtime.submit(try AgentABICommand(kind: .select, threadID: id).encoded()) }
+                try await waitForEvents(capture, 17)
+                clock.advance(by: .seconds(300))
+                let verifiedGeneration = try XCTUnwrap(capture.events.last { $0.code == "verified" }?.generation)
+            await capture.waitForEvent(after: verifiedGeneration) { $0.kind == .threadSnapshot && $0.thread?.outgoingMessages == [] }
+                XCTAssertEqual(capture.events.last?.thread?.outgoingMessages, [])
+                let generations = capture.events.map(\.generation)
+                XCTAssertEqual(generations, generations.sorted())
+                XCTAssertEqual(Set(generations).count, generations.count)
+            }
+        }
+    }
+
+    func testWorkingOutgoingExpiresOnLaterIdleLifecycleSnapshotWithoutAPage() async throws {
+        let capture = AgentABIEventCapture()
+        let clock = ABIReceiptTestClock()
+        let runtime = AgentABIRuntime(outgoingReceiptPresentationWindow: .seconds(300),
+                outgoingReceiptPresentationNow: { clock.now }, outgoingReceiptPresentationWait: { try await clock.sleep(until: $0) }) { capture.receive($0) }
+        defer { runtime.destroy() }
+        let id = thread(), token = bindingToken(runtime, id: id)
+        runtime.submit(try AgentABICommand(kind: .bind, threadID: id, bindingToken: token).encoded())
+        runtime.submit(try lifecycleCommand(id, token: token, event: .userPromptSubmit, status: .working).encoded())
+        let request = AgentTextSendRequest(threadID: id, binding: binding(), text: "long tool call", queueWhenWorking: false)!
+        runtime.submit(try AgentABICommand(kind: .action, threadID: id, bindingToken: token,
+            action: .send, actionPayload: .init(text: request)).encoded())
+        try await waitForEvents(capture, 5)
+        let lease = try XCTUnwrap(capture.events.last { $0.kind == .actionPlan }?.lease)
+        runtime.submit(try AgentABICommand(kind: .armOutgoing, bindingToken: token, frontier: .unavailable(for: lease), lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .outgoingDispatched, bindingToken: token, lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .outgoingWillSubmit, bindingToken: token, lease: lease).encoded())
+        runtime.submit(try AgentABICommand(kind: .result, bindingToken: token, lease: lease,
+            resultOutcome: AgentActionResultOutcome(status: .verified, action: .send, verification: "sent")!).encoded())
+        try await waitForEvents(capture, 9)
+        await clock.waitForSleeps(1)
+        clock.advance(by: .seconds(300))
+        await clock.waitForSleeps(2)
+        XCTAssertEqual(capture.events.last?.thread?.outgoingMessages?.map(\.status), [.sentUnconfirmed])
+        XCTAssertEqual(capture.events.count, 9, "the deadline must not publish a working bubble's disappearance")
+        runtime.submit(try lifecycleCommand(id, token: token, timestamp: 2_000, event: .notification, status: .idle).encoded())
+        try await waitForEvents(capture, 11)
+        let idle = try XCTUnwrap(capture.events.last { $0.kind == .lifecycleAccepted }?.thread)
+        XCTAssertEqual(idle.summary.status, .idle)
+        XCTAssertEqual(idle.outgoingMessages, [], "the normal lifecycle snapshot must clear it immediately")
+    }
+
     func testOutgoingFrontierRoundTripsFullWidthOffsetsAndRequiresSeparateDispatch() throws {
         let id = thread(), token = UUID()
         let lease = AgentActionLease(threadID: id, binding: binding(), action: .send)
@@ -63,6 +435,39 @@ final class AgentABITests: XCTestCase {
                 tesseraAgentComposerAssess(inputBytes: $0.baseAddress?.assumingMemoryBound(to: UInt8.self), inputCount: $0.count)
             }, expected)
         }
+    }
+
+    /// Android reads composer safety only through this entry point. A `!`
+    /// send leaves Claude Code and Codex in shell mode (captured from Claude
+    /// Code 2.1.325 and Codex 0.169.0); only its own command earns Return.
+    func testShellModeComposerEarnsReturnAcrossABI() throws {
+        func assess(_ payload: [String: Any]) throws -> Int32 {
+            let input = try JSONSerialization.data(withJSONObject: payload)
+            return input.withUnsafeBytes {
+                tesseraAgentComposerAssess(inputBytes: $0.baseAddress?.assumingMemoryBound(to: UInt8.self), inputCount: $0.count)
+            }
+        }
+        let codex = "\n! echo TESSERA_BANG_RAN\n\n  GPT-6-Sol default · ~/projects/tessera/.worktre\n  es/int-042\n                     Shell mode"
+        let claude = "────\n!\u{a0}echo TESSERA_BANG_RAN\u{1b}[7m \u{1b}[0m\n────\n  ! for shell mode"
+        for (text, expected) in [("!echo TESSERA_BANG_RAN", Int32(1)), ("!echo TESSERA_BANG", Int32(-1)), ("echo TESSERA_BANG_RAN", Int32(-1))] {
+            XCTAssertEqual(try assess(["provider": "codex", "text": text, "visibleText": codex, "cursorRow": 1, "cursorColumn": 23,
+                "cursorVisible": true, "safetyOnly": true, "requireEmpty": false, "queueWhenWorking": false]), expected, text)
+            XCTAssertEqual(try assess(["provider": "claude", "text": text, "visibleText": claude, "cursorRow": 1, "cursorColumn": 23,
+                "cursorVisible": false, "safetyOnly": true, "requireEmpty": false, "queueWhenWorking": false]), expected, text)
+        }
+        // The native cell grid both apps send instead of an SGR capture.
+        let rows = codex.components(separatedBy: "\n")
+        let width = rows.map { $0.unicodeScalars.count }.max() ?? 1
+        let cells = rows.map { row in
+            row.unicodeScalars.map { TerminalScreenEvidence.Cell(text: String($0), width: 1, style: 0) } +
+                Array(repeating: TerminalScreenEvidence.Cell(text: " ", width: 1, style: 0), count: width - row.unicodeScalars.count)
+        }
+        let screen = TerminalScreenEvidence(columns: width, cells: cells, wrappedRows: Array(repeating: false, count: rows.count),
+            cursorRow: 1, cursorColumn: 23, cursorVisible: true, isAlternate: false)
+        let screenObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(screen))
+        XCTAssertEqual(try assess(["provider": "codex", "text": "!echo TESSERA_BANG_RAN", "visibleText": try XCTUnwrap(screen.plainText),
+            "cursorRow": 1, "cursorColumn": 23, "cursorVisible": true, "safetyOnly": true, "requireEmpty": false,
+            "queueWhenWorking": false, "screen": screenObject]), 1)
     }
 
     func testCodexImageGuardCrossesABIWithOriginalDraft() throws {
@@ -1952,12 +2357,13 @@ private func agentSend(_ data: Data, handle: UnsafeMutableRawPointer?) -> Int32 
 
 private final class AgentABIEventCapture: @unchecked Sendable {
     private let lock = NSLock()
-    private let expectation: XCTestExpectation
+    private let expectation: XCTestExpectation?
     private var storage: [AgentABIEvent] = []
     private var largest = 0
+    private var observers: [(@Sendable (AgentABIEvent) -> Bool, XCTestExpectation)] = []
     var largestPayload: Int { lock.lock(); defer { lock.unlock() }; return largest }
 
-    init(expectation: XCTestExpectation) { self.expectation = expectation }
+    init(expectation: XCTestExpectation? = nil) { self.expectation = expectation }
 
     var events: [AgentABIEvent] {
         lock.lock(); defer { lock.unlock() }
@@ -1969,11 +2375,121 @@ private final class AgentABIEventCapture: @unchecked Sendable {
         return storage.filter { $0.kind == .routesRetired }
     }
 
+    func waitForEvent(after generation: UInt64 = 0, _ predicate: @escaping @Sendable (AgentABIEvent) -> Bool,
+                      file: StaticString = #filePath, line: UInt = #line) async {
+        let expectation = XCTestExpectation(description: "ABI event phase")
+        let matches: @Sendable (AgentABIEvent) -> Bool = { $0.generation > generation && predicate($0) }
+        lock.withLock {
+            if storage.contains(where: matches) { expectation.fulfill() }
+            else { observers.append((matches, expectation)) }
+        }
+        let result = await XCTWaiter.fulfillment(of: [expectation], timeout: 5)
+        XCTAssertEqual(result, .completed, file: file, line: line)
+    }
+
     func receive(_ data: Data) {
         guard let event = try? JSONDecoder().decode(AgentABIEvent.self, from: data) else { return }
-        lock.lock(); storage.append(event); largest = max(largest, data.count); lock.unlock()
+        lock.lock()
+        storage.append(event); largest = max(largest, data.count)
+        observers.filter { $0.0(event) }.forEach { $0.1.fulfill() }
+        observers.removeAll { $0.0(event) }
+        lock.unlock()
         // Existing assertions cover the unchanged event stream. Retirement
         // assertions separately cover the additive token-bearing events.
-        if event.kind != .routesRetired { expectation.fulfill() }
+        if event.kind != .routesRetired { expectation?.fulfill() }
+    }
+}
+
+private actor AgentReceiptExpiryGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var released = false
+    private let entered = XCTestExpectation(description: "gate entered")
+    var waiting: Bool { continuation != nil }
+    func hold() async {
+        guard !released else { return }
+        await withCheckedContinuation { continuation = $0; entered.fulfill() }
+    }
+    func waitUntilHeld() async {
+        let result = await XCTWaiter.fulfillment(of: [entered], timeout: 5)
+        XCTAssertEqual(result, .completed)
+    }
+    func release() { released = true; continuation?.resume(); continuation = nil }
+}
+
+/// Frozen elapsed time with explicit sleep-registration/cancellation barriers.
+/// XCTest timeouts are watchdogs only; elapsed policy time advances explicitly.
+private final class ABIReceiptTestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var instant = ContinuousClock.now
+    private var sleepers: [UUID: (ContinuousClock.Instant, CheckedContinuation<Void, Error>)] = [:]
+    private var starts = 0
+    private var cancellations = 0
+    private var startObservers: [(Int, XCTestExpectation)] = []
+    private var cancelObservers: [(Int, XCTestExpectation)] = []
+    var now: ContinuousClock.Instant { lock.withLock { instant } }
+    var pendingSleeps: Int { lock.withLock { sleepers.count } }
+
+    func advance(by duration: Duration) {
+        let ready: [CheckedContinuation<Void, Error>] = lock.withLock {
+            instant += duration
+            let ids = sleepers.filter { $0.value.0 <= instant }.map(\.key)
+            return ids.compactMap { sleepers.removeValue(forKey: $0)?.1 }
+        }
+        ready.forEach { $0.resume() }
+    }
+
+    func sleep(until deadline: ContinuousClock.Instant) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                let immediate: Bool = lock.withLock {
+                    let immediate = Task.isCancelled || deadline <= instant
+                    if !immediate { sleepers[id] = (deadline, continuation) }
+                    // Publish the phase only after committing the registration:
+                    // a woken destroy test can now cancel a registered sleeper.
+                    starts += 1
+                    startObservers.filter { $0.0 <= starts }.forEach { $0.1.fulfill() }
+                    startObservers.removeAll { $0.0 <= starts }
+                    return immediate
+                }
+                if immediate {
+                    if Task.isCancelled { continuation.resume(throwing: CancellationError()) }
+                    else { continuation.resume() }
+                }
+            }
+        }, onCancel: {
+            let continuation = self.lock.withLock {
+                let removed = self.sleepers.removeValue(forKey: id)?.1
+                if removed != nil {
+                    self.cancellations += 1
+                    self.cancelObservers.filter { $0.0 <= self.cancellations }.forEach { $0.1.fulfill() }
+                    self.cancelObservers.removeAll { $0.0 <= self.cancellations }
+                }
+                return removed
+            }
+            continuation?.resume(throwing: CancellationError())
+        })
+        try Task.checkCancellation()
+    }
+
+    func waitForSleeps(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        let expectation = XCTestExpectation(description: "sleep registration \(count)")
+        lock.withLock {
+            if starts >= count { expectation.fulfill() }
+            else { startObservers.append((count, expectation)) }
+        }
+        let result = await XCTWaiter.fulfillment(of: [expectation], timeout: 5)
+        XCTAssertEqual(result, .completed, file: file, line: line)
+    }
+
+    func waitForCancellations(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        let expectation = XCTestExpectation(description: "sleep cancellation \(count)")
+        lock.withLock {
+            if cancellations >= count { expectation.fulfill() }
+            else { cancelObservers.append((count, expectation)) }
+        }
+        let result = await XCTWaiter.fulfillment(of: [expectation], timeout: 5)
+        XCTAssertEqual(result, .completed, file: file, line: line)
     }
 }

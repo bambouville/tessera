@@ -205,6 +205,7 @@ class SessionSwitcherTest {
                             id = 70,
                             title = "watcher",
                             currentCommand = "cargo",
+                            currentPath = "/srv/app",
                             active = true,
                             titleIsDefault = false,
                         ),
@@ -249,6 +250,8 @@ class SessionSwitcherTest {
         assertTrue(projected.zoomed)
         assertEquals(listOf("watcher", "htop", "cargo watch"), projected.panes.map { it.title })
         assertEquals(listOf("cargo", "htop", null), projected.panes.map { it.command })
+        // The window menu's changes entry looks up the active pane's folder.
+        assertEquals("/srv/app", projected.currentPath)
     }
 
     @Test

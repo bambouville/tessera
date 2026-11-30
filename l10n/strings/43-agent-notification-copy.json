@@ -1,0 +1,18 @@
+{
+  "iOS notification when an off-screen agent finishes, fails or needs input while Tessera is running in the background · never terminal or transcript content · iPadOS may suspend longer sessions": {
+    "de": "iOS-Mitteilung, wenn ein Agent außerhalb des Bildschirms fertig ist, fehlschlägt oder Eingabe braucht, während Tessera im Hintergrund läuft · niemals Terminal- oder Transkriptinhalte · iPadOS kann längere Sitzungen anhalten",
+    "es": "notificación de iOS cuando un agente fuera de pantalla termina, falla o necesita entrada mientras Tessera está en segundo plano · nunca contenido del terminal ni de la transcripción · iPadOS puede suspender sesiones largas",
+    "fr": "notification iOS quand un agent hors écran termine, échoue ou attend une saisie pendant que Tessera est en arrière-plan · jamais de contenu du terminal ni de la transcription · iPadOS peut suspendre les longues sessions",
+    "ja": "Tessera がバックグラウンド実行中に画面外のエージェントが完了、失敗、入力待ちになったら iOS 通知 · ターミナルや会話の内容は一切含みません · iPadOS は長いセッションを中断する場合があります",
+    "zh-Hans": "Tessera 在后台运行时，屏幕外的智能体完成、失败或等待输入时发送 iOS 通知 · 绝不包含终端或会话记录内容 · iPadOS 可能暂停较长的会话",
+    "zh-Hant": "Tessera 在背景執行時，畫面外的智慧體完成、失敗或等待輸入時傳送 iOS 通知 · 絕不包含終端機或對話記錄內容 · iPadOS 可能暫停較長的工作階段"
+  },
+  "Tessera can't notify you when an off-screen agent finishes, fails or needs input while the app is backgrounded. Turn notifications on in Settings, then come back.": {
+    "de": "Tessera kann dich im Hintergrund nicht benachrichtigen, wenn ein Agent außerhalb des Bildschirms fertig ist, fehlschlägt oder Eingabe braucht. Aktiviere Mitteilungen in den Einstellungen und kehre zurück.",
+    "es": "Tessera no puede avisarte cuando un agente fuera de pantalla termina, falla o necesita entrada con la app en segundo plano. Activa las notificaciones en Ajustes y vuelve.",
+    "fr": "Tessera ne peut pas vous avertir quand un agent hors écran termine, échoue ou attend une saisie en arrière-plan. Activez les notifications dans Réglages, puis revenez.",
+    "ja": "アプリがバックグラウンドの間、画面外のエージェントの完了、失敗、入力待ちを通知できません。設定で通知を有効にしてから戻ってください。",
+    "zh-Hans": "应用在后台时，Tessera 无法通知你屏幕外的智能体已完成、失败或等待输入。请在设置中开启通知后返回。",
+    "zh-Hant": "App 在背景時，Tessera 無法通知你畫面外的智慧體已完成、失敗或等待輸入。請在設定中開啟通知後返回。"
+  }
+}

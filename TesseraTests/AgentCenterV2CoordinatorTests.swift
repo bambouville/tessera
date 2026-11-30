@@ -5,10 +5,46 @@ import Observation
 import os
 import TesseraCore
 import TmuxControl
+import TmuxControlCore
 @testable import Tessera
 
 @MainActor
 final class AgentCenterV2CoordinatorTests: XCTestCase {
+    func testThreadTitleProgramStatusUsesOnlyItsVerifiedBoundTerminal() async throws {
+        for transport in ["ssh", "mosh", "ssh+tmux", "mosh+tmux"] {
+          // Each invalidation starts from a fresh, valid route so it proves itself.
+          for invalidation in ["unregister", "disable"] {
+            let fixture = await makeFinishedAgentFixture(transport: transport)
+            let coordinator = fixture.coordinator
+            let thread = try XCTUnwrap(coordinator.presentation.threadSnapshots[fixture.threadID])
+            let center = ProgramStatusCenter()
+            var monitor = ProgramStatusMonitor(answersQueries: false)
+            monitor.isEnabled = true
+            let key = try XCTUnwrap(thread.binding.flatMap(AgentThreadTitleStatus.terminalKey))
+            _ = monitor.feed(Array("\u{1b}]7501;state=blocked:kind=permission:progress=40\u{7}".utf8)[...], terminal: key)
+            _ = monitor.feed(Array("\u{1b}]7501;state=error\u{7}".utf8)[...], terminal: .pane(PaneId(999)))
+            center.publish(sessionID: fixture.sessionID,
+                state: .init(hostLabel: "fixture", snapshot: monitor.snapshot(), locations: [:]), acknowledge: { _, _ in })
+            XCTAssertEqual(coordinator.threadProgramStatus(thread, programs: center)?.state, .blocked)
+            XCTAssertEqual(coordinator.threadProgramStatus(thread, programs: center)?.progress, 40)
+            _ = monitor.feed(Array("\u{1b}]7501;state=working:progress=65\u{7}".utf8)[...], terminal: key)
+            center.publish(sessionID: fixture.sessionID,
+                state: .init(hostLabel: "fixture", snapshot: monitor.snapshot(), locations: [:]), acknowledge: { _, _ in })
+            XCTAssertEqual(coordinator.threadProgramStatus(thread, programs: center)?.state, .working)
+            XCTAssertEqual(coordinator.threadProgramStatus(thread, programs: center)?.progress, 65)
+            let unbound = AgentThreadSnapshot(summary: thread.summary, messages: [], cursor: nil, hasMore: false, binding: nil)
+            XCTAssertNil(coordinator.threadProgramStatus(unbound, programs: center))
+            if invalidation == "unregister" {
+                coordinator.unregisterSessionSource(sessionID: fixture.sessionID, registrationID: fixture.registrationID)
+                XCTAssertNil(coordinator.threadProgramStatus(thread, programs: center), "a removed route cannot borrow the old pane's report")
+            } else {
+                await coordinator.setExperimentEnabled(false)
+                XCTAssertNil(coordinator.threadProgramStatus(thread, programs: center), "Agent Center off reports nothing")
+            }
+          }
+        }
+    }
+
     func testSendAnywayIsOneShotAndRetainsTheDraftMergedAfterRefusal() throws {
         let model = AgentCenterV2Fixture.makeModel(scene: .outgoing)
         let thread = try XCTUnwrap(model.selectedThread)
@@ -126,6 +162,31 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
                 reason: "composer-unrecognized", attempts: 12, shape: nil), draft: .restored)
             XCTAssertNil(model.sendAnywayCandidate, "an old in-flight refusal cannot recreate its approval: \(change)")
         }
+    }
+
+    /// Peer r9/r10 R-09: a document review is sent from the review, with no Agent Center
+    /// surface on screen. The send's route check required the read policy and refused every
+    /// such send as "the terminal changed" before its first byte; Android delivered.
+    func testASendNeedsItsRouteNotAnAgentCenterSurface() async throws {
+        var writes: [Data] = [], keys: [AgentInputKey] = []
+        let fixture = await makeFinishedAgentFixture(transport: "ssh+tmux",
+            send: { _, bytes in writes.append(Data(bytes)); return true },
+            sendKey: { _, key in keys.append(key); return true })
+        let coordinator = fixture.coordinator, model = coordinator.presentation
+        coordinator.setSurfaceDemand(false)
+        model.selectedThreadID = fixture.threadID
+        let thread = try XCTUnwrap(model.threadSnapshots[fixture.threadID])
+        XCTAssertNotNil(coordinator.threadRoutes[fixture.threadID]?.lifecycleEvent?.transcriptRef,
+            "the thread has a transcript route, the case the read policy refused")
+        model.setDraft("original", for: fixture.threadID)
+        model.sendDraft(for: thread)
+        // This fixture's composer isn't recognised, so a send that passes its route stops at
+        // the composer inspection and offers Send Anyway. The read policy refused it earlier.
+        let offered = await waitUntil(attempts: 150) { model.sendAnywayCandidate != nil && model.pendingSends[fixture.threadID] == nil }
+        XCTAssertTrue(offered, "the send was refused before its composer was inspected")
+        model.sendAnyway()
+        let submitted = await waitUntil(attempts: 150) { writes.count == 1 && keys.count == 1 && model.pendingSends[fixture.threadID] == nil }
+        XCTAssertTrue(submitted, "writes=\(writes.count) keys=\(keys.count)")
     }
 
     func testCoordinatorSendAnywayKeepsReceiptPathAndRemovesOnlyReturnedMessage() async throws {
@@ -290,6 +351,34 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         await coordinator.setExperimentEnabled(false)
     }
 
+    func testHiddenPromptSleepsFiveSecondsAndANewFrameRestartsItsBurst() async throws {
+        let harness = await ConversationPaneHarness(provider: "claude", transport: "ssh+tmux", pane: 75)
+        let coordinator = harness.coordinator, thread = harness.threadID("watch")
+        var intervals: [Duration] = []
+        coordinator.livePromptSleep = { interval in
+            intervals.append(interval)
+            try await Task.sleep(for: .seconds(60))
+        }
+        func question(_ timestamp: UInt64) -> AgentLifecycleEvent {
+            .init(version: 9, provider: "claude", event: "PreToolUse", state: .working, reason: "question",
+                  timestampNanoseconds: timestamp, providerSessionID: "watch", turnID: "", notificationType: "",
+                  permissionMode: "", agentPID: 42, transcriptRef: "c2Vzc2lvbg", toolUseID: "call-\(timestamp)")
+        }
+        await pass(question(100), in: harness)
+        let burst = await waitUntil { intervals.last == .milliseconds(250) }
+        XCTAssertTrue(burst)
+        XCTAssertFalse(coordinator.hasSurfaceDemand)
+        coordinator.livePromptFrameTimes[thread] = .now - .seconds(3)
+        coordinator.wakeLivePromptWatch(thread)
+        let parked = await waitUntil { intervals.last == .seconds(5) }
+        XCTAssertTrue(parked)
+        let sleeps = intervals.count
+        await pass(question(200), in: harness)
+        let woke = await waitUntil { intervals.count > sleeps && intervals.last == .milliseconds(250) }
+        XCTAssertTrue(woke)
+        await harness.close()
+    }
+
     func testLivePromptWatchOutcomesDoNotOutliveTheirHostOrAgentCenter() async {
         let coordinator = AgentCenterV2Coordinator()
         await coordinator.setExperimentEnabled(true)
@@ -409,6 +498,13 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
             XCTAssertTrue(snapshot.messages.isEmpty, transport)
             let epoch = try XCTUnwrap(snapshot.attentionEpoch)
             first.presentation.selectedThreadID = id
+            first.presentation.onAction?(.completionVisible(threadID: id, attentionEpoch: epoch))
+            for _ in 0..<10 { await Task.yield() }
+            XCTAssertEqual(first.presentation.threadSnapshots[id]?.summary.attention, .unreadCompletion)
+            first.setSurfaceDemand(true)
+            first.presentation.onAction?(.detailVisibility(id, true))
+            let mounted = await waitUntil { first.isDisplayingThread(id) }
+            XCTAssertTrue(mounted)
             first.presentation.onAction?(.completionVisible(threadID: id, attentionEpoch: epoch &+ 1))
             first.presentation.onAction?(.completionVisible(threadID: id, attentionEpoch: epoch))
             let read = await waitUntil { first.presentation.threadSnapshots[id]?.summary.attention == AgentAttention.none }
@@ -637,6 +733,7 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
     func testAttentionCountsIgnoreTheAgentCenterListFilter() async {
         let fixture = await makeFinishedAgentFixture(transport: "ssh+tmux")
         let coordinator = fixture.coordinator
+        coordinator.setSurfaceDemand(true)
         XCTAssertEqual(coordinator.attentionBadgeCounts.finished, 1)
         coordinator.scheduleSearch(query: "no-thread-matches-this-query")
         let filtered = await waitUntil { coordinator.bridge.listSnapshot.threads.isEmpty }
@@ -722,6 +819,91 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         coordinator.unregisterSessionSource(sessionID: fixture.sessionID, registrationID: fixture.registrationID)
     }
 
+    func testPaneThreadRoutesNewestOnAllFourTransportsAndFailsAfterDisconnect() async throws {
+        for transport in ["ssh", "ssh+tmux", "mosh", "mosh+tmux"] {
+            let fixture = await makeFinishedAgentFixture(transport: transport)
+            let coordinator = fixture.coordinator
+            let pane = fixture.location.paneID
+            XCTAssertEqual(coordinator.paneThread(sessionID: fixture.sessionID, paneID: pane)?.threadID, fixture.threadID)
+            coordinator.setSwipePadFocus(sessionID: fixture.sessionID, paneID: pane)
+            XCTAssertEqual(coordinator.paneFocus(sessionID: fixture.sessionID), .init(paneID: pane))
+            XCTAssertEqual(coordinator.focusedPaneThread(sessionID: fixture.sessionID)?.threadID, fixture.threadID)
+            if let pane {
+                coordinator.setSwipePadFocus(sessionID: fixture.sessionID, paneID: pane + 1)
+                XCTAssertNil(coordinator.focusedPaneThread(sessionID: fixture.sessionID), "a focused shell must not inherit another pane's thread")
+            }
+            var reveals: [AgentThreadID] = []
+            coordinator.onRevealThread = { reveals.append($0) }
+            XCTAssertTrue(coordinator.openPaneThread(sessionID: fixture.sessionID, paneID: pane))
+            XCTAssertEqual(reveals, [fixture.threadID])
+            XCTAssertEqual(coordinator.presentation.selectedThreadID, fixture.threadID)
+            XCTAssertEqual(coordinator.presentation.latestOpening, fixture.threadID)
+            XCTAssertEqual(coordinator.presentation.pendingNarrowThreadNavigation, fixture.threadID)
+            XCTAssertTrue(fixture.jumps().isEmpty, "opening a thread never focuses/connects a terminal")
+            coordinator.unregisterSessionSource(sessionID: fixture.sessionID, registrationID: fixture.registrationID)
+            XCTAssertNil(coordinator.paneThread(sessionID: fixture.sessionID, paneID: pane))
+            XCTAssertFalse(coordinator.openPaneThread(sessionID: fixture.sessionID, paneID: pane))
+            await coordinator.setExperimentEnabled(false)
+        }
+    }
+
+    func testPaneThreadRejectsSameProviderAmbiguityAndResolvesReplacementAtTap() async throws {
+        let fixture = await makeFinishedAgentFixture(transport: "ssh+tmux")
+        let coordinator = fixture.coordinator
+        let route = try XCTUnwrap(coordinator.threadRoutes[fixture.threadID])
+        let original = try XCTUnwrap(coordinator.presentation.threadSnapshots[fixture.threadID])
+        let replacementID = try XCTUnwrap(AgentThreadID(hostID: fixture.threadID.hostID,
+            providerID: fixture.threadID.providerID, providerSessionID: "restarted"))
+        let summary = AgentThreadSummary(id: replacementID, title: "new conversation", providerName: "Codex",
+            status: .working, availability: original.summary.availability)
+        coordinator.presentation.apply(thread: .init(summary: summary, messages: [], cursor: nil, hasMore: false, binding: route.binding))
+        coordinator.threadRoutes[replacementID] = route
+        XCTAssertNil(coordinator.paneThread(sessionID: fixture.sessionID, paneID: fixture.location.paneID))
+        XCTAssertFalse(coordinator.openPaneThread(sessionID: fixture.sessionID, paneID: fixture.location.paneID))
+        coordinator.threadRoutes[fixture.threadID] = nil
+        XCTAssertEqual(coordinator.paneThread(sessionID: fixture.sessionID, paneID: fixture.location.paneID)?.threadID, replacementID)
+        XCTAssertTrue(coordinator.openPaneThread(sessionID: fixture.sessionID, paneID: fixture.location.paneID))
+        XCTAssertEqual(coordinator.presentation.selectedThreadID, replacementID)
+        await coordinator.setExperimentEnabled(false)
+        XCTAssertNil(coordinator.paneThread(sessionID: fixture.sessionID, paneID: fixture.location.paneID))
+        coordinator.unregisterSessionSource(sessionID: fixture.sessionID, registrationID: fixture.registrationID)
+    }
+
+    func testPaneChipAgentOnlyCountsMergeBoundAgentReportsAndExcludePrograms() async throws {
+        let fixture = await makeFinishedAgentFixture(transport: "ssh")
+        let coordinator = fixture.coordinator
+        defer { coordinator.unregisterSessionSource(sessionID: fixture.sessionID, registrationID: fixture.registrationID) }
+        let center = ProgramStatusCenter()
+        let controller = TmuxController(controlPath: .inline)
+        controller.programStatusEnabled = true
+        controller.feedTerminal = { _ in }
+        let nonAgent = TmuxController(controlPath: .inline)
+        nonAgent.programStatusEnabled = true
+        nonAgent.feedTerminal = { _ in }
+        nonAgent.ingest(Array("\u{1B}]7501;state=blocked:app=deploy\u{7}".utf8))
+        center.publish(sessionID: UUID(), hostLabel: "program", tmux: nonAgent)
+        for (report, waiting) in [("blocked", 1), ("working", 0)] {
+            controller.ingest(Array("\u{1B}]7501;state=\(report):app=codex\u{7}".utf8))
+            center.publish(sessionID: fixture.sessionID, hostLabel: "agent", tmux: controller)
+            XCTAssertEqual(center.counts(agentCenter: coordinator).needsInput, waiting + 1)
+            XCTAssertEqual(center.counts(agentCenter: coordinator, agentsOnly: true).needsInput, waiting)
+        }
+        await coordinator.setExperimentEnabled(false)
+    }
+
+    func testFocusedPaneKeepsItsFinishedGlyphAfterAttentionIsChecked() async throws {
+        let fixture = await makeFinishedAgentFixture(transport: "ssh+tmux")
+        let coordinator = fixture.coordinator
+        coordinator.setSwipePadFocus(sessionID: fixture.sessionID, paneID: fixture.location.paneID)
+        let checked = await waitUntil { coordinator.attentionBadgeCounts.finished == 0 }
+        XCTAssertTrue(checked)
+        let thread = try XCTUnwrap(coordinator.paneThread(sessionID: fixture.sessionID, paneID: fixture.location.paneID))
+        XCTAssertEqual(PaneThreadChip.project(.init(status: thread.status.coreName, attention: thread.attention.rawValue,
+            lifecycleEvents: thread.lifecycleEvents)).state, "finished")
+        coordinator.unregisterSessionSource(sessionID: fixture.sessionID, registrationID: fixture.registrationID)
+        await coordinator.setExperimentEnabled(false)
+    }
+
     private struct FinishedAgentFixture {
         let coordinator: AgentCenterV2Coordinator
         let sessionID: UUID
@@ -797,6 +979,202 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         XCTAssertFalse(changed.withLock { $0 }, "unchanged discovery must not repaint the native transcript")
     }
 
+    func testBatchPublishSelectsTheFirstChangedSnapshotIncludingAnEqualOne() {
+        for alreadyStored in [false, true] {
+            let model = AgentCenterV2PresentationModel()
+            let first = batchSnapshot("first"), second = batchSnapshot("second")
+            if alreadyStored { model.threadSnapshots = [first.summary.id: first] }
+            model.apply(list: .init(threads: []), changed: [first, second], removed: [])
+            XCTAssertEqual(model.selectedThreadID, first.summary.id)
+            XCTAssertEqual(model.selectedThread, first, "selection must refresh against the new dictionary")
+            XCTAssertEqual(model.selectedThreadForDetail, first)
+            XCTAssertEqual(model.threadSnapshots[second.summary.id], second)
+        }
+    }
+
+    func testBatchPublishKeepsTheListsSelectionAheadOfChangedOrder() {
+        let model = AgentCenterV2PresentationModel()
+        let first = batchSnapshot("first"), listed = batchSnapshot("listed")
+        model.apply(list: .init(threads: [listed.summary]), changed: [first, listed], removed: [])
+        XCTAssertEqual(model.selectedThreadID, listed.summary.id)
+        XCTAssertEqual(model.selectedThread, listed)
+    }
+
+    func testBatchPublishOnlyReplacesAFallbackCandidate() throws {
+        for userChosen in [false, true] {
+            let model = AgentCenterV2Fixture.makeModel(scene: .primary)
+            let candidate = try XCTUnwrap(model.listSnapshot.candidates.first)
+            let first = try XCTUnwrap(model.selectedThread)
+            if userChosen {
+                model.selectCandidate(candidate.id)
+            } else {
+                model.selectedThreadID = nil
+                model.selectedCandidateID = candidate.id
+            }
+            model.apply(list: .init(threads: [], candidates: [candidate]),
+                        changed: [first, batchSnapshot("second")], removed: [])
+            XCTAssertEqual(model.selectedThreadID, userChosen ? nil : first.summary.id)
+            XCTAssertEqual(model.selectedCandidateID, candidate.id)
+            XCTAssertEqual(model.selectedThread, userChosen ? nil : first)
+        }
+    }
+
+    func testBatchPublishRemovesSnapshotsAndDirectoriesAndFollowsSuccessors() {
+        let model = AgentCenterV2PresentationModel()
+        let old = batchSnapshot("old"), other = batchSnapshot("other")
+        let middle = batchSnapshot("middle"), successor = batchSnapshot("successor")
+        let route = binding(capabilities: [.observe], agentPID: 42)
+        model.apply(list: .init(threads: [old.summary, other.summary]), changed: [old, other], removed: [])
+        model.threadFilesDirectories = [old.summary.id: .init(binding: route, path: "/old"),
+                                       other.summary.id: .init(binding: route, path: "/other")]
+        model.apply(list: .init(threads: [other.summary]), changed: [successor, old],
+                    removed: [old.summary.id, middle.summary.id],
+                    successors: [old.summary.id: middle.summary.id, middle.summary.id: successor.summary.id])
+        XCTAssertNil(model.threadSnapshots[old.summary.id], "removal wins over a changed snapshot")
+        XCTAssertNil(model.threadFilesDirectories[old.summary.id])
+        XCTAssertEqual(model.threadFilesDirectories[other.summary.id]?.path, "/other")
+        XCTAssertEqual(model.selectedThreadID, successor.summary.id)
+        XCTAssertEqual(model.selectedThread, successor, "a hidden successor can be selected from its snapshot")
+        XCTAssertEqual(model.succession.replacements[model.succession.source(for: successor.summary.id)]?
+            .predecessors.map(\.threadID), [middle.summary.id])
+
+        model.apply(list: .init(threads: [successor.summary, other.summary]), changed: [], removed: [successor.summary.id])
+        XCTAssertEqual(model.selectedThreadID, other.summary.id, "removal without succession selects the first remaining row")
+        XCTAssertEqual(model.selectedThread, other)
+    }
+
+    func testBatchPublishKeepsFirstChangedSelectionEvenWhenThatSnapshotIsRemoved() {
+        let model = AgentCenterV2PresentationModel()
+        let first = batchSnapshot("first"), second = batchSnapshot("second")
+        model.apply(list: .init(threads: []), changed: [first, second], removed: [first.summary.id])
+        XCTAssertEqual(model.selectedThreadID, first.summary.id, "preserve the ordered single-snapshot fallback")
+        XCTAssertNil(model.selectedThread)
+        XCTAssertNil(model.threadSnapshots[first.summary.id])
+        XCTAssertEqual(model.threadSnapshots[second.summary.id], second)
+    }
+
+    func testBatchPublishSkipsEqualSnapshotsAndAbsentRemovals() {
+        let model = AgentCenterV2PresentationModel()
+        let first = batchSnapshot("first")
+        let list = AgentCenterListSnapshot(threads: [first.summary])
+        model.apply(list: list, changed: [first], removed: [])
+        let changed = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.threadSnapshots
+            _ = model.threadFilesDirectories
+        } onChange: { changed.withLock { $0 = true } }
+        model.apply(list: list, changed: [first], removed: [batchSnapshot("absent").summary.id])
+        model.apply(list: list, changed: [], removed: [])
+        XCTAssertFalse(changed.withLock { $0 }, "a no-op batch must not write either dictionary")
+    }
+
+    func testReconnectCarrierObservationIgnoresTranscriptOnlyPublishes() throws {
+        let model = AgentCenterV2PresentationModel()
+        let binding = AgentTerminalBinding(
+            liveSessionID: UUID(), carrierGeneration: 1,
+            incarnation: try XCTUnwrap(AgentIncarnationToken("carrier")), transport: .ssh,
+            capabilities: []
+        )
+        let summary = batchSnapshot("carrier").summary
+        let list = AgentCenterListSnapshot(threads: [summary])
+        model.apply(list: list, changed: [
+            .init(summary: summary, messages: [], cursor: nil, hasMore: false, binding: binding)
+        ], removed: [])
+        model.setThreadDetailVisible(true)
+        XCTAssertEqual(model.reconnectSessionIDs, [binding.liveSessionID])
+
+        let carrierChanged = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.reconnectSessionIDs
+        } onChange: { carrierChanged.withLock { $0 = true } }
+        let reply = AgentMessage(recordID: "reply", role: .assistant, displayTime: nil, blocks: [.text("New reply")])
+        model.apply(list: list, changed: [
+            .init(summary: summary, messages: [reply], cursor: nil, hasMore: false, binding: binding)
+        ], removed: [])
+        XCTAssertEqual(model.selectedThreadForDetail?.messages, [reply])
+        XCTAssertEqual(model.reconnectSessionIDs, [binding.liveSessionID])
+        XCTAssertFalse(carrierChanged.withLock { $0 })
+
+        // A search can hide the row while leaving its reader on screen.
+        model.apply(list: .init(threads: []))
+        XCTAssertEqual(model.reconnectSessionIDs, [binding.liveSessionID])
+        XCTAssertFalse(carrierChanged.withLock { $0 })
+        model.setThreadDetailVisible(false)
+        XCTAssertTrue(model.reconnectSessionIDs.isEmpty)
+        XCTAssertTrue(carrierChanged.withLock { $0 })
+    }
+
+    func testBatchBindingChangeInvalidatesOfferedAndInFlightSendAnyway() throws {
+        for inFlight in [false, true] {
+            let model = AgentCenterV2Fixture.makeModel(scene: .outgoing)
+            let thread = try XCTUnwrap(model.selectedThread)
+            var request: AgentCenterV2PresentationModel.ComposerSend?
+            model.onAction = { if case .send(let value) = $0 { request = value } }
+            model.setDraft("message", for: thread.summary.id)
+            model.sendDraft(for: thread)
+            let original = try XCTUnwrap(request)
+            if !inFlight {
+                model.finishSend(original)
+                model.reportNotSent(.inputNotReady, reason: "composer-unrecognized", providerName: "Codex", draft: .restored)
+                model.offerSendAnyway(for: original, refusal: .init(error: .inputNotReady,
+                    reason: "composer-unrecognized", attempts: 12, shape: nil), draft: .restored)
+                XCTAssertNotNil(model.sendAnywayCandidate)
+                model.apply(list: model.listSnapshot, changed: [batchSnapshot("unrelated")], removed: [])
+                XCTAssertNotNil(model.sendAnywayCandidate, "another thread's batch must keep the approval")
+            }
+            let rebound = AgentThreadSnapshot(summary: thread.summary, messages: thread.messages,
+                cursor: thread.cursor, hasMore: thread.hasMore, binding: nil)
+            model.apply(list: model.listSnapshot, changed: [batchSnapshot("unrelated"), rebound], removed: [])
+            XCTAssertNil(model.sendAnywayCandidate)
+            // Returning to the original binding cannot revive an approval or
+            // let a refusal still in flight create one after the batch.
+            model.apply(list: model.listSnapshot, changed: [thread], removed: [])
+            model.finishSend(original)
+            model.reportNotSent(.inputNotReady, reason: "composer-unrecognized", providerName: "Codex", draft: .restored)
+            model.offerSendAnyway(for: original, refusal: .init(error: .inputNotReady,
+                reason: "composer-unrecognized", attempts: 12, shape: nil), draft: .restored)
+            XCTAssertNil(model.sendAnywayCandidate)
+            XCTAssertEqual(model.draftBinding(for: thread.summary.id), "message")
+        }
+    }
+
+    #if DEBUG
+    func testLargeBatchPublishWritesTheSnapshotDictionaryOnce() {
+        let model = AgentCenterV2PresentationModel()
+        let inventory = (0..<1_239).map { batchSnapshot("inventory-\($0)") }
+        let list = AgentCenterListSnapshot(threads: inventory.map(\.summary))
+        model.threadSnapshots = Dictionary(uniqueKeysWithValues: inventory.map { ($0.summary.id, $0) })
+        model.apply(list: list)
+        let changed = inventory.prefix(500).map { snapshot -> AgentThreadSnapshot in
+            var summary = snapshot.summary
+            summary.title = "updated"
+            return .init(summary: summary, messages: [], cursor: nil, hasMore: false, binding: nil)
+        }
+        let writesBefore = model.threadSnapshotsWriteCount
+        let started = Date()
+        model.apply(list: list, changed: changed, removed: [])
+        let elapsed = Date().timeIntervalSince(started) * 1_000
+        NSLog("[batch-publish-test] inventory=%d changed=%d elapsedMs=%.3f", inventory.count, changed.count, elapsed)
+        XCTAssertEqual(model.threadSnapshotsWriteCount - writesBefore, 1)
+        XCTAssertEqual(model.threadSnapshots.count, inventory.count)
+        for snapshot in changed { XCTAssertEqual(model.threadSnapshots[snapshot.summary.id], snapshot) }
+        XCTAssertEqual(model.selectedThread, changed.first)
+        let writesBeforeRemoval = model.threadSnapshotsWriteCount
+        let removed = Set(inventory.suffix(100).map { $0.summary.id })
+        model.apply(list: list, changed: [], removed: removed)
+        XCTAssertEqual(model.threadSnapshotsWriteCount - writesBeforeRemoval, 1,
+                       "a removal-only publish must batch its dictionary write too")
+        XCTAssertEqual(model.threadSnapshots.count, inventory.count - removed.count)
+    }
+    #endif
+
+    private func batchSnapshot(_ name: String) -> AgentThreadSnapshot {
+        let id = AgentThreadID(hostID: makeThreadID().hostID, providerID: .claude, providerSessionID: name)!
+        return .init(summary: .init(id: id, providerName: "Claude",
+            availability: .init(content: true, status: true, actions: false, spawn: false, fork: false, search: false)),
+            messages: [], cursor: nil, hasMore: false, binding: nil)
+    }
+
     func testSelectedTranscriptIgnoresOtherThreadsPublishes() throws {
         // Other agents publish several times a second; the selected detail
         // must not be re-evaluated for them (it stuttered mid-scroll).
@@ -863,6 +1241,271 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         XCTAssertNil(model.selectedThreadForDetail)
     }
 
+    func testDetailScrollHoldDecisionForWindowedSnapshots() throws {
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        XCTAssertTrue(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: shown, next: growth))
+        XCTAssertTrue(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: shown,
+            next: try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"], cursor: "new-legacy-cursor", hasMore: false)),
+            "windowed history boundaries come from the window, not the legacy cursor")
+        let binding = AgentTerminalBinding(liveSessionID: UUID(), carrierGeneration: 1,
+            incarnation: AgentIncarnationToken("scroll-hold")!, transport: .ssh, tmuxSession: nil,
+            windowID: nil, paneID: nil, agentPID: 42, capabilities: [.observe])
+        let notHeld: [(String, AgentThreadSnapshot?)] = [
+            ("missing next", nil),
+            ("before", try makeDetailScrollSnapshot(before: "older-boundary")),
+            ("hasOlder", try makeDetailScrollSnapshot(hasOlder: false)),
+            ("epoch", try makeDetailScrollSnapshot(epoch: "reset-epoch")),
+            ("oldest row evicted", try makeDetailScrollSnapshot(records: ["r2", "r3"])),
+            ("older page", try makeDetailScrollSnapshot(records: ["r0", "r1", "r2", "r3"], before: "older-boundary")),
+            ("reset", try makeDetailScrollSnapshot(records: [], epoch: "reset-epoch")),
+            ("outgoing", try makeDetailScrollSnapshot(outgoingMessages: [.init(id: UUID(), text: "send", status: .awaitingReceipt)])),
+            ("binding", try makeDetailScrollSnapshot(binding: binding)),
+            ("ended", try makeDetailScrollSnapshot(conversationEnded: true)),
+            ("thread", try makeDetailScrollSnapshot(sessionID: "other")),
+            ("legacy next", try makeDetailScrollSnapshot(windowed: false)),
+        ]
+        for (reason, next) in notHeld {
+            XCTAssertFalse(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: shown, next: next), reason)
+        }
+        XCTAssertFalse(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: nil, next: growth))
+        XCTAssertFalse(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: nil, next: nil))
+    }
+
+    func testDetailScrollHoldDecisionForNonWindowedSnapshots() throws {
+        let shown = try makeDetailScrollSnapshot(windowed: false)
+        XCTAssertTrue(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: shown,
+            next: try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"], windowed: false)))
+        let notHeld = [
+            try makeDetailScrollSnapshot(windowed: false, cursor: "older-cursor"),
+            try makeDetailScrollSnapshot(windowed: false, hasMore: false),
+            try makeDetailScrollSnapshot(records: ["r0", "r1", "r2"], windowed: false),
+            try makeDetailScrollSnapshot(records: [], windowed: false),
+            try makeDetailScrollSnapshot(),
+        ]
+        for next in notHeld {
+            XCTAssertFalse(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: shown, next: next))
+        }
+    }
+
+    func testDetailScrollHoldKeepsExactSnapshotCurrentAndReleasesLatest() throws {
+        for windowed in [false, true] {
+            let model = AgentCenterV2PresentationModel()
+            model.detailScrollReleaseDelay = .zero
+            let shown = try makeDetailScrollSnapshot(windowed: windowed)
+            let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"], windowed: windowed)
+            let latest = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3", "r4"], windowed: windowed)
+            let owner = UUID()
+            model.apply(thread: shown)
+            model.setDetailScrollActive(true, owner: owner)
+            let invalidated = OSAllocatedUnfairLock(initialState: false)
+            withObservationTracking { _ = model.selectedThreadForDetail } onChange: {
+                invalidated.withLock { $0 = true }
+            }
+            model.apply(thread: growth)
+            XCTAssertEqual(model.selectedThread, growth)
+            XCTAssertEqual(model.selectedThreadForDetail, shown)
+            model.apply(thread: latest)
+            XCTAssertEqual(model.selectedThread, latest)
+            XCTAssertEqual(model.selectedThreadForDetail, shown)
+            XCTAssertFalse(invalidated.withLock { $0 }, "holding must not invalidate the detail graph")
+            model.setDetailScrollActive(false, owner: owner)
+            XCTAssertEqual(model.selectedThreadForDetail, latest)
+            XCTAssertTrue(invalidated.withLock { $0 })
+            model.apply(thread: growth)
+            XCTAssertEqual(model.selectedThreadForDetail, growth, "publishes at rest apply immediately")
+        }
+    }
+
+    func testDetailScrollHoldWaitsForBothOwners() throws {
+        let model = AgentCenterV2PresentationModel()
+        model.detailScrollReleaseDelay = .zero
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        let first = UUID(), second = UUID()
+        model.apply(thread: shown)
+        model.setDetailScrollActive(true, owner: first)
+        model.setDetailScrollActive(true, owner: first) // phase changes do not add another lease
+        model.setDetailScrollActive(true, owner: second)
+        model.apply(thread: growth)
+        model.setDetailScrollActive(false, owner: first)
+        model.setDetailScrollActive(false, owner: first)
+        model.setDetailScrollActive(false, owner: UUID())
+        XCTAssertEqual(model.selectedThread, growth)
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+        model.setDetailScrollActive(false, owner: second)
+        XCTAssertEqual(model.selectedThreadForDetail, growth)
+    }
+
+    func testDetailScrollHoldAppliesOlderSideWithHeldHeadGrowth() throws {
+        let model = AgentCenterV2PresentationModel()
+        model.detailScrollReleaseDelay = .zero
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        let older = try makeDetailScrollSnapshot(records: ["r0", "r1", "r2", "r3"], before: "older-boundary")
+        let nextGrowth = try makeDetailScrollSnapshot(records: ["r0", "r1", "r2", "r3", "r4"], before: "older-boundary")
+        let owner = UUID()
+        model.apply(thread: shown)
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: growth)
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+        model.apply(thread: older)
+        XCTAssertEqual(model.selectedThread, older)
+        XCTAssertEqual(model.selectedThreadForDetail, older, "history includes the held newest row")
+        model.apply(thread: nextGrowth)
+        XCTAssertEqual(model.selectedThread, nextGrowth)
+        XCTAssertEqual(model.selectedThreadForDetail, older, "the owner is still scrolling after history lands")
+        model.setDetailScrollActive(false, owner: owner)
+        XCTAssertEqual(model.selectedThreadForDetail, nextGrowth)
+    }
+
+    func testDetailScrollHoldAppliesThreadSwitchImmediately() throws {
+        let model = AgentCenterV2PresentationModel()
+        model.detailScrollReleaseDelay = .zero
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        let other = try makeDetailScrollSnapshot(sessionID: "other")
+        let owner = UUID()
+        model.apply(thread: shown)
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: growth)
+        model.apply(thread: other)
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+        model.selectedThreadID = other.summary.id
+        XCTAssertEqual(model.selectedThread, other)
+        XCTAssertEqual(model.selectedThreadForDetail, other)
+        model.selectedThreadID = nil
+        XCTAssertNil(model.selectedThreadForDetail, "removing a transcript cannot be held")
+        model.setDetailScrollActive(false, owner: owner)
+    }
+
+    func testDetailScrollHoldBridgesGapWithinGrace() async throws {
+        let model = AgentCenterV2PresentationModel()
+        model.detailScrollReleaseDelay = .milliseconds(150)
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        let latest = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3", "r4"])
+        let owner = UUID()
+        defer { model.releaseDetailScroll(owner: owner) }
+        model.apply(thread: shown)
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: growth)
+        model.setDetailScrollActive(false, owner: owner)
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: latest)
+        XCTAssertEqual(model.selectedThread, latest)
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+
+        let unexpectedRelease = expectation(description: "a resumed scroll cancels its previous release")
+        unexpectedRelease.isInverted = true
+        let watching = OSAllocatedUnfairLock(initialState: true)
+        withObservationTracking { _ = model.selectedThreadForDetail } onChange: {
+            if watching.withLock({ $0 }) { unexpectedRelease.fulfill() }
+        }
+        // Observe past the original deadline; do not depend on when its task runs.
+        await fulfillment(of: [unexpectedRelease], timeout: 0.35)
+        watching.withLock { $0 = false }
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+
+        model.setDetailScrollActive(false, owner: owner)
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+        let released = await waitUntil(attempts: 250) { model.selectedThreadForDetail == latest }
+        XCTAssertTrue(released, "the final quiet interval releases the newest snapshot")
+    }
+
+    func testDetailScrollHoldReleasesAfterGrace() async throws {
+        let model = AgentCenterV2PresentationModel()
+        model.detailScrollReleaseDelay = .milliseconds(150)
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        let latest = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3", "r4"])
+        let owner = UUID()
+        defer { model.releaseDetailScroll(owner: owner) }
+        model.apply(thread: shown)
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: growth)
+        model.setDetailScrollActive(false, owner: owner)
+        XCTAssertEqual(model.selectedThreadForDetail, shown, "idle starts a grace, not an immediate release")
+        model.apply(thread: latest)
+        XCTAssertEqual(model.selectedThread, latest)
+        XCTAssertEqual(model.selectedThreadForDetail, shown, "head updates during the grace are held too")
+        let released = await waitUntil(attempts: 250) { model.selectedThreadForDetail == latest }
+        XCTAssertTrue(released)
+        model.apply(thread: growth)
+        XCTAssertEqual(model.selectedThreadForDetail, growth, "the expired grace no longer holds updates")
+    }
+
+    func testDetailScrollHoldExplicitReleaseSkipsGrace() throws {
+        let model = AgentCenterV2PresentationModel()
+        model.detailScrollReleaseDelay = .milliseconds(150)
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        let owner = UUID(), second = UUID()
+        model.apply(thread: shown)
+        model.setDetailScrollActive(true, owner: owner)
+        model.setDetailScrollActive(true, owner: second)
+        model.apply(thread: growth)
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+        model.releaseDetailScroll(owner: owner)
+        XCTAssertEqual(model.selectedThreadForDetail, shown, "another owner's active scroll still holds")
+        model.releaseDetailScroll(owner: second)
+        XCTAssertEqual(model.selectedThreadForDetail, growth, "disappearance releases synchronously")
+
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: shown)
+        model.setDetailScrollActive(false, owner: owner)
+        XCTAssertEqual(model.selectedThreadForDetail, growth)
+        model.releaseDetailScroll(owner: owner)
+        XCTAssertEqual(model.selectedThreadForDetail, shown, "explicit release also cancels a pending grace")
+        model.apply(thread: growth)
+        XCTAssertEqual(model.selectedThreadForDetail, growth)
+    }
+
+    func testDetailScrollHoldAppliesOlderSideDuringGrace() throws {
+        let model = AgentCenterV2PresentationModel()
+        model.detailScrollReleaseDelay = .milliseconds(150)
+        let shown = try makeDetailScrollSnapshot()
+        let growth = try makeDetailScrollSnapshot(records: ["r1", "r2", "r3"])
+        let older = try makeDetailScrollSnapshot(records: ["r0", "r1", "r2", "r3"])
+        let owner = UUID()
+        defer { model.releaseDetailScroll(owner: owner) }
+        model.apply(thread: shown)
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: growth)
+        model.setDetailScrollActive(false, owner: owner)
+        XCTAssertEqual(model.selectedThreadForDetail, shown)
+        model.apply(thread: older)
+        XCTAssertEqual(model.selectedThread, older)
+        XCTAssertEqual(model.selectedThreadForDetail, older, "a different first record bypasses the grace")
+    }
+
+    private func makeDetailScrollSnapshot(
+        sessionID: String = "scroll-hold", records: [String] = ["r1", "r2"], windowed: Bool = true,
+        epoch: String = "epoch", before: String = "before", hasOlder: Bool = true, hasNewer: Bool = false,
+        cursor: String = "cursor", hasMore: Bool = true, binding: AgentTerminalBinding? = nil,
+        outgoingMessages: [AgentOutgoingMessage]? = nil, conversationEnded: Bool? = nil
+    ) throws -> AgentThreadSnapshot {
+        let id = try XCTUnwrap(AgentThreadID(hostID: UUID(uuidString: "00000000-0000-0000-0000-000000000042")!,
+            providerID: .claude, providerSessionID: sessionID))
+        let summary = AgentThreadSummary(id: id, providerName: "Claude", status: .working,
+            availability: .init(content: true, status: true, actions: false, spawn: false, fork: false, search: false))
+        let fields: [String: Any] = ["version": records.count, "epoch": epoch, "before": before,
+            "after": records.last ?? "empty", "viewportSegmentIDs": ["s"], "headSegmentID": "s",
+            "hasOlder": hasOlder, "hasNewer": hasNewer, "atLiveHead": !hasNewer,
+            "transition": "bootstrap", "retainsOutgoing": false]
+        let window: AgentIngestionWindowSnapshot?
+        if windowed {
+            window = try JSONDecoder().decode(AgentIngestionWindowSnapshot.self,
+                from: JSONSerialization.data(withJSONObject: fields))
+        } else {
+            window = nil
+        }
+        return AgentThreadSnapshot(summary: summary,
+            messages: records.map { AgentMessage(recordID: $0, role: .assistant, displayTime: nil, blocks: [.text($0)]) },
+            cursor: cursor, hasMore: hasMore, binding: binding, outgoingMessages: outgoingMessages,
+            ingestionWindow: window, conversationEnded: conversationEnded)
+    }
+
     /// `detailRendersSame` ignores only the fields the detail never shows.
     /// A new snapshot field must be compared there or listed as hidden.
     /// Every snapshot field is either compared or deliberately hidden, and
@@ -918,6 +1561,8 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
                 return .init(summary: summary, messages: [], cursor: nil, hasMore: false, binding: nil, acknowledgedCompletionKey: "k")
             case "conversationEnded":
                 return .init(summary: summary, messages: [], cursor: nil, hasMore: false, binding: nil, conversationEnded: true)
+            case "attentionReason":
+                return .init(summary: summary, messages: [], cursor: nil, hasMore: false, binding: nil, attentionReason: .failed)
             default: return nil
             }
         }
@@ -1556,6 +2201,63 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         )
     }
 
+    /// macOS names a running `#!/bin/bash` script `bash`, and tmux reports it
+    /// as the pane's command. A pane busy with a script once read as an idle
+    /// shell and warned "Agent integration inactive here" (2026-11-30); its
+    /// Enable action would have typed into the script.
+    func testASessionShellRunningAScriptIsAProgramNotAPrompt() {
+        func foreground(_ snapshot: SwipePadPlainSSHProcessProbe.Snapshot, tmuxCommand: String?) -> AgentIntegrationForeground {
+            AgentSessionSourceFactory.currentIntegrationForeground(
+                currentCommand: tmuxCommand,
+                processNames: (tmuxCommand.map { [$0] } ?? []) + snapshot.processNames,
+                shellsOnlyRunPrograms: snapshot.shellsOnlyRunPrograms
+            )
+        }
+        let script = SwipePadPlainSSHProcessProbe.snapshot(from: """
+        100 1 Ss pts/1 -bash -bash
+        200 100 S+ pts/1 bash /bin/bash ./scripts/install.sh --flag
+        201 200 S+ pts/1 xcodebuild xcodebuild -scheme Tessera
+        """)
+        XCTAssertEqual(script.shellInvocations, [200: false])
+        XCTAssertEqual(foreground(script, tmuxCommand: "bash"), .other)
+        XCTAssertEqual(foreground(script, tmuxCommand: nil), .other)
+
+        let makeRecipe = SwipePadPlainSSHProcessProbe.snapshot(from: """
+        100 1 Ss pts/1 -zsh -zsh
+        200 100 S+ pts/1 make make
+        201 200 S+ pts/1 sh /bin/sh -c cc -o out main.c
+        """)
+        XCTAssertEqual(foreground(makeRecipe, tmuxCommand: "make"), .other)
+
+        // Alone in the foreground, as when blocked on `read`: only its
+        // arguments tell it from a prompt, on the raw path too.
+        let reader = SwipePadPlainSSHProcessProbe.snapshot(from: """
+        100 1 Ss pts/1 -bash -bash
+        200 100 S+ pts/1 bash bash ./reader.sh
+        """)
+        XCTAssertEqual(foreground(reader, tmuxCommand: "bash"), .other)
+        XCTAssertEqual(foreground(reader, tmuxCommand: nil), .other)
+
+        for login in ["-bash", "bash -l", "/bin/zsh -l -i", "bash --rcfile /etc/x -i"] {
+            let prompt = SwipePadPlainSSHProcessProbe.snapshot(from: "100 1 Ss+ pts/1 bash \(login)")
+            XCTAssertEqual(prompt.shellInvocations, [100: true], login)
+            XCTAssertEqual(foreground(prompt, tmuxCommand: "bash"), .shell, login)
+            XCTAssertEqual(foreground(prompt, tmuxCommand: nil), .shell, login)
+        }
+
+        let shim = SwipePadPlainSSHProcessProbe.snapshot(from: """
+        100 1 Ss pts/1 -zsh -zsh
+        200 100 S+ pts/1 sh /bin/sh /usr/local/bin/codex
+        201 200 S+ pts/1 codex codex
+        """)
+        XCTAssertEqual(foreground(shim, tmuxCommand: "sh"), .agent)
+
+        // No readable arguments: the shell keeps counting, as before.
+        let unread = SwipePadPlainSSHProcessProbe.snapshot(from: "100 1 Ss+ pts/1 bash")
+        XCTAssertTrue(unread.shellInvocations.isEmpty)
+        XCTAssertEqual(foreground(unread, tmuxCommand: "bash"), .shell)
+    }
+
     func testRawSwipePadFocusIsRetainedAsARealLocation() {
         var focusBySession: [UUID: AgentCenterV2SwipePadFocus] = [:]
         let sessionID = UUID()
@@ -1733,6 +2435,7 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
     func testQuietSessionRetriesUnavailableDiscoveryWithoutAnotherOutputPulse() async {
         let coordinator = AgentCenterV2Coordinator()
         await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
         let sessionID = UUID()
         let registrationID = UUID()
         var discoveries = 0
@@ -2091,6 +2794,53 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         XCTAssertEqual(AgentSessionSourceFactory.readCarrierTransport(baseTransportLabel: "mosh", usesTmux: true), .moshTmux)
     }
 
+    func testSpeculativeMoshAcquireCannotRenewAfterTheReadyLeaseDisappears() async throws {
+        let carrier = MoshAgentReadCarrier<Int>(close: { _ in })
+        carrier.replace(with: 1)
+        let ready = try XCTUnwrap(carrier.current)
+        carrier.invalidate(ready.id)
+        do {
+            _ = try await carrier.acquire(existingOnly: true, isUsable: { _ in true }) {
+                XCTFail("an existing-carrier-only open entered authentication")
+                return 2
+            }
+            XCTFail("a vanished carrier cannot open a child")
+        } catch { XCTAssertEqual(error as? AgentProjectionError, .channelUnavailable) }
+        let userLease = try await carrier.acquire(isUsable: { _ in true }) { 3 }
+        XCTAssertEqual(userLease.value, 3)
+        carrier.reset()
+    }
+
+    func testWarmReadinessFollowsTerminalLaunchAdmission() {
+        var launch = SessionView.TerminalLaunchReadiness()
+        var writes = 0
+        let enqueue = { writes += 1; return true }
+        XCTAssertFalse(launch.dispatch(connected: false, generation: 7, enqueue: enqueue))
+        XCTAssertFalse(launch.isReady(7), "PTY arrived before the connected presentation")
+        XCTAssertFalse(launch.dispatch(connected: true, generation: 7, enqueue: { false }))
+        XCTAssertFalse(launch.isReady(7))
+        XCTAssertTrue(launch.dispatch(connected: true, generation: 7, enqueue: enqueue))
+        XCTAssertEqual(writes, 1)
+        XCTAssertFalse(launch.isReady(nil), "a queued custom command can precede PTY readiness")
+        XCTAssertTrue(launch.isReady(7))
+        XCTAssertFalse(launch.isReady(8))
+        XCTAssertTrue(launch.dispatch(connected: true, generation: 8, enqueue: { true }))
+        XCTAssertTrue(launch.isReady(8), "this generation has no launch command")
+    }
+
+    func testDisappearingCompactRootCannotHideTheNewDetailLayout() {
+        let model = AgentCenterV2PresentationModel()
+        let compact = UUID(), regular = UUID()
+        model.updateReaderLayout(compact, detailVisible: false)
+        model.updateReaderLayout(regular, detailVisible: true)
+        model.updateReaderLayout(compact, detailVisible: nil)
+        XCTAssertEqual(model.readerLayoutOwner, regular)
+        XCTAssertTrue(model.threadDetailVisible)
+        model.updateReaderLayout(regular, detailVisible: nil)
+        XCTAssertNil(model.readerLayoutOwner)
+        XCTAssertFalse(model.threadDetailVisible)
+    }
+
     func testVerifiedNarrowNotificationNavigationIsConsumedOnlyByThatThread() {
         let model = AgentCenterV2PresentationModel()
         let target = makeThreadID()
@@ -2185,6 +2935,42 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         XCTAssertEqual(model.keyboardFocus, .action)
         model.answerPromptOption(0)
         XCTAssertEqual(answers, 1)
+    }
+
+    /// A scroll holds the detail on the card it shows. A request that arrives
+    /// meanwhile is not on screen, so a digit must not answer it.
+    func testPromptDigitsAnswerOnlyTheCardOnScreenDuringAScrollHold() throws {
+        let model = AgentCenterV2Fixture.makeModel(scene: .primary)
+        model.setThreadDetailVisible(true)
+        model.detailScrollReleaseDelay = .zero
+        let waiting = try XCTUnwrap(model.selectedThread)
+        var tokens: [AgentActionToken] = []
+        model.onAction = { if case .answer(_, let token, _) = $0 { tokens.append(token) } }
+        var replaced = false
+        let messages = waiting.messages.reversed().map { message -> AgentMessage in
+            guard !replaced, message.blocks.contains(where: { if case .actionPrompt = $0 { true } else { false } }) else { return message }
+            replaced = true
+            return AgentMessage(recordID: message.recordID, role: message.role, displayTime: message.displayTime, blocks: message.blocks.map { block in
+                guard case .actionPrompt(let p) = block else { return block }
+                return .actionPrompt(AgentActionPrompt(title: p.title, detail: "a newer request", options: p.options,
+                    token: AgentActionToken(UUID().uuidString)!, kind: p.kind, question: p.question, controls: p.controls,
+                    entry: p.entry, acceptsText: p.acceptsText, isBlocking: p.isBlocking))
+            })
+        }.reversed()
+        XCTAssertTrue(replaced, "the fixture's waiting thread has a prompt")
+        let newer = AgentThreadSnapshot(summary: waiting.summary, messages: Array(messages), cursor: waiting.cursor,
+                                        hasMore: waiting.hasMore, binding: waiting.binding, outgoingMessages: waiting.outgoingMessages,
+                                        ingestionWindow: waiting.ingestionWindow, conversationEnded: waiting.conversationEnded)
+        XCTAssertTrue(AgentCenterV2PresentationModel.detailHoldsDuringScroll(shown: waiting, next: newer), "the case under test: the hold keeps the old card")
+        let owner = UUID()
+        model.setDetailScrollActive(true, owner: owner)
+        model.apply(thread: newer)
+        model.answerPromptOption(0)
+        XCTAssertEqual(tokens, [], "the newer request is not on screen yet")
+        model.setDetailScrollActive(false, owner: owner)
+        model.answerPromptOption(0)
+        XCTAssertEqual(tokens.count, 1)
+        XCTAssertNotEqual(tokens.first, waiting.messages.lazy.flatMap(\.blocks).compactMap { if case .actionPrompt(let p) = $0 { p.token } else { nil } }.last)
     }
 
     func testPromptDigitsRemainAvailableAfterListSelectionAndStopWhenPromptResolves() throws {
@@ -2585,12 +3371,117 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         await coordinator.setExperimentEnabled(true)
         coordinator.presentation.setDraft("never durable", for: threadID)
         coordinator.presentation.capabilityNotice = "unavailable"
+        var index = AgentUserPromptIndex()
+        index.beginScan()
+        index.appendScan([.init(recordID: "prompt", line: "private prompt")], finished: true)
+        coordinator.presentation.setPromptIndex(index, for: threadID)
+        let scan = Task<Void, Never> {
+            do { try await Task.sleep(for: .seconds(30)) } catch {}
+        }
+        coordinator.promptScanTasks[threadID] = (UUID(), scan)
+        coordinator.presentation.scanningPromptThreads.insert(threadID)
         await coordinator.setExperimentEnabled(false)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: fileURL.path))
         XCTAssertTrue(coordinator.presentation.drafts.isEmpty)
+        XCTAssertTrue(scan.isCancelled)
+        XCTAssertTrue(coordinator.presentation.promptIndexes.isEmpty)
+        XCTAssertTrue(coordinator.presentation.scanningPromptThreads.isEmpty)
         XCTAssertNil(coordinator.presentation.capabilityNotice)
         XCTAssertNil(coordinator.presentation.selectedThreadID)
+    }
+
+    func testPromptListRefreshesOnlyChangedCoverageAndResolvesTheReadingRow() throws {
+        func snapshot(hasNewer: Bool) throws -> AgentThreadSnapshot {
+            let base = try makeDetailScrollSnapshot(hasOlder: false, hasNewer: hasNewer)
+            return .init(summary: base.summary,
+                messages: [.init(recordID: "prompt", role: .user, displayTime: nil, blocks: [.text("Read this")])] + base.messages,
+                cursor: nil, hasMore: false, binding: nil, ingestionWindow: base.ingestionWindow)
+        }
+        let cache = AgentPromptListCache()
+        let complete = cache.list(for: try snapshot(hasNewer: false), index: nil)
+        XCTAssertTrue(complete.exact)
+        XCTAssertEqual(complete.readingPositions["r2"], 0)
+        let detached = cache.list(for: try snapshot(hasNewer: true), index: nil)
+        XCTAssertFalse(detached.exact)
+        XCTAssertTrue(detached.loadedOnly)
+        XCTAssertEqual(detached.entries, complete.entries)
+    }
+
+    func testPromptScanCancelsOnlyWhenLastMountedDetailLeaves() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let coordinator = AgentCenterV2Coordinator(
+            metadata: AppleAgentMetadataRepository(fileURL: directory.appendingPathComponent("metadata.json")))
+        await coordinator.setExperimentEnabled(true)
+        coordinator.setSurfaceDemand(true)
+        let threadID = makeThreadID(), first = UUID(), second = UUID()
+        coordinator.presentation.onAction?(.detailVisibility(threadID, true, mount: first))
+        coordinator.presentation.onAction?(.detailVisibility(threadID, true, mount: second))
+        let mounted = await waitUntil { coordinator.detailMounts[threadID]?.count == 2 }
+        XCTAssertTrue(mounted)
+        let scan = Task<Void, Never> {
+            do { try await Task.sleep(for: .seconds(30)) } catch {}
+        }
+        defer { scan.cancel() }
+        coordinator.promptScanTasks[threadID] = (UUID(), scan)
+        coordinator.presentation.scanningPromptThreads.insert(threadID)
+
+        coordinator.presentation.onAction?(.detailVisibility(threadID, false, mount: first))
+        let oneLeft = await waitUntil { coordinator.detailMounts[threadID]?.count == 1 }
+        XCTAssertTrue(oneLeft)
+        XCTAssertFalse(scan.isCancelled)
+
+        coordinator.presentation.onAction?(.detailVisibility(threadID, false, mount: second))
+        let stopped = await waitUntil { coordinator.promptScanTasks[threadID] == nil }
+        XCTAssertTrue(stopped)
+        XCTAssertTrue(scan.isCancelled)
+        XCTAssertFalse(coordinator.presentation.scanningPromptThreads.contains(threadID))
+    }
+
+    func testPromptScanMarkEvictsWithItsIndex() {
+        let model = AgentCenterV2PresentationModel()
+        let first = makeThreadID()
+        let mark = AgentCenterV2PresentationModel.PromptScanMark(activity: 1, epoch: "epoch", connection: UUID(),
+            registrationID: UUID(), binding: binding(capabilities: [.observe], agentPID: 42), transcriptRef: "transcript")
+        var index = AgentUserPromptIndex()
+        index.beginScan()
+        index.appendScan([.init(recordID: "prompt", line: "prompt")], finished: true)
+        model.setPromptIndex(index, for: first, mark: mark)
+        XCTAssertEqual(model.promptScanMarks[first], mark)
+        for number in 1...6 {
+            let id = AgentThreadID(hostID: first.hostID, providerID: first.providerID, providerSessionID: "prompt-\(number)")!
+            model.setPromptIndex(index, for: id, mark: mark)
+        }
+        XCTAssertNil(model.promptIndexes[first])
+        XCTAssertNil(model.promptScanMarks[first])
+    }
+
+    func testPromptHoldCommitsOnlyOnItsSuccessfulRetargetedLanding() throws {
+        let model = AgentCenterV2PresentationModel()
+        let threadID = makeThreadID()
+        model.select(threadID)
+        let result = AgentSearchResult(threadID: threadID, recordID: "target", excerpt: "")
+        model.onAction = { action in
+            if case .openPromptResult(let result, let onLand) = action {
+                _ = model.beginSearchLanding(result, onPromptLand: onLand)
+            }
+        }
+        defer { model.onAction = nil }
+        var visits = 0
+        model.openPromptResult(result) { visits += 1 }
+        let original = try XCTUnwrap(model.searchLanding)
+        XCTAssertTrue(model.retargetSearchLanding(threadID, from: "target", to: "landed"))
+        model.finishSearchLanding(original)
+        XCTAssertEqual(visits, 0)
+        model.finishSearchLanding(try XCTUnwrap(model.searchLanding))
+        XCTAssertEqual(visits, 1)
+
+        model.openPromptResult(result) { visits += 1 }
+        let abandoned = try XCTUnwrap(model.searchLanding)
+        model.abandonSearchLanding(threadID, recordID: result.recordID)
+        model.finishSearchLanding(abandoned)
+        XCTAssertEqual(visits, 1)
     }
 
     func testIntegrationActionsKeepTemporaryAndPersistentShellActivationDistinct() async {
@@ -3010,7 +3901,7 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
                 // never with a promise that relaunching enables status.
                 let missing = AgentIntegrationWarningState.resolved(installation: .missing, target: target)
                 XCTAssertEqual(missing.kind, .notInstalled, "\(transport) \(agent)")
-                XCTAssertEqual(String(localized: missing.message).contains("Plain mosh"), !deliverable, "\(transport) \(agent)")
+                XCTAssertEqual(String(localized: missing.message).contains("Plain Mosh"), !deliverable, "\(transport) \(agent)")
                 XCTAssertEqual(String(localized: missing.message).contains("relaunch"), deliverable, "\(transport) \(agent)")
             }
             // A shell there is never asked to enable what cannot report.
@@ -3029,7 +3920,7 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
                            deliverable ? .inactiveShell : .ready, transport)
             let missing = AgentIntegrationWarningState.resolved(installation: .missing, target: shell)
             XCTAssertEqual(missing.action == .installAndApply, deliverable, transport)
-            XCTAssertEqual(String(localized: missing.message).contains("Plain mosh"), !deliverable, transport)
+            XCTAssertEqual(String(localized: missing.message).contains("Plain Mosh"), !deliverable, transport)
         }
     }
 
@@ -3226,6 +4117,187 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
         }
     }
 
+    func testTmuxReplacementConfirmsIdleAgentFromIdenticalRetainedFrame() async throws {
+        for transport in ["ssh+tmux", "mosh+tmux"] {
+            for provider in ["claude", "codex"] {
+                let harness = await ConversationPaneHarness(provider: provider, transport: transport, pane: 75)
+                let idle = event(provider, "SessionStart", .idle, session: "holder", at: 100)
+                await pass(idle, in: harness)
+                let id = harness.threadID("holder")
+                let old = try XCTUnwrap(harness.coordinator.threadRoutes[id])
+                let reads = harness.discoveries.count
+                harness.replaceSource()
+                let restored = await replacementPassed(harness, after: reads)
+                XCTAssertTrue(restored, transport)
+                let route = try XCTUnwrap(harness.coordinator.threadRoutes[id])
+                let snapshot = try XCTUnwrap(harness.coordinator.presentation.threadSnapshots[id])
+                XCTAssertNotEqual(route.registrationID, old.registrationID)
+                XCTAssertNotEqual(route.binding.incarnation, old.binding.incarnation)
+                XCTAssertNotEqual(route.binding.carrierGeneration, old.binding.carrierGeneration)
+                XCTAssertEqual(route.binding.liveSessionID, harness.sessionID)
+                XCTAssertEqual(route.lifecycleEvent, idle)
+                XCTAssertFalse(route.restoredFromRetiredConnection)
+                XCTAssertTrue(route.binding.capabilities.isSuperset(of: [.observe, .send, .interrupt, .promptAnswer, .tmux]))
+                XCTAssertEqual(snapshot.binding, route.binding)
+                XCTAssertTrue(snapshot.summary.availability.actions, "both composer gates must open")
+                XCTAssertEqual(harness.listedSessions, ["holder"])
+
+                // No hook occurs: rediscovery keeps this same conversation and
+                // binding, without advancing delivery or emitting replacements.
+                for _ in 0..<2 {
+                    let later = harness.discoveries.count
+                    harness.coordinator.sessionDiscoveryAfter[harness.sessionID] = .distantPast
+                    harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID)
+                    let refreshed = await replacementPassed(harness, after: later)
+                    XCTAssertTrue(refreshed)
+                    let current = harness.coordinator.presentation.threadSnapshots[id]
+                    XCTAssertEqual(current?.binding, snapshot.binding)
+                    XCTAssertEqual(current?.deliveryGeneration, snapshot.deliveryGeneration)
+                    XCTAssertEqual(current?.summary.availability.actions, true)
+                }
+                let replaced = await harness.coordinator.runtime.takeReplacedConversations()
+                XCTAssertTrue(replaced.isEmpty)
+                await pass(event(provider, "SessionEnd", .unavailable, session: "holder", at: 200), in: harness)
+                XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[id]?.conversationEnded, true,
+                    "confirmation must not suppress a later end of the restored conversation")
+                await harness.close()
+            }
+        }
+    }
+
+    func testTmuxReplacementIdenticalFrameRequiresATimestampedFreshProcessRead() async throws {
+        for transport in ["ssh+tmux", "mosh+tmux"] {
+            for missingTimestamp in [false, true] {
+                let harness = await ConversationPaneHarness(provider: "claude", transport: transport, pane: 75)
+                await pass(event("claude", "SessionStart", .idle, session: "holder", at: 100), in: harness)
+                let id = harness.threadID("holder")
+                harness.processSnapshotTakenAtOverride = Date().addingTimeInterval(-60)
+                harness.omitsProcessSnapshotTimestamp = missingTimestamp
+                let reads = harness.discoveries.count
+                harness.replaceSource()
+                let restored = await replacementPassed(harness, after: reads)
+                XCTAssertTrue(restored)
+                let observing = try XCTUnwrap(harness.coordinator.presentation.threadSnapshots[id])
+                XCTAssertEqual(observing.binding?.capabilities, [.observe, .tmux])
+                XCTAssertFalse(observing.summary.availability.actions)
+                XCTAssertEqual(harness.coordinator.threadRoutes[id]?.restoredFromRetiredConnection, true)
+                harness.coordinator.setSurfaceDemand(true)
+                harness.coordinator.presentation.onAction?(.detailVisibility(id, true))
+                let watching = await waitUntil { harness.coordinator.livePromptWatchTasks[id] != nil }
+                XCTAssertTrue(watching)
+                let oldWatch = try XCTUnwrap(harness.coordinator.livePromptWatchTasks[id]?.id)
+
+                harness.processSnapshotTakenAtOverride = nil
+                harness.omitsProcessSnapshotTimestamp = false
+                let later = harness.discoveries.count
+                harness.coordinator.sessionDiscoveryAfter[harness.sessionID] = .distantPast
+                harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID)
+                let refreshed = await replacementPassed(harness, after: later)
+                XCTAssertTrue(refreshed)
+                let confirmed = try XCTUnwrap(harness.coordinator.presentation.threadSnapshots[id])
+                XCTAssertTrue(confirmed.summary.availability.actions)
+                XCTAssertEqual(confirmed.binding?.capabilities, [.observe, .send, .interrupt, .promptAnswer, .tmux])
+                XCTAssertEqual(confirmed.deliveryGeneration, observing.deliveryGeneration, "confirmation is not a rebind")
+                XCTAssertEqual(confirmed.activity, observing.activity, "confirmation is not another lifecycle event")
+                let newWatch = try XCTUnwrap(harness.coordinator.livePromptWatchTasks[id]?.id)
+                XCTAssertNotEqual(newWatch, oldWatch, "restart the exact-binding capture without clearing Core's prompt")
+                XCTAssertEqual(harness.listedSessions, ["holder"])
+                await harness.close()
+            }
+        }
+    }
+
+    func testRestoredHolderNeedsFreshOwnPaneEvidenceToConfirmAnIdenticalFrame() async throws {
+        for transport in ["ssh+tmux", "mosh+tmux"] {
+            for ownPaneHook in [false, true] {
+                let harness = await ConversationPaneHarness(provider: "claude", transport: transport, pane: 75)
+                _ = try await proveHolderBeforeReplacement(harness)
+                let reads = harness.discoveries.count
+                harness.replaceSource()
+                let restored = await replacementPassed(harness, after: reads)
+                XCTAssertTrue(restored)
+                let id = harness.threadID("holder")
+                XCTAssertEqual(harness.coordinator.threadRoutes[id]?.binding.capabilities, [.observe, .tmux])
+                let own = event("claude", "UserPromptSubmit", .working, session: "holder", at: 100)
+                if ownPaneHook {
+                    let unscoped = harness.discoveries.count
+                    harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID, lifecycle: own)
+                    let ignored = await replacementPassed(harness, after: unscoped)
+                    XCTAssertTrue(ignored)
+                    XCTAssertEqual(harness.coordinator.threadRoutes[id]?.binding.capabilities, [.observe, .tmux],
+                        "an unscoped hook cannot certify this pane")
+                    // A hook from this exact pane is current evidence even
+                    // when the retained option still names a foreign writer.
+                    let later = harness.discoveries.count
+                    harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID, paneID: 75, lifecycle: own)
+                    let refreshed = await replacementPassed(harness, after: later)
+                    XCTAssertTrue(refreshed)
+                } else {
+                    // Same frame in the option, but a cached process snapshot:
+                    // a later pass must remain observe-only as well.
+                    harness.retain(own)
+                    harness.processSnapshotTakenAtOverride = Date().addingTimeInterval(-60)
+                    let later = harness.discoveries.count
+                    harness.coordinator.sessionDiscoveryAfter[harness.sessionID] = .distantPast
+                    harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID)
+                    let stale = await replacementPassed(harness, after: later)
+                    XCTAssertTrue(stale)
+                    XCTAssertEqual(harness.coordinator.threadRoutes[id]?.binding.capabilities, [.observe, .tmux])
+                    harness.processSnapshotTakenAtOverride = nil
+                    let fresh = harness.discoveries.count
+                    harness.coordinator.sessionDiscoveryAfter[harness.sessionID] = .distantPast
+                    harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID)
+                    let refreshed = await replacementPassed(harness, after: fresh)
+                    XCTAssertTrue(refreshed)
+                }
+                XCTAssertEqual(harness.coordinator.threadRoutes[id]?.restoredFromRetiredConnection, false)
+                XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[id]?.summary.availability.actions, true)
+                await harness.close()
+            }
+        }
+    }
+
+    func testObservationConfirmationKeepsNavigationInFlightButCarrierReplacementRevokesIt() async throws {
+        for transport in ["ssh+tmux", "mosh+tmux"] {
+            for replaceCarrier in [false, true] {
+                let harness = await ConversationPaneHarness(provider: "claude", transport: transport, pane: 75)
+                _ = try await proveHolderBeforeReplacement(harness)
+                let reads = harness.discoveries.count
+                harness.replaceSource()
+                let restored = await replacementPassed(harness, after: reads)
+                XCTAssertTrue(restored)
+                await harness.coordinator.setApplicationActive(false)
+                let id = harness.threadID("holder")
+                let adapter = try XCTUnwrap(harness.coordinator.terminalAdapters[id])
+                let binding = try XCTUnwrap(harness.coordinator.threadRoutes[id]?.binding)
+                var held: CheckedContinuation<Void, Never>?
+                harness.inspectionHold = { await withCheckedContinuation { held = $0 } }
+                let opening = Task { () -> AgentActionError? in
+                    do {
+                        try await adapter.openTerminal(binding: binding)
+                        return nil
+                    } catch { return (error as? AgentActionError) ?? .unavailable }
+                }
+                let inspecting = await waitUntil { held != nil }
+                XCTAssertTrue(inspecting)
+                harness.inspectionHold = nil
+                harness.retain(event("claude", "UserPromptSubmit", .working, session: "holder", at: 100))
+                let later = harness.discoveries.count
+                if replaceCarrier { harness.replaceSource() }
+                else {
+                    harness.coordinator.sessionDiscoveryAfter[harness.sessionID] = .distantPast
+                    harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID)
+                }
+                let confirmed = await replacementPassed(harness, after: later)
+                XCTAssertTrue(confirmed)
+                held?.resume()
+                let error = await opening.value
+                XCTAssertEqual(error, replaceCarrier ? .staleBinding : nil)
+                await harness.close()
+            }
+        }
+    }
+
     func testTmuxReplacementRestoresClaudeBeforeItsNextHookWithRunningBackgroundCodex() async throws {
         try await assertTmuxReplacementRestoresClaude(backgroundIsRunning: true)
     }
@@ -3271,7 +4343,9 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
             // conversation: no input until Claude's own frame.
             XCTAssertTrue(binding.capabilities.contains(.observe), transport)
             XCTAssertFalse(binding.capabilities.contains(.send), transport)
+            XCTAssertFalse(binding.capabilities.contains(.interrupt), transport)
             XCTAssertFalse(binding.capabilities.contains(.promptAnswer), transport)
+            XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[id]?.summary.availability.actions, false, transport)
             XCTAssertEqual(harness.listedSessions, backgroundIsRunning ? ["background", "holder"] : ["holder"], transport)
             XCTAssertFalse(harness.coordinator.threadRoutes.contains {
                 $0.key.providerID == .codex && $0.value.location.paneID == 2
@@ -3394,6 +4468,8 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
             XCTAssertEqual(harness.listedSessions, ["after-clear"], transport)
             XCTAssertNil(harness.coordinator.threadRoutes[oldID], transport)
             XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[newID]?.binding?.agentPID, 42, transport)
+            XCTAssertEqual(harness.coordinator.threadRoutes[newID]?.restoredFromRetiredConnection, true, transport)
+            XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[newID]?.summary.availability.actions, false, transport)
             await harness.close()
         }
     }
@@ -3403,6 +4479,9 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
             let harness = await ConversationPaneHarness(provider: "claude", transport: transport, pane: 2)
             let oldID = harness.threadID("holder"), newID = harness.threadID("after-clear")
             _ = try await proveHolderBeforeReplacement(harness)
+            // The retained frame is Claude's unchanged own frame, so the
+            // restored route is now confirmed before /clear arrives.
+            harness.retain(event("claude", "UserPromptSubmit", .working, session: "holder", at: 100))
             harness.replaceSource()
             let restored = await waitUntil {
                 harness.coordinator.threadRoutes[oldID]?.binding.liveSessionID == harness.sessionID
@@ -3410,6 +4489,8 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
             }
             XCTAssertTrue(restored, transport)
             XCTAssertEqual(harness.listedSessions, ["holder"], transport)
+            XCTAssertEqual(harness.coordinator.threadRoutes[oldID]?.restoredFromRetiredConnection, false, transport)
+            XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[oldID]?.summary.availability.actions, true, transport)
             harness.coordinator.presentation.select(oldID)
             harness.publish(event("claude", "SessionStart", .idle, session: "after-clear", at: 401))
             let cleared = await waitUntil {
@@ -3475,6 +4556,94 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
             let newID = AgentThreadID(hostID: harness.hostID, providerID: .codex, providerSessionID: "foreground-codex")!
             XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[newID]?.binding?.agentPID, 77, transport)
             XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[newID]?.binding?.capabilities.contains(.send), true, transport)
+            await harness.close()
+        }
+    }
+
+    /// A long screen lock: the open thread's turn ends while the app is
+    /// suspended, so the pane's retained frame moves past the one the retired
+    /// connection held, and the foreground restore replaces the connection.
+    func testTmuxReplacementKeepsRepliesForAHolderWhoseTurnEndedWhileSuspended() async throws {
+        for transport in ["ssh+tmux", "mosh+tmux"] {
+            for inactiveDuringRestore in [false, true] {
+                let label = "\(transport) inactive=\(inactiveDuringRestore)"
+                let harness = await ConversationPaneHarness(provider: "claude", transport: transport, pane: 75)
+                let id = harness.threadID("holder")
+                await pass(event("claude", "UserPromptSubmit", .working, session: "holder", at: 100), in: harness)
+                harness.coordinator.setSurfaceDemand(true)
+                harness.coordinator.presentation.onAction?(.detailVisibility(id, true))
+                let proven = try XCTUnwrap(harness.coordinator.presentation.threadSnapshots[id])
+                XCTAssertTrue(AgentThreadBarPolicy.showsComposer(proven), label)
+
+                if inactiveDuringRestore { await harness.coordinator.setApplicationActive(false) }
+                harness.retain(event("claude", "Stop", .idle, session: "holder", at: 200))
+                let reads = harness.discoveries.count
+                harness.replaceSource()
+                if inactiveDuringRestore { await harness.coordinator.setApplicationActive(true) }
+                let restored = await replacementPassed(harness, after: reads)
+                XCTAssertTrue(restored, label)
+                let settled = await waitUntil { harness.coordinator.sessionRefreshIsIdle(harness.sessionID) }
+                XCTAssertTrue(settled, label)
+                let snapshot = try XCTUnwrap(harness.coordinator.presentation.threadSnapshots[id], label)
+                XCTAssertEqual(snapshot.binding?.liveSessionID, harness.sessionID, label)
+                XCTAssertEqual(snapshot.binding?.capabilities.contains(.send), true, label)
+                XCTAssertTrue(snapshot.summary.availability.actions, label)
+                XCTAssertTrue(AgentThreadBarPolicy.showsComposer(snapshot), "replies stay open after the restore: \(label)")
+                await harness.close()
+            }
+        }
+    }
+
+    /// A replacement connection's discovery registers its binding in Core
+    /// several awaits before it records the route. The retired connection's
+    /// cleanup, running in that gap, must not clear it: the thread would keep
+    /// reading its transcript with replies closed until the agent's next hook.
+    func testRetiredRouteCleanupKeepsABindingAReplacementRegisteredMeanwhile() async throws {
+        for transport in ["ssh+tmux", "mosh+tmux"] {
+            let harness = await ConversationPaneHarness(provider: "claude", transport: transport, pane: 75)
+            let id = harness.threadID("holder")
+            await pass(event("claude", "UserPromptSubmit", .working, session: "holder", at: 100), in: harness)
+            let held = try XCTUnwrap(harness.coordinator.presentation.threadSnapshots[id], transport)
+            let retired = try XCTUnwrap(held.binding, transport)
+            XCTAssertTrue(retired.capabilities.contains(.send), transport)
+            let replacement = AgentTerminalBinding(
+                liveSessionID: UUID(), carrierGeneration: retired.carrierGeneration &+ 1,
+                incarnation: try XCTUnwrap(AgentIncarnationToken("\(UUID().uuidString):claude:agent-42")),
+                transport: retired.transport, tmuxSession: "restored-view", windowID: retired.windowID,
+                paneID: retired.paneID, agentPID: 42, capabilities: retired.capabilities)
+
+            harness.unregisterSource()
+            _ = await harness.coordinator.runtime.register(held.summary, binding: replacement)
+            let cleared = await waitUntil(attempts: 25) { harness.coordinator.presentation.threadSnapshots[id]?.binding == nil }
+            XCTAssertFalse(cleared, "the retired cleanup cleared the replacement's binding: \(transport)")
+            let current = await harness.coordinator.runtime.snapshot(for: id)?.binding
+            XCTAssertEqual(current, replacement, transport)
+            await harness.close()
+        }
+    }
+
+    /// The retired connection's own late registration (here a narrowed
+    /// binding on the same carrier, which a pass still in flight can leave)
+    /// is still cleared: it belongs to the connection that went away.
+    func testRetiredRouteCleanupClearsAnyBindingOnTheRetiredCarrier() async throws {
+        for transport in ["ssh+tmux", "mosh+tmux"] {
+            let harness = await ConversationPaneHarness(provider: "claude", transport: transport, pane: 75)
+            let id = harness.threadID("holder")
+            await pass(event("claude", "UserPromptSubmit", .working, session: "holder", at: 100), in: harness)
+            let held = try XCTUnwrap(harness.coordinator.presentation.threadSnapshots[id], transport)
+            let retired = try XCTUnwrap(held.binding, transport)
+            let late = AgentTerminalBinding(
+                liveSessionID: retired.liveSessionID, carrierGeneration: retired.carrierGeneration,
+                incarnation: retired.incarnation, transport: retired.transport, tmuxSession: retired.tmuxSession,
+                windowID: "9", paneID: retired.paneID, agentPID: retired.agentPID, capabilities: [.observe, .tmux])
+            XCTAssertNotEqual(late, retired)
+
+            harness.unregisterSource()
+            _ = await harness.coordinator.runtime.register(held.summary, binding: late)
+            let cleared = await waitUntil { harness.coordinator.presentation.threadSnapshots[id]?.binding == nil }
+            XCTAssertTrue(cleared, transport)
+            let current = await harness.coordinator.runtime.snapshot(for: id)?.binding
+            XCTAssertNil(current, transport)
             await harness.close()
         }
     }
@@ -3871,7 +5040,9 @@ final class AgentCenterV2CoordinatorTests: XCTestCase {
             let ended = await waitUntil { coordinator.threadRoutes[id]?.lifecycleEvent?.event == "SessionEnd" || coordinator.threadRoutes[id] == nil }
             XCTAssertTrue(ended, transport)
             held?.resume()
-            let settled = await waitUntil { presentation.pendingSends[id] == nil }
+            // 6 s, like the inspection above: the 2 s default missed under a loaded
+            // simulator (gate48, ssh+tmux as the bundle's first test); alone it settles at once.
+            let settled = await waitUntil(attempts: 300) { presentation.pendingSends[id] == nil }
             XCTAssertTrue(settled, transport)
             XCTAssertTrue(harness.sentBytes.isEmpty, "\(transport): \(harness.sentBytes)")
             XCTAssertEqual(presentation.draftBinding(for: id), "hello", transport)
@@ -4154,6 +5325,26 @@ cancel
             for session in ["R", "C"] {
                 XCTAssertEqual(harness.coordinator.threadRoutes[harness.threadID(session)]?.restoredFromRetiredConnection, true)
                 XCTAssertEqual(harness.coordinator.threadRoutes[harness.threadID(session)]?.binding.capabilities.contains(.send), false)
+            }
+            // Re-reading the exact root frame confirms only the root, never
+            // its child sharing the same PID; agentID is part of the frame.
+            for (session, frame) in [
+                ("R", event("codex", "SessionStart", .idle, session: "R", at: 100)),
+                ("C", event("codex", "PreToolUse", .working, session: "C", at: 200, agentID: "child-agent"))
+            ] {
+                harness.retain(frame)
+                let later = harness.discoveries.count
+                harness.coordinator.sessionDiscoveryAfter[harness.sessionID] = .distantPast
+                harness.coordinator.scheduleSessionRefresh(sessionID: harness.sessionID)
+                let refreshed = await replacementPassed(harness, after: later)
+                XCTAssertTrue(refreshed)
+                XCTAssertEqual(harness.listedSessions, ["C", "R"], transport)
+                XCTAssertEqual(harness.coordinator.threadRoutes[harness.threadID(session)]?.restoredFromRetiredConnection, false)
+                XCTAssertEqual(harness.coordinator.presentation.threadSnapshots[harness.threadID(session)]?.summary.availability.actions, true)
+                if session == "R" {
+                    XCTAssertEqual(harness.coordinator.threadRoutes[harness.threadID("C")]?.restoredFromRetiredConnection, true)
+                    XCTAssertEqual(harness.coordinator.threadRoutes[harness.threadID("C")]?.binding.capabilities.contains(.send), false)
+                }
             }
             await pass(event("codex", "PreToolUse", .working, session: "R", at: 400), in: harness)
             XCTAssertEqual(harness.listedSessions, ["C", "R"], transport)
@@ -4642,6 +5833,7 @@ private final class ConversationPaneHarness {
     var tmuxSessionName = "fixture"
     /// An unread pane has no timestamped process proof for recovery.
     var processSnapshotTakenAtOverride: Date?
+    var omitsProcessSnapshotTimestamp = false
     var occupancyProcesses: [AgentOccupancyObservation.Process]?
     var occupancyComplete = true
     var occupancyPaneExists = true
@@ -4697,7 +5889,8 @@ private final class ConversationPaneHarness {
             } ?? []))
             return [AgentProbeTarget(location: location(pane), processNames: names, processIDs: staleProcessIDs ?? processIDs,
                 visibleText: visibleText, lifecycleEvent: pane == nil ? nil : current, bracketedPasteEnabled: false,
-                processSnapshotTakenAt: processSnapshotTakenAtOverride ?? (staleProcessIDs == nil ? Date() : staleReadAt))]
+                processSnapshotTakenAt: omitsProcessSnapshotTimestamp ? nil
+                    : processSnapshotTakenAtOverride ?? (staleProcessIDs == nil ? Date() : staleReadAt))]
             + (pane.flatMap { pane in neighbour.map { event in
                 AgentProbeTarget(location: location(pane + 1), processNames: [event.provider], processIDs: event.agentPID.map { [$0] } ?? [43],
                     visibleText: "❯ ", lifecycleEvent: event, bracketedPasteEnabled: false)
@@ -4830,6 +6023,26 @@ final class AgentThreadListSectionTests: XCTestCase {
         AgentThreadSummary(id: AgentThreadID(hostID: UUID(), providerID: .claude, providerSessionID: session)!,
             providerName: "Claude", status: status, attention: attention,
             availability: .init(content: true, status: true, actions: false, spawn: false, fork: false, search: false))
+    }
+
+    /// A refused send names only the binding fields that moved: never a session,
+    /// pane or text (peer r10: the iPad's admission refusal left no row at all).
+    func testBindingDriftNamesOnlyTheChangedFields() {
+        let session = UUID()
+        func binding(carrier: UInt64 = 1, pane: String? = "%1", pid: Int? = 42,
+                     capabilities: AgentTerminalCapabilities = [.observe, .tmux, .send]) -> AgentTerminalBinding {
+            AgentTerminalBinding(liveSessionID: session, carrierGeneration: carrier,
+                incarnation: AgentIncarnationToken("drift")!, transport: .ssh, tmuxSession: "work",
+                windowID: "@1", paneID: pane, agentPID: pid, capabilities: capabilities)
+        }
+        let held = binding()
+        XCTAssertEqual(AppleAgentCenterRuntimeBridge.bindingDrift(held: held, current: held), "binding=same")
+        XCTAssertEqual(AppleAgentCenterRuntimeBridge.bindingDrift(held: held, current: nil), "binding=none")
+        XCTAssertEqual(AppleAgentCenterRuntimeBridge.bindingDrift(held: held, current: binding(carrier: 2, pid: nil)),
+                       "binding=carrierGeneration,pid=gone")
+        let moved = AppleAgentCenterRuntimeBridge.bindingDrift(held: held, current: binding(pane: "%7", capabilities: [.observe, .tmux]))
+        XCTAssertTrue(moved.hasPrefix("binding=pane,capabilities="), moved)
+        XCTAssertFalse(moved.contains("%7") || moved.contains("work") || moved.contains(session.uuidString), moved)
     }
 
     func testAttentionSectionsHoldEachThreadOnceAndKeepTheirIdentity() throws {

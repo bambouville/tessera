@@ -21,7 +21,7 @@
     <string name="agent_platform_endpoint_uploads_unavailable">ファイルをアップロードできません</string>
     <string name="agent_platform_endpoint_process_occupancy_unavailable">このターミナルではプロセスの使用状況を取得できません</string>
     <string name="agent_platform_endpoint_process_root_unavailable">ルートプロセスを利用できません</string>
-    <string name="agent_platform_endpoint_mosh_process_root_unavailable">mosh のルートプロセスを利用できません</string>
+    <string name="agent_platform_endpoint_mosh_process_root_unavailable">Mosh のルートプロセスを利用できません</string>
     <string name="agent_platform_endpoint_foreground_shell_proof_unavailable">フォアグラウンドのシェルを証明できません</string>
     <string name="agent_platform_endpoint_fresh_terminal_evidence_unavailable">ターミナルの最新の状態を取得できません</string>
     <string name="agent_platform_endpoint_terminal_capture_unavailable">ターミナルの画面を取得できません</string>

@@ -7,7 +7,7 @@
     "zh-Hans": "从不",
     "zh-Hant": "永不"
   },
-  "1 minute": {
+  "1 Minute": {
     "de": "1 Minute",
     "es": "1 minuto",
     "fr": "1 minute",
@@ -23,7 +23,7 @@
     "zh-Hans": "%lld 分钟",
     "zh-Hant": "%lld 分鐘"
   },
-  "1 hour": {
+  "1 Hour": {
     "de": "1 Stunde",
     "es": "1 hora",
     "fr": "1 heure",
@@ -39,7 +39,6 @@
     "zh-Hans": "%lld 天",
     "zh-Hant": "%lld 天"
   },
-
   "Home": {
     "de": "Pos1",
     "es": "Inicio",
@@ -56,7 +55,7 @@
     "zh-Hans": "End 键",
     "zh-Hant": "End 鍵"
   },
-  "Vertical bar": {
+  "Vertical Bar": {
     "de": "Senkrechter Strich",
     "es": "Barra vertical",
     "fr": "Barre verticale",
@@ -88,7 +87,7 @@
     "zh-Hans": "反斜杠",
     "zh-Hant": "反斜線"
   },
-  "Dollar sign": {
+  "Dollar Sign": {
     "de": "Dollarzeichen",
     "es": "Signo de dólar",
     "fr": "Signe dollar",
@@ -96,7 +95,7 @@
     "zh-Hans": "美元符号",
     "zh-Hant": "美元符號"
   },
-  "Left brace": {
+  "Left Brace": {
     "de": "Geschweifte Klammer auf",
     "es": "Llave de apertura",
     "fr": "Accolade ouvrante",
@@ -104,7 +103,7 @@
     "zh-Hans": "左花括号",
     "zh-Hant": "左大括號"
   },
-  "Right brace": {
+  "Right Brace": {
     "de": "Geschweifte Klammer zu",
     "es": "Llave de cierre",
     "fr": "Accolade fermante",
@@ -112,7 +111,7 @@
     "zh-Hans": "右花括号",
     "zh-Hant": "右大括號"
   },
-  "Left bracket": {
+  "Left Bracket": {
     "de": "Eckige Klammer auf",
     "es": "Corchete de apertura",
     "fr": "Crochet ouvrant",
@@ -120,7 +119,7 @@
     "zh-Hans": "左方括号",
     "zh-Hant": "左方括號"
   },
-  "Right bracket": {
+  "Right Bracket": {
     "de": "Eckige Klammer zu",
     "es": "Corchete de cierre",
     "fr": "Crochet fermant",
@@ -128,7 +127,7 @@
     "zh-Hans": "右方括号",
     "zh-Hant": "右方括號"
   },
-  "Less-than sign": {
+  "Less-than Sign": {
     "de": "Kleiner-als-Zeichen",
     "es": "Signo menor que",
     "fr": "Signe inférieur à",
@@ -136,7 +135,7 @@
     "zh-Hans": "小于号",
     "zh-Hant": "小於號"
   },
-  "Greater-than sign": {
+  "Greater-than Sign": {
     "de": "Größer-als-Zeichen",
     "es": "Signo mayor que",
     "fr": "Signe supérieur à",
@@ -144,11 +143,10 @@
     "zh-Hans": "大于号",
     "zh-Hant": "大於號"
   },
-
-  "MISMATCH": {
-    "de": "ABWEICHUNG",
-    "es": "DISCREPANCIA",
-    "fr": "DIVERGENCE",
+  "Mismatch": {
+    "de": "Abweichung",
+    "es": "Discrepancia",
+    "fr": "Divergence",
     "ja": "不一致",
     "zh-Hans": "不匹配",
     "zh-Hant": "不相符"
@@ -177,153 +175,138 @@
     "zh-Hans": "导入未保存，已知主机未更改：%@",
     "zh-Hant": "匯入未儲存，已知主機未變更：%@"
   },
-
-  "created %@  ·  last used on this device %@": {
-    "de": "erstellt %1$@  ·  zuletzt auf diesem Gerät verwendet %2$@",
-    "es": "creada %1$@  ·  usada por última vez en este dispositivo %2$@",
-    "fr": "créée %1$@  ·  dernière utilisation sur cet appareil %2$@",
+  "Created %@  ·  last used on this device %@": {
+    "de": "Erstellt %1$@  ·  zuletzt auf diesem Gerät verwendet %2$@",
+    "es": "Creada %1$@  ·  usada por última vez en este dispositivo %2$@",
+    "fr": "Créée %1$@  ·  dernière utilisation sur cet appareil %2$@",
     "ja": "作成 %1$@  ·  この端末での最終使用 %2$@",
     "zh-Hans": "创建于 %1$@  ·  本设备最后使用 %2$@",
     "zh-Hant": "建立於 %1$@  ·  本裝置最後使用 %2$@"
   },
-  "created %@  ·  last used on this device not recorded": {
-    "de": "erstellt %@  ·  keine Verwendung auf diesem Gerät erfasst",
-    "es": "creada %@  ·  sin uso registrado en este dispositivo",
-    "fr": "créée %@  ·  aucune utilisation enregistrée sur cet appareil",
+  "Created %@  ·  last used on this device not recorded": {
+    "de": "Erstellt %@  ·  keine Verwendung auf diesem Gerät erfasst",
+    "es": "Creada %@  ·  sin uso registrado en este dispositivo",
+    "fr": "Créée %@  ·  aucune utilisation enregistrée sur cet appareil",
     "ja": "作成 %@  ·  この端末での使用履歴なし",
     "zh-Hans": "创建于 %@  ·  本设备无使用记录",
     "zh-Hant": "建立於 %@  ·  本裝置無使用紀錄"
   },
-
-  "advanced": {
-    "de": "erweitert",
-    "es": "avanzado",
-    "fr": "avancé",
+  "Advanced": {
+    "de": "Erweitert",
+    "es": "Avanzado",
+    "fr": "Avancé",
     "ja": "詳細",
     "zh-Hans": "高级",
     "zh-Hant": "進階"
   },
-  "forwarding": {
+  "Forwarding": {
     "de": "Weiterleitung",
-    "es": "reenvío",
-    "fr": "redirection",
+    "es": "Reenvío",
+    "fr": "Redirection",
     "ja": "転送",
     "zh-Hans": "转发",
     "zh-Hant": "轉發"
   },
-  "snippets": {
+  "Snippets": {
     "de": "Snippets",
-    "es": "fragmentos",
-    "fr": "extraits",
+    "es": "Fragmentos",
+    "fr": "Extraits",
     "ja": "スニペット",
     "zh-Hans": "命令片段",
     "zh-Hant": "指令片段"
   },
-
-  "blue": {
+  "Blue": {
     "de": "Blau",
-    "es": "azul",
-    "fr": "bleu",
+    "es": "Azul",
+    "fr": "Bleu",
     "ja": "ブルー",
     "zh-Hans": "蓝色",
     "zh-Hant": "藍色"
   },
-  "green": {
+  "Green": {
     "de": "Grün",
-    "es": "verde",
-    "fr": "vert",
+    "es": "Verde",
+    "fr": "Vert",
     "ja": "グリーン",
     "zh-Hans": "绿色",
     "zh-Hant": "綠色"
   },
-  "amber": {
+  "Amber": {
     "de": "Bernstein",
-    "es": "ámbar",
-    "fr": "ambre",
+    "es": "Ámbar",
+    "fr": "Ambre",
     "ja": "アンバー",
     "zh-Hans": "琥珀色",
     "zh-Hant": "琥珀色"
   },
-
-  "system": {
+  "System": {
     "de": "System",
-    "es": "sistema",
-    "fr": "système",
+    "es": "Sistema",
+    "fr": "Système",
     "ja": "システム",
     "zh-Hans": "跟随系统",
     "zh-Hant": "跟隨系統"
   },
-  "dark": {
-    "de": "dunkel",
-    "es": "oscuro",
-    "fr": "sombre",
+  "Dark": {
+    "de": "Dunkel",
+    "es": "Oscuro",
+    "fr": "Sombre",
     "ja": "ダーク",
     "zh-Hans": "深色",
     "zh-Hant": "深色"
   },
-  "light": {
-    "de": "hell",
-    "es": "claro",
-    "fr": "clair",
+  "Light": {
+    "de": "Hell",
+    "es": "Claro",
+    "fr": "Clair",
     "ja": "ライト",
     "zh-Hans": "浅色",
     "zh-Hant": "淺色"
   },
-
-  "block": {
+  "Block": {
     "de": "Block",
-    "es": "bloque",
-    "fr": "bloc",
+    "es": "Bloque",
+    "fr": "Bloc",
     "ja": "ブロック",
     "zh-Hans": "方块",
     "zh-Hant": "方塊"
   },
-  "bar": {
+  "Bar": {
     "de": "Balken",
-    "es": "barra",
-    "fr": "barre",
+    "es": "Barra",
+    "fr": "Barre",
     "ja": "バー",
     "zh-Hans": "竖线",
     "zh-Hant": "直線"
   },
-  "underline": {
+  "Underline": {
     "de": "Unterstrich",
-    "es": "subrayado",
-    "fr": "soulignement",
+    "es": "Subrayado",
+    "fr": "Soulignement",
     "ja": "アンダーライン",
     "zh-Hans": "下划线",
     "zh-Hant": "底線"
   },
-
-  "ask": {
-    "de": "fragen",
-    "es": "preguntar",
-    "fr": "demander",
+  "Ask": {
+    "de": "Fragen",
+    "es": "Preguntar",
+    "fr": "Demander",
     "ja": "確認",
     "zh-Hans": "询问",
     "zh-Hant": "詢問"
   },
-
-  "macro": {
+  "Macro": {
     "de": "Makro",
-    "es": "macro",
-    "fr": "macro",
+    "es": "Macro",
+    "fr": "Macro",
     "ja": "マクロ",
     "zh-Hans": "宏",
     "zh-Hant": "巨集"
   },
-  "dictation": {
-    "de": "Diktat",
-    "es": "dictado",
-    "fr": "dictée",
-    "ja": "音声入力",
-    "zh-Hans": "听写",
-    "zh-Hant": "聽寫"
-  },
-  "move": {
-    "de": "bewegen",
-    "es": "mover",
-    "fr": "déplacer",
+  "Move": {
+    "de": "Bewegen",
+    "es": "Mover",
+    "fr": "Déplacer",
     "ja": "移動",
     "zh-Hans": "移动",
     "zh-Hant": "移動"

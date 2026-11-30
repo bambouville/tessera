@@ -55,7 +55,7 @@ struct Input: View {
     /// Already resolved, so `TextField` takes its `StringProtocol` overload.
     /// Which initializer produced it decides whether it was translated.
     private let placeholder: String
-    var mono: Bool = true
+    var mono: Bool = false
     var secure: Bool = false
     var disabled: Bool = false
 
@@ -63,7 +63,7 @@ struct Input: View {
     init(
         text: Binding<String>,
         placeholder: LocalizedStringResource = "",
-        mono: Bool = true,
+        mono: Bool = false,
         secure: Bool = false,
         disabled: Bool = false
     ) {
@@ -79,7 +79,7 @@ struct Input: View {
     init(
         text: Binding<String>,
         verbatimPlaceholder: String,
-        mono: Bool = true,
+        mono: Bool = false,
         secure: Bool = false,
         disabled: Bool = false
     ) {
@@ -91,22 +91,10 @@ struct Input: View {
     }
 
     @Environment(\.designTokens) private var T
-    // Read so the sans branch's UIFontMetrics size recomputes when the user's
-    // text size changes — keeps both branches scaling with Dynamic Type.
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var focused: Bool
 
     private var inputFont: Font {
-        mono
-            ? Typography.tesseraMono(size: 13)
-            : Typography.tesseraSans(
-                size: UIFontMetrics(forTextStyle: .body).scaledValue(
-                    for: 13,
-                    compatibleWith: UITraitCollection(
-                        preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize)
-                    )
-                )
-            )
+        mono ? Typography.code(size: 13) : Typography.ui(size: 13)
     }
 
     var body: some View {

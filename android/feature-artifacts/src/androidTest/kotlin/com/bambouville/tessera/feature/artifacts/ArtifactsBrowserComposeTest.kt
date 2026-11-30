@@ -37,10 +37,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
@@ -53,7 +55,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -80,18 +87,95 @@ class ArtifactsBrowserComposeTest {
         scene: ArtifactsHarnessScene = ArtifactsHarnessScene.Overview,
         wide: Boolean = false,
         dark: Boolean = true,
+        width: androidx.compose.ui.unit.Dp = if (wide) 840.dp else 390.dp,
     ): ArtifactHarnessStore {
         val store = ArtifactHarnessStore.create(compose.activity, scene)
         compose.activityRule.scenario.onActivity { activity ->
             activity.installFixture {
                 TesseraTheme(darkTheme = dark) {
                     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
-                        ArtifactsBrowser(store, Modifier.requiredWidth(if (wide) 840.dp else 390.dp).fillMaxHeight())
+                        ArtifactsBrowser(store, Modifier.requiredWidth(width).fillMaxHeight())
                     }
                 }
             }
         }
         return store
+    }
+
+    @Test fun cachedOfflineHtmlRendersItsDomAndKeepsTheFilesRefreshControl() {
+        val store = show(ArtifactsHarnessScene.CachedHtml)
+        val observed = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        compose.waitUntil(20_000) {
+            compose.runOnIdle {
+                findWebView(compose.activity.window.decorView)?.evaluateJavascript(
+                    "document.getElementById('cached-heading')?.textContent + '|' + document.getElementById('script')?.textContent",
+                ) { observed.set(it) }
+            }
+            observed.get() == "\"cached page rendered|inline script ran\""
+        }
+        // Freshness lives in the address; there is no separate cached-copy banner.
+        compose.onNodeWithTag("artifacts-address").assertTextContains(compose.activity.getString(R.string.artifacts_freshness_cached_now), substring = true)
+        compose.onAllNodesWithText(compose.activity.getString(R.string.artifacts_showing_saved_copy)).assertCountEquals(0)
+        compose.onAllNodesWithText("<!doctype html>", substring = true).assertCountEquals(0)
+        compose.onNodeWithTag("artifacts-refresh").performClick()
+        compose.onNodeWithTag("artifacts-refresh").performClick()
+        compose.runOnIdle { assertEquals(listOf("cached-html", "cached-html"), store.fileConnections) }
+        val interceptor = (store.content("cached-html") as ArtifactContent.ServedPage).interceptor
+        kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+            assertNull(interceptor.intercept("data:image/png;base64,aW5saW5l"))
+            assertNull(interceptor.intercept("blob:https://cached-html.artifact.tessera.invalid/inline"))
+            val root = checkNotNull(interceptor.intercept(interceptor.pageUrl))
+            assertEquals(200, root.statusCode)
+            assertEquals("text/html", root.mimeType)
+            // The cached copy keeps the live page's policy: no added restrictions.
+            assertNull(root.responseHeaders["Content-Security-Policy"])
+            root.data.close()
+            for (url in listOf("https://cached-html.artifact.tessera.invalid/style.css",
+                "https://cached-html.artifact.tessera.invalid/%2e%2e/secret")) {
+                val response = checkNotNull(interceptor.intercept(url))
+                assertTrue(response.statusCode >= 400)
+                response.data.close()
+            }
+        }
+    }
+
+    @Test fun nativeDocumentLinkReplacesTheCurrentTabWithoutFocusingTheOpenDestination() {
+        val wide = mutableStateOf(false)
+        val fixture = mutableStateOf(ArtifactHarnessStore.create(compose.activity, ArtifactsHarnessScene.Links))
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.installFixture { TesseraTheme {
+                key(fixture.value) {
+                    ArtifactsBrowser(fixture.value, Modifier.requiredWidth(if (wide.value) 840.dp else 390.dp).fillMaxHeight())
+                }
+            } }
+        }
+        for (tablet in listOf(false, true)) {
+            val store = ArtifactHarnessStore.create(compose.activity, ArtifactsHarnessScene.Links)
+            compose.runOnIdle { wide.value = tablet; fixture.value = store }
+            val before = store.state.value.tabs.size
+            val content = store.content("links-guide")
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("anchor", substring = false).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("anchor", substring = false).performTouchInput { click(Offset(4f, centerY)) }
+            compose.runOnIdle {
+                assertEquals("links-guide", store.state.value.selectedId)
+                assertEquals(SharedArtifactsTarget.File("/srv/tessera/guide.md"), store.state.value.tabs.first { it.id == "links-guide" }.target)
+                assertSame(content, store.content("links-guide"))
+            }
+            compose.onNodeWithText("setup", substring = false).performTouchInput { click(Offset(4f, centerY)) }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText("Install the dependencies.").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText("Install the dependencies.").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(before, store.state.value.tabs.size)
+                assertEquals("links-guide", store.state.value.selectedId)
+                assertEquals("setup.md", store.state.value.tabs.first { it.id == "links-guide" }.title)
+                assertEquals(SharedArtifactsTarget.File("/srv/tessera/setup.md"), store.state.value.tabs.first { it.id == "links-guide" }.target)
+                assertEquals(SharedArtifactsTarget.File("/srv/tessera/setup.md"), store.state.value.tabs.first { it.id == "links-setup" }.target)
+            }
+            compose.onNodeWithTag("artifacts-address").performClick()
+            compose.onNodeWithTag("artifacts-address-field").assert(hasText("api-01:/srv/tessera/setup.md"))
+            compose.onNodeWithTag("artifacts-address-cancel").performClick()
+            compose.onNodeWithText("Install the dependencies.").assertIsDisplayed()
+        }
     }
 
     @Test fun missingStoreShowsRootTagAndNamesTheSources() {
@@ -100,7 +184,7 @@ class ArtifactsBrowserComposeTest {
         }
         compose.onNodeWithTag("artifacts-page").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-overview").assertIsDisplayed()
-        compose.onNodeWithText("open a file from Files, a path or localhost link from a terminal, a forwarded page, or an agent edit").assertIsDisplayed()
+        compose.onNodeWithText("Open a file from Files, a path or localhost link from a terminal, a forwarded page, or an agent edit").assertIsDisplayed()
     }
 
     @Test fun emptyStoreHasNoSearchOrFiltersAndStillOffersQuickOpen() {
@@ -111,7 +195,7 @@ class ArtifactsBrowserComposeTest {
         for (kind in listOf("all", "docs", "pages", "changes", "files")) {
             compose.onAllNodesWithTag("artifacts-filter-$kind").assertCountEquals(0)
         }
-        compose.onNodeWithText("open a file from Files, a path or localhost link from a terminal, a forwarded page, or an agent edit").assertIsDisplayed()
+        compose.onNodeWithText("Open a file from Files, a path or localhost link from a terminal, a forwarded page, or an agent edit").assertIsDisplayed()
     }
 
     @Test fun searchFindsUnseenEditAndSelectionReturnsToTheOverviewOnBack() {
@@ -122,7 +206,7 @@ class ArtifactsBrowserComposeTest {
         }
         compose.onNodeWithTag("artifacts-search").performTextReplacement("agent-updated")
         compose.onNodeWithTag("artifacts-row-unseen").assertIsDisplayed()
-        compose.onNodeWithContentDescription("unseen change", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("Unseen change", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("artifacts-row-unseen").performClick()
         compose.onNodeWithTag("artifacts-tab-unseen").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-overview-back").assertIsDisplayed()
@@ -142,7 +226,7 @@ class ArtifactsBrowserComposeTest {
         compose.onNodeWithTag("artifacts-row-diff").assertIsDisplayed()
         compose.onAllNodesWithTag("artifacts-row-plan").assertCountEquals(0)
         compose.onNodeWithTag("artifacts-search").performTextReplacement("no such artifact")
-        compose.onNodeWithText("no matching tabs").assertIsDisplayed()
+        compose.onNodeWithText("No matching tabs").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-search").assertIsDisplayed()
         for (kind in listOf("all", "docs", "pages", "changes", "files")) {
             compose.onNodeWithTag("artifacts-filter-$kind").assertExists()
@@ -166,7 +250,8 @@ class ArtifactsBrowserComposeTest {
         show(ArtifactsHarnessScene.Cached, dark = false)
         compose.onNodeWithTag("artifacts-content").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-refresh").assertIsNotEnabled()
-        compose.onNodeWithText("archive is offline · showing the saved copy").assertIsDisplayed()
+        compose.onNodeWithTag("artifacts-address").assertIsDisplayed()
+            .assertTextContains("archive · " + compose.activity.getString(R.string.artifacts_freshness_offline_cached, "9m ago"), substring = true)
     }
 
     @Test fun revisionOnlyLivenessChangeDisablesRefreshWithoutChangingTabs() {
@@ -177,7 +262,9 @@ class ArtifactsBrowserComposeTest {
             store.replacePresentation("stale", SharedArtifactsCachePresentation(SharedArtifactsCacheState.Offline, null, false))
         }
         compose.onNodeWithTag("artifacts-refresh").assertIsNotEnabled()
-        compose.onNodeWithContentDescription("offline").assertIsDisplayed()
+        compose.onNodeWithTag("artifacts-address").assertTextContains("build-box · Offline", substring = true)
+        compose.onNodeWithTag("artifacts-tab-menu").performClick()
+        compose.onNodeWithContentDescription("Offline").assertIsDisplayed()
         compose.runOnIdle { assertSame(before, store.state.value) }
     }
 
@@ -189,20 +276,20 @@ class ArtifactsBrowserComposeTest {
 
     @Test fun offlinePageNamesTheHostAndOffersNoConnectionAction() {
         show(ArtifactsHarnessScene.Offline)
-        compose.onNodeWithText("connect a session to archive to load it").assertIsDisplayed()
-        compose.onAllNodesWithText("connect", substring = false).assertCountEquals(0)
+        compose.onNodeWithText("Connect a session to archive to load it").assertIsDisplayed()
+        compose.onAllNodesWithText("Connect", substring = false).assertCountEquals(0)
         compose.onNodeWithTag("artifacts-refresh").assertIsNotEnabled()
     }
 
     @Test fun moshUnavailableExplainsTheExistingSessionRequirement() {
         show(ArtifactsHarnessScene.NoForwarding)
-        compose.onNodeWithText("pages on mosh hosts open while Files or an ssh session is connected").assertIsDisplayed()
+        compose.onNodeWithText("Pages on Mosh hosts open while Files or an SSH session is connected").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-refresh").assertIsNotEnabled()
     }
 
     @Test fun aMoshPageLoadsThroughTheHostsFilesConnection() {
         val store = show(ArtifactsHarnessScene.MoshFiles)
-        compose.onNodeWithText("no page connection").assertIsDisplayed()
+        compose.onNodeWithText("No page connection").assertIsDisplayed()
         compose.onNodeWithText("mosh-host is connected; load opens its Files connection").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-files-reconnect").performClick()
         compose.runOnIdle { assertEquals(listOf("mosh-files"), store.fileConnections) }
@@ -252,13 +339,13 @@ class ArtifactsBrowserComposeTest {
     @Test fun quickOpenKeepsDirectoryAndFailureInlineThenGoOpensAFileInANewTab() {
         val store = show()
         compose.onNodeWithTag("artifacts-quick-open").performClick()
-        compose.onNodeWithText("new tab").assertIsDisplayed()
+        compose.onNodeWithText("New tab").assertIsDisplayed()
         // The open field is ready to type into, as a browser's new tab is.
         compose.onNodeWithTag("artifacts-new-tab-field").assertIsFocused()
         compose.onNodeWithTag("artifacts-quick-host-api").performClick()
         compose.onNodeWithTag("artifacts-new-tab-field").performTextReplacement("/srv/tessera/")
         compose.onNodeWithTag("artifacts-new-tab-field").performImeAction()
-        compose.onNodeWithText("browse /srv/tessera/ in Files").assertIsDisplayed()
+        compose.onNodeWithText("Browse /srv/tessera/ in Files").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-new-tab-field").performTextReplacement("/not-in-fixture.md")
         compose.onNodeWithTag("artifacts-new-tab-field").performImeAction()
         compose.onNodeWithText("this path is not in the visual fixture").assertIsDisplayed()
@@ -278,7 +365,7 @@ class ArtifactsBrowserComposeTest {
         val store = show()
         compose.onNodeWithTag("artifacts-quick-open").performClick()
         compose.onNodeWithTag("artifacts-new-tab-field").performTextReplacement("config.kt edit")
-        compose.onNodeWithText("switch to tab", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Switch to tab", useUnmergedTree = true).assertExists()
         compose.onNodeWithTag("artifacts-suggestion-openTab-0").performClick()
         compose.onNodeWithTag("artifacts-tab-diff").assertIsDisplayed()
         compose.onNodeWithText("val mode = \"artifacts\"").assertIsDisplayed()
@@ -329,6 +416,53 @@ class ArtifactsBrowserComposeTest {
         compose.runOnIdle { assertNotNull(store.visibleTabId) }
     }
 
+    @Test fun servedAnchorTapUsesTheLiveUrlAndPreservesTheDocument() {
+        val store = show(ArtifactsHarnessScene.Served)
+        compose.waitUntil(10_000) {
+            var loaded = false
+            compose.runOnIdle {
+                val view = findWebView(compose.activity.window.decorView)
+                loaded = view?.progress == 100 && view.title == "release preview"
+            }
+            loaded
+        }
+        var original: WebView? = null
+        val prepared = CountDownLatch(1)
+        compose.runOnIdle {
+            original = checkNotNull(findWebView(compose.activity.window.decorView))
+            original!!.evaluateJavascript(
+                """
+                history.replaceState({}, '', '/renamed.html?q=%2F'); window.anchorDocumentSentinel = true;
+                document.body.style.height='3000px';
+                document.body.innerHTML='<a href="#installation">installation</a>' +
+                    '<div id="installation" style="position:absolute;top:1800px">installation</div>';
+                """.trimIndent(),
+            ) { prepared.countDown() }
+        }
+        assertTrue("anchor fixture was not prepared", prepared.await(5, TimeUnit.SECONDS))
+        tapFirstLink()
+        compose.waitUntil(10_000) {
+            var moved = false
+            compose.runOnIdle {
+                val view = findWebView(compose.activity.window.decorView)
+                moved = view?.url?.endsWith("/renamed.html?q=%2F#installation") == true && view.scrollY > 0
+            }
+            moved
+        }
+        val inspected = CountDownLatch(1)
+        var preserved = false
+        compose.runOnIdle {
+            assertSame(original, findWebView(compose.activity.window.decorView))
+            assertEquals("served", store.visibleTabId)
+            original!!.evaluateJavascript("window.anchorDocumentSentinel === true") {
+                preserved = it == "true"
+                inspected.countDown()
+            }
+        }
+        assertTrue(inspected.await(5, TimeUnit.SECONDS))
+        assertTrue("the anchor must preserve the live document", preserved)
+    }
+
     @Test fun servedPageBackWalksWebHistoryBeforeReturningToOverview() {
         val store = show(ArtifactsHarnessScene.Served)
         compose.onNodeWithTag("artifacts-tab-served").assertIsDisplayed()
@@ -372,17 +506,17 @@ class ArtifactsBrowserComposeTest {
         val store = show(ArtifactsHarnessScene.Live, wide = true)
         compose.onNodeWithTag("artifacts-overview").assertExists()
         compose.onNodeWithTag("artifacts-tab-plan").assertExists()
-        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(0)
+        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(1)
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("artifacts-overview").assertExists()
         compose.onNodeWithTag("artifacts-tab-plan").assertExists()
-        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(0)
+        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(1)
         compose.runOnIdle { assertEquals("plan", store.visibleTabId) }
     }
 
     @Test fun wideSystemBackWalksPageHistoryThenClearsTheDetail() {
         val store = show(ArtifactsHarnessScene.Served, wide = true)
-        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(0)
+        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(1)
         compose.waitUntil(10_000) {
             var loaded = false
             compose.runOnIdle {
@@ -406,7 +540,7 @@ class ArtifactsBrowserComposeTest {
         }
         compose.onAllNodesWithTag("artifacts-tab-served").assertCountEquals(0)
         compose.onNodeWithTag("artifacts-overview").assertExists()
-        compose.onNodeWithText("select a tab").assertExists()
+        compose.onNodeWithText("Select a tab").assertExists()
         compose.runOnIdle { assertNull(store.visibleTabId) }
     }
 
@@ -423,10 +557,16 @@ class ArtifactsBrowserComposeTest {
     @Test fun overviewActionsMeetTheMinimumTouchHeight() {
         show()
         val minimum = with(compose.density) { 48.dp.toPx() }
-        for (tag in listOf("artifacts-quick-open", "artifacts-filter-all", "artifacts-filter-docs")) {
-            val node = compose.onNodeWithTag(tag).fetchSemanticsNode()
-            assertTrue("$tag is smaller than 48 dp", node.boundsInRoot.height >= minimum - 0.5f)
-        }
+        val quickOpen = compose.onNodeWithTag("artifacts-quick-open").fetchSemanticsNode()
+        assertTrue("artifacts-quick-open is smaller than 48 dp", quickOpen.boundsInRoot.height >= minimum - 0.5f)
+        // A Material chip draws 32 dp and takes touches 8 dp beyond that, which its
+        // semantics bounds (the inner clickable's) never show. So tap just outside
+        // the drawn chip, above one and below the other, and see each one select.
+        val reach = with(compose.density) { 7.dp.toPx() }
+        compose.onNodeWithTag("artifacts-filter-docs").performTouchInput { click(Offset(centerX, -reach)) }
+        compose.onNodeWithTag("artifacts-filter-docs").assertIsSelected()
+        compose.onNodeWithTag("artifacts-filter-all").performTouchInput { click(Offset(centerX, height + reach)) }
+        compose.onNodeWithTag("artifacts-filter-all").assertIsSelected()
     }
 
     // --- Browser chrome: one +, an editable address, new tabs, shortcuts and share ---
@@ -435,7 +575,7 @@ class ArtifactsBrowserComposeTest {
         show(ArtifactsHarnessScene.Live)
         compose.onAllNodesWithTag("artifacts-quick-open").assertCountEquals(0)
         compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(1)
-        compose.onAllNodesWithTag("artifacts-toolbar").assertCountEquals(0)
+        compose.onAllNodesWithTag("artifacts-toolbar").assertCountEquals(1)
         compose.onNodeWithTag("artifacts-refresh").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-share").assertIsDisplayed()
         compose.onNodeWithTag("artifacts-tab-menu").performClick()
@@ -445,16 +585,55 @@ class ArtifactsBrowserComposeTest {
     }
 
     @Test fun wideTabPutsHistoryAddressReloadAndShareInOneToolbarBesideTheOnlyPlus() {
-        show(ArtifactsHarnessScene.Live, wide = true)
+        // The overview takes 400 dp. Leave more than 600 dp for the tab's
+        // single-row toolbar; the usual 840 dp split intentionally collapses it.
+        show(ArtifactsHarnessScene.Live, wide = true, width = 1100.dp)
+        compose.onNodeWithTag("artifacts-bottom-toolbar").assertDoesNotExist()
         compose.onAllNodesWithTag("artifacts-quick-open").assertCountEquals(1)
-        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(0)
+        compose.onAllNodesWithTag("artifacts-overview-back").assertCountEquals(1)
         for (tag in listOf("artifacts-page-back", "artifacts-page-forward", "artifacts-address", "artifacts-refresh", "artifacts-share")) {
             compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag("artifacts-toolbar"))).assertExists()
             compose.onAllNodesWithTag(tag).assertCountEquals(1)
         }
-        compose.onNodeWithTag("artifacts-tab-menu").performClick()
+        // This structural wide fixture overflows a phone's physical viewport.
+        // Invoke the same menu action without sending an offscreen screen tap.
+        compose.onNodeWithTag("artifacts-tab-menu").performSemanticsAction(
+            androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
         compose.onNodeWithTag("artifacts-menu-pin").assertIsDisplayed()
         compose.onAllNodesWithTag("artifacts-menu-new-tab").assertCountEquals(0)
+    }
+
+    @Test fun menuFootnoteContainsForwardLifetimeAndOrigin() {
+        show(ArtifactsHarnessScene.Forwarded)
+        compose.onNodeWithText("Forwarded for this tab · closes with the tab").assertDoesNotExist()
+        compose.onNodeWithTag("artifacts-tab-menu").performClick()
+        compose.onNodeWithTag("artifacts-tab-menu-footnote").assertExists()
+        compose.onNodeWithText("Forwarded for this tab · closes with the tab").assertIsDisplayed()
+        compose.onNodeWithText("Opened from Files").assertIsDisplayed()
+        val automation=androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.executeShellCommand("mkdir -p /sdcard/Pictures/tessera-chrome-042").close()
+        val device=if(compose.activity.resources.configuration.smallestScreenWidthDp>=600)"tablet-landscape" else "phone-portrait"
+        automation.executeShellCommand("screencap -p /sdcard/Pictures/tessera-chrome-042/$device-04-forwarded-tab-menu-footnote.png")
+            .let{android.os.ParcelFileDescriptor.AutoCloseInputStream(it).use{stream->stream.readBytes()}}
+    }
+    @Test fun cancelAndSystemBackRestoreTheTitlePillWithoutChangingTab() {
+        val store=show(ArtifactsHarnessScene.Live)
+        val before=store.state.value.selectedId
+        compose.onNodeWithTag("artifacts-address").performClick()
+        compose.onNodeWithTag("artifacts-address-field").assertIsFocused().performTextReplacement("cancel this edit")
+        compose.onNodeWithTag("artifacts-address-cancel").performClick()
+        compose.onNodeWithTag("artifacts-address").assertIsDisplayed()
+        compose.onNodeWithTag("artifacts-address").performClick()
+        compose.onNodeWithTag("artifacts-address-field").assertIsFocused().assert(hasText("api-01:/srv/tessera/PLAN.md"))
+            .performTextReplacement("back cancels this too")
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithTag("artifacts-address-field").assertDoesNotExist()
+        compose.onNodeWithTag("artifacts-address").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(before,store.state.value.selectedId)
+            assertTrue(store.placements.isEmpty())
+            assertEquals(SharedArtifactsTarget.File("/srv/tessera/PLAN.md"), store.state.value.tabs.first { it.id == before }.target)
+        }
     }
 
     @OptIn(ExperimentalTestApi::class)
@@ -471,7 +650,11 @@ class ArtifactsBrowserComposeTest {
         field.performKeyInput { pressKey(Key.Enter) }
         compose.onAllNodesWithTag("artifacts-address-field").assertCountEquals(0)
         compose.onNodeWithTag("artifacts-tab-plan").assertIsDisplayed()
-        compose.onNodeWithText("api-01:/srv/build/config.kt", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("artifacts-address").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Address, api-01, api-01:/srv/build/config.kt", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("artifacts-address").performClick()
+        compose.onNodeWithTag("artifacts-address-field").assertIsFocused().assert(hasText("api-01:/srv/build/config.kt"))
+        compose.onNodeWithTag("artifacts-address-cancel").performClick()
         compose.runOnIdle {
             assertEquals(tabs, store.state.value.tabs.size)
             assertEquals(SharedArtifactsTarget.File("/srv/build/config.kt"), store.state.value.tabs.first { it.id == "plan" }.target)
@@ -486,12 +669,18 @@ class ArtifactsBrowserComposeTest {
         compose.onNodeWithTag("artifacts-address-field").performTextReplacement("somewhere else")
         compose.onNodeWithTag("artifacts-address-field").performKeyInput { pressKey(Key.Escape) }
         compose.onAllNodesWithTag("artifacts-address-field").assertCountEquals(0)
-        compose.onNodeWithText("api-01:/srv/tessera/PLAN.md", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("artifacts-address").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Address, api-01, api-01:/srv/tessera/PLAN.md", substring = true).assertIsDisplayed()
         compose.onNodeWithTag("artifacts-address").performClick()
         compose.onNodeWithTag("artifacts-address-field").performTextReplacement("somewhere else")
         compose.onNodeWithTag("artifacts-address-suggestions").performClick()
         compose.onAllNodesWithTag("artifacts-address-field").assertCountEquals(0)
-        compose.runOnIdle { assertTrue(store.placements.isEmpty()) }
+        compose.onNodeWithTag("artifacts-address").assertIsDisplayed()
+        compose.runOnIdle {
+            assertTrue(store.placements.isEmpty())
+            assertEquals("plan", store.state.value.selectedId)
+            assertEquals(SharedArtifactsTarget.File("/srv/tessera/PLAN.md"), store.state.value.tabs.first { it.id == "plan" }.target)
+        }
     }
 
     @Test fun anotherHostOrAChangeFromTheAddressFieldOpensANewTab() {
@@ -520,7 +709,18 @@ class ArtifactsBrowserComposeTest {
         compose.onNodeWithTag("artifacts-tab-opened-2").assertExists()
         compose.onNodeWithTag("artifacts-row-opened-1").assertExists()
         compose.onNodeWithTag("artifacts-row-opened-2").assertExists()
+        val reader = compose.runOnIdle { store.reading.retainedPage("opened-2") }
+        compose.runOnIdle { store.select("opened-1") }
         compose.runOnIdle {
+            kotlinx.coroutines.runBlocking {
+                store.quickOpen("localhost:8001/laptop.html", "api", ArtifactOpenPlacement.Automatic)
+            }
+        }
+        compose.onNodeWithTag("artifacts-tab-opened-2").assertExists()
+        compose.runOnIdle {
+            assertNotNull(reader)
+            assertSame("automatic exact focus keeps the mounted WebView owner", reader, store.reading.retainedPage("opened-2"))
+            assertEquals("opened-2", store.state.value.selectedId)
             assertEquals(
                 listOf(SharedArtifactsTarget.Page("http", 8001, "/"), SharedArtifactsTarget.Page("http", 8001, "/laptop.html")),
                 store.state.value.tabs.map { it.target },
@@ -569,7 +769,7 @@ class ArtifactsBrowserComposeTest {
     @Test fun anUndownloadableFileSaysWhyAndPagesAndChangesHaveNoShare() {
         show(ArtifactsHarnessScene.TooLarge)
         compose.onNodeWithTag("artifacts-share").performClick()
-        compose.onNodeWithText("this file is too large to download, so it cannot be shared").assertIsDisplayed()
+        compose.onNodeWithText("This file is too large to download, so it cannot be shared").assertIsDisplayed()
         show(ArtifactsHarnessScene.Forwarded)
         compose.onNodeWithTag("artifacts-tab-forwarded").assertIsDisplayed()
         compose.onAllNodesWithTag("artifacts-share").assertCountEquals(0)

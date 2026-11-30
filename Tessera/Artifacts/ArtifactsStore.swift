@@ -7,6 +7,7 @@ import UIKit
 
 enum ArtifactContent {
     case loading
+    case externalPage(url: URL)
     case document(localURL: URL, title: String, reloadToken: Int,
                   prepareImages: ArtifactImagePreparation?)
     case servedPage(url: URL, registration: ArtifactWebSchemeRegistration)
@@ -46,6 +47,8 @@ struct ArtifactsHostDirectoryEntry: Equatable {
 @MainActor
 @Observable
 final class ArtifactsStore {
+    let browserReading = ArtifactBrowserReadingStore()
+
     private struct ImageConnectionIdentity: Equatable {
         let bridgeID: ObjectIdentifier
         let generation: Int
@@ -113,6 +116,14 @@ final class ArtifactsStore {
     private var pageNavigations: [String: Int] = [:]
     private var imageGenerations: [String: Int] = [:]
     private var servedPages: [String: ArtifactSchemeHandler] = [:]
+    /// The page an HTML file tab shows now, when a link moved it within its
+    /// served folder. Kept out of the persisted tab: a file tab reopens on its
+    /// own file. Each page has its own review (peer H-06: second.html showed
+    /// page.html's comments as "No longer on the page").
+    private var servedPageAddresses: [String: String] = [:]
+    /// The HTML pages a tab's served folder holds review for; another file
+    /// reached by a link (Markdown, text, JSON) shows without one.
+    private static func servedPageReviewable(_ path: String) -> Bool { ArtifactsTarget.file(path: path).viewer == .html }
     private var servedBridgeIDs: [String: ObjectIdentifier] = [:]
     private let pages: ArtifactPageForwarder
     /// Closed tabs for ⌘⇧T, newest last. In memory for the process only.
@@ -130,6 +141,15 @@ final class ArtifactsStore {
     /// shows it again; a tab merely becoming visible does not.
     var showsBrowserOverview = false
     private var isForeground = true
+    private var documentModels: [String: DocumentReviewModel] = [:]
+    /// The review each tab shows now (its own page, or one it followed a link
+    /// to). Only these follow reconnects; the others sync when shown again.
+    @ObservationIgnored private var documentKeys: [String: String] = [:]
+    /// Reviews leaving memory finish their admitted send and last draft
+    /// write; a replacement for the same document loads after that.
+    @ObservationIgnored private var closingDocumentReviews: [String: (UUID, Task<Void, Never>)] = [:]
+    private var changesetModels: [String: ChangesetReviewModel] = [:]
+    @ObservationIgnored private var closingChangesets: [String: (UUID, Task<Void, Never>)] = [:]
 
     init(
         stateFile: ArtifactsStateFile? = nil,
@@ -175,8 +195,11 @@ final class ArtifactsStore {
         _ = sourceRevision
         guard let tab = tab(tabID) else { return .unavailable(.missing) }
         switch tab.target {
+        case let .web(url, false):
+            guard ArtifactsWebPolicy.valid(url), let address = URL(string: url) else { return .unavailable(.missing) }
+            return .externalPage(url: address)
         case let .change(path, diff, _): return .change(path: path, diff: diff)
-        case .page:
+        case .page, .web:
             if let content = pages.content(for: tab) { return content }
             if loadingIDs.contains(tabID) { return .loading }
             if let failure = failures[tabID] { return .unavailable(failure) }
@@ -189,10 +212,14 @@ final class ArtifactsStore {
                 default: break
                 }
             }
-            if bridge != nil, tab.target.viewer == .html, let handler = servedPages[tabID] {
+            if tab.target.viewer == .html, let handler = servedPages[tabID],
+               bridge != nil || (servedBridgeIDs[tabID] == nil && loader.cachedURL(for: tab) != nil) {
                 return .servedPage(url: handler.pageURL, registration: ArtifactWebSchemeRegistration(scheme: ArtifactSchemeHandler.scheme, handler: handler))
             }
             if let localURL = loader.cachedURL(for: tab) {
+                // Connection observation may still be publishing the new handler.
+                // An HTML file tab never falls through to the source viewer.
+                if tab.target.viewer == .html { return failures[tabID].map { .unavailable($0) } ?? .loading }
                 var prepareImages: ArtifactImagePreparation?
                 // Keep a staged or issued document's preparation while offline
                 // too, so its reconnect does not stage it again. A document
@@ -261,12 +288,21 @@ final class ArtifactsStore {
                 liveConnection: false, nowMillis: now()
             )
         }
+        if tab.isExternal { return ArtifactsCachePolicy.presentation(tab, liveConnection: false, nowMillis: now()) }
+        if tab.target.changesetDirectory != nil {
+            var presentation = ArtifactsCachePolicy.presentation(tab, liveConnection: false, nowMillis: now())
+            // A Mosh session's auxiliary route counts: no Files panel needed.
+            let live = changesetRouteAvailable(hostID: tab.hostID)
+            presentation.state = live ? .live : .offline
+            presentation.canRefresh = live
+            return presentation
+        }
         let live: Bool
         switch tab.target {
         case .file:
             if loader.cachedURL(for: tab) == nil { tab.cache = nil }
             live = connectedBridge(hostID: tab.hostID) != nil
-        case .page:
+        case .page, .web:
             // The badge says whether a session reaches the host, as the
             // host's header does; only a forwarded page has a load to refresh.
             var presentation = ArtifactsCachePolicy.presentation(tab, liveConnection: isLive(hostID: tab.hostID), nowMillis: now())
@@ -292,10 +328,10 @@ final class ArtifactsStore {
     /// `placement` is where a tab the user asked for goes: always a new tab,
     /// or the tab whose address they edited. Nil is an automatic open.
     @discardableResult
-    func open(_ request: ArtifactOpenRequest, placement: ArtifactOpenPlacement?) -> String? {
+    func open(_ request: ArtifactOpenRequest, placement: ArtifactOpenPlacement?, throughHost: Bool = false) -> String? {
         let hostID = request.hostID.uuidString
-        if placement == nil, let tabID = request.tabID, tab(tabID)?.hostID == hostID {
-            select(tabID)
+        if (placement == nil || placement == .automatic), let tabID = request.tabID, tab(tabID)?.hostID == hostID {
+            select(tabID, userAction: request.origin != .agentEdit)
             return tabID
         }
         guard let host = hosts[hostID] else {
@@ -305,6 +341,13 @@ final class ArtifactsStore {
         let target: ArtifactsTarget
         let title: String
         switch request.target {
+        case let .web(url):
+            guard ArtifactsWebPolicy.valid(url) else { return nil }
+            target = .web(url: url, throughHost: throughHost)
+            title = URL(string: url)?.host ?? url
+        case let .changes(directory, _, _):
+            target = .changeset(host: hostID, directory: directory)
+            title = (directory.text as NSString).lastPathComponent
         case let .file(path):
             guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
             target = .file(path: path)
@@ -321,7 +364,7 @@ final class ArtifactsStore {
         let core = ArtifactsOpenRequest(
             id: UUID().uuidString, hostID: hostID, hostLabel: host.label, target: target,
             title: title, origin: request.origin.rawValue, sessionHint: request.sessionID?.uuidString,
-            newTab: placement != nil
+            newTab: placement != nil && placement != .automatic
         )
         switch placement {
         case let .navigate(tabID)?:
@@ -329,17 +372,18 @@ final class ArtifactsStore {
             if ArtifactsReducer.canNavigateInPlace(current), current.hostID == hostID {
                 reduce(.navigate(tabID: tabID, target: target, title: title, nowMillis: now()))
                 guard state.selectedID == tabID else { return nil }
-                if case .page = target { pageNavigations[tabID, default: 0] &+= 1 }
             } else {
                 // A tab keeps its host, and an agent edit's snapshot stays:
                 // the address opens beside it.
                 reduce(.open(core, nowMillis: now()))
             }
-        case .newTab?, nil:
+        case .newTab?, .automatic?, nil:
             reduce(.open(core, nowMillis: now()))
         }
         guard let tab = selectedTab else { return nil }
         showsBrowserOverview = false
+        // A user's open (not an agent edit) may open a Mosh review route.
+        if request.origin != .agentEdit { grantReviewRoute(hostID: tab.hostID) }
         if case .file = tab.target, let staged = request.stagedLocalURL, !isCacheRestorationFenced(tab) {
             do {
                 fetched(tab.id, file: try loader.adopt(staged, for: tab))
@@ -347,18 +391,38 @@ final class ArtifactsStore {
             }
             catch { failures[tab.id] = unavailable(error) }
         }
+        if case let .changes(_, file, agent) = request.target, let model = changesetReview(tab.id) {
+            model.openAt(file: file, agent: agent)
+        }
         load(tab.id, force: request.stagedLocalURL == nil && request.origin == .files)
         return tab.id
     }
 
-    func select(_ tabID: String) {
-        guard tab(tabID) != nil else { return }
+    func select(_ tabID: String) { select(tabID, userAction: true) }
+
+    func select(_ tabID: String, userAction: Bool) {
+        guard let selected = tab(tabID) else { return }
+        if userAction { grantReviewRoute(hostID: selected.hostID) }
         showsBrowserOverview = false
         reduce(.select(tabID: tabID, nowMillis: now()))
         load(tabID)
     }
 
+    func moveTab(_ tabID: String, before destinationID: String) {
+        guard let source = state.tabs.firstIndex(where: { $0.id == tabID }), tabID != destinationID,
+              state.tabs.contains(where: { $0.id == destinationID }) else { return }
+        var next = state
+        let tab = next.tabs.remove(at: source)
+        guard let destination = next.tabs.firstIndex(where: { $0.id == destinationID }) else { return }
+        next.tabs.insert(tab, at: destination)
+        publishState(next)
+        stateFile.schedule(state)
+    }
+
     func close(_ tabID: String) {
+        if let existing = tab(tabID), let directory = existing.target.changesetDirectory {
+            changesetModels[ReviewIdentity.workingTreeKey(host: existing.hostID, path: directory)]?.setVisible(false, foreground: isForeground)
+        }
         if let tab = tab(tabID) {
             remember(tab)
             closedTabs.push(tab)
@@ -370,6 +434,7 @@ final class ArtifactsStore {
     func closeAll(hostID: String) {
         // Oldest first, so ⌘⇧T brings back the most recently viewed one first.
         for tab in state.tabs.filter({ $0.hostID == hostID }).sorted(by: { $0.viewedAt < $1.viewedAt }) {
+            if let directory = tab.target.changesetDirectory { changesetModels[ReviewIdentity.workingTreeKey(host: tab.hostID, path: directory)]?.setVisible(false, foreground: isForeground) }
             remember(tab)
             closedTabs.push(tab)
         }
@@ -401,6 +466,10 @@ final class ArtifactsStore {
 
     /// The file a tab shows, as the share sheet takes it: a complete cached
     /// copy with its own name, never a download still in progress.
+    func throughHostProxy(_ tabID: String) -> ArtifactThroughHostProxy? {
+        tab(tabID).flatMap { pages.proxy(for: $0) }
+    }
+
     func pageNavigation(for tabID: String) -> Int { pageNavigations[tabID] ?? 0 }
 
     func shareableFile(for tabID: String) -> ArtifactFileShare {
@@ -412,17 +481,18 @@ final class ArtifactsStore {
         // The loader only ever renames a complete download into place, so a
         // cached copy is never a partial one.
         if let url = loader.cachedURL(for: tab) { return .ready(url) }
-        if loadingIDs.contains(tabID) { return .unavailable(String(localized: "this file is still downloading")) }
+        if loadingIDs.contains(tabID) { return .unavailable(String(localized: "This file is still downloading")) }
         if case .tooLarge? = failures[tabID] {
-            return .unavailable(String(localized: "this file exceeds the 64 MiB preview limit"))
+            return .unavailable(String(localized: "This file exceeds the 64 MiB preview limit"))
         }
-        return .unavailable(String(localized: "this file has not been downloaded yet"))
+        return .unavailable(String(localized: "This file has not been downloaded yet"))
     }
 
     func setPinned(_ tabID: String, _ pinned: Bool) { reduce(.pin(tabID: tabID, pinned: pinned, nowMillis: now())) }
     func setFilter(_ filter: ArtifactsFilter) { reduce(.setFilter(filter, nowMillis: now())) }
 
     func refresh(_ tabID: String) {
+        if let review = changesetReview(tabID) { review.refresh(force: true); return }
         guard let tab = tab(tabID), isLive(hostID: tab.hostID) else { return }
         if case .file = tab.target { documentRefreshIDs[tabID] = UUID() }
         if tab.target.viewer == .markdown {
@@ -432,14 +502,44 @@ final class ArtifactsStore {
         load(tabID, force: true)
     }
 
+    @discardableResult
+    func openDocumentLink(_ request: ArtifactOpenRequest, from source: ArtifactTab) -> Bool {
+        guard let current = tab(source.id), current.target == source.target, case .file = current.target else { return false }
+        let placement: ArtifactOpenPlacement
+        if case .file = request.target, request.hostID.uuidString == current.hostID {
+            placement = .navigate(tabID: current.id)
+        } else { placement = .automatic }
+        return open(request, placement: placement) != nil
+    }
+
+    func openExternal(_ url: URL, from tab: ArtifactTab) {
+        guard ArtifactsWebPolicy.valid(url.absoluteString), let host = UUID(uuidString: tab.hostID) else { return }
+        _ = open(ArtifactOpenRequest(hostID: host, target: .web(url: url.absoluteString), origin: .documentLink), placement: .newTab)
+    }
+
+    func canLoadThroughHost(_ tabID: String, url: URL, networkFailure: Bool) -> Bool {
+        guard let current = tab(tabID), current.isExternal else { return false }
+        return ArtifactsWebPolicy.canLoadThroughHost(url.absoluteString, networkFailure: networkFailure,
+            liveConnection: isLive(hostID: current.hostID) || hasLiveMosh(hostID: current.hostID))
+    }
+
+    func loadThroughHost(_ tabID: String, url: URL, networkFailure: Bool) {
+        guard canLoadThroughHost(tabID, url: url, networkFailure: networkFailure), let current = tab(tabID) else { return }
+        cancelLoad(tabID)
+        reduce(.navigate(tabID: tabID, target: .web(url: url.absoluteString, throughHost: true), title: current.title, nowMillis: now()))
+        // The explicit host action may open mosh's Files SSH channel, as a
+        // loopback page's explicit load does. The device attempt never does.
+        if filesReconnect(for: tabID) != nil { connectFiles(tabID) } else { load(tabID) }
+    }
+
     func filesReconnect(for tabID: String) -> ArtifactFilesReconnect? {
         _ = sourceRevision
-        guard let tab = tab(tabID), connectedBridge(hostID: tab.hostID) == nil,
+        guard let tab = tab(tabID), !tab.isExternal, connectedBridge(hostID: tab.hostID) == nil,
               filesSession(hostID: tab.hostID) != nil else { return nil }
         switch tab.target {
         case .file: break
         // A mosh session carries no forward; its Files connection can.
-        case .page:
+        case .page, .web:
             guard hasLiveMosh(hostID: tab.hostID), !sshSources.contains(where: { $0.hostID == tab.hostID }) else { return nil }
         case .change: return nil
         }
@@ -471,6 +571,9 @@ final class ArtifactsStore {
     }
 
     func noteVisible(_ tabID: String?) {
+        // The pane coming into view with a tab shown is a user action.
+        if let shown = tabID.flatMap(tab), shown.id != visibleTabID, !shown.isExternal { grantReviewRoute(hostID: shown.hostID) }
+        updateChangesetVisibility(tabID: tabID, foreground: isForeground)
         visibleTabID = tabID.flatMap { tab($0)?.id }
         if let tabID = visibleTabID {
             if state.selectedID == tabID { reduce(.select(tabID: tabID, nowMillis: now())) }
@@ -489,6 +592,29 @@ final class ArtifactsStore {
             guard overviewIDs.remove(id) != nil else { return }
         }
         updateOverviewSweep()
+    }
+
+    func webNavigationCommitted(_ tabID: String, url: URL, target: ArtifactsTarget, sameDocument: Bool = false) {
+        guard let tab = tab(tabID), tab.target == target else { return }
+        if case .file = target {
+            // A fragment or a history-API route stays on the page that was
+            // served, and keeps its review (an app's pushState('/about') is
+            // not a file).
+            guard !sameDocument, url.scheme == ArtifactSchemeHandler.scheme, let handler = servedPages[tabID],
+                  url.host == handler.pageURL.host, var page = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+            page.fragment = nil
+            guard let address = page.string, servedPageAddresses[tabID] != address else { return }
+            servedPageAddresses[tabID] = address
+            return
+        }
+        let committed: URL
+        if case .page = target {
+            guard case let .forwardedPage(loadedURL, _, _) = content(for: tabID),
+                  let address = ArtifactPageForwarder.committedURL(url, for: tab, loadedURL: loadedURL) else { return }
+            committed = address
+        } else { committed = url }
+        guard tab.currentURL != committed.absoluteString else { return }
+        reduce(.webNavigationCommitted(tabID: tabID, url: committed.absoluteString, nowMillis: now()))
     }
 
     func titleLearned(_ tabID: String, _ title: String) {
@@ -518,6 +644,7 @@ final class ArtifactsStore {
     }
 
     func quickOpenSuggestions(_ input: String, currentHostID: String?) -> [ArtifactsSuggestion] {
+        if ArtifactsWebPolicy.valid(input), case .external = ArtifactsLinkClassifier.classify(input) { return [] }
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text.hasPrefix(":"), let currentHostID { probePortsIfNeeded(currentHostID) }
         else if text.hasPrefix("localhost"), let currentHostID { probePortsIfNeeded(currentHostID) }
@@ -525,14 +652,21 @@ final class ArtifactsStore {
     }
 
     func quickOpen(_ input: String, currentHostID: String?, placement: ArtifactOpenPlacement) async -> ArtifactQuickOpenOutcome {
+        if ArtifactsWebPolicy.valid(input), case .external = ArtifactsLinkClassifier.classify(input),
+           let hostID = currentHostID ?? selectedTab?.hostID ?? quickOpenHosts.first?.id,
+           let id = UUID(uuidString: hostID),
+           let opened = open(ArtifactOpenRequest(hostID: id, target: .web(url: input), origin: .quickOpen), placement: placement) {
+            return .opened(tabID: opened)
+        }
+
         switch ArtifactsQuickOpen.parse(input, context: quickOpenContext(currentHostID)) {
         case let .page(hostID, scheme, port, path):
             guard let host = hosts[hostID], let id = open(ArtifactOpenRequest(hostID: host.id, target: .page(scheme: scheme, port: Int(port), path: path), origin: .quickOpen), placement: placement) else {
-                return .failed(String(localized: "this host is unavailable"))
+                return .failed(String(localized: "This host is unavailable"))
             }
             return .opened(tabID: id)
         case let .file(hostID, path), let .directory(hostID, path):
-            guard let host = hosts[hostID] else { return .failed(String(localized: "this host is unavailable")) }
+            guard let host = hosts[hostID] else { return .failed(String(localized: "This host is unavailable")) }
             var bridge = connectedBridge(hostID: hostID)
             if bridge == nil, let live = filesSession(hostID: hostID), let files = filesBridge(live) {
                 do {
@@ -554,12 +688,12 @@ final class ArtifactsStore {
                     if let cache = existing.cache { reduce(.fetched(tabID: id, cache: cache, nowMillis: cache.fetchedAt)) }
                     return .opened(tabID: id)
                 }
-                return .failed(String(localized: "this host is offline"))
+                return .failed(String(localized: "This host is offline"))
             }
             do {
                 let expanded: String
                 if path == "~" || path.hasPrefix("~/") {
-                    guard let home = bridge.homeDirectory else { return .failed(String(localized: "the host home directory is unavailable")) }
+                    guard let home = bridge.homeDirectory else { return .failed(String(localized: "The host home directory is unavailable")) }
                     expanded = home + (path == "~" ? "" : String(path.dropFirst()))
                 } else { expanded = path }
                 let resolved = try await bridge.realPath(expanded)
@@ -568,19 +702,19 @@ final class ArtifactsStore {
                 let entry = try await ArtifactContentLoader.stat(resolved, bridge: bridge)
                 try Task.checkCancellation()
                 guard connectedBridge(hostID: hostID) === bridge else { throw FileBridgeError.notConnected }
-                guard hosts[hostID] != nil else { return .failed(String(localized: "this host is unavailable")) }
+                guard hosts[hostID] != nil else { return .failed(String(localized: "This host is unavailable")) }
                 if entry.kind == .directory { return .directory(hostID: hostID, path: resolved) }
-                guard entry.kind == .file || entry.kind == .symlink else { return .failed(String(localized: "this path is not a regular file")) }
+                guard entry.kind == .file || entry.kind == .symlink else { return .failed(String(localized: "This path is not a regular file")) }
                 guard let id = open(ArtifactOpenRequest(hostID: host.id, target: .file(path: resolved), origin: .quickOpen),
                                     placement: placement) else {
-                    return .failed(String(localized: "this file could not be opened"))
+                    return .failed(String(localized: "This file could not be opened"))
                 }
                 return .opened(tabID: id)
             } catch { return .failed(message(for: error)) }
         case .search:
-            return .failed(String(localized: "enter a file path or a localhost port"))
+            return .failed(String(localized: "Enter a file path or a localhost port"))
         case .invalid:
-            return .failed(String(localized: "enter a host and path, or a localhost port"))
+            return .failed(String(localized: "Enter a host and path, or a localhost port"))
         }
     }
 
@@ -659,9 +793,14 @@ final class ArtifactsStore {
 
     func setApplicationForeground(_ foreground: Bool) {
         let returned = foreground && !isForeground
+        // Returning to the app with a tab on screen is a user action for it.
+        if returned, let shown = visibleTabID.flatMap(tab), !shown.isExternal { grantReviewRoute(hostID: shown.hostID) }
         isForeground = foreground
+        updateChangesetVisibility(tabID: visibleTabID, foreground: foreground)
         if returned { noteImageOpportunities(foreground: true) }
         if !foreground {
+            pages.stopThroughHost()
+            browserReading.reconcile(store: self)
             for id in Array(loadTasks.keys) { cancelLoad(id) }
             for task in portProbeTasks.values { task.cancel() }
             portProbeTasks.removeAll()
@@ -696,17 +835,19 @@ final class ArtifactsStore {
         if isForeground, let visibleTabID { load(visibleTabID) }
     }
 
+    // Committed addresses live in the tab model, even after native-view eviction.
     func flush() { stateFile.flush() }
 
     func waitForCacheEviction() async { await evictionTask?.value }
 
     func waitForLoad(_ tabID: String) async { await loadTasks[tabID]?.value }
 
-    func agentEditObserved(hostID: UUID, absolutePath: String) {
+    func agentEditObserved(hostID: UUID, absolutePath: String, editedAtMillis: Int64? = nil) {
         guard absolutePath.hasPrefix("/"), hosts[hostID.uuidString] != nil else { return }
-        reduce(.agentEditObserved(hostID: hostID.uuidString, path: absolutePath, nowMillis: now()))
+        reduce(.agentEditObserved(hostID: hostID.uuidString, path: absolutePath, nowMillis: now(), editedAtMillis: editedAtMillis))
         let editedTarget = ArtifactsTarget.file(path: absolutePath).normalized
         for tab in state.tabs where tab.hostID == hostID.uuidString && tab.target == editedTarget {
+            if let editedAtMillis, let fetchedAt = tab.cache?.fetchedAt, fetchedAt >= editedAtMillis { continue }
             // A pre-edit fetch must not clear the new unseen mark when it
             // completes. Only the visible file immediately starts a new read.
             cancelLoad(tab.id)
@@ -714,6 +855,179 @@ final class ArtifactsStore {
                 reduce(.select(tabID: tab.id, nowMillis: now()))
                 load(tab.id)
             }
+        }
+    }
+
+    /// Change-set and document-review commands run on, in order: the
+    /// terminal's SSH session; a connected Mosh session's auxiliary SSH route
+    /// ("session-aux", no Files panel needed) when it is open or may open for
+    /// this command; an already connected Files channel; else the Mosh route
+    /// waiting for a user action to open it ("session-aux-tap"), or nothing.
+    /// No entry point or timer connects Files; only user actions open the Mosh
+    /// route with a possible prompt (ReviewDial).
+    nonisolated static func reviewRoute(ssh: Bool, moshAux: Bool, moshAuxReachable: Bool, filesChannel: Bool) -> String {
+        if ssh { return "session" }
+        if moshAux && moshAuxReachable { return "session-aux" }
+        if filesChannel { return "files-channel" }
+        return moshAux ? "session-aux-tap" : "none"
+    }
+    /// Routes a review can use without a user action.
+    nonisolated static func reviewRouteRunsQuietly(_ route: String) -> Bool { ["session", "session-aux", "files-channel"].contains(route) }
+    var changesetSourceRevision: Int { sourceRevision }
+    /// Repository membership changes only with a connection: a file fetch or
+    /// a cd elsewhere (sourceRevision) must not discard located worktrees.
+    private(set) var changesetLookupRevision = 0
+
+    private func connectedSSH(hostID: String) -> SSHSession? {
+        for live in sessions where live.persistedHostID?.uuidString == hostID && sessionState(live) == .connected {
+            if case let .ssh(session) = live.session { return session }
+        }
+        return nil
+    }
+    private func connectedMosh(hostID: String) -> MoshSession? {
+        for live in sessions where live.persistedHostID?.uuidString == hostID && sessionState(live) == .connected {
+            if case let .mosh(session) = live.session, session.hasReviewReadRoute { return session }
+        }
+        return nil
+    }
+    private func reviewRoute(hostID: String, dial: ReviewDial) -> String {
+        let ssh = connectedSSH(hostID: hostID) != nil
+        let mosh = ssh ? nil : connectedMosh(hostID: hostID)
+        return Self.reviewRoute(ssh: ssh, moshAux: mosh != nil,
+                                moshAuxReachable: dial == .interactive || mosh?.reviewReadRouteQuietlyReachable == true,
+                                filesChannel: connectedBridge(hostID: hostID) != nil)
+    }
+
+    /// Entry lookups (session, folder and connection events; never a timer)
+    /// are quiet: "session-aux-tap" means they skip until a user action.
+    func changesetEntryRoute(hostID: String) -> String { reviewRoute(hostID: hostID, dial: .quiet) }
+    /// A change-set or document review reaches the host now without a user
+    /// action. A Mosh route that would need a tap (a prompt, or a recent failed
+    /// dial) is not Live: the tab shows offline with Retry.
+    func changesetRouteAvailable(hostID: String) -> Bool {
+        _ = sourceRevision; _ = reviewRouteRevision
+        return Self.reviewRouteRunsQuietly(changesetEntryRoute(hostID: hostID))
+    }
+
+    /// Entry lookups and chrome checks are always quiet. A review tab's reads
+    /// (`userGranted`) dial interactively within a user action's grant.
+    func changesetExecutor(hostID: String, userGranted: Bool = false) -> ChangesetExecute {
+        let dial: ReviewDial? = userGranted ? nil : .quiet
+        return { [weak self] command, maximumBytes in
+            guard let self else { throw FileBridgeError.notConnected }
+            return try await self.executeChangeset(hostID: hostID, command: command, maximumBytes: maximumBytes, dial: dial)
+        }
+    }
+
+    /// A user action on a review (opening, selecting or showing its tab,
+    /// foreground return with it visible, Retry, opening a file, Send,
+    /// commenting) lets its reads dial interactively for a short while.
+    @ObservationIgnored private var reviewRouteGrants: [String: Date] = [:]
+    @ObservationIgnored private var reviewRoutedHosts: Set<String> = []
+    @ObservationIgnored private var reviewRouteReachable: [String: Bool] = [:]
+    /// Bumped when a Mosh route's quiet reachability changes (a dial opened it,
+    /// failed, or found it needs a prompt), so Live/offline follows.
+    private var reviewRouteRevision = 0
+    func grantReviewRoute(hostID: String) { reviewRouteGrants[hostID] = Date().addingTimeInterval(30) }
+    private func reviewRouteGranted(hostID: String) -> Bool { (reviewRouteGrants[hostID] ?? .distantPast) > Date() }
+    private func noteReviewRouteReachability(hostID: String) {
+        let reachable = connectedMosh(hostID: hostID)?.reviewReadRouteQuietlyReachable == true
+        guard reviewRouteReachable[hostID] != reachable else { return }
+        reviewRouteReachable[hostID] = reachable
+        reviewRouteRevision &+= 1
+    }
+
+    /// `dial` nil: interactive within a user action's grant, else quiet.
+    private func executeChangeset(hostID: String, command: String, maximumBytes: Int, stdin: Data? = nil,
+                                  dial requested: ReviewDial?) async throws -> ChangesetExecOutput {
+        let dial: ReviewDial = requested ?? (reviewRouteGranted(hostID: hostID) ? .interactive : .quiet)
+        switch reviewRoute(hostID: hostID, dial: dial) {
+        case "session":
+            guard let session = connectedSSH(hostID: hostID) else { throw FileBridgeError.notConnected }
+            return try await session.executeChangesetCommand(command, maximumBytes: maximumBytes, stdin: stdin)
+        case "session-aux", "session-aux-tap":
+            // A tap-only route still asks the session, which logs the skip.
+            guard let session = connectedMosh(hostID: hostID) else { throw FileBridgeError.notConnected }
+            defer { noteReviewRouteReachability(hostID: hostID) }
+            return try await session.executeChangesetCommand(command, maximumBytes: maximumBytes, stdin: stdin, dial: dial)
+        case "files-channel":
+            guard let bridge = connectedBridge(hostID: hostID) as? FileBridge else { throw FileBridgeError.notConnected }
+            return try await bridge.executeChangesetCommand(command, maximumBytes: maximumBytes, stdin: stdin)
+        default: throw FileBridgeError.notConnected
+        }
+    }
+
+    private func documentReviewConnected(hostID: String) -> Bool { changesetRouteAvailable(hostID: hostID) }
+
+    func documentReview(_ tabID: String) -> DocumentReviewModel? {
+        guard let tab = tab(tabID), tab.target.changesetDirectory == nil else { return nil }
+        let identity: ReviewDocumentIdentity
+        let revision = "sha256:" + String(repeating: "0", count: 64)
+        switch tab.target {
+        case let .file(path):
+            guard [.markdown, .text, .html].contains(tab.target.viewer) else { return nil }
+            var resourcePath = path
+            if let address = servedPageAddresses[tabID], let url = URLComponents(string: address), let handler = servedPages[tabID],
+               url.scheme == ArtifactSchemeHandler.scheme, url.host == handler.pageURL.host,
+               let resolved = try? handler.resolver.resolve(percentEncodedPath: url.percentEncodedPath) {
+                // A linked Markdown or text file has its own tab's review,
+                // with its own kind; it must not share that one's storage.
+                guard Self.servedPageReviewable(resolved) else { return nil }
+                resourcePath = resolved
+            }
+            identity = .init(path: ReviewBytes(resourcePath), kind: tab.target.viewer == .markdown ? .markdown : tab.target.viewer == .html ? .html : .text, revision: revision)
+        case let .page(scheme, port, path):
+            let current = tab.currentURL.flatMap { URLComponents(string: $0) }
+            let resourcePath = current.map { $0.percentEncodedPath + ($0.percentEncodedQuery.map { "?" + $0 } ?? "") } ?? path
+            identity = .init(address: "\(scheme)://localhost:\(port)\(resourcePath.hasPrefix("/") ? resourcePath : "/" + resourcePath)", kind: .html, revision: revision)
+        default: return nil // external pages keep their separate browsing profile
+        }
+        guard let key = try? DocumentReviewCodec.storageKey(host: tab.hostID, document: identity) else { return nil }
+        if documentKeys[tabID] != key { documentKeys[tabID] = key }
+        if let model = documentModels[key] { model.connectionChanged(documentReviewConnected(hostID: tab.hostID)); return model }
+        let model = try? DocumentReviewModel(hostID: tab.hostID, identity: identity,
+            persistenceURL: stateFile.directory.appendingPathComponent("document-reviews/" + key + ".json"),
+            restoreAfter: closingDocumentReviews[key]?.1,
+            execute: { [weak self] command, stdin, maximum in
+                guard let self else { throw FileBridgeError.notConnected }
+                // Loads are quiet; the user's own review actions grant an
+                // interactive dial (DocumentReviewModel.onUserAction).
+                return try await self.executeChangeset(hostID: tab.hostID, command: command, maximumBytes: maximum, stdin: stdin, dial: nil)
+            })
+        let hostID = tab.hostID
+        model?.onUserAction = { [weak self] in self?.grantReviewRoute(hostID: hostID) }
+        model?.connectionChanged(documentReviewConnected(hostID: tab.hostID))
+        documentModels[key] = model
+        return model
+    }
+
+    func changesetReview(_ tabID: String) -> ChangesetReviewModel? {
+        guard let tab = tab(tabID), let directory = tab.target.changesetDirectory else { return nil }
+        let key = ReviewIdentity.workingTreeKey(host: tab.hostID, path: directory)
+        if let model = changesetModels[key] { return model }
+        // Reopening waits for the previous owner to flush and finish its child read.
+        let hostID = tab.hostID
+        let model = ChangesetReviewModel(
+            hostID: hostID, directory: directory,
+            execute: changesetExecutor(hostID: hostID, userGranted: true),
+            persistenceURL: stateFile.directory.appendingPathComponent("reviews/" + key + ".json"),
+            restoreAfter: closingChangesets[key]?.1)
+        model.hostName = hosts[hostID]?.label
+        model.onUserAction = { [weak self] in self?.grantReviewRoute(hostID: hostID) }
+        if changesetRouteAvailable(hostID: hostID) { reviewRoutedHosts.insert(hostID) }
+        changesetModels[key] = model
+        model.setVisible(visibleTabID == tabID, foreground: isForeground)
+        return model
+    }
+
+    private func updateChangesetVisibility(tabID: String?, foreground: Bool) {
+        let selectedKey = tabID.flatMap(tab).flatMap { tab in tab.target.changesetDirectory.map { ReviewIdentity.workingTreeKey(host: tab.hostID, path: $0) } }
+        for model in changesetModels.values { model.setVisible(model.key == selectedKey, foreground: foreground) }
+    }
+
+    func changesetAgentTurnEnded(hostID: UUID) {
+        for model in changesetModels.values where model.hostID == hostID.uuidString && model.visible {
+            model.agentTurnEnded()
         }
     }
 
@@ -778,7 +1092,7 @@ final class ArtifactsStore {
         switch tab.target {
         case let .file(path): intent = .file(hostID: tab.hostID, path: path)
         case let .page(scheme, port, path): intent = .page(hostID: tab.hostID, scheme: scheme, port: port, path: path)
-        case .change: return
+        case .web, .change: return
         }
         recents.removeAll { $0.intent == intent }
         recents.insert(ArtifactsRecent(title: tab.title, subtitle: "\(tab.hostLabel) · \(tab.target.path)", intent: intent, viewedAt: now()), at: 0)
@@ -809,20 +1123,36 @@ final class ArtifactsStore {
         }
     }
 
-    private func reduce(_ action: ArtifactsAction) {
+    @discardableResult
+    private func reduce(_ action: ArtifactsAction) -> ArtifactsReduction {
         let result = ArtifactsReducer.reduce(state, action)
-        guard result.state != state else { return }
+        if result.navigatedPath != nil, let id = result.focusedTabID { pageNavigations[id, default: 0] &+= 1 }
+        guard result.state != state else { return result }
         publishState(result.state)
         stateFile.schedule(state)
         switch action {
         case .pin(_, false, _), .close, .closeAll, .hostRemoved: evictCache()
         default: break
         }
+        return result
     }
 
     private func publishState(_ restored: ArtifactsState) {
         let previous = state
         state = restored
+        let activeReviewKeys = Set(state.tabs.compactMap { tab in
+            tab.target.changesetDirectory.map { ReviewIdentity.workingTreeKey(host: tab.hostID, path: $0) }
+        })
+        for key in Array(changesetModels.keys) where !activeReviewKeys.contains(key) {
+            guard let model = changesetModels.removeValue(forKey: key) else { continue }
+            model.setVisible(false, foreground: isForeground)
+            let token = UUID()
+            let task = Task { [weak self] in
+                await model.finishClosing()
+                if self?.closingChangesets[key]?.0 == token { self?.closingChangesets[key] = nil }
+            }
+            closingChangesets[key] = (token, task)
+        }
         let current = Dictionary(state.tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         for tab in previous.tabs {
             // A tab navigated in place keeps its ID and drops what belonged to
@@ -835,7 +1165,7 @@ final class ArtifactsStore {
             // restarts below for whatever the tab shows now.
             if next != nil, follower.tabID == tab.id { follower.stop() }
             if !keepsLease { pages.close(tab.id) }
-            servedPages[tab.id] = nil
+            servedPages[tab.id] = nil; servedPageAddresses[tab.id] = nil
             servedBridgeIDs[tab.id] = nil
             failures[tab.id] = nil
             overviewPollOrder[tab.id] = nil
@@ -844,6 +1174,7 @@ final class ArtifactsStore {
                 pageNavigations[tab.id] = nil
             } else { reloadTokens[tab.id, default: 0] &+= 1 }
             imageGenerations[tab.id] = nil
+            if next == nil { documentKeys[tab.id] = nil }
             documentRefreshIDs[tab.id] = nil
             imageRefreshIDs[tab.id] = nil
             imageSpentEpochs[tab.id] = nil
@@ -859,26 +1190,49 @@ final class ArtifactsStore {
                 }
             }
         }
+        if previous.tabs.contains(where: { current[$0.id] == nil }) {
+            // A closed tab's reviews (its page and the pages it linked to)
+            // leave memory: their comments are saved, and showing one again
+            // loads it. Reviews other tabs show now stay.
+            let shown = Set(documentKeys.values)
+            for key in Array(documentModels.keys) where !shown.contains(key) {
+                guard let model = documentModels.removeValue(forKey: key) else { continue }
+                let token = UUID(), retirement = model.retire()
+                closingDocumentReviews[key] = (token, Task { [weak self] in
+                    await retirement.value
+                    if self?.closingDocumentReviews[key]?.0 == token { self?.closingDocumentReviews[key] = nil }
+                })
+            }
+        }
+        for tab in state.tabs where connectedBridge(hostID: tab.hostID) == nil { prepareOfflineHTML(tab) }
         if visibleTabID != nil, state.selectedID != previous.selectedID { visibleTabID = state.selectedID }
         updateFollow()
         updateOverviewSweep()
+        browserReading.reconcile(store: self)
     }
 
     /// The same host's remote port: one forward serves both pages.
     static func sharesForward(_ lhs: ArtifactTab, _ rhs: ArtifactTab) -> Bool {
-        guard lhs.hostID == rhs.hostID, case let .page(_, p, _) = lhs.target, case let .page(_, q, _) = rhs.target else { return false }
-        return p == q
+        guard lhs.hostID == rhs.hostID else { return false }
+        switch (lhs.target, rhs.target) {
+        case let (.page(_, p, _), .page(_, q, _)): return p == q
+        case let (.web(a, true), .web(b, true)):
+            guard let a = URL(string: a), let b = URL(string: b) else { return false }
+            return ArtifactWebNavigationPolicy.containsInOrigin(a, initialURL: b)
+        default: return false
+        }
     }
 
     private func reserveLoadConnections(_ tab: ArtifactTab) -> [(bridge: FileBridge, id: UUID)] {
         guard hasLiveSession(hostID: tab.hostID) else { return [] }
         switch tab.target {
         case .change: return []
+        case .web(_, false): return []
         case .file:
             guard let bridge = connectedBridge(hostID: tab.hostID) as? FileBridge,
                   let id = bridge.reserveArtifactConnection() else { return [] }
             return [(bridge, id)]
-        case .page: break
+        case .page, .web: break
         }
         return bridgeProvider().compactMap { candidate in
             guard candidate.key.hostID?.uuidString == tab.hostID, candidate.state == .connected,
@@ -890,12 +1244,16 @@ final class ArtifactsStore {
 
     private func load(_ tabID: String, force: Bool = false) {
         guard isForeground, let tab = tab(tabID), hosts[tab.hostID] != nil else { return }
+        if tab.target.changesetDirectory != nil { _ = changesetReview(tabID); return }
         if !force, loadTasks[tabID] != nil { return }
         let forceFetch = force || documentRefreshIDs[tabID] != nil
         switch tab.target {
-        case .change: return
+        case .change, .web(_, false): return
         case .file:
-            guard let bridge = connectedBridge(hostID: tab.hostID) else { return }
+            guard let bridge = connectedBridge(hostID: tab.hostID) else {
+                prepareOfflineHTML(tab)
+                return
+            }
             // Replacing a document can sweep legacy image sidecars. Until
             // restoration succeeds, the existing key may belong to a pin.
             guard !isCacheRestorationFenced(tab) else {
@@ -907,7 +1265,7 @@ final class ArtifactsStore {
                 prepareHTML(tab, bridge: bridge)
                 return
             }
-        case .page:
+        case .page, .web:
             guard sshSources.contains(where: { $0.hostID == tab.hostID && $0.manager.canStartEphemeral }) else {
                 failures[tabID] = isLive(hostID: tab.hostID) || hasLiveMosh(hostID: tab.hostID) ? .noForwarding : .offline
                 return
@@ -937,6 +1295,7 @@ final class ArtifactsStore {
                     self.loadTasks[tabID] = nil
                     self.loadIDs[tabID] = nil
                     self.loadingIDs.remove(tabID)
+                    self.browserReading.reconcile(store: self)
                     self.evictCache()
                 }
             }
@@ -950,10 +1309,20 @@ final class ArtifactsStore {
                     guard self.tab(tabID) != nil, self.loadIDs[tabID] == id else { return }
                     self.fetched(tabID, file: file)
                     self.prepareHTML(tab, bridge: bridge, replace: reloadHTML)
-                case .page:
+                case .page, .web:
                     // A bridge may have reconnected while this load was queued.
                     reservations += self.reserveLoadConnections(tab)
-                    try await self.pages.open(tab, rules: self.hosts[tab.hostID]?.rules ?? [], sources: self.sshSources)
+                    // Which connection a page rode and how long its forward took
+                    // explain a slow or failed first open (never the address).
+                    let started = Date()
+                    let hostSources = self.sshSources.filter { $0.hostID == tab.hostID }.count
+                    do {
+                        try await self.pages.open(tab, rules: self.hosts[tab.hostID]?.rules ?? [], sources: self.sshSources)
+                    } catch {
+                        DiagnosticLogStore.appendForwarding("artifact-page open result=failed ms=\(Int(Date().timeIntervalSince(started) * 1_000)) hostSources=\(hostSources) hinted=\(tab.sessionHint != nil) error=\(String(describing: type(of: error)))")
+                        throw error
+                    }
+                    DiagnosticLogStore.appendForwarding("artifact-page open result=ok ms=\(Int(Date().timeIntervalSince(started) * 1_000)) hostSources=\(hostSources) hinted=\(tab.sessionHint != nil)")
                     self.pages.reconcile(sources: self.sshSources, rulesByHost: self.hosts.mapValues(\.rules))
                     if self.tab(tabID) == nil { self.pages.close(tabID) }
                 case .change: break
@@ -1037,6 +1406,10 @@ final class ArtifactsStore {
                     let protected = Set(self.loadTasks.keys.compactMap { self.tab($0) }.map(ArtifactsCachePolicy.cacheKey))
                     return (self.state.tabs, self.state.selectedID, protected)
                 }
+                for tab in self.state.tabs where self.servedPages[tab.id] != nil && self.servedBridgeIDs[tab.id] == nil {
+                    self.prepareOfflineHTML(tab)
+                }
+                self.browserReading.reconcile(store: self)
             }
         }
     }
@@ -1071,6 +1444,30 @@ final class ArtifactsStore {
         loadingIDs.remove(id)
     }
 
+    private func prepareOfflineHTML(_ tab: ArtifactTab) {
+        guard case .file = tab.target, tab.target.viewer == .html else { return }
+        guard let localURL = loader.cachedURL(for: tab) else {
+            servedPages[tab.id] = nil; servedPageAddresses[tab.id] = nil
+            servedBridgeIDs[tab.id] = nil
+            return
+        }
+        guard servedPages[tab.id] == nil || servedBridgeIDs[tab.id] != nil else { return }
+        do {
+            let path = try ArtifactPathResolver(pagePath: tab.target.path).pagePath
+            let reader = ArtifactFileBridgeReader(offlinePagePath: path) { [weak self] in
+                guard let self, let current = self.tab(tab.id), current.target == tab.target,
+                      current.hostID == tab.hostID, self.loader.cachedURL(for: current) == localURL else {
+                    throw ArtifactRemoteReadError.notFound
+                }
+                return localURL
+            }
+            servedPageAddresses[tab.id] = nil // a new handler's web view starts on the tab's own page
+            servedPages[tab.id] = try ArtifactSchemeHandler(tabID: tab.id, pagePath: tab.target.path, reader: reader,
+                maxBytes: Int(ArtifactContentLoader.maximumFileBytes), isCachedCopy: true)
+            servedBridgeIDs[tab.id] = nil
+        } catch { failures[tab.id] = unavailable(error) }
+    }
+
     private func prepareHTML(_ tab: ArtifactTab, bridge: any FileBridging, replace: Bool = false) {
         guard tab.target.viewer == .html else { return }
         let bridgeID = ObjectIdentifier(bridge)
@@ -1100,6 +1497,7 @@ final class ArtifactsStore {
                 }
                 return url
             }) { [weak self] in self?.connectedBridge(hostID: hostID) }
+            servedPageAddresses[tab.id] = nil // a new handler's web view starts on the tab's own page
             servedPages[tab.id] = try ArtifactSchemeHandler(tabID: tab.id, pagePath: tab.target.path, reader: reader, maxBytes: Int(ArtifactContentLoader.maximumFileBytes))
             servedBridgeIDs[tab.id] = bridgeID
         } catch { failures[tab.id] = unavailable(error) }
@@ -1107,6 +1505,24 @@ final class ArtifactsStore {
 
     private func connectionsChanged() {
         sourceRevision &+= 1
+        changesetLookupRevision &+= 1
+        // Only reviews a tab shows now: each one left behind would reload its
+        // saved comments on every reconnect. documentReview(_:) syncs the rest.
+        let shown = Set(documentKeys.values)
+        for (key, model) in documentModels where shown.contains(key) {
+            model.connectionChanged(documentReviewConnected(hostID: model.hostID))
+        }
+        // A reconnect (or a restored session coming up after relaunch) makes an
+        // open review live again by itself: refresh now, past any failure backoff.
+        var routed: Set<String> = []
+        for model in changesetModels.values where changesetRouteAvailable(hostID: model.hostID) {
+            routed.insert(model.hostID)
+            if !reviewRoutedHosts.contains(model.hostID) {
+                if model.visible { grantReviewRoute(hostID: model.hostID) }
+                model.routeReturned()
+            }
+        }
+        reviewRoutedHosts = routed
         noteImageOpportunities(foreground: false)
         let sources = sshSources
         pages.reconcile(sources: sources, rulesByHost: hosts.mapValues(\.rules))
@@ -1121,10 +1537,13 @@ final class ArtifactsStore {
         for tab in state.tabs {
             if case .file = tab.target, connectedBridge(hostID: tab.hostID) == nil {
                 cancelLoad(tab.id)
-                servedPages[tab.id] = nil
-                servedBridgeIDs[tab.id] = nil
+                prepareOfflineHTML(tab)
+            } else if case .file = tab.target, let bridge = connectedBridge(hostID: tab.hostID), servedPages[tab.id] != nil {
+                prepareHTML(tab, bridge: bridge)
             }
-            if case .page = tab.target, !sources.contains(where: { $0.hostID == tab.hostID }) {
+            let needsSSH: Bool
+            switch tab.target { case .page, .web(_, true): needsSSH = true; default: needsSSH = false }
+            if needsSSH, !sources.contains(where: { $0.hostID == tab.hostID && $0.manager.canStartEphemeral }) {
                 cancelLoad(tab.id)
                 failures[tab.id] = isLive(hostID: tab.hostID) || hasLiveMosh(hostID: tab.hostID) ? .noForwarding : .offline
             }
@@ -1133,6 +1552,7 @@ final class ArtifactsStore {
         updateFollow()
         updateOverviewSweep()
         observeConnections()
+        browserReading.reconcile(store: self)
     }
 
     private func observeConnections() {
@@ -1258,9 +1678,9 @@ final class ArtifactsStore {
         case FileBridgeError.remoteStatus(let code, _) where code == 2: return .missing
         case FileBridgeError.notConnected: return .offline
         case ArtifactPageForwardError.noSSHSession: return .noForwarding
-        case ArtifactPageForwardError.ruleNotRunning: return .failed(String(localized: "this host's forwarding rule is not running"))
+        case ArtifactPageForwardError.ruleNotRunning: return .failed(String(localized: "This host's forwarding rule is not running"))
         case PortListenerError.bindFailed(let reason): return .failed(reason)
-        case PortListenerError.portInUse(let port): return .failed(String(localized: "local port \(String(port)) is already in use"))
+        case PortListenerError.portInUse(let port): return .failed(String(localized: "Local port \(String(port)) is already in use"))
         case PortListenerError.cancelled: return .offline
         default: return .failed(error.localizedDescription)
         }
@@ -1268,11 +1688,11 @@ final class ArtifactsStore {
 
     private func message(for error: Error) -> String {
         switch unavailable(error) {
-        case .offline: return String(localized: "this host is offline")
-        case .missing: return String(localized: "this path was not found")
-        case .tooLarge: return String(localized: "this file exceeds the 64 MiB preview limit")
+        case .offline: return String(localized: "This host is offline")
+        case .missing: return String(localized: "This path was not found")
+        case .tooLarge: return String(localized: "This file exceeds the 64 MiB preview limit")
         case let .failed(message): return message
-        case .noForwarding: return String(localized: "pages on mosh hosts open while Files or an ssh session is connected")
+        case .noForwarding: return String(localized: "Pages on Mosh hosts open while Files or an SSH session is connected")
         }
     }
 }

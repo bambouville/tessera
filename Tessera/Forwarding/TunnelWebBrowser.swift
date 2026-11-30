@@ -19,6 +19,8 @@ struct TunnelWebBrowserView: View {
     /// tunnels open knows which one this is. Empty for an unlabelled rule.
     var ruleLabel: String = ""
 
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(AppearancePreferences.self) private var appearance: AppearancePreferences?
     @Environment(\.designTokens) private var T
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -45,15 +47,15 @@ struct TunnelWebBrowserView: View {
 
     private var chromeBar: some View {
         HStack(spacing: 4) {
-            chromeButton("chevron.left", label: "back", enabled: model.canGoBack) {
+            chromeButton("chevron.left", label: "Back", enabled: model.canGoBack) {
                 model.goBack()
             }
-            chromeButton("chevron.right", label: "forward", enabled: model.canGoForward) {
+            chromeButton("chevron.right", label: "Forward", enabled: model.canGoForward) {
                 model.goForward()
             }
             chromeButton(
                 model.isLoading ? "xmark" : "arrow.clockwise",
-                label: model.isLoading ? "stop" : "reload",
+                label: model.isLoading ? "Stop" : "Reload",
                 enabled: true
             ) {
                 if model.isLoading { model.stop() } else { model.reload() }
@@ -62,15 +64,16 @@ struct TunnelWebBrowserView: View {
             address
                 .frame(maxWidth: .infinity)
 
-            chromeButton("arrow.up.forward.square", label: "open in safari", enabled: true) {
+            chromeButton("arrow.up.forward.square", label: "Open in Safari", enabled: true) {
                 if let url = URL(string: model.displayURL) { openURL(url) }
             }
-            Btn("done", style: .primary, compact: true) { dismiss() }
+            Btn("Done", style: .primary, compact: true) { dismiss() }
                 .padding(.leading, 2)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(T.panelBg)
+        .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg,
+                       solidFill: T.opaquePanelBg, in: Rectangle())
     }
 
     private var address: some View {
@@ -82,14 +85,14 @@ struct TunnelWebBrowserView: View {
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(T.fgMuted)
                 Text(verbatim: model.displayURL)
-                    .font(Typography.tesseraMono(size: 11))
+                    .font(Typography.code(size: 11))
                     .foregroundStyle(T.fg)
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
             if !ruleLabel.isEmpty {
                 Text(verbatim: ruleLabel)
-                    .font(Typography.tesseraMono(size: 9))
+                    .font(Typography.ui(size: 9))
                     .foregroundStyle(T.fgMuted)
                     .lineLimit(1)
             }
@@ -129,26 +132,28 @@ struct TunnelWebBrowserView: View {
 
     private func failureCard(_ failure: String) -> some View {
         VStack(spacing: 12) {
-            Text("this tunnel did not answer")
-                .font(Typography.tesseraMono(size: 13, weight: .medium))
+            Text("This tunnel did not answer")
+                .font(Typography.ui(size: 13, weight: .medium))
                 .foregroundStyle(T.fg)
             Text(verbatim: failure)
-                .font(Typography.tesseraMono(size: 11))
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgMuted)
                 .multilineTextAlignment(.center)
-            Text("check that the rule is listening and that the remote service is up.")
-                .font(Typography.tesseraMono(size: 11))
+            Text("Check that the rule is listening and that the remote service is up.")
+                .font(Typography.ui(size: 11))
                 .foregroundStyle(T.fgDim)
                 .multilineTextAlignment(.center)
-            Btn("retry", style: .primary, compact: true) { model.reload() }
+            Btn("Retry", style: .primary, compact: true) { model.reload() }
         }
         .padding(24)
         .frame(maxWidth: 420)
-        .background(T.panelBg)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.border, lineWidth: 1)
-        )
+        .floatingGlass((appearance?.chromeMaterial ?? .highestSupported), tint: T.sidebarBg,
+                       solidFill: T.opaquePanelBg, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay {
+            if reduceTransparency || (appearance?.chromeMaterial ?? .highestSupported).resolved != .liquidGlass {
+                RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(T.border, lineWidth: 1)
+            }
+        }
         .padding(24)
     }
 

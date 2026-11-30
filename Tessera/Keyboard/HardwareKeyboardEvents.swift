@@ -3,6 +3,7 @@
 // and passive keyboard affordances coexist across every mounted session.
 import Foundation
 import GameController
+import Observation
 
 @MainActor
 final class HardwareKeyboardSubscription {
@@ -16,8 +17,29 @@ final class HardwareKeyboardSubscription {
 }
 
 @MainActor
+@Observable
 final class HardwareKeyboardEvents {
     static let shared = HardwareKeyboardEvents()
+
+    #if DEBUG
+    private static let debugPresenceOverride: Bool? = {
+        switch ProcessInfo.processInfo.environment["TESSERA_DEBUG_HARDWARE_KEYBOARD"] {
+        case "1": return true
+        case "0": return false
+        default: return nil
+        }
+    }()
+    #endif
+
+    private var keyboardIsAttached = false
+
+    /// Presence for keyboard affordances. Key delivery still uses GameController.
+    var isAttached: Bool {
+        #if DEBUG
+        if let override = Self.debugPresenceOverride { return override }
+        #endif
+        return keyboardIsAttached
+    }
 
     /// Weak ownership makes dropping a token unsubscribe immediately, without
     /// requiring its deinit to synchronously enter the main actor.
@@ -25,14 +47,32 @@ final class HardwareKeyboardEvents {
         weak var subscription: HardwareKeyboardSubscription?
     }
 
-    private var subscribers: [Subscriber] = []
-    private weak var installedKeyboard: GCKeyboard?
-    private var connectObserver: NSObjectProtocol?
+    @ObservationIgnored private var subscribers: [Subscriber] = []
+    @ObservationIgnored private weak var installedKeyboard: GCKeyboard?
+    @ObservationIgnored private var keyboardObservers: [NSObjectProtocol] = []
     private let observesHardware: Bool
 
     /// Tests use the same fan-out without taking the real keyboard's slot.
     init(observesHardware: Bool = true) {
         self.observesHardware = observesHardware
+        guard observesHardware else { return }
+
+        // GameController coalesces all keyboards and posts on the first
+        // attachment and last detachment.
+        let center = NotificationCenter.default
+        keyboardObservers = [
+            center.addObserver(forName: .GCKeyboardDidConnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.keyboardIsAttached = true
+                    if !self.subscribers.isEmpty { self.installIfNeeded(force: true) }
+                }
+            },
+            center.addObserver(forName: .GCKeyboardDidDisconnect, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keyboardIsAttached = false }
+            },
+        ]
+        keyboardIsAttached = GCKeyboard.coalesced != nil
     }
 
     func subscribe(
@@ -41,16 +81,7 @@ final class HardwareKeyboardEvents {
         let token = HardwareKeyboardSubscription(handler: handler)
         subscribers.removeAll { $0.subscription?.handler == nil }
         subscribers.append(Subscriber(subscription: token))
-        if observesHardware {
-            if connectObserver == nil {
-                connectObserver = NotificationCenter.default.addObserver(
-                    forName: .GCKeyboardDidConnect, object: nil, queue: .main
-                ) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.installIfNeeded(force: true) }
-                }
-            }
-            installIfNeeded()
-        }
+        if observesHardware { installIfNeeded() }
         return token
     }
 
@@ -101,6 +132,6 @@ final class HardwareKeyboardEvents {
     }
 
     deinit {
-        if let connectObserver { NotificationCenter.default.removeObserver(connectObserver) }
+        keyboardObservers.forEach(NotificationCenter.default.removeObserver)
     }
 }

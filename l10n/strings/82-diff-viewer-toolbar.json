@@ -1,0 +1,22 @@
+{
+  "Hide Files": {
+    "fr": "Masquer les fichiers", "de": "Dateien ausblenden", "es": "Ocultar archivos",
+    "ja": "ファイルを隠す", "zh-Hans": "隐藏文件", "zh-Hant": "隱藏檔案"
+  },
+  "Viewed": {
+    "fr": "Vu", "de": "Angesehen", "es": "Visto",
+    "ja": "確認済み", "zh-Hans": "已查看", "zh-Hant": "已檢視"
+  },
+  "%lld / %lld viewed": {
+    "fr": "%lld / %lld vus", "de": "%lld / %lld angesehen", "es": "%lld / %lld vistos",
+    "ja": "%lld / %lld 件確認済み", "zh-Hans": "已查看 %lld / %lld", "zh-Hant": "已檢視 %lld / %lld"
+  },
+  "Comment on line %lld": {
+    "fr": "Commenter la ligne %lld", "de": "Zeile %lld kommentieren", "es": "Comentar la línea %lld",
+    "ja": "%lld 行目にコメント", "zh-Hans": "评论第 %lld 行", "zh-Hant": "評論第 %lld 行"
+  },
+  "Comment on lines %lld–%lld": {
+    "fr": "Commenter les lignes %lld à %lld", "de": "Zeilen %lld–%lld kommentieren", "es": "Comentar las líneas %lld–%lld",
+    "ja": "%lld〜%lld 行目にコメント", "zh-Hans": "评论第 %lld–%lld 行", "zh-Hant": "評論第 %lld–%lld 行"
+  }
+}

@@ -199,4 +199,168 @@ enum SessionRestoreDebugHarness {
         try? context.save()
     }
 }
+// Full-app fixture ingress. Kept in this registered DEBUG-only source file.
+struct FixtureConnectConfiguration: Decodable {
+    enum Mode: String, Decodable {
+        case ssh, sshTmux = "ssh-tmux", mosh, moshTmux = "mosh-tmux"
+        var transport: HostTransport { self == .mosh || self == .moshTmux ? .mosh : .ssh }
+        var usesTmux: Bool { self == .sshTmux || self == .moshTmux }
+    }
+
+    let name: String
+    let mode: Mode
+    let address: String
+    let port: Int?
+    let user: String
+    let password: String?
+    let privateKeyPEM: String?
+    let hostKeySHA256: String?
+    let tmuxSessionName: String?
+    let startDirectory: String?
+    let connect: Bool?
+    var resolvedPort: Int { port ?? 22 }
+
+    static func decode(_ encoded: String?) -> [Self] {
+        guard let encoded, let data = Data(base64Encoded: encoded) else { return [] }
+        let decoder = JSONDecoder()
+        let values: [Self]
+        if let single = try? decoder.decode(Self.self, from: data) { values = [single] }
+        else { values = (try? decoder.decode([Self].self, from: data)) ?? [] }
+        return values.filter {
+            !$0.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && !$0.name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+                && !$0.address.isEmpty && !$0.user.isEmpty && (1...65535).contains($0.resolvedPort)
+                && ($0.hostKeySHA256.map { normalizedFingerprint($0) != nil } ?? true)
+        }
+    }
+
+    static func normalizedFingerprint(_ value: String) -> String? {
+        guard value.hasPrefix("SHA256:") else { return nil }
+        let raw = String(value.dropFirst(7)).replacingOccurrences(of: "=", with: "")
+        guard raw.count == 43, let bytes = Data(base64Encoded: raw + "="), bytes.count == 32 else { return nil }
+        return raw
+    }
+
+    // A SHA-256 pin cannot reconstruct the public key. Keep it until the first
+    // matching handshake materializes a real record in KnownHostsStore.
+    private static let pendingPinsKey = "debug.fixtureConnect.pendingHostKeyPins"
+
+    static func rememberPin(_ value: Self) {
+        let endpoint = "\(value.address):\(value.resolvedPort)"
+        var pins = UserDefaults.standard.dictionary(forKey: pendingPinsKey) as? [String: String] ?? [:]
+        pins[endpoint] = value.hostKeySHA256
+        UserDefaults.standard.set(pins, forKey: pendingPinsKey)
+    }
+
+    static func pendingPin(for endpoint: String) -> String? {
+        (UserDefaults.standard.dictionary(forKey: pendingPinsKey) as? [String: String])?[endpoint]
+    }
+
+    static func consumePin(for endpoint: String) {
+        var pins = UserDefaults.standard.dictionary(forKey: pendingPinsKey) as? [String: String] ?? [:]
+        pins.removeValue(forKey: endpoint)
+        UserDefaults.standard.set(pins, forKey: pendingPinsKey)
+    }
+
+    static func shouldConnect(_ value: Self, at index: Int, in values: [Self]) -> Bool {
+        // Explicit flags take precedence; with none present, open only the first.
+        values.contains { $0.connect != nil } ? value.connect == true : index == 0
+    }
+}
+
+@MainActor
+enum FixtureConnectDebugLaunch {
+    static let configurations = FixtureConnectConfiguration.decode(
+        ProcessInfo.processInfo.environment["TESSERA_FIXTURE_CONNECT_B64"]
+    )
+    private static var prepared: [(FixtureConnectConfiguration, UUID)] = []
+    private static var claimed = false
+    private static var didPrepare = false
+
+    static func log(_ config: FixtureConnectConfiguration, result: String) {
+        NSLog("fixture-connect host=%@ mode=%@ result=%@", config.name, config.mode.rawValue, result)
+    }
+
+    static func prepare(in container: ModelContainer) {
+        guard !didPrepare else { return }
+        didPrepare = true
+        let context = container.mainContext
+        for (index, config) in configurations.enumerated() {
+            do {
+                let hosts = try context.fetch(FetchDescriptor<PersistedHost>())
+                let host = hosts.first { $0.name == config.name } ?? PersistedHost(name: config.name)
+                let isNew = host.modelContext == nil
+                // A fixture identity is private to this host; never rotate a shared user identity.
+                let identityName = "Fixture: " + config.name
+                let identities = try context.fetch(FetchDescriptor<Identity>())
+                let identity = identities.first { $0.name == identityName } ?? Identity(name: identityName)
+                if let pem = config.privateKeyPEM {
+                    let imported = try KeyStore.importKey(pem: pem, passphrase: nil, name: config.name)
+                    var keepsImportedMaterial = false
+                    defer {
+                        if !keepsImportedMaterial {
+                            _ = try? KeyStore.compensateFailedCreation(forKeyID: imported.id)
+                        }
+                    }
+                    let fingerprint = KeyStore.canonicalFingerprint(forAuthorizedKeysLine: imported.authorizedKeysLine)
+                    let keys = try context.fetch(FetchDescriptor<StoredKey>())
+                    let existing = try keys.first {
+                        guard $0.name == config.name,
+                              KeyStore.canonicalFingerprint(forAuthorizedKeysLine: $0.authorizedKeysLine) == fingerprint
+                        else { return false }
+                        return try KeyStore.hasPrivateMaterial(forKeyID: $0.id)
+                    }
+                    let key: StoredKey
+                    if let existing {
+                        try KeyStore.compensateFailedCreation(forKeyID: imported.id)
+                        key = existing
+                    } else {
+                        try StoredKeyLifecycle.persistCreatedKey(imported, boundary: .keyImport,
+                            persistence: KeyLifecyclePersistence.live(context))
+                        let metadata = KeySecurityMetadataStore()
+                        metadata.markBoundaryProtection(.deviceUnlocked, for: imported.id)
+                        metadata.markMaterialIntegrity(.valid, for: imported.id)
+                        keepsImportedMaterial = true
+                        key = imported
+                    }
+                    identity.credentialMode = .key(key.id)
+                } else if let password = config.password {
+                    try KeychainHelper.setPassword(password, forIdentityID: identity.id)
+                    identity.credentialMode = .password
+                } else {
+                    identity.credentialMode = .none
+                }
+                if identity.modelContext == nil { context.insert(identity) }
+                identity.user = config.user
+                host.address = config.address
+                host.port = config.resolvedPort
+                host.user = config.user
+                host.identity = identity
+                host.transport = config.mode.transport
+                host.launchMode = config.mode.usesTmux
+                    ? (config.tmuxSessionName?.isEmpty == false ? .pinnedTmux : .autoTmux)
+                    : .customCommand
+                host.tmuxSessionName = config.mode.usesTmux ? config.tmuxSessionName : nil
+                host.launchCommand = nil
+                host.startupSnippet = config.startDirectory.map { "cd -- '" + $0.replacingOccurrences(of: "'", with: "'\\''") + "'" } ?? ""
+                if isNew { context.insert(host) }
+                try context.save()
+                FixtureConnectConfiguration.rememberPin(config)
+                if FixtureConnectConfiguration.shouldConnect(config, at: index, in: configurations) {
+                    prepared.append((config, host.id))
+                } else { log(config, result: "skipped") }
+            } catch {
+                context.rollback()
+                // Error descriptions can embed PEM or passwords: log a fixed category only.
+                log(config, result: "error:configuration-or-storage")
+            }
+        }
+    }
+
+    static func claimConnections() -> [(FixtureConnectConfiguration, UUID)] {
+        guard !claimed else { return [] }
+        claimed = true
+        return prepared
+    }
+}
 #endif

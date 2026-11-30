@@ -1,4 +1,12 @@
 {
+  "Close Window": {
+    "de": "Fenster schließen",
+    "es": "Cerrar ventana",
+    "fr": "Fermer la fenêtre",
+    "ja": "ウインドウを閉じる",
+    "zh-Hans": "关闭窗口",
+    "zh-Hant": "關閉視窗"
+  },
   "Move Left": {
     "de": "Nach links verschieben",
     "es": "Mover a la izquierda",
@@ -47,15 +55,7 @@
     "zh-Hans": "移至末尾",
     "zh-Hant": "移至結尾"
   },
-  "Close Window": {
-    "de": "Fenster schließen",
-    "es": "Cerrar ventana",
-    "fr": "Fermer la fenêtre",
-    "ja": "ウインドウを閉じる",
-    "zh-Hans": "关闭窗口",
-    "zh-Hant": "關閉視窗"
-  },
-  "Tidy window numbers": {
+  "Tidy Window Numbers": {
     "de": "Fensternummern neu ordnen",
     "es": "Reordenar números de ventana",
     "fr": "Réorganiser les numéros des fenêtres",
@@ -111,15 +111,15 @@
     "zh-Hans": "，tmux 索引 %lld",
     "zh-Hant": "，tmux 索引 %lld"
   },
-  "jump to window 1–8 / last": {
+  "Jump to Window 1–8 / Last": {
     "de": "Zu Fenster 1–8 / letztem wechseln",
-    "es": "ir a ventana 1–8 / última",
-    "fr": "aller à la fenêtre 1–8 / dernière",
+    "es": "Ir a ventana 1–8 / última",
+    "fr": "Aller à la fenêtre 1–8 / dernière",
     "ja": "ウインドウ 1～8 / 最後に移動",
     "zh-Hans": "跳转到窗口 1–8 / 最后一个",
     "zh-Hant": "跳至視窗 1–8 / 最後一個"
   },
-  "Reorder tmux window": {
+  "Reorder tmux Window": {
     "de": "tmux-Fenster verschieben",
     "es": "Reordenar ventana de tmux",
     "fr": "Déplacer la fenêtre tmux",
@@ -143,7 +143,7 @@
     "zh-Hans": "窗口顺序已改变。请重试。",
     "zh-Hant": "視窗順序已變更。請重試。"
   },
-  "move window left": {
+  "Move Window Left": {
     "de": "Nach links verschieben",
     "es": "Mover a la izquierda",
     "fr": "Déplacer à gauche",
@@ -151,7 +151,7 @@
     "zh-Hans": "向左移动",
     "zh-Hant": "向左移動"
   },
-  "move window right": {
+  "Move Window Right": {
     "de": "Nach rechts verschieben",
     "es": "Mover a la derecha",
     "fr": "Déplacer à droite",

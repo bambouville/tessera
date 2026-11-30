@@ -712,6 +712,7 @@ struct DuoContextPaneTests {
 
 @MainActor @Observable
 private final class DuoContextTestStore: ArtifactsBrowserStore {
+    let browserReading = ArtifactBrowserReadingStore()
     var state: ArtifactsState
     var contents: [String: ArtifactContent] = [:]
     var live = true

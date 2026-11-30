@@ -37,6 +37,10 @@ data class AgentCenterUiState(
     val unavailableSearchHostCount: Int = 0,
     /** A search runs: its rows so far show, with a spinner below them. */
     val searching: Boolean = false,
+    /** Agent Host prompt scans by thread, for the prompt bar; a thread
+     * without one lists the prompts loaded history holds. */
+    val promptIndexes: Map<String, AgentUserPromptIndex> = emptyMap(),
+    val promptScanningThread: String? = null,
     /** A search result the detail opens at, once its transcript holds the record. */
     val searchLanding: AgentSearchLanding? = null,
     /** A thread whose detail opens at its newest page, whatever place its reader kept (a notification opened it). */
@@ -141,7 +145,8 @@ data class AgentSearchResultRow(
  * A match is [marked] for a moment; a reader's own place, read again on
  * another connection, is not.
  */
-data class AgentSearchLanding(val threadKey: String, val recordID: String, val id: Long, val marked: Boolean = true)
+data class AgentSearchLanding(val threadKey: String, val recordID: String, val id: Long, val marked: Boolean = true,
+    val promptAfterLanding: String? = null)
 
 data class AgentTerminalCandidate(
     val key: String,
@@ -186,6 +191,9 @@ data class AgentThreadRow(
     val linesRemoved: String? = null,
     /** Shared Core's Date value projected to Unix milliseconds for display only. */
     val lastActivityMillis: Long? = null,
+    /** Shared Core's activity counter: it moves with each new record, so a
+     * prompt scan runs once per change of the thread. */
+    val lastActivitySequence: String? = null,
     /**
      * How strong the current title is, from shared Core: placeholder, prompt,
      * generated or native/pinned. A row only wants an on-device summary while
@@ -224,7 +232,8 @@ data class AgentHistoryWindow(val version: Long, val atLiveHead: Boolean, val ha
     /** At the live head, with room in Core for another older page without evicting it. */
     val olderPageFits: Boolean = false,
     /** Reads as live, but its newest rows are shown, not retained; see `retainBridgedRows`. */
-    val bridgesToHead: Boolean = false)
+    val bridgesToHead: Boolean = false,
+    val epoch: String? = null)
 
 data class AgentThreadDetail(
     val row: AgentThreadRow,
@@ -240,6 +249,8 @@ data class AgentThreadDetail(
     val provenDirectories: List<String> = emptyList(),
     /** Shared-core grouping metadata, never inferred from rendered text. */
     val toolRuns: List<AgentToolRunDescriptor> = emptyList(),
+    /** Shared Core's prompts among the loaded messages, oldest first, for the prompt bar. */
+    val prompts: List<AgentUserPrompt> = emptyList(),
     /** Shared reducer's oldest loaded continuation, not the last remote response. */
     val cursor: String? = null,
     val outgoingMessages: List<AgentOutgoingMessage> = emptyList(),
@@ -247,11 +258,11 @@ data class AgentThreadDetail(
     val livePreviewHasGap: Boolean = false,
     val window: AgentHistoryWindow? = null,
     /**
-     * Shared Core's attention epoch: it moves only when the thread enters
-     * needsYou or unreadCompletion, so one entry alerts once however often
-     * `deliveryGeneration` moves. 0 when Core reported none.
+     * Shared Core's attention epoch advances on attention transitions and
+     * distinct unread completions. 0 when Core reported none.
      */
     val attentionEpoch: Long = 0,
+    val attentionReason: String = "finished",
     /** Content-free completion identities (hook source time and PID) to persist. */
     val unreadCompletionKey: String? = null,
     val acknowledgedCompletionKey: String? = null,
@@ -265,7 +276,8 @@ data class AgentThreadDetail(
  * same key, so it neither re-notifies nor re-alerts.
  */
 internal fun AgentThreadDetail.attentionDeliveryKey(): String? =
-    if (attentionEpoch > 0) "${row.key}:${row.attention}:e$attentionEpoch"
+    if (row.attention == "unreadCompletion" && unreadCompletionKey != null) "${row.key}:${row.attention}:$attentionReason:$unreadCompletionKey"
+    else if (attentionEpoch > 0) "${row.key}:${row.attention}:e$attentionEpoch"
     else deliveryGeneration.takeIf { it > 0 }?.let { "${row.key}:${row.attention}:g$it" }
 
 /** Stable live carrier identity for root navigation; no terminal object crosses this boundary. */
@@ -309,13 +321,22 @@ data class AgentBlock(
     /** Structured edit fields, kept separate from the bounded card preview. */
     val path: String? = null,
     val diff: String? = null,
+    val command: String? = null,
+    val output: String? = null,
+    val exitCode: Int? = null,
+    val outputTruncated: Boolean = false,
+    /** An answered dialog's questions and choices (kind "answeredQuestions"). */
+    val answers: List<AgentAnsweredQuestion> = emptyList(),
 )
 
-internal fun AgentBlock.artifactChange(hostId: String, sessionHint: String? = null): ArtifactOpenRequest.Change? {
+/** One question of an agent's own dialog and what the person chose; Shared Core parses both providers' records. */
+data class AgentAnsweredQuestion(val header: String?, val question: String, val answer: String?, val note: String?)
+
+internal fun AgentBlock.artifactChange(hostId: String, sessionHint: String? = null, directory: String? = null): ArtifactOpenRequest.Change? {
     if (hostId.isBlank() || kind.lowercase(Locale.ROOT) !in setOf("edit", "change", "diff")) return null
     val path = path?.takeIf(String::isNotBlank) ?: return null
     val diff = diff?.takeIf(String::isNotBlank) ?: return null
-    return ArtifactOpenRequest.Change(hostId, path, diff, title.ifBlank { path }, ArtifactOpenOrigin.AgentEdit, sessionHint)
+    return ArtifactOpenRequest.Change(hostId, if (!path.startsWith('/') && directory?.startsWith('/') == true) "$directory/$path" else path, diff, title.ifBlank { path }, ArtifactOpenOrigin.AgentEdit, sessionHint)
 }
 
 data class AgentPrompt(
@@ -393,14 +414,16 @@ internal object AgentPresentation {
                 AgentHistoryWindow(window.number("version")?.toLongOrNull() ?: 0,
                     window.bool("atLiveHead") == true, window.bool("hasNewer") == true,
                     window.string("after"), window.string("transition") ?: "bootstrap", window.bool("retainsOutgoing") == true,
-                    window.bool("olderPageFits") == true, window.bool("bridgesToHead") == true)
+                    window.bool("olderPageFits") == true, window.bool("bridgesToHead") == true, window.string("epoch"))
             },
             deliveryGeneration = thread.number("deliveryGeneration")?.toLongOrNull() ?: 0,
             attentionEpoch = thread.number("attentionEpoch")?.toLongOrNull() ?: 0,
+            attentionReason = thread.string("attentionReason") ?: "finished",
             unreadCompletionKey = thread.string("unreadCompletionKey"),
             acknowledgedCompletionKey = thread.string("acknowledgedCompletionKey"),
             prompt = prompt(thread.array("messages")),
             toolRuns = agentToolRunDescriptors(snapshot.payload.array("toolRuns")),
+            prompts = agentUserPrompts(snapshot.payload.array("prompts")),
             livePreview = thread.obj("livePreview")?.string("text"),
             livePreviewHasGap = thread.obj("livePreview")?.bool("hasGap") ?: false,
             outgoingMessages = thread.array("outgoingMessages").orEmpty().mapNotNull { value ->
@@ -471,6 +494,7 @@ internal object AgentPresentation {
             linesAdded = summary.obj("cost")?.number("linesAdded"),
             linesRemoved = summary.obj("cost")?.number("linesRemoved"),
             lastActivityMillis = summary.agentABIDateMillis("lastActivity"),
+            lastActivitySequence = summary.number("lastActivitySequence"),
             titleProvenance = summary.titleProvenanceName(),
             titleSeed = summary.string("titleSeed"),
             livePromptWatch = summary.bool("livePromptWatch") == true,
@@ -569,6 +593,7 @@ internal object AgentPresentation {
             recordID = value?.string("id") ?: value?.string("recordID"),
             path = value?.string("path"),
             diff = diff,
+            displayTimeMillis = value?.agentABIDateMillis("editedAt"),
         )
     }
 
@@ -605,10 +630,25 @@ internal object AgentPresentation {
             role = role,
             path = edit?.string("path"),
             diff = edit?.string("diff"),
+            command = if (semanticKind == "shellCommand") (payload as? SharedAgentValue.ObjectValue)?.string("command") else null,
+            output = if (semanticKind == "shellCommand") (payload as? SharedAgentValue.ObjectValue)?.string("output") else null,
+            exitCode = if (semanticKind == "shellCommand") (payload as? SharedAgentValue.ObjectValue)?.number("exitCode")?.toIntOrNull() else null,
+            outputTruncated = semanticKind == "shellCommand" && (payload as? SharedAgentValue.ObjectValue)?.bool("outputTruncated") == true,
+            answers = if (semanticKind == "answeredQuestions") answeredQuestions(payload) else emptyList(),
         )
     }
 
     private data class RenderedBlock(val title: String, val body: String)
+
+    private fun answeredQuestions(payload: SharedAgentValue?): List<AgentAnsweredQuestion> =
+        (payload as? SharedAgentValue.ArrayValue)?.values.orEmpty().take(64).mapNotNull { value ->
+            val item = value as? SharedAgentValue.ObjectValue ?: return@mapNotNull null
+            val question = item.string("question") ?: return@mapNotNull null
+            val answer = item.string("answer")?.take(4_096)
+            val note = item.string("note")?.take(4_096)
+            if (answer == null && note == null) null
+            else AgentAnsweredQuestion(item.string("header")?.take(256), question.take(2_048), answer, note)
+        }
 
     private fun renderSemanticBlock(kind: String, payload: SharedAgentValue?): RenderedBlock {
         val objectValue = payload as? SharedAgentValue.ObjectValue
@@ -616,6 +656,7 @@ internal object AgentPresentation {
         fun labeled(title: String, detail: String?): RenderedBlock = RenderedBlock(title, detail.orEmpty())
         return when (kind) {
             "text" -> labeled("", text("text", "content", "_0"))
+            "shellCommand" -> labeled("shell command", listOfNotNull(objectValue?.string("command"), objectValue?.string("output")).joinToString("\n"))
             "thinking" -> labeled("thinking", text("text", "content", "_0"))
             "toolCall" -> {
                 val name = objectValue?.firstString("name") ?: "tool"
@@ -630,6 +671,9 @@ internal object AgentPresentation {
                 labeled(path, objectValue?.firstString("diff", "preview").orEmpty())
             }
             "permission", "question" -> labeled(kind, text("title", "text", "_0"))
+            "answeredQuestions" -> labeled("answered", answeredQuestions(payload).joinToString("\n\n") { item ->
+                listOfNotNull(item.question, item.answer, item.note).joinToString("\n")
+            })
             "queuedMessage" -> labeled("queued message", text("text", "content", "_0"))
             "workflow" -> labeled("workflow", text("title", "text", "_0"))
             "subagent" -> {
@@ -725,8 +769,8 @@ internal const val AGENT_ATTACHMENT_PLACEHOLDER_TITLE = "attachment"
 private const val MAX_AGENT_BLOCK_BODY_CHARS = 16_384
 private val AGENT_MESSAGE_ROLES = setOf("user", "assistant", "system", "tool", "unknown")
 internal val AGENT_BLOCK_KINDS = setOf(
-    "text", "thinking", "toolCall", "toolResult", "edit", "permission", "question", "queuedMessage",
-    "workflow", "subagent", "systemEvent", "compactSummary", "completion", "attachment", "actionPrompt", "workflowTasks",
+    "text", "thinking", "toolCall", "toolResult", "edit", "permission", "question", "answeredQuestions", "queuedMessage",
+    "workflow", "subagent", "systemEvent", "compactSummary", "shellCommand", "completion", "attachment", "actionPrompt", "workflowTasks",
     "subagentGroup", "unknown",
 )
 
@@ -763,7 +807,7 @@ internal fun SharedAgentValue.ObjectValue.bool(name: String): Boolean? =
 /**
  * `AgentRuntimeABI` uses JSONEncoder's Date representation, whose numeric
  * value is seconds from Apple's 2001 reference date.  Convert it once at the
- * display boundary; it is never an identity, ordering, or action value.
+ * presentation boundary so transcript and change-list edits compare alike.
  */
 internal fun SharedAgentValue.ObjectValue.agentABIDateMillis(name: String): Long? {
     val seconds = number(name)?.toDoubleOrNull() ?: return null
@@ -794,4 +838,30 @@ private const val MAX_AGENT_DISPLAY_TIME_MILLIS = 7_258_118_400_000.0 // 2200-01
 internal fun AgentTerminalCandidate.endpointBindingOrNull(): AgentEndpointBinding? {
     val encoded = binding?.toJson() ?: return null
     return JSONObject().put("binding", encoded).put("threadID", JSONObject().put("hostID", hostID)).endpointBindingOrNull()
+}
+
+/** Only an exact outgoing lease and a shared-core accepted status prove admission. */
+fun documentReviewOutgoingAccepted(outgoingId: String?, message: AgentOutgoingMessage): Boolean =
+    outgoingId != null && message.id.equals(outgoingId, ignoreCase = true) &&
+        message.status in setOf("awaitingReceipt", "observed")
+
+/** Mirrors AgentTextInsertion.shellCommand; presentation has no synchronous ABI call. */
+internal fun agentShellCommand(provider: String, text: String): String? {
+    if (provider != "claude" && provider != "codex") return null
+    // Unicode White_Space, matching Swift Character.isWhitespace (Java's
+    // whitespace also admits U+001C–U+001F and omits U+0085).
+    val draft = text.dropWhile { when (it.code) {
+        in 0x09..0x0D, 0x20, 0x85, 0xA0, 0x1680, in 0x2000..0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000 -> true
+        else -> false
+    } }
+    return if (draft.startsWith("!")) draft.drop(1) else null
+}
+
+internal fun agentOutgoingStatusResource(status: String, provider: String, text: String): Int = when (status) {
+    "sending" -> R.string.agent_center_outgoing_sending
+    "queueing" -> R.string.agent_center_outgoing_queueing
+    "awaitingReceipt" -> if (agentShellCommand(provider, text) != null) R.string.agent_center_running_command
+        else R.string.agent_center_outgoing_awaiting_receipt
+    "sentUnconfirmed" -> R.string.agent_center_outgoing_sent_unconfirmed
+    else -> R.string.agent_center_outgoing_unconfirmed
 }

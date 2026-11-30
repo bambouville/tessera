@@ -478,7 +478,7 @@ final class CrossDevicePairingCoordinator {
                 )
                 let binding = try BootstrapTransactionV1.ownerAuthorizationBinding(for: approved)
                 let approvedAt = try await self.adapters.freshOwnerApproval(
-                    String(localized: "Approve setup transfer to this paired device")
+                    String(localized: "Approve Setup Transfer to This Paired Device")
                 )
                 try Task.checkCancellation()
                 guard self.isCurrent(lifecycle, runtime: runtime) else { return }

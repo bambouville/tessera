@@ -17,11 +17,13 @@ grid on iPad. Do not
 infer portrait orientation for any other case from the original iPad simulator
 framebuffer convention.
 
-For F12 specifically, the implementation intentionally replaces suppressed
-Liquid Glass with a near-black opaque backstop over a dark terminal. That black
-card is a pass condition when the card shape and its rows remain visible. Fail
-only if the colorful HARNESS stripes show through the card, the card/rows
-disappear, or settled geometry/tone fails to recover. Ignore the UI-test
+For F12 specifically, the Files panel is a dense frosted card (a near-solid
+panel-colour wash over frost), and the implementation intentionally backs the
+suppressed frost with an opaque backstop in the solid panel colour. That
+backed card is a pass condition when the card shape and its rows remain
+visible. Fail only if the colorful HARNESS stripes show through the card (a
+faint blur at the normal endpoints is expected), the card/rows disappear, or
+settled geometry/tone fails to recover. Ignore the UI-test
 runner's orientation transition before the `before-long-press` marker and
 normal whole-screen context-menu dimming. Compare `before-event-frame.png`
 with `post-dismiss-settled-frame.png`; both come from the same uninterrupted

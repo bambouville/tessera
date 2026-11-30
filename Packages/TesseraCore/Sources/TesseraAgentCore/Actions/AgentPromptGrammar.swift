@@ -258,20 +258,140 @@ public enum AgentPromptGrammar {
     /// lets an answer to that prompt verify the screen it writes to.
     public static func observe(_ request: AgentPromptObservationRequest,
                                allowingCroppedTop: Bool = false) -> AgentPromptObservationResult? {
-        let rows = screenRows(request.visibleText)
         switch request.providerID {
         case .claude:
-            return AgentPromptScreens.claude(rows, styled: request.visibleText, allowsCroppedTop: allowingCroppedTop)
-                ?? legacyObserve(request)
+            // Codable requests can arrive through the ABI without using init.
+            guard !request.visibleText.isEmpty, request.visibleText.utf8.count <= 16_384,
+                  request.currentCursorLine.map({ $0.utf8.count <= 2_048 }) ?? true else { return nil }
+            let plain = withoutEscapes(request.visibleText)
+            let captured = plain.components(separatedBy: "\n")
+            // A Claude dialog replaces the composer, so a screen with a rule
+            // crossing the divider holds no dialog to read: keep it whole.
+            let sidebar = ClaudeDiffSidebar(rows: captured).flatMap { $0.hasCrossingRule ? nil : $0 }
+            let text = sidebar?.removing(from: captured).joined(separator: "\n") ?? plain
+            let line = request.currentCursorLine.map { withoutEscapes($0) }
+            guard let sidebar else {
+                return observeClaude(text, cursor: line, styled: request.visibleText, allowingCroppedTop: allowingCroppedTop)
+            }
+            // The legacy cursor reader scans down from a blocking row. Keep it
+            // above Claude's composer, and only for a cursor on a cut row, so a
+            // cut transcript row can never pair with a draft's numbered lines.
+            let cursor = line.flatMap { sidebar.cuts(cursorLine: $0, in: captured, at: nil)
+                ? sidebar.removing(from: $0, matching: captured) : nil }
+            let legacyText = captured.indices.prefix(sidebar.composerStart)
+                .map { index in sidebar.rowLimits[index].map { limit in String(captured[index].unicodeScalars.prefix(limit)) } ?? captured[index] }
+                .joined(separator: "\n")
+            return observeClaude(text, cursor: cursor, styled: request.visibleText, styledRowLimits: sidebar.rowLimits,
+                                 allowingCroppedTop: allowingCroppedTop, legacyText: legacyText)
         case .codex:
+            let rows = screenRows(request.visibleText)
             return AgentPromptScreens.codexRequestUserInput(rows)
                 ?? AgentPromptScreens.codexAsyncPanel(rows)
                 ?? AgentPromptScreens.codexDeferred(rows)
-                ?? legacyObserve(request)
-        case .kimi: return AgentPromptScreens.kimi(rows)
+                ?? legacyObserve(provider: .codex, visibleText: request.visibleText, currentCursorLine: request.currentCursorLine)
+        case .kimi: return AgentPromptScreens.kimi(screenRows(request.visibleText))
         default: return nil
         }
     }
+
+    /// Reads Claude's transcript after the caller has separated any sidebar.
+    static func observeClaude(_ text: String, cursor: String?, styled: String? = nil, styledRowLimits: [Int?]? = nil,
+                              allowingCroppedTop: Bool = false, legacyText: String? = nil) -> AgentPromptObservationResult? {
+        AgentPromptScreens.claude(screenRows(text), styled: styled, styledRowLimits: styledRowLimits,
+                                  allowsCroppedTop: allowingCroppedTop)
+            ?? legacyObserve(provider: .claude, visibleText: legacyText ?? text, currentCursorLine: cursor)
+    }
+
+    /// Above a retained composer, a numbered row needs its own dialog header
+    /// or controls. A transcript row breaks the association in either direction.
+    /// Below the draft, a partial header or full key hint can be the first
+    /// visible evidence of a panel during redraw.
+    static func hasClaudeDialogEvidence(in rows: ArraySlice<String>, allowPartial: Bool) -> Bool {
+        var pendingHeader: String?
+        var hasOptions = false
+        for index in rows.indices {
+            let raw = rows[index]
+            let row = AgentPromptScreens.trimmed(raw)
+            if let first = row.first, "⎿●⏺".contains(first) {
+                pendingHeader = nil
+                hasOptions = false
+                continue
+            }
+            if isClaudeNumberedOption(row) {
+                if pendingHeader != nil || (hasOptions && row.lowercased().hasSuffix(" no (esc)")) { return true }
+                hasOptions = true
+                continue
+            }
+            if isClaudeDialogHeader(row) {
+                if allowPartial { return true }
+                pendingHeader = row
+                hasOptions = false
+                continue
+            }
+            if row.hasPrefix("─"), AgentPromptScreens.isRule(row) {
+                pendingHeader = nil
+                continue // An inner rule can separate the options from their controls.
+            }
+            if row.isEmpty || row == "Next" { continue }
+            if allowPartial || hasOptions {
+                let next = index + 1 < rows.endIndex ? AgentPromptScreens.trimmed(rows[index + 1]) : ""
+                if hasClaudeDialogHint(startingIn: row, then: next) ||
+                    (hasOptions && claudeShortDialogHint.firstMatch(in: row, range: NSRange(row.startIndex..., in: row)) != nil) {
+                    return true
+                }
+            }
+            if !raw.hasPrefix("    ") { hasOptions = false }
+            let startsPrompt = row.first == "❯" && (row.dropFirst().first?.isWhitespace ?? true)
+            // A complete question expects options next. An unfinished
+            // question or tab title can still have a line of prompt text.
+            if startsPrompt || pendingHeader?.hasSuffix("?") == true { pendingHeader = nil }
+        }
+        return false
+    }
+
+    private static func isClaudeDialogHeader(_ row: String) -> Bool {
+        let header = row.hasPrefix("│ ") ? AgentPromptScreens.trimmed(String(row.dropFirst())) : row
+        let lower = header.lowercased()
+        return lower.hasPrefix("do you want to ") || lower.hasPrefix("would you like to ") ||
+            lower == "exit plan mode?" || isClaudeSafetyCheckTitle(lower) ||
+            lower == "review your answers" || lower == "ready to submit your answers?" ||
+            header.contains("☐") || header.contains("☒")
+    }
+
+    static func isClaudeSafetyCheckTitle(_ row: String) -> Bool {
+        let lower = row.lowercased()
+        return lower == "quick safety check:" || lower == "quick safety check"
+    }
+
+    private static func isClaudeNumberedOption(_ row: String) -> Bool {
+        let option = row.first.map { "❯›".contains($0) } == true ? row.dropFirst().drop(while: \.isWhitespace) : row[...]
+        let digits = option.prefix { $0.isASCII && $0.isNumber }
+        let suffix = option.dropFirst(digits.count)
+        return !digits.isEmpty && suffix.first == "." && (suffix.dropFirst().first?.isWhitespace ?? true)
+    }
+
+    private static func hasClaudeDialogHint(startingIn row: String, then next: String) -> Bool {
+        let pair = row + "\n" + next
+        guard let match = claudeDialogHint.firstMatch(in: pair, range: NSRange(pair.startIndex..., in: pair)) else { return false }
+        return match.range.location < row.utf16.count
+    }
+
+    private static let claudeDialogHint: NSRegularExpression = {
+        let gap = #"(?:\h+|\h*\n\h*)"#
+        let hints = [
+            "enter\(gap)to\(gap)select",
+            "esc\(gap)to\(gap)(?:cancel|exit)",
+            "tab\(gap)to\(gap)amend",
+            "(?:(?:↑/↓|tab/arrow keys|arrow keys)\(gap))?to\(gap)navigate"
+        ]
+        return try! NSRegularExpression(
+            pattern: #"(?i)(?:^|·\h*)(?:\#(hints.joined(separator: "|")))\b"#
+        )
+    }()
+
+    private static let claudeShortDialogHint = try! NSRegularExpression(
+        pattern: #"(?i)(?:^|·\h*)(?:↑/↓|tab|\(esc\))(?=\h*(?:$|·))"#
+    )
 
     /// A pane capture as an observation request carries it: no escape
     /// sequences but the cells' backgrounds, and the bottom whole rows within
@@ -318,18 +438,26 @@ public enum AgentPromptGrammar {
     }
 
     /// The text of one row in runs of one background, as `cells` reads them.
-    static func backgroundRuns(_ value: String, row: Int) -> [(text: String, background: String?)] {
+    static func backgroundRuns(_ value: String, row: Int, scalarLimit: Int? = nil) -> [(text: String, background: String?)] {
         var runs: [(text: String, background: String?)] = []
         var current = 0
+        var remaining = scalarLimit
         cells(value) { scalar, background in
             if scalar == "\n" { current += 1; return current <= row }
             guard current == row else { return true }
+            // End the styled row at the same cut as its plain twin. The
+            // original escapes still supply the background of retained cells,
+            // including SGR state carried across rows in a tmux capture.
+            if let count = remaining {
+                guard count > 0 else { return false }
+                remaining = count - 1
+            }
             if let last = runs.last, last.background == background {
                 runs[runs.count - 1].text.unicodeScalars.append(scalar)
             } else {
                 runs.append((String(scalar), background))
             }
-            return true
+            return remaining != 0
         }
         return runs
     }
@@ -443,35 +571,46 @@ public enum AgentPromptGrammar {
                 result.unicodeScalars.append(" ")
             }
         }
-        return clean.components(separatedBy: "\n").map { row in
-            var row = Substring(row)
-            while row.last?.isWhitespace == true { row.removeLast() }
-            return String(row)
-        }
+        return clean.components(separatedBy: "\n").map(trimmingTrailingPadding)
+    }
+
+    static func trimmingTrailingPadding(_ row: String) -> String {
+        guard row.last?.isWhitespace == true else { return row }
+        var trimmed = row[...]
+        while trimmed.last?.isWhitespace == true { trimmed.removeLast() }
+        return String(trimmed)
     }
 
     /// Returns nil unless the *current cursor row* proves that the visible
     /// numbered menu is blocking and actionable. A stale viewport menu cannot
     /// produce a response macro.
-    private static func legacyObserve(_ request: AgentPromptObservationRequest) -> AgentPromptObservationResult? {
-        guard request.providerID == .claude || request.providerID == .codex,
-              let cursor = request.currentCursorLine.map({ withoutEscapes($0) })?.trimmingCharacters(in: .whitespacesAndNewlines),
+    private static func legacyObserve(provider: AgentProviderID, visibleText: String, currentCursorLine: String?) -> AgentPromptObservationResult? {
+        guard let cursor = currentCursorLine.map({ withoutEscapes($0) })?.trimmingCharacters(in: .whitespacesAndNewlines),
               !cursor.isEmpty,
-              cursorOwnsPrompt(cursor, provider: request.providerID)
+              cursorOwnsPrompt(cursor, provider: provider)
         else { return nil }
-        let text = sanitize(request.visibleText)
+        let text = sanitize(visibleText)
+        if provider == .codex {
+            let rows = text.components(separatedBy: .newlines)
+            if let approval = rows.lastIndex(where: isCodexCommandQuestion) {
+                if let command = codexCommandApproval(rows, question: approval, cursor: cursor) { return command }
+                // A malformed approval must not fall through to the loose
+                // option scan. A later, different prompt may own the cursor.
+                if rows.lastIndex(where: { isBlocking($0, provider: .codex) }) == approval { return nil }
+            }
+        }
         let lines = text.split(whereSeparator: \.isNewline).map(String.init)
-        guard let start = lines.lastIndex(where: { isBlocking($0, provider: request.providerID) }) else { return nil }
+        guard let start = lines.lastIndex(where: { isBlocking($0, provider: provider) }) else { return nil }
         let menu = lines[start...]
         var options: [AgentPromptMacroOption] = []
         for line in menu.prefix(16) {
             // A numbered row with an unknown Codex shortcut is not a menu we
             // can safely answer.  In particular, terminal text is never an
             // authority for arbitrary response bytes.
-            if looksLikeOption(line), parseOption(line, provider: request.providerID) == nil {
-                return nil
+            guard let parsed = parseOption(line, provider: provider) else {
+                if looksLikeOption(line) { return nil }
+                continue
             }
-            guard let parsed = parseOption(line, provider: request.providerID) else { continue }
             options.append(parsed)
             if options.count == 9 { break }
         }
@@ -490,9 +629,72 @@ public enum AgentPromptGrammar {
             .joined(separator: "\u{1f}")
         guard !signature.isEmpty else { return nil }
         let header = lines[start].trimmingCharacters(in: .whitespaces)
-        return .init(signature: String(signature.prefix(1_024)), options: options, kind: .permission,
-                     question: looksLikeOption(header) ? nil : header,
-                     detail: preceding.suffix(4).joined(separator: "\n"))
+        return .init(signature: AgentPromptScreens.compact([signature]), options: options, kind: .permission,
+                     question: looksLikeOption(header) ? nil : header, detail: preceding.suffix(4).joined(separator: "\n"))
+    }
+
+    private static func isCodexCommandQuestion(_ row: String) -> Bool {
+        row.trimmingCharacters(in: .whitespaces).lowercased() == "would you like to run the following command?"
+    }
+
+    private static func codexCommandApproval(_ rows: [String], question: Int, cursor: String) -> AgentPromptObservationResult? {
+        let suffix = rows[(question + 1)...]
+        let footer = suffix.lastIndex { $0.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("press enter to confirm") }
+        let beforeFooter = suffix[..<(footer ?? rows.endIndex)]
+        // The final numbered block starts at 1. Command lines above it can
+        // themselves look like options, or even contain a numbered list.
+        guard let last = beforeFooter.lastIndex(where: looksLikeOption) else { return nil }
+        func optionColumn(_ row: String) -> Int { row.prefix { !$0.isNumber }.count }
+        let column = optionColumn(rows[last])
+        guard let start = beforeFooter.lastIndex(where: {
+            looksLikeOption($0) && optionColumn($0) == column && parseOption($0, provider: .codex)?.id == "1"
+        }) else { return nil }
+        let menu = rows[start...last].filter { looksLikeOption($0) && optionColumn($0) == column }
+        let header = rows[question].trimmingCharacters(in: .whitespaces)
+        guard cursor == header || menu.contains(where: { $0.trimmingCharacters(in: .whitespaces) == cursor })
+            || footer.map({ rows[$0].trimmingCharacters(in: .whitespaces) == cursor }) == true else { return nil }
+        // On a narrow pane Codex wraps a long option onto rows indented to its
+        // label, such as "with `npm test -- billing` (p)" under "2. Yes, and
+        // don't ask again for commands that start". Those rows finish the
+        // label and carry the shortcut, so a wrapped menu answers with the
+        // same key as a wide one.
+        var labels: [String] = []
+        var continuing = false
+        for row in rows[start..<(footer ?? rows.endIndex)] {
+            let text = row.trimmingCharacters(in: .whitespaces)
+            if looksLikeOption(row), optionColumn(row) == column {
+                labels.append(row)
+                continuing = true
+            } else if continuing, !text.isEmpty, !looksLikeOption(row), row.prefix(while: { $0 == " " }).count >= column + 3 {
+                // Codex wraps at a space and leaves it at the end of the row.
+                let head = labels[labels.count - 1]
+                labels[labels.count - 1] = String(head.reversed().drop { $0 == " " }.reversed()) + " " + text
+            } else {
+                continuing = false
+            }
+        }
+        guard labels.count == menu.count else { return nil }
+        var options: [AgentPromptMacroOption] = []
+        for line in labels {
+            guard let option = parseOption(line, provider: .codex), option.id == String(options.count + 1) else { return nil }
+            options.append(option)
+        }
+        let asked = rows[(question + 1)..<start].map { $0.trimmingCharacters(in: .whitespaces) }
+        let content = asked.drop(while: \.isEmpty)
+        let request = content.first?.lowercased().hasPrefix("environment:") == true ? content.dropFirst() : content
+        let command = request.firstIndex { $0.hasPrefix("$ ") } ?? request.endIndex
+        let commandRows = request[command...].reversed().drop(while: \.isEmpty).reversed()
+        let detailRows = request[..<command].filter { !$0.isEmpty } + commandRows
+        let preview = (detailRows.prefix(12) + (detailRows.count > 12 ? ["…"] : [])).joined(separator: "\n")
+        let detail = preview.count > 8_192 ? String(preview.prefix(8_191)) + "…" : preview
+        let stableMenu = rows[start..<(footer ?? rows.endIndex)].map {
+            selectionNeutralLine($0).trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }
+        let signature = ([header] + detailRows + stableMenu).joined(separator: "\u{1f}")
+        // Keep the tail of a long request in the verified prompt identity.
+        let identity = AgentPromptScreens.compact([signature])
+        return .init(signature: identity, options: options, kind: .permission,
+                     question: header, detail: detail)
     }
 
     private static func sanitize(_ value: String) -> String {
@@ -505,7 +707,7 @@ public enum AgentPromptGrammar {
         switch provider {
         case .claude: return lower == "quick safety check:" || lower == "do you want to proceed?"
         case .codex:
-            return lower == "would you like to run the following command?" ||
+            return isCodexCommandQuestion(line) ||
                 lower.contains("do you trust the contents of this directory") ||
                 lower == "approaching rate limits" ||
                 lower.range(of: #"^[›❯>]?\s*1\.\s*yes,\s+(implement (this|the) plan|start implementing)\b"#, options: .regularExpression) != nil
@@ -517,12 +719,26 @@ public enum AgentPromptGrammar {
     }
     private static func parseOption(_ line: String, provider: AgentProviderID) -> AgentPromptMacroOption? {
         guard let regex = try? NSRegularExpression(pattern: #"^\s*([›❯>]?)\s*(\d+)\.\s+(.+?)(?:\s+\(([^()]*)\))?\s*$"#),
-              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-              let indexRange = Range(match.range(at: 2), in: line), let labelRange = Range(match.range(at: 3), in: line) else { return nil }
-        let index = String(line[indexRange]); let shortcutRange = match.range(at: 4)
-        let shortcut = shortcutRange.location == NSNotFound ? "" : String(line[Range(shortcutRange, in: line)!]).lowercased()
+              let match = regex.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) else { return nil }
+        // Regex groups are UTF-16 offsets and may cut a composed character,
+        // such as a combining accent immediately after an opening parenthesis.
+        func capture(_ group: Int) -> Substring? {
+            guard let range = Range(match.range(at: group), in: line),
+                  range.lowerBound == line.endIndex || line.indices.contains(range.lowerBound),
+                  range.upperBound == line.endIndex || line.indices.contains(range.upperBound) else { return nil }
+            return line[range]
+        }
+        guard let indexText = capture(2), let labelText = capture(3) else { return nil }
+        let index = String(indexText)
+        let shortcut: String
+        if match.range(at: 4).location == NSNotFound {
+            shortcut = ""
+        } else {
+            guard let captured = capture(4) else { return nil }
+            shortcut = captured.lowercased()
+        }
         guard let macro = responseMacro(provider: provider, index: index, shortcut: shortcut) else { return nil }
-        var label = String(line[labelRange]).trimmingCharacters(in: .whitespaces)
+        var label = labelText.trimmingCharacters(in: .whitespaces)
         if !shortcut.isEmpty, label.lowercased().hasSuffix("(\(shortcut))") {
             label = String(label.dropLast(shortcut.count + 2)).trimmingCharacters(in: .whitespaces)
         }
@@ -545,8 +761,8 @@ public enum AgentPromptGrammar {
         }
     }
 
-    private static func looksLikeOption(_ line: String) -> Bool {
-        line.range(of: #"^\s*[›❯>]?\s*\d+\.\s+"#, options: .regularExpression) != nil
+    static func looksLikeOption(_ line: String) -> Bool {
+        line.range(of: #"^\s*(?:[›❯>]\s*)?\d+\.\s+"#, options: .regularExpression) != nil
     }
     /// Keep this mapping literal: it is the complete set of bytes that a
     /// visible Codex menu may cause this parser to emit.

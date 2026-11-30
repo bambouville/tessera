@@ -905,6 +905,7 @@ private struct MarkdownPreview: View {
     /// Inside an artifacts tab: the tab owns the chrome, and a replaced
     /// cached copy must be read again even if its modification date held.
     @Environment(\.artifactDocumentEmbedded) private var artifactEmbedded
+    @Environment(\.artifactReadingPlace) private var artifactReadingPlace
 
     private var title: String {
         displayTitle ?? fileURL.lastPathComponent
@@ -924,7 +925,7 @@ private struct MarkdownPreview: View {
                 .navigationTitle(title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button(action: onToggleMode) {
                             Image(systemName: mode.toggleSymbolName)
                         }
@@ -938,8 +939,8 @@ private struct MarkdownPreview: View {
                         }
                         .accessibilityLabel("Share \(title)")
                     }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done", action: onDone)
+                    ToolbarItem(placement: .cancellationAction) {
+                        SheetCloseButton(action: onDone).accessibilityIdentifier("markdown-preview-close")
                     }
                 }
         }
@@ -994,7 +995,7 @@ private struct MarkdownPreview: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .failed(let message):
             ContentUnavailableView(
-                "Unable to Render Markdown",
+                "Unable to render Markdown",
                 systemImage: "doc.text",
                 description: Text(message)
             )
@@ -1016,11 +1017,13 @@ private struct MarkdownPreview: View {
                 }
             }
             .modifier(MarkdownScrollProbeAttachment())
+            .preventHiddenStatusBarScrollToTop(isEnabled: artifactEmbedded)
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, 20)
             .padding(.vertical, 24)
         }
+        .artifactReadingScroll(artifactEmbedded ? artifactReadingPlace : nil)
         .background(Color(uiColor: .systemBackground))
         .modifier(MarkdownTextSelection())
     }
@@ -1037,10 +1040,12 @@ private struct MarkdownPreview: View {
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
+                .preventHiddenStatusBarScrollToTop(isEnabled: artifactEmbedded)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(FilesScrollProbe(surface: .markdownPreview))
+        .artifactReadingScroll(artifactEmbedded ? artifactReadingPlace : nil)
         .background(Color(uiColor: .systemBackground))
         .modifier(MarkdownTextSelection())
     }
@@ -1078,6 +1083,7 @@ private struct MarkdownTextSelection: ViewModifier {
 private struct MarkdownBlockView: View {
     let block: MarkdownDocument.Block
     let images: [String: URL]
+    @Environment(\.artifactDocumentEmbedded) private var artifactEmbedded
 
     /// The frame sampler charges a slow frame to the shapes it realized, so
     /// the block has to say which shape it is.
@@ -1146,6 +1152,7 @@ private struct MarkdownBlockView: View {
                         .font(.system(.body, design: .monospaced))
                         .fixedSize(horizontal: true, vertical: true)
                         .padding(12)
+                        .preventHiddenStatusBarScrollToTop(isEnabled: artifactEmbedded)
                 }
                 .background(.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             }
@@ -1182,6 +1189,7 @@ private struct MarkdownBlockView: View {
                 }
             }
             .padding(.vertical, 2)
+            .preventHiddenStatusBarScrollToTop(isEnabled: artifactEmbedded)
         }
     }
 

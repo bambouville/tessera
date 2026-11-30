@@ -108,11 +108,11 @@ final class TerminalDropTargetTests: XCTestCase {
     }
 
     func testHighlightCopyNamesTheShippedFileActionAndTheTextLineCount() {
-        XCTAssertEqual(TerminalDropPreview.text(lines: nil).message, String(localized: "drop to paste"))
+        XCTAssertEqual(TerminalDropPreview.text(lines: nil).message, String(localized: "Drop to paste"))
         let lines = TerminalDropPayload.lineCount(in: "one\r\ntwo\n")
         XCTAssertEqual(TerminalDropPreview.text(lines: lines).message,
-                       String(localized: "drop to paste · \(lines) lines"))
-        XCTAssertEqual(TerminalDropPreview.files.message, String(localized: "Upload & paste path"))
+                       String(localized: "Drop to paste · \(lines) lines"))
+        XCTAssertEqual(TerminalDropPreview.files.message, String(localized: "Upload & Paste Path"))
     }
 
     func testUnclaimedStagingDeletesOnlyItsOwnCopy() throws {

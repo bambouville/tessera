@@ -28,7 +28,8 @@ import kotlinx.coroutines.launch
 class AgentSessionViewModel(application: Application) : AndroidViewModel(application) {
     private val metadata = AndroidAgentMetadataRepository(application)
     private val preferences = AndroidAppPreferences(application)
-    private val agentNotificationsEnabled = MutableStateFlow(false)
+    private val agentNotificationPreferences = MutableStateFlow(com.bambouville.tessera.data.AppPreferences(agentCenterNotificationsEnabled = false))
+    internal val notificationPermissionRequest = AgentNotificationPermissionRequestState(viewModelScope)
     val sessions = LiveAgentSessionRegistry()
     val coordinator = AndroidAgentSessionCoordinator(sessions)
     val integration = AgentSessionIntegrationCoordinator(
@@ -43,7 +44,7 @@ class AgentSessionViewModel(application: Application) : AndroidViewModel(applica
         viewPreferences = AndroidAgentCenterViewPreferences(application),
         scope = viewModelScope,
         sessionIntegration = integration,
-        attentionNotifier = AndroidAgentAttentionNotifier(application, metadata) { agentNotificationsEnabled.value },
+        attentionNotifier = AndroidAgentAttentionNotifier(application, metadata) { agentNotificationPreferences.value },
         diagnostics = DiagnosticLogStore(application)::record,
         deviceMemory = application.getSystemService(ActivityManager::class.java)?.let { manager ->
             val info = ActivityManager.MemoryInfo().also(manager::getMemoryInfo)
@@ -63,7 +64,7 @@ class AgentSessionViewModel(application: Application) : AndroidViewModel(applica
         application.getSystemService(ActivityManager::class.java)?.let { SharedAgentMarkdown.configureCache(it.memoryClass) }
         application.registerComponentCallbacks(memoryCallbacks)
         viewModelScope.launch {
-            preferences.values.collect { agentNotificationsEnabled.value = it.agentCenterNotificationsEnabled }
+            preferences.values.collect { agentNotificationPreferences.value = it }
         }
         // Attention discovery is app/session scoped. Opening the Agents tab
         // controls presentation demand, not whether live lifecycle events exist.

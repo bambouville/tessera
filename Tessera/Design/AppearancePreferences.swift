@@ -9,11 +9,11 @@ enum AppearanceModeOption: String {
     var displayName: LocalizedStringResource {
         switch self {
         case .system: return LocalizedStringResource(
-            "system", comment: "Appearance mode: follow the system setting")
+            "System", comment: "Appearance mode: follow the system setting")
         case .dark:   return LocalizedStringResource(
-            "dark", comment: "Appearance mode")
+            "Dark", comment: "Appearance mode")
         case .light:  return LocalizedStringResource(
-            "light", comment: "Appearance mode")
+            "Light", comment: "Appearance mode")
         }
     }
 }
@@ -28,11 +28,11 @@ enum CursorStyleOption: String, CaseIterable {
     var displayName: LocalizedStringResource {
         switch self {
         case .block:     return LocalizedStringResource(
-            "block", comment: "Terminal cursor shape: a filled block")
+            "Block", comment: "Terminal cursor shape: a filled block")
         case .bar:       return LocalizedStringResource(
-            "bar", comment: "Terminal cursor shape: a vertical bar")
+            "Bar", comment: "Terminal cursor shape: a vertical bar")
         case .underline: return LocalizedStringResource(
-            "underline", comment: "Terminal cursor shape: an underline")
+            "Underline", comment: "Terminal cursor shape: an underline")
         }
     }
 }
@@ -125,7 +125,10 @@ final class AppearancePreferences {
     /// iPadOS 26+, else Frosted) and only persists once the user picks explicitly,
     /// so an un-set preference tracks the OS across upgrades. See `ChromeMaterial`.
     var chromeMaterial: ChromeMaterial = ChromeMaterial.highestSupported {
-        didSet { UserDefaults.standard.set(chromeMaterial.rawValue, forKey: "tessera.pref.chromeMaterial") }
+        didSet {
+            UserDefaults.standard.set(chromeMaterial.rawValue, forKey: "tessera.pref.chromeMaterial")
+            ChromeMaterial.controlsDefault = chromeMaterial
+        }
     }
 
     // MARK: - Terminal (M4 §settings.terminal)
@@ -416,7 +419,12 @@ final class AppearancePreferences {
         didSet { UserDefaults.standard.set(programStatusEnabled, forKey: "tessera.pref.programStatusEnabled") }
     }
 
-    // MARK: - Experimental
+    // MARK: - Agents
+    /// Local OS-prompt receipt; never copied with setup.
+    @MainActor var agentNotificationPermissionAutoAsked: Bool {
+        AgentNotificationPermissionReceipt().alreadyAutoAsked
+    }
+
     /// Precise provider lifecycle notifications. Kept independent from the
     /// terminal BEL channel because an arbitrary shell bell is not evidence
     /// that an agent finished or needs input.
@@ -435,9 +443,23 @@ final class AppearancePreferences {
         }
     }
 
+    var agentCenterNotifyInputEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(agentCenterNotifyInputEnabled, forKey: "tessera.pref.agentCenterNotifyInputEnabled") }
+    }
+    var agentCenterNotifyFinishedEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(agentCenterNotifyFinishedEnabled, forKey: "tessera.pref.agentCenterNotifyFinishedEnabled") }
+    }
+    var agentCenterNotifyFailedEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(agentCenterNotifyFailedEnabled, forKey: "tessera.pref.agentCenterNotifyFailedEnabled") }
+    }
+    var agentCenterNotifyDetailsEnabled: Bool = true {
+        didSet { UserDefaults.standard.set(agentCenterNotifyDetailsEnabled, forKey: "tessera.pref.agentCenterNotifyDetailsEnabled") }
+    }
+
     /// Master gate for Agent Center discovery, lifecycle processing, UI, and
-    /// shortcuts. Off by default while the feature is still baking.
-    var agentCenterEnabled: Bool = false {
+    /// shortcuts. On unless the user turned it off: an explicit choice is
+    /// stored and kept, so only people who never touched it follow this.
+    var agentCenterEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(
                 agentCenterEnabled,
@@ -570,6 +592,16 @@ final class AppearancePreferences {
            let v = ChromeMaterial(rawValue: raw) {
             chromeMaterial = v.isAvailable ? v : .highestSupported
         }
+        #if DEBUG
+        // Disposable visual fixtures use launchEnvironment / SIMCTL_CHILD,
+        // never a live defaults write (cfprefsd caches booted preferences).
+        if let raw = ProcessInfo.processInfo.environment["TESSERA_DEBUG_CHROME_MATERIAL"],
+           let material = ChromeMaterial(rawValue: raw) {
+            chromeMaterial = material.resolved
+        }
+        #endif
+        // `didSet` does not run during init.
+        ChromeMaterial.controlsDefault = chromeMaterial
 
         if let raw = ud.string(forKey: "tessera.pref.cursorStyle"),
            let v = CursorStyleOption(rawValue: raw) { cursorStyle = v }
@@ -683,6 +715,18 @@ final class AppearancePreferences {
             programStatusEnabled = ud.bool(forKey: "tessera.pref.programStatusEnabled")
         }
 
+        if ud.object(forKey: "tessera.pref.agentCenterNotifyInputEnabled") != nil {
+            agentCenterNotifyInputEnabled = ud.bool(forKey: "tessera.pref.agentCenterNotifyInputEnabled")
+        }
+        if ud.object(forKey: "tessera.pref.agentCenterNotifyFinishedEnabled") != nil {
+            agentCenterNotifyFinishedEnabled = ud.bool(forKey: "tessera.pref.agentCenterNotifyFinishedEnabled")
+        }
+        if ud.object(forKey: "tessera.pref.agentCenterNotifyFailedEnabled") != nil {
+            agentCenterNotifyFailedEnabled = ud.bool(forKey: "tessera.pref.agentCenterNotifyFailedEnabled")
+        }
+        if ud.object(forKey: "tessera.pref.agentCenterNotifyDetailsEnabled") != nil {
+            agentCenterNotifyDetailsEnabled = ud.bool(forKey: "tessera.pref.agentCenterNotifyDetailsEnabled")
+        }
         if ud.object(forKey: "tessera.pref.agentCenterNotificationsEnabled") != nil {
             agentCenterNotificationsEnabled = ud.bool(
                 forKey: "tessera.pref.agentCenterNotificationsEnabled"
@@ -775,10 +819,12 @@ final class AppearancePreferences {
     }
 
     func tokens(systemColorScheme: ColorScheme) -> DesignTokens {
-        DesignTokens.make(
+        var tokens = DesignTokens.make(
             mode: resolvedMode(systemColorScheme: systemColorScheme),
             accent: accent,
             customColor: accent == .custom ? Color(rgbInt: customAccentRGB) : nil
         )
+        tokens.controlMaterial = chromeMaterial // explicit: this instance's own setting
+        return tokens
     }
 }

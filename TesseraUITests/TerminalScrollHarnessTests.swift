@@ -1,5 +1,6 @@
 import XCTest
 import CoreFoundation
+import notify
 
 /// Launch arguments that mark this release's What's New card as seen. A
 /// version above any real release keeps working when the card's version
@@ -19,11 +20,11 @@ extension XCUIApplication {
     /// plain buttons outside any TabBar, so take the trailing-most button with
     /// the tab's label there. Waits up to `timeout` for either shape.
     func compactRootTab(_ label: String, timeout: TimeInterval = 10) -> XCUIElement {
-        let barTab = tabBars.buttons[label]
+        let barTab = tabBars.buttons[label.capitalized]
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if barTab.exists { return barTab }
-            if let railTab = trailingRailButton(label) { return railTab }
+            if let railTab = trailingRailButton(label.capitalized) { return railTab }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         } while Date() < deadline
         return barTab
@@ -121,19 +122,19 @@ final class SetupFlowPresentationHarnessTests: XCTestCase {
         if large {
             tap("harness.reject")
             capture("mismatch")
-            tap("start again")
+            tap("Start Again")
         }
         tap("harness.match")
         capture("hosts")
-        let next = app.buttons["next: choose data"]
+        let next = app.buttons["Next: Choose Data"]
         XCTAssertEqual(next.isEnabled, mode == "nearby", "Zero grants allowed nearby; empty copy disallowed for QR")
         if mode == "qr" {
             tap("harness.grant.11111111-1111-1111-1111-111111111111")
             tap("harness.grant.22222222-2222-2222-2222-222222222222")
         }
-        tap("next: choose data")
+        tap("Next: Choose Data")
         capture("include")
-        tap("next: review transfer")
+        tap("Next: Review Transfer")
         capture("review")
         tap("harness.approve")
         capture("receipt")
@@ -164,32 +165,41 @@ final class QRLiveFixtureInspectionTests: XCTestCase {
             XCTAssertTrue(button.waitForExistence(timeout: 10), "Missing fixture control: \(label)")
             button.tap()
         }
+        // iPad's More menu names the item session-continuity-menu; the compact
+        // bar's overflow names it session-more-continue.
+        func openContinuityFromSessionBar() {
+            if app.buttons["session-more"].exists {
+                tap("session-more")
+                if app.buttons["session-more-continue"].waitForExistence(timeout: 2) { tap("session-more-continue") }
+                else { tap("session-continuity-menu") }
+            } else { tap("session-continuity-menu") }
+        }
         switch step {
         case "remove-fixture-and-open-scan", "open-scan":
             if step == "remove-fixture-and-open-scan" {
                 // Only the imported host on this disposable recipient. Keep
                 // its generated local key so the retry proves a new model save.
-                tap("hosts")
+                tap("Hosts")
                 let fixture = app.staticTexts["QR live VPS"].firstMatch
                 XCTAssertTrue(fixture.waitForExistence(timeout: 5))
                 fixture.press(forDuration: 1)
-                tap("remove…")
-                tap("remove host")
+                tap("Remove…")
+                tap("Remove Host")
                 XCTAssertTrue(fixture.waitForNonExistence(timeout: 5))
             }
-            tap("settings")
-            tap("sync & continuity")
-            let scan = app.buttons["scan pairing code"]
+            tap("Settings")
+            tap("Sync & Continuity")
+            let scan = app.buttons["Scan Pairing Code"]
             for _ in 0..<8 where !scan.isHittable { app.swipeUp() }
-            tap("scan pairing code")
+            tap("Scan Pairing Code")
         case "enter-invitation":
             let invitation = try XCTUnwrap(env["TESSERA_QR_INVITATION"])
             let field = app.textViews["pairing.manual-text"]
-            if !field.isHittable { tap("Enter a pairing code instead") }
+            if !field.isHittable { tap("Enter a Pairing Code Instead") }
             XCTAssertTrue(field.waitForExistence(timeout: 5))
             field.tap()
             field.typeText(invitation)
-            tap("use code")
+            tap("Use Code")
         case "import": tap("pairing.import")
         case "landscape":
             XCUIDevice.shared.orientation = .landscapeLeft
@@ -200,7 +210,7 @@ final class QRLiveFixtureInspectionTests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [geometry], timeout: 5), .completed)
         case "reopen":
             XCTAssertTrue(app.staticTexts.matching(identifier: "QR live VPS").firstMatch.exists)
-            tap("reopen")
+            tap("Reopen")
         case "trust-fixture":
             let fingerprint = try XCTUnwrap(env["TESSERA_QR_EXPECTED_HOST_FINGERPRINT"])
             let digest = String(fingerprint.dropFirst("SHA256:".count))
@@ -214,8 +224,8 @@ final class QRLiveFixtureInspectionTests: XCTestCase {
             XCTAssertTrue(app.buttons["Trust & Connect"].waitForNonExistence(timeout: 10))
         case "offer":
             XCTAssertTrue(app.staticTexts["QR live VPS"].exists)
-            if app.buttons["Hide keyboard"].isHittable { tap("Hide keyboard") }
-            tap("session-continuity-menu")
+            if app.buttons["Hide Keyboard"].isHittable { tap("Hide Keyboard") }
+            openContinuityFromSessionBar()
             tap("session-continuity-setup")
         case "verify":
             let expected = try XCTUnwrap(env["TESSERA_QR_EXPECTED_SAS"])
@@ -223,28 +233,28 @@ final class QRLiveFixtureInspectionTests: XCTestCase {
             XCTAssertTrue(code.waitForExistence(timeout: 10))
             XCTAssertEqual(code.label.filter(\.isNumber), expected)
             tap("pairing.codes-match")
-        case "choose-data": tap("next: choose data")
+        case "choose-data": tap("Next: Choose Data")
         case "select-and-review":
-            tap("next: choose data")
+            tap("Next: Choose Data")
             tap("pairing.optional.trustedHostKeys")
-            tap("next: review transfer")
-        case "review": tap("next: review transfer")
+            tap("Next: Review Transfer")
+        case "review": tap("Next: Review Transfer")
         case "verify-and-select":
             let expected = try XCTUnwrap(env["TESSERA_QR_EXPECTED_SAS"])
             let code = app.staticTexts["pairing.security-code"]
             XCTAssertTrue(code.waitForExistence(timeout: 10))
             XCTAssertEqual(code.label.filter(\.isNumber), expected)
             tap("pairing.codes-match")
-            tap("next: choose data")
+            tap("Next: Choose Data")
             tap("pairing.optional.trustedHostKeys")
-            tap("next: review transfer")
+            tap("Next: Review Transfer")
         case "approve":
             XCTAssertTrue(app.staticTexts.matching(identifier: "QR live VPS").firstMatch.exists)
             tap("pairing.approve")
-        case "done": tap("done")
+        case "done": tap("Done")
         case "restart-offer":
-            tap("done")
-            tap("session-continuity-menu")
+            tap("Done")
+            openContinuityFromSessionBar()
             tap("session-continuity-setup")
         default: XCTFail("Unknown fixture step")
         }
@@ -282,7 +292,7 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
 
         // Hosts is represented by nil regular selection. It must reset a stale
         // compact root to Hosts without persisting that presentation choice.
-        let viewAll = app.buttons["view all hosts"]
+        let viewAll = app.buttons["View All Hosts"]
         XCTAssertTrue(viewAll.waitForExistence(timeout: 5))
         tapCenter(viewAll)
         assertRoundTrip(
@@ -293,31 +303,32 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
         )
 
         tapCenter(app.buttons["sidebar-navigation-settings"])
-        tapCenter(app.buttons["settings-section-keys"])
+        tapSettingsSection("keys", title: "Keys")
         assertRoundTrip(
             compactTab: "settings",
-            regularVisible: app.buttons["+ generate"],
-            compactVisible: app.buttons["+ generate"],
+            regularVisible: app.buttons["+ Generate"],
+            compactVisible: app.buttons["+ Generate"],
             route: "Keys",
             screenshotPath: "/tmp/tessera-compact-navigation-transition-current.png"
         )
 
-        tapCenter(app.buttons["settings-section-known-hosts"])
+        tapSettingsSection("known-hosts", title: "Known Hosts")
         assertRoundTrip(
             compactTab: "settings",
-            regularVisible: app.buttons["export"],
+            regularVisible: app.buttons["Export"],
             compactVisible: app.descendants(matching: .any)["known-hosts-page"],
             route: "Known Hosts"
         )
 
-        tapCenter(app.buttons["settings-section-appearance"])
+        tapSettingsSection("appearance", title: "Appearance")
         assertRoundTrip(
             compactTab: "settings",
             regularVisible: app.buttons["settings-section-appearance"],
-            compactVisible: app.staticTexts["appearance"].firstMatch,
+            compactVisible: app.staticTexts["Appearance"].firstMatch,
             route: "Settings"
         )
 
+        tapCenter(app.buttons["settings-back-to-tessera"])
         tapCenter(app.buttons["sidebar-navigation-artifacts"])
         assertRoundTrip(
             compactTab: "artifacts",
@@ -335,7 +346,7 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
         )
 
         // A saved host remains the same selected editor across both shells.
-        tapCenter(app.buttons["view all hosts"])
+        tapCenter(app.buttons["View All Hosts"])
         let hostSidebarRow = app.buttons[
             "sidebar-host-C011CA7E-0000-4000-8000-000000000001"
         ]
@@ -343,29 +354,94 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
         tapCenter(hostSidebarRow)
         assertRoundTrip(
             compactTab: "hosts",
-            regularVisible: app.buttons["connect"],
-            compactVisible: app.buttons["save"],
+            regularVisible: app.buttons["Connect"],
+            compactVisible: app.buttons["Save"],
             route: "Host editor"
         )
 
     }
 
+    func testSettingsSidebarSearchRemembersPageAndRestoresHostSelection() throws {
+        launch(initialSize: "regular", initialRoute: "hosts")
+        let host = app.buttons["sidebar-host-C011CA7E-0000-4000-8000-000000000001"]
+        tapCenter(host)
+        XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
+        tapCenter(app.buttons["sidebar-navigation-settings"])
+        XCTAssertTrue(app.buttons["settings-back-to-tessera"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["sidebar-navigation-artifacts"].exists)
+        XCTAssertTrue(app.navigationBars["Appearance"].exists)
+
+        tapSettingsSection("terminal", title: "Terminal")
+        XCTAssertTrue(app.navigationBars["Terminal"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["settings-section-appearance"].exists, "search filters categories")
+        tapCenter(app.buttons["settings-back-to-tessera"])
+        XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5), "back restores the host editor")
+        tapCenter(app.buttons["sidebar-navigation-settings"])
+        XCTAssertTrue(app.navigationBars["Terminal"].waitForExistence(timeout: 5), "reopening remembers the page")
+    }
+
+    func testCompactSettingsPushesFilteredCategoryWithNativeBack() throws {
+        launch(initialSize: "compact", initialRoute: "hosts")
+        app.tabBars.buttons["Settings"].tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        tapSettingsSection("terminal", title: "Terminal")
+        XCTAssertTrue(app.navigationBars["Terminal"].waitForExistence(timeout: 5))
+        app.navigationBars["Terminal"].buttons.firstMatch.tap()
+        XCTAssertTrue(app.textFields["settings-search"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["settings-section-terminal"].exists)
+        XCTAssertFalse(app.buttons["settings-section-security"].exists)
+    }
+
+    func testSidebarDeleteIsRequestedAndStillConfirms() throws {
+        launch(initialSize: "regular", initialRoute: "hosts")
+        let host = app.buttons["sidebar-host-C011CA7E-0000-4000-8000-000000000001"]
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Delete navigation fixture host"].isHittable)
+        host.swipeLeft()
+        let delete = app.buttons["Delete navigation fixture host"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5))
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(host.exists, "cancel keeps the host")
+        tapCenter(app.buttons["sidebar-edit"])
+        XCTAssertEqual(app.buttons["sidebar-edit"].label, "Done")
+        tapCenter(app.buttons["sidebar-edit"])
+        XCTAssertEqual(app.buttons["sidebar-edit"].label, "Edit")
+    }
+
+    func testSidebarSectionsCollapseWithoutChangingSelection() throws {
+        launch(initialSize: "regular", initialRoute: "hosts")
+        let host = app.buttons["sidebar-host-C011CA7E-0000-4000-8000-000000000001"]
+        tapCenter(host)
+        tapCenter(app.buttons["sidebar-section-hosts"])
+        XCTAssertFalse(host.exists)
+        XCTAssertTrue(app.buttons["Connect"].exists, "collapsing a group keeps its selected detail")
+        tapCenter(app.buttons["sidebar-section-hosts"])
+        XCTAssertTrue(host.waitForExistence(timeout: 5))
+        let active = app.buttons["sidebar-section-active"]
+        tapCenter(active)
+        XCTAssertEqual(active.value as? String, "Collapsed")
+        tapCenter(active)
+        XCTAssertEqual(active.value as? String, "Expanded")
+    }
+
     func testSelectedLiveSessionRoundTripDoesNotRestartItsTask() throws {
         launch(initialSize: "regular", initialRoute: "session")
 
-        XCTAssertTrue(app.buttons["Connection status"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Connection Status"].waitForExistence(timeout: 10))
         assertSessionViewTaskStartCount(1)
         assertConnectCallCount(1)
         assertRoundTrip(
             compactTab: "sessions",
-            regularVisible: app.buttons["Connection status"],
-            compactVisible: app.buttons["Back — session keeps running"],
+            regularVisible: app.buttons["Connection Status"],
+            compactVisible: app.buttons["Back — Session Keeps Running"],
             route: "live session",
             checkSessionTask: true
         )
         assertConnectCallCount(1)
         XCTAssertTrue(
-            app.staticTexts["idle"].exists,
+            app.staticTexts["Idle"].exists,
             "the fixture session must remain idle; width changes cannot connect it"
         )
     }
@@ -378,7 +454,7 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
             app.staticTexts["navigation fixture host"].waitForExistence(timeout: 10)
         )
 
-        app.tabBars.buttons["sessions"].tap()
+        app.tabBars.buttons["Sessions"].tap()
         assertSelectedTab("sessions", route: "compact-first Sessions")
         XCTAssertTrue(
             app.staticTexts["navigation fixture session"].waitForExistence(timeout: 5)
@@ -391,18 +467,18 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(
             app.tabBars.buttons.allElementsBoundByIndex.map(\.label),
-            ["hosts", "sessions", "agents", "artifacts", "settings"]
+            ["Hosts", "Sessions", "Agents", "Artifacts", "Settings"]
         )
-        app.tabBars.buttons["agents"].tap()
+        app.tabBars.buttons["Agents"].tap()
         assertSelectedTab("agents", route: "Agents tab")
         XCTAssertTrue(app.descendants(matching: .any)["agent-center-page"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["artifacts"].tap()
+        app.tabBars.buttons["Artifacts"].tap()
         assertSelectedTab("artifacts", route: "Artifacts tab")
-        XCTAssertTrue(app.staticTexts["your work, open here"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["sessions"].tap()
+        XCTAssertTrue(app.staticTexts["Your work, open here"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Sessions"].tap()
         assertSelectedTab("sessions", route: "Sessions tab")
         XCTAssertTrue(app.staticTexts["navigation fixture session"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.tabBars.buttons["keys"].exists)
+        XCTAssertFalse(app.tabBars.buttons["Keys"].exists)
     }
 
     func testCompactTabsHideAgentsWhileAgentCenterIsOff() throws {
@@ -411,11 +487,11 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10))
         XCTAssertEqual(
             app.tabBars.buttons.allElementsBoundByIndex.map(\.label),
-            ["hosts", "sessions", "artifacts", "settings"]
+            ["Hosts", "Sessions", "Artifacts", "Settings"]
         )
-        app.tabBars.buttons["artifacts"].tap()
+        app.tabBars.buttons["Artifacts"].tap()
         assertSelectedTab("artifacts", route: "Artifacts without Agent Center")
-        XCTAssertTrue(app.staticTexts["your work, open here"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Your work, open here"].waitForExistence(timeout: 5))
     }
 
     func testLegacySelectionsRouteToSettingsAcrossShells() throws {
@@ -424,8 +500,8 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
                 launch(initialSize: size, initialRoute: route)
                 let destination: XCUIElement
                 switch route {
-                case "keys": destination = app.buttons["+ generate"].firstMatch
-                case "known-hosts": destination = app.buttons["export"].firstMatch
+                case "keys": destination = app.buttons["+ Generate"].firstMatch
+                case "known-hosts": destination = app.buttons["Export"].firstMatch
                 // Tunnels' pages are artifact tabs now.
                 default: destination = app.descendants(matching: .any)["artifacts-page"].firstMatch
                 }
@@ -495,7 +571,9 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
             to: URL(fileURLWithPath: "/tmp/tessera-compact-navigation-return-current.png")
         )
         XCTAssertTrue(
-            app.buttons["sidebar-navigation-artifacts"].waitForExistence(timeout: 5),
+            (compactTab == "settings"
+                ? app.buttons["settings-back-to-tessera"]
+                : app.buttons["sidebar-navigation-artifacts"]).waitForExistence(timeout: 5),
             "regular shell did not return after round-tripping \(route)"
         )
         XCTAssertTrue(
@@ -557,13 +635,24 @@ final class CompactNavigationTransitionHarnessTests: XCTestCase {
     }
 
     private func assertSelectedTab(_ label: String, route: String) {
-        let tab = app.tabBars.buttons[label]
+        let tab = app.tabBars.buttons[label.capitalized]
         XCTAssertTrue(tab.waitForExistence(timeout: 5), "missing \(label) tab for \(route)")
         let deadline = Date().addingTimeInterval(5)
         while !tab.isSelected && Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
         XCTAssertTrue(tab.isSelected, "\(route) mapped to the wrong compact tab")
+    }
+
+    private func tapSettingsSection(_ identifier: String, title: String) {
+        let search = app.textFields["settings-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        if let value = search.value as? String, value != search.placeholderValue {
+            search.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
+        }
+        search.typeText(title + "\n")
+        tapCenter(app.buttons["settings-section-\(identifier)"])
     }
 
     /// XCUITest can retain an invalid semantic hit point after the DEBUG
@@ -634,17 +723,17 @@ final class KeyImportPickerHarnessTests: XCTestCase {
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 10))
         settingsTab.tap()
         let keysSection = app.buttons["settings-section-keys"]
-        for _ in 0..<8 where !keysSection.isHittable {
-            app.scrollViews.firstMatch.swipeUp()
-        }
+        let search = app.textFields["settings-search"]
+        search.tap()
+        search.typeText("Keys\n")
         XCTAssertTrue(keysSection.waitForExistence(timeout: 5))
         keysSection.tap()
 
-        let importButton = app.buttons["import"].firstMatch
+        let importButton = app.buttons["Import"].firstMatch
         XCTAssertTrue(importButton.waitForExistence(timeout: 5))
         importButton.tap()
 
-        let chooseFile = app.buttons["choose file…"]
+        let chooseFile = app.buttons["Choose File…"]
         XCTAssertTrue(chooseFile.waitForExistence(timeout: 5))
 
         for attempt in 1...2 {
@@ -688,15 +777,15 @@ final class KeyImportPickerHarnessTests: XCTestCase {
         XCTAssertTrue(settingsTab.waitForExistence(timeout: 10))
         settingsTab.tap()
         let keysSection = app.buttons["settings-section-keys"]
-        for _ in 0..<8 where !keysSection.isHittable {
-            app.scrollViews.firstMatch.swipeUp()
-        }
+        let search = app.textFields["settings-search"]
+        search.tap()
+        search.typeText("Keys\n")
         XCTAssertTrue(keysSection.waitForExistence(timeout: 5))
         keysSection.tap()
-        let importButton = app.buttons["import"].firstMatch
+        let importButton = app.buttons["Import"].firstMatch
         XCTAssertTrue(importButton.waitForExistence(timeout: 5))
         importButton.tap()
-        let chooseFile = app.buttons["choose file…"]
+        let chooseFile = app.buttons["Choose File…"]
         XCTAssertTrue(chooseFile.waitForExistence(timeout: 5))
         chooseFile.tap()
         XCTAssertTrue(
@@ -718,13 +807,13 @@ final class KeyImportPickerHarnessTests: XCTestCase {
             app.staticTexts[fileName].waitForExistence(timeout: 10),
             "the chosen key file never reached the import modal"
         )
-        let modalImport = app.buttons.matching(identifier: "import").allElementsBoundByIndex
+        let modalImport = app.buttons.matching(identifier: "Import").allElementsBoundByIndex
             .filter { $0.frame.minY > chooseFile.frame.maxY }
             .last
         let confirm = try XCTUnwrap(modalImport, "import modal has no import action")
         confirm.tap()
         XCTAssertTrue(
-            app.staticTexts["import OpenSSH key"].waitForNonExistence(timeout: 10),
+            app.staticTexts["Import OpenSSH Key"].waitForNonExistence(timeout: 10),
             "importing the chosen key did not close the modal"
         )
     }
@@ -1255,8 +1344,8 @@ final class SidebarToggleHarnessTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let collapse = app.descendants(matching: .any)["hide sidebar"].firstMatch
-        let reveal = app.descendants(matching: .any)["show sidebar"].firstMatch
+        let collapse = app.descendants(matching: .any)["Hide Sidebar"].firstMatch
+        let reveal = app.descendants(matching: .any)["Show Sidebar"].firstMatch
 
         // The sidebar starts expanded on every orientation.
         XCTAssertTrue(
@@ -1393,9 +1482,9 @@ final class IPhoneKeyboardHarnessTests: XCTestCase {
             "physical orientation noise must not change the terminal viewport"
         )
 
-        let hide = app.buttons["Hide keyboard"]
+        let hide = app.buttons["Hide Keyboard"]
         XCTAssertTrue(hide.waitForExistence(timeout: 5))
-        let leftArrow = app.descendants(matching: .any)["Left arrow"]
+        let leftArrow = app.descendants(matching: .any)["Left Arrow"]
         XCTAssertTrue(leftArrow.waitForExistence(timeout: 5))
         XCTAssertLessThanOrEqual(
             leftArrow.frame.maxX,
@@ -1412,7 +1501,7 @@ final class IPhoneKeyboardHarnessTests: XCTestCase {
             description: "remain stable after hiding the keyboard"
         )
 
-        let show = app.buttons["Show keyboard"]
+        let show = app.buttons["Show Keyboard"]
         XCTAssertTrue(show.waitForExistence(timeout: 5))
         XCTAssertTrue(show.isHittable)
         let escape = app.descendants(matching: .any)["Escape"]
@@ -1435,7 +1524,7 @@ final class IPhoneKeyboardHarnessTests: XCTestCase {
             where: { $0 == keyboardVisibleRows },
             description: "return after showing the keyboard"
         )
-        XCTAssertTrue(app.buttons["Hide keyboard"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Hide Keyboard"].waitForExistence(timeout: 5))
     }
 
     /// RT-03: a real interface rotation keeps the keyboard with the terminal,
@@ -1491,8 +1580,8 @@ final class IPhoneKeyboardHarnessTests: XCTestCase {
                 String(describing: state.value ?? ""), "visible",
                 "the keyboard must stay up after rotating to \(orientation.rawValue)"
             )
-            XCTAssertTrue(app.buttons["Hide keyboard"].exists)
-            XCTAssertFalse(app.buttons["Show keyboard"].exists)
+            XCTAssertTrue(app.buttons["Hide Keyboard"].exists)
+            XCTAssertFalse(app.buttons["Show Keyboard"].exists)
             XCTAssertEqual(
                 try barGapAboveKeyboard(app), gap, accuracy: 1,
                 "the bar must stay on the keyboard after rotating to \(orientation.rawValue)"
@@ -1506,7 +1595,7 @@ final class IPhoneKeyboardHarnessTests: XCTestCase {
         XCTAssertTrue(top.waitForExistence(timeout: 5))
         let value = String(describing: top.value ?? "")
         let keyboardTop = try XCTUnwrap(Double(value), "no reported keyboard top: \(value)")
-        let toggle = app.buttons["Hide keyboard"]
+        let toggle = app.buttons["Hide Keyboard"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         return CGFloat(keyboardTop) - toggle.frame.maxY
     }
@@ -1611,7 +1700,7 @@ final class IPhoneKeyboardHarnessTests: XCTestCase {
             description: "become positive"
         )
 
-        let hide = app.buttons["Hide keyboard"]
+        let hide = app.buttons["Hide Keyboard"]
         XCTAssertTrue(hide.waitForExistence(timeout: 5))
         hide.tap()
         try waitForValue("hidden", on: state, timeout: 8)
@@ -1792,8 +1881,8 @@ final class KeyboardAccessoryOcclusionHarnessTests: XCTestCase {
         let escape = app.descendants(matching: .any)["Escape"]
         XCTAssertTrue(escape.waitForExistence(timeout: 5))
         let toggleLabel = UIDevice.current.userInterfaceIdiom == .phone
-            ? "Hide keyboard"
-            : "Hide accessory bar"
+            ? "Hide Keyboard"
+            : "Hide Accessory Bar"
         let toggle = app.buttons[toggleLabel]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
 
@@ -1843,7 +1932,7 @@ final class IPhoneCollapsedAccessorySafeAreaHarnessTests: XCTestCase {
 
         let state = app.descendants(matching: .any)["iphone-keyboard-state"]
         XCTAssertTrue(state.waitForExistence(timeout: 10))
-        let hide = app.buttons["Hide keyboard"]
+        let hide = app.buttons["Hide Keyboard"]
         XCTAssertTrue(hide.waitForExistence(timeout: 8))
         hide.tap()
 
@@ -1856,7 +1945,7 @@ final class IPhoneCollapsedAccessorySafeAreaHarnessTests: XCTestCase {
             .completed
         )
 
-        let show = app.buttons["Show keyboard"]
+        let show = app.buttons["Show Keyboard"]
         XCTAssertTrue(show.waitForExistence(timeout: 5))
         XCTAssertTrue(show.isHittable)
         let clearance = app.frame.maxY - show.frame.maxY
@@ -1925,7 +2014,7 @@ final class IPhoneCompanionHarnessTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(launched), delay)
         }
         XCTAssertTrue(app.staticTexts["Agent integration inactive here"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["Enable in this shell"].exists)
+        XCTAssertTrue(app.buttons["Enable in This Shell"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["agent-center-v2-integration-status"].exists)
     }
 
@@ -1980,10 +2069,11 @@ final class IPhoneCompanionHarnessTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let continuity = app.buttons["session-continuity-menu"]
+        let phone = UIDevice.current.userInterfaceIdiom == .phone
+        let continuity = app.buttons["session-more"]
         let trailingControl = UIDevice.current.userInterfaceIdiom == .phone
-            ? app.buttons["session-disconnect"]
-            : app.buttons["session-home"]
+            ? app.buttons["session-files"]
+            : app.buttons["session-tmux-switcher"]
         XCTAssertTrue(continuity.waitForExistence(timeout: 10))
         XCTAssertTrue(trailingControl.waitForExistence(timeout: 10))
         XCTAssertTrue(continuity.isHittable)
@@ -1996,6 +2086,8 @@ final class IPhoneCompanionHarnessTests: XCTestCase {
         let trailingFrame = trailingControl.frame
 
         continuity.tap()
+        let row = app.buttons[phone ? "session-more-continue" : "session-continuity-menu"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5)); row.tap()
         let continueAction = app.buttons["session-continuity-continue"]
         let setUpAction = app.buttons["session-continuity-setup"]
         XCTAssertTrue(continueAction.waitForExistence(timeout: 5))
@@ -2015,6 +2107,7 @@ final class IPhoneCompanionHarnessTests: XCTestCase {
         waitForExpectations(timeout: 5)
 
         continuity.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 5)); row.tap()
         XCTAssertTrue(setUpAction.waitForExistence(timeout: 5))
         setUpAction.tap()
         expectation(
@@ -2034,15 +2127,15 @@ final class IPhoneCompanionHarnessTests: XCTestCase {
 
         let window = app.descendants(matching: .any)["tmux-window-@1"]
         XCTAssertTrue(window.waitForExistence(timeout: 10))
-        pressForMenu(window, showing: app.buttons["Switch to"])
+        pressForMenu(window, showing: app.buttons["Switch To"])
 
-        XCTAssertTrue(app.buttons["Switch to"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Switch To"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Rename"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Close window"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Close pane"].exists)
+        XCTAssertTrue(app.buttons["Close Window"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Close Pane"].exists)
 
         app.buttons["Rename"].tap()
-        XCTAssertTrue(app.alerts["Rename tmux window"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.alerts["Rename tmux Window"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.textFields["Window name"].exists)
         app.buttons["Cancel"].tap()
     }
@@ -2057,16 +2150,16 @@ final class IPhoneCompanionHarnessTests: XCTestCase {
 
         let pane = app.descendants(matching: .any)["tmux-pane-%20"]
         XCTAssertTrue(pane.waitForExistence(timeout: 10))
-        pressForMenu(pane, showing: app.buttons["Switch to"])
+        pressForMenu(pane, showing: app.buttons["Switch To"])
 
-        XCTAssertTrue(app.buttons["Switch to"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Split left / right"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Split top / bottom"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["Close pane"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["Close window"].exists)
+        XCTAssertTrue(app.buttons["Switch To"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Split Left / Right"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Split Top / Bottom"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Close Pane"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Close Window"].exists)
         Thread.sleep(forTimeInterval: 1.5)
-        XCTAssertTrue(app.buttons["Close pane"].exists)
-        XCTAssertFalse(app.buttons["Close window"].exists)
+        XCTAssertTrue(app.buttons["Close Pane"].exists)
+        XCTAssertFalse(app.buttons["Close Window"].exists)
     }
 
     /// A loaded simulator can starve the main thread mid-press, so the
@@ -2078,6 +2171,278 @@ final class IPhoneCompanionHarnessTests: XCTestCase {
         for _ in 0..<3 {
             element.press(forDuration: 1.5)
             if marker.waitForExistence(timeout: 8) || !element.isHittable { return }
+        }
+    }
+}
+
+final class SessionMoreMenuHarnessTests: XCTestCase {
+    func testOpenMoreStaysStableDuringTmuxRenamesAndUpdatesInPlace() throws {
+        continueAfterFailure = false
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let orientation: UIDeviceOrientation = isPad ? .landscapeLeft : .portrait
+        XCUIDevice.shared.orientation = orientation
+
+        let trigger = "com.bambouville.tessera.qa.more-rename.\(UUID().uuidString)"
+        let notifyOK = UInt32(NOTIFY_STATUS_OK)
+        let applied = DispatchSemaphore(value: 0)
+        var appliedToken: Int32 = 0
+        let registered = notify_register_dispatch(trigger + ".applied", &appliedToken, .global()) { _ in
+            applied.signal()
+        }
+        XCTAssertEqual(registered, notifyOK)
+        defer { notify_cancel(appliedToken) }
+
+        let app = XCUIApplication()
+        app.launchArguments += skipsWhatsNewArguments + ["-tessera.pref.mode", "light"]
+        app.launchEnvironment["TESSERA_TMUX_WINDOW_LIST_HARNESS"] = "1"
+        app.launchEnvironment["TESSERA_TMUX_MORE_RENAME_HARNESS"] = "1"
+        app.launchEnvironment["TESSERA_TMUX_MORE_RENAME_TRIGGER"] = trigger
+        app.launchEnvironment["TESSERA_DEBUG_CHROME_MATERIAL"] = "liquidGlass"
+        app.launch()
+        defer { app.terminate() }
+
+        let more = app.buttons["session-more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["tmux-more-ready"].waitForExistence(timeout: 8),
+                      "Wait for the fixture windows and notification listeners")
+        let screen = try fullScreenBounds(for: app, landscape: isPad)
+        let isCompact = app.descendants(matching: .any)["session-phone-bar"].firstMatch.exists
+        var renamedTab: CGRect?
+        if isPad {
+            XCTAssertGreaterThan(screen.width, screen.height)
+            let input = app.textFields["tmux-more-keyboard-input"]
+            XCTAssertTrue(input.exists)
+            input.tap()
+            XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+            if !isCompact {
+                let tab = app.descendants(matching: .any)["tmux-window-2-tab"].firstMatch
+                XCTAssertTrue(tab.exists)
+                renamedTab = tab.frame.insetBy(dx: 4, dy: 4)
+            }
+        }
+
+        more.tap()
+        let lastRow = app.buttons[isCompact ? "session-more-disconnect" : "session-home"]
+        let tunnel = app.buttons[isCompact ? "session-more-tunnels" : "session-forwarding-button"]
+        XCTAssertTrue(lastRow.waitForExistence(timeout: 5))
+        XCTAssertFalse(tunnel.exists)
+        let lastFrame = lastRow.frame
+        let firstRow: XCUIElement
+        if !isCompact {
+            // The bar also has a 44pt Connection Status button.
+            let status = NSPredicate(format: "identifier == %@ OR label == %@", "session-more-status", "Connection Status")
+            firstRow = try XCTUnwrap(app.buttons.matching(status)
+                .allElementsBoundByIndex.first { abs($0.frame.minX - lastFrame.minX) < 2 })
+        } else {
+            firstRow = app.buttons["session-more-new"]
+        }
+        XCTAssertTrue(firstRow.isHittable)
+        let panel = firstRow.frame.union(lastFrame).insetBy(dx: 12, dy: 4)
+        XCTAssertTrue(screen.contains(panel) && panel.width > 80 && panel.height > 40)
+
+        let (baseline, stableMenu) = try settledMenu(
+            in: panel, screen: screen, orientation: orientation
+        )
+        let baselineImage = try XCTUnwrap(baseline.image.cgImage)
+        let stableTab = try renamedTab.map {
+            try luminance(in: $0, of: baselineImage, screen: screen, orientation: orientation)
+        }
+        let ink = stableMenu.indices.filter { stableMenu[$0] <= 105 }
+        let glass = stableMenu.indices.filter { stableMenu[$0] >= 239 }
+        XCTAssertGreaterThan(ink.count, stableMenu.count / 100, "The baseline must contain the menu labels")
+        XCTAssertGreaterThan(glass.count, stableMenu.count / 4, "The baseline must contain the light menu fill")
+
+        let uptime = ProcessInfo.processInfo
+        var peakTabDelta = 0.0
+        var peakExcursion = 0.0
+        var worstFrame = baseline
+        func capture() -> Capture {
+            let started = uptime.systemUptime
+            let screenshot = XCUIScreen.main.screenshot()
+            return Capture(screenshot: screenshot, started: started, ended: uptime.systemUptime)
+        }
+        func inkShift(_ frame: Capture) throws -> Double {
+            let image = try XCTUnwrap(frame.screenshot.image.cgImage)
+            let menu = try luminance(in: panel, of: image, screen: screen, orientation: orientation)
+            return meanShift(at: ink, from: stableMenu, to: menu) - meanShift(at: glass, from: stableMenu, to: menu)
+        }
+
+        for rename in 1...3 {
+            // Start the capture series before triggering. Keep AX queries and
+            // bitmap processing out of the timed capture loop.
+            let before = capture()
+            XCTAssertEqual(notify_post(trigger + ".rename"), notifyOK)
+            XCTAssertEqual(applied.wait(timeout: .now() + 5), .success, "Fixture did not apply rename \(rename)")
+            var timestamp: UInt64 = 0
+            XCTAssertEqual(notify_get_state(appliedToken, &timestamp), notifyOK)
+            let renamedAt = TimeInterval(bitPattern: timestamp)
+            XCTAssertTrue(renamedAt >= before.ended && renamedAt <= uptime.systemUptime)
+
+            // The old pulse exceeds the budget across this inner part of the
+            // 50–300 ms window. Bracket the actual capture, not just the return.
+            Thread.sleep(forTimeInterval: max(0, renamedAt + 0.06 - uptime.systemUptime))
+            var pulseFrames: [Capture] = []
+            while uptime.systemUptime < renamedAt + 0.30 {
+                pulseFrames.append(capture())
+            }
+            XCTAssertTrue(pulseFrames.contains {
+                $0.started >= renamedAt + 0.06 && $0.ended <= renamedAt + 0.25
+            }, "Rename \(rename) needs a capture wholly inside 60–250 ms. Capture brackets: \(pulseFrames.map { [$0.started - renamedAt, $0.ended - renamedAt] })")
+
+            Thread.sleep(forTimeInterval: max(0, renamedAt + 0.75 - uptime.systemUptime))
+            let tail = capture()
+            let beforeShift = try inkShift(before)
+            let settledShift = try inkShift(tail)
+            for frame in pulseFrames {
+                let shift = try inkShift(frame)
+                let excursion = max(shift - max(beforeShift, settledShift), min(beforeShift, settledShift) - shift)
+                if excursion > peakExcursion {
+                    peakExcursion = excursion
+                    worstFrame = frame.screenshot
+                }
+                if let renamedTab, let stableTab {
+                    let image = try XCTUnwrap(frame.screenshot.image.cgImage)
+                    let tab = try luminance(in: renamedTab, of: image, screen: screen, orientation: orientation)
+                    peakTabDelta = max(peakTabDelta, changedFraction(from: stableTab, to: tab, above: 16))
+                }
+            }
+        }
+
+        for (name, frame) in [("More before rename", baseline), ("More peak delta", worstFrame)] {
+            let attachment = XCTAttachment(screenshot: frame)
+            attachment.name = name
+            add(attachment)
+        }
+        if renamedTab != nil {
+            XCTAssertGreaterThan(peakTabDelta, 0.02, "The inactive tab must visibly rename during the burst")
+        }
+        XCTAssertLessThanOrEqual(peakExcursion, 8, "Transient menu ink shift: \(peakExcursion)/255")
+
+        XCTAssertEqual(notify_post(trigger + ".tunnel"), notifyOK)
+        XCTAssertTrue(tunnel.waitForExistence(timeout: 8), "The presented menu must pick up the new row")
+        XCTAssertTrue(lastRow.exists && tunnel.isHittable)
+        tunnel.tap()
+        XCTAssertTrue(app.staticTexts["18472"].waitForExistence(timeout: 5),
+                      "The new row must open forwarding details for the fixture rule")
+    }
+
+    private struct Capture {
+        let screenshot: XCUIScreenshot
+        let started: TimeInterval
+        let ended: TimeInterval
+    }
+
+    private func fullScreenBounds(for app: XCUIApplication, landscape: Bool) throws -> CGRect {
+        let capture = XCUIScreen.main.screenshot().image
+        let image = try XCTUnwrap(capture.cgImage)
+        let shortSide = CGFloat(min(image.width, image.height))
+        let longSide = CGFloat(max(image.width, image.height))
+        let pixels = CGSize(width: landscape ? longSide : shortSide, height: landscape ? shortSide : longSide)
+        let appFrame = app.frame
+        var screen = CGRect(x: 0, y: 0, width: pixels.width / capture.scale, height: pixels.height / capture.scale)
+        var scale = capture.scale
+        var springBoardFrame: CGRect?
+
+        func coversDisplay(_ bounds: CGRect, at pixelScale: CGFloat) -> Bool {
+            [appFrame.minX - bounds.minX, appFrame.minY - bounds.minY,
+             appFrame.maxX - bounds.maxX, appFrame.maxY - bounds.maxY].allSatisfy { abs($0) <= 1 / pixelScale }
+        }
+
+        // A raster can arrive with a unit UIImage scale on a Retina display.
+        // SpringBoard reports the device's point bounds in the same AX space as the app.
+        if !coversDisplay(screen, at: scale) {
+            let frame = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame
+            springBoardFrame = frame
+            if !frame.isEmpty, !frame.isInfinite {
+                let shortSide = min(frame.width, frame.height)
+                let longSide = max(frame.width, frame.height)
+                let size = CGSize(width: landscape ? longSide : shortSide, height: landscape ? shortSide : longSide)
+                let xScale = pixels.width / size.width
+                let yScale = pixels.height / size.height
+                if abs(xScale - yScale) <= 0.01 {
+                    screen = CGRect(origin: .zero, size: size)
+                    scale = xScale
+                }
+            }
+        }
+
+        try XCTSkipUnless(coversDisplay(screen, at: scale),
+                         "More pixel probe requires a full-screen app window. App \(appFrame) pt, display \(screen) pt, "
+                         + "screenshot \(image.width)×\(image.height) px, UIImage scale \(capture.scale), "
+                         + "measured pixel scale \(scale), "
+                         + "SpringBoard \(springBoardFrame.map { String(describing: $0) } ?? "not queried").")
+        return screen
+    }
+
+    private func settledMenu(in panel: CGRect, screen: CGRect,
+                             orientation: UIDeviceOrientation) throws -> (XCUIScreenshot, [UInt8]) {
+        let uptime = ProcessInfo.processInfo
+        Thread.sleep(forTimeInterval: 0.65)
+        let deadline = uptime.systemUptime + 5
+        var previous: [UInt8]?
+        while uptime.systemUptime < deadline {
+            let frame = XCUIScreen.main.screenshot()
+            let image = try XCTUnwrap(frame.image.cgImage)
+            let current = try luminance(in: panel, of: image, screen: screen, orientation: orientation)
+            if let previous,
+               changedFraction(from: previous, to: current, above: 2) <= 0.001 {
+                return (frame, current)
+            }
+            previous = current
+            Thread.sleep(forTimeInterval: 0.16)
+        }
+        return try XCTUnwrap(nil as (XCUIScreenshot, [UInt8])?,
+                             "Need two settled captures before the first rename")
+    }
+
+    private func meanShift(at indices: [Int], from before: [UInt8], to after: [UInt8]) -> Double {
+        XCTAssertEqual(before.count, after.count)
+        let total = indices.reduce(0) { $0 + Int(after[$1]) - Int(before[$1]) }
+        return Double(total) / Double(indices.count)
+    }
+
+    private func changedFraction(from before: [UInt8], to after: [UInt8], above threshold: Int) -> Double {
+        XCTAssertEqual(before.count, after.count)
+        let changed = zip(before, after).reduce(0) { count, pair in
+            count + (abs(Int(pair.0) - Int(pair.1)) > threshold ? 1 : 0)
+        }
+        return Double(changed) / Double(before.count)
+    }
+
+    private func luminance(in region: CGRect, of image: CGImage, screen: CGRect,
+                           orientation: UIDeviceOrientation) throws -> [UInt8] {
+        let local = region.offsetBy(dx: -screen.minX, dy: -screen.minY)
+        let rotated = (image.width > image.height) != (screen.width > screen.height)
+        let crop: CGRect
+        let pixelWidth: CGFloat
+        let pixelHeight: CGFloat
+        if rotated {
+            XCTAssertEqual(orientation, .landscapeLeft, "Landscape captures can keep native portrait pixels")
+            crop = CGRect(x: screen.height - local.maxY, y: local.minX, width: local.height, height: local.width)
+            pixelWidth = screen.height
+            pixelHeight = screen.width
+        } else {
+            crop = local
+            pixelWidth = screen.width
+            pixelHeight = screen.height
+        }
+        let scale = CGFloat(image.width) / pixelWidth
+        XCTAssertEqual(scale, CGFloat(image.height) / pixelHeight, accuracy: 0.01)
+        let pixels = crop.applying(.init(scaleX: scale, y: scale)).integral
+        let patch = try XCTUnwrap(image.cropping(to: pixels))
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let width = patch.width, height = patch.height
+        var rgba = [UInt8](repeating: 0, count: width * height * 4)
+        try rgba.withUnsafeMutableBytes { buffer in
+            let context = try XCTUnwrap(CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: colorSpace,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.draw(patch, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        return stride(from: 0, to: rgba.count, by: 4).map { offset in
+            UInt8((54 * Int(rgba[offset]) + 183 * Int(rgba[offset + 1]) + 19 * Int(rgba[offset + 2])) >> 8)
         }
     }
 }
@@ -2116,6 +2481,188 @@ final class TmuxWindowListHarnessTests: XCTestCase {
         )
     }
 
+    func testScrollingGlassTabsDoNotCoverTrailingButtons() throws {
+        guard #available(iOS 26, *) else { throw XCTSkip("native Liquid Glass requires iPadOS 26") }
+        for material in ["liquidGlass", "frosted", "solid"] {
+            try XCTContext.runActivity(named: "tab strip clipping: \(material)") { _ in
+                XCUIDevice.shared.orientation = .landscapeLeft
+                let app = XCUIApplication()
+                app.launchEnvironment["TESSERA_TMUX_WINDOW_LIST_HARNESS"] = "1"
+                app.launchEnvironment["TESSERA_TMUX_TAB_STRIP_CLIP_HARNESS"] = "1"
+                app.launchEnvironment["TESSERA_DEBUG_CHROME_MATERIAL"] = material
+                app.launchArguments += skipsWhatsNewArguments
+                app.launch()
+                defer {
+                    if (testRun?.failureCount ?? 0) > 0 {
+                        _ = retainTabStripScreenshot("\(material)-failure")
+                    }
+                    app.terminate()
+                }
+
+                let strip = app.scrollViews["tmux-tab-strip"]
+                XCTAssertTrue(strip.waitForExistence(timeout: 8))
+                XCTAssertGreaterThan(app.frame.width, app.frame.height)
+                let buttonIDs = ["tmux-tab-overflow", "tmux-new-window", "session-find", "session-files", "session-more"]
+                let buttons = buttonIDs.map { app.descendants(matching: .any)[$0].firstMatch }
+                for button in buttons { XCTAssertTrue(button.waitForExistence(timeout: 5)) }
+                let frames = buttons.map(\.frame)
+                let screen = app.frame
+
+                // The first screenshot exercises the deferred on-appear
+                // reveal, including the chevron's late viewport shrink.
+                waitForRevealedTab(5, in: app, strip: strip)
+                let appeared = retainTabStripScreenshot("\(material)-last-on-appear")
+                app.buttons["tmux-clip-select-first"].tap()
+                waitForRevealedTab(1, in: app, strip: strip)
+                let baseline = retainTabStripScreenshot("\(material)-first-at-start")
+                try assertTrailingButtonPixels(baseline, match: appeared, frames: frames,
+                                               names: buttonIDs, screen: screen)
+
+                app.buttons["tmux-clip-select-last"].tap()
+                waitForRevealedTab(5, in: app, strip: strip)
+                let selected = retainTabStripScreenshot("\(material)-last-after-switch")
+                try assertTrailingButtonPixels(baseline, match: selected, frames: frames,
+                                               names: buttonIDs, screen: screen)
+                let lastLabel = app.descendants(matching: .any)["tmux-window-5-tab"].firstMatch
+                let revealedLabelX = lastLabel.frame.minX
+                let revealedCloseX = app.buttons["tmux-window-5-close"].frame.maxX
+
+                // Move the still-active last capsule partly beyond the right
+                // edge. With a bar-wide glass container its glass/label can
+                // paint over utilities even though all remain hittable.
+                let start = strip.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+                start.press(forDuration: 0.05,
+                            thenDragTo: start.withOffset(CGVector(dx: 180, dy: 0)),
+                            withVelocity: .slow, thenHoldForDuration: 0.3)
+                Thread.sleep(forTimeInterval: 0.6) // scroll and glass interaction settle
+                let scrolled = retainTabStripScreenshot("\(material)-last-partially-clipped")
+                XCTAssertEqual(app.staticTexts["tmux-window-active-value"].value as? String, "@5")
+                // XCUI may zero a fully clipped close button's frame. Infer
+                // its end from the still-visible label's displacement instead.
+                let displacement = lastLabel.frame.minX - revealedLabelX
+                XCTAssertGreaterThan(displacement, 100, "the gesture must actually scroll the strip")
+                XCTAssertGreaterThan(revealedCloseX + displacement, strip.frame.maxX + 100,
+                                     "the active capsule must extend across the utility region before clipping")
+                XCTAssertLessThan(lastLabel.frame.minX, strip.frame.maxX - 20,
+                                  "keep part of the active tab inside the strip")
+                for (button, frame) in zip(buttons, frames) {
+                    XCTAssertEqual(button.frame.minX, frame.minX, accuracy: 0.5)
+                    XCTAssertEqual(button.frame.minY, frame.minY, accuracy: 0.5)
+                    XCTAssertEqual(button.frame.width, frame.width, accuracy: 0.5)
+                    XCTAssertEqual(button.frame.height, frame.height, accuracy: 0.5)
+                }
+                try assertTrailingButtonPixels(baseline, match: scrolled, frames: frames,
+                                               names: buttonIDs, screen: screen)
+                // Find and Files stay on the bar; Home moved into More.
+                app.buttons["session-more"].tap()
+                let home = app.buttons["session-home"]
+                XCTAssertTrue(home.waitForExistence(timeout: 5))
+                XCTAssertTrue(home.isHittable)
+            }
+        }
+    }
+
+    private func waitForRevealedTab(_ id: Int, in app: XCUIApplication, strip: XCUIElement) {
+        let tab = app.descendants(matching: .any)["tmux-window-\(id)-tab"].firstMatch
+        let close = app.buttons["tmux-window-\(id)-close"]
+        let active = app.staticTexts["tmux-window-active-value"]
+        let revealed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let viewport = strip.frame
+            return active.value as? String == "@\(id)" && tab.exists && close.exists
+                && tab.frame.width > 0 && close.frame.width > 0
+                && tab.frame.minX >= viewport.minX - 1 && close.frame.maxX <= viewport.maxX + 1
+        }, object: nil)
+        // One evaluation queries five elements; a loaded simulator can spend
+        // several seconds per query, so 5 s allowed less than one pass. The
+        // failure names the clause that never held.
+        let result = XCTWaiter.wait(for: [revealed], timeout: 30)
+        let tabs = app.descendants(matching: .any).matching(identifier: "tmux-window-\(id)-tab").count
+        let actives = app.staticTexts.matching(identifier: "tmux-window-active-value").count
+        XCTAssertEqual(result, .completed,
+                       "the entire active tab, including its X, must be inside the strip: active=\(active.value ?? "nil") "
+                       + "(\(actives) matches) tab=\(tab.exists ? "\(tab.frame)" : "missing") (\(tabs) matches) "
+                       + "close=\(close.exists ? "\(close.frame)" : "missing") strip=\(strip.frame)")
+        Thread.sleep(forTimeInterval: 0.6) // reveal/fade/glass animations finish before sampling
+    }
+
+    private func retainTabStripScreenshot(_ name: String) -> XCUIScreenshot {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        return screenshot
+    }
+
+    private func assertTrailingButtonPixels(_ baseline: XCUIScreenshot, match actual: XCUIScreenshot,
+                                           frames: [CGRect], names: [String], screen: CGRect) throws {
+        // Sample the whole hit frame, including the glyph and the backdrop
+        // around it. Hittability cannot detect a non-hit-testing glass overlay.
+        let regions: [[CGPoint]] = frames.map { frame in
+            stride(from: frame.minY + 0.5, to: frame.maxY, by: 1).flatMap { y in
+                stride(from: frame.minX + 0.5, to: frame.maxX, by: 1).map { x in CGPoint(x: x, y: y) }
+            }
+        }
+        let expected = try tabStripPixels(baseline, screen: screen, points: regions.flatMap { $0 })
+        let observed = try tabStripPixels(actual, screen: screen, points: regions.flatMap { $0 })
+        var offset = 0
+        for (name, points) in zip(names, regions) {
+            XCTAssertFalse(points.isEmpty, "\(name) must have a visible frame")
+            var totalDelta = 0
+            var changed = 0
+            for index in offset..<(offset + points.count) {
+                let delta = (0..<3).map { abs(expected[index][$0] - observed[index][$0]) }
+                totalDelta += delta.reduce(0, +)
+                if delta.max()! > 24 { changed += 1 }
+            }
+            let meanDelta = Double(totalDelta) / Double(max(1, points.count * 3))
+            let changedFraction = Double(changed) / Double(max(1, points.count))
+            XCTAssertLessThanOrEqual(meanDelta, 3, "\(name): mean RGB change \(meanDelta)/255")
+            XCTAssertLessThanOrEqual(changedFraction, 0.02, "\(name): \(changedFraction * 100)% of pixels changed >24/255")
+            offset += points.count
+        }
+    }
+
+    private func tabStripPixels(_ screenshot: XCUIScreenshot, screen: CGRect,
+                                points: [CGPoint]) throws -> [[Int]] {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: colorSpace,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        XCTAssertTrue(drawn, "Decode the screenshot as RGBA8 sRGB")
+        // Landscape XCUIScreen captures can retain native portrait pixels.
+        // Map interface points just as VisualCaptureProbe does; do not assume
+        // that screenshot.image dimensions follow XCUIElement frames.
+        let rotated = (width > height) != (screen.width > screen.height)
+        let orientation = XCUIDevice.shared.orientation
+        if rotated {
+            XCTAssertTrue(orientation == .landscapeLeft || orientation == .landscapeRight)
+        }
+        let scaleX = CGFloat(width) / (rotated ? screen.height : screen.width)
+        let scaleY = CGFloat(height) / (rotated ? screen.width : screen.height)
+        XCTAssertEqual(scaleX, scaleY, accuracy: 0.01)
+        return try points.map { point in
+            let px = point.x - screen.minX, py = point.y - screen.minY
+            let mapped: CGPoint
+            if !rotated { mapped = CGPoint(x: px, y: py) }
+            else if orientation == .landscapeRight { mapped = CGPoint(x: py, y: screen.width - px) }
+            else { mapped = CGPoint(x: screen.height - py, y: px) }
+            let x = Int((mapped.x * scaleX).rounded(.down))
+            let y = Int((mapped.y * scaleY).rounded(.down))
+            let offset = try XCTUnwrap((0..<width).contains(x) && (0..<height).contains(y)
+                ? (y * width + x) * 4 : nil, "Sample must lie on screen: \(point)")
+            return (0..<4).map { Int(pixels[offset + $0]) }
+        }
+    }
+
     func testMultiPaneCloseFromListConfirmsAfterPopoverDismiss() throws {
         // Pin for the popover→alert hop: the confirmation is staged until
         // the popover's dismiss completes (content onDisappear); if UIKit
@@ -2127,7 +2674,7 @@ final class TmuxWindowListHarnessTests: XCTestCase {
 
         app.buttons["tmux-window-list-14-close"].tap()
         XCTAssertTrue(
-            app.buttons["Close all 2 panes"].waitForExistence(timeout: 5),
+            app.buttons["Close All 2 Panes"].waitForExistence(timeout: 5),
             "the confirmation must survive the popover dismiss transition"
         )
         XCTAssertTrue(
@@ -2156,7 +2703,7 @@ final class TmuxWindowListHarnessTests: XCTestCase {
 
         app.buttons["tmux-window-list-16-close"].tap()
         XCTAssertTrue(
-            app.buttons["Close window"].waitForExistence(timeout: 5),
+            app.buttons["Close Window"].waitForExistence(timeout: 5),
             "closing a layout-pending window must ask first"
         )
         XCTAssertTrue(
@@ -2187,6 +2734,7 @@ final class AccessoryEditorHarnessTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
+        openAccessoryLayout(in: app)
         let preview = app.scrollViews["accessory-bar-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 8))
         let escape = preview.descendants(matching: .any)["Escape"]
@@ -2203,6 +2751,7 @@ final class AccessoryEditorHarnessTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
+        openAccessoryLayout(in: app)
         let preview = app.scrollViews["accessory-bar-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 8))
         // Chips surface under their display name, not their raw value — the
@@ -2246,10 +2795,11 @@ final class AccessoryEditorHarnessTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
+        openAccessoryLayout(in: app)
         let preview = app.scrollViews["accessory-bar-preview"]
         XCTAssertTrue(preview.waitForExistence(timeout: 8))
         let escape = preview.descendants(matching: .any)["Escape"]
-        let leftArrow = preview.descendants(matching: .any)["Left arrow"]
+        let leftArrow = preview.descendants(matching: .any)["Left Arrow"]
         XCTAssertTrue(escape.waitForExistence(timeout: 5))
         XCTAssertTrue(leftArrow.waitForExistence(timeout: 5))
 
@@ -2265,6 +2815,15 @@ final class AccessoryEditorHarnessTests: XCTestCase {
             moved = eventually { escape.frame.minX > initialX + 20 }
         }
         XCTAssertTrue(moved, "holding before dragging should still reorder Preview chips")
+    }
+
+    private func openAccessoryLayout(in app: XCUIApplication) {
+        let layout = app.buttons["Accessory Bar Layout"]
+        for _ in 0..<8 where !layout.exists || !layout.isHittable { app.swipeUp() }
+        XCTAssertTrue(layout.exists)
+        layout.tap()
+        let preview = app.scrollViews["accessory-bar-preview"]
+        for _ in 0..<8 where !preview.exists { app.swipeUp() }
     }
 
     /// Polls `condition` for up to `timeout`; one accessibility lookup has
@@ -2294,7 +2853,7 @@ final class GridAuthorityEventHarnessTests: XCTestCase {
             app.descendants(matching: .any)["grid-authority.portable-overlay"]
                 .waitForExistence(timeout: 5)
         )
-        XCTAssertTrue(app.buttons["take back control"].exists)
+        XCTAssertTrue(app.buttons["Take Back Control"].exists)
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "grid-authority-takeover-landscape"
@@ -2316,19 +2875,19 @@ final class GridAuthorityEventHarnessTests: XCTestCase {
             app.descendants(matching: .any)["grid-authority.portable-overlay"]
                 .waitForExistence(timeout: 5)
         )
-        XCTAssertTrue(app.buttons["take back control"].exists)
+        XCTAssertTrue(app.buttons["Take Back Control"].exists)
 
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "grid-authority-take-back-landscape"
         attachment.lifetime = .keepAlways
         add(attachment)
 
-        app.buttons["take back control"].tap()
+        app.buttons["Take Back Control"].tap()
         XCTAssertTrue(
-            app.staticTexts["taking back control…"].waitForExistence(timeout: 2),
+            app.staticTexts["Taking back control…"].waitForExistence(timeout: 2),
             "a tap on the veil starts the claim through the command facade"
         )
-        XCTAssertFalse(app.buttons["take back control"].exists)
+        XCTAssertFalse(app.buttons["Take Back Control"].exists)
     }
 
 }
@@ -2393,8 +2952,8 @@ final class ContinuityHarnessTests: XCTestCase {
         app.launchArguments = skipsWhatsNewArguments
         app.launchEnvironment["TESSERA_QR_REVIEW"] = "send"
         app.launch()
-        XCTAssertTrue(app.staticTexts["Scan with your other device"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["cancel"].isHittable)
+        XCTAssertTrue(app.staticTexts["Scan with Your Other Device"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Cancel"].isHittable)
         XCTAssertTrue(app.staticTexts["Next, compare a six-digit code on both screens."].exists)
         // app.screenshot() crops a portrait-sized region out of landscape on
         // iPhone in this Xcode runtime. Capture the actual display instead.
@@ -2413,7 +2972,7 @@ final class ContinuityHarnessTests: XCTestCase {
         // this sheet partway (cancel left 230 pt above the screen) and further
         // fast swipes leave it there; a slow swipe on the scroll view returns
         // to the top every time.
-        let cancel = app.buttons["cancel"]
+        let cancel = app.buttons["Cancel"]
         app.scrollViews.firstMatch.swipeDown(velocity: .slow)
         XCTAssertTrue(cancel.isHittable)
         cancel.tap()
@@ -2446,7 +3005,7 @@ final class ContinuityHarnessTests: XCTestCase {
             permission.buttons["Allow"].tap()
         }
         let entry = app.descendants(matching: .any)["pairing.manual-text"]
-        let disclosure = app.buttons["Enter a pairing code instead"]
+        let disclosure = app.buttons["Enter a Pairing Code Instead"]
         XCTAssertTrue(disclosure.waitForExistence(timeout: 10))
         // Unavailable-camera handling expands the fallback on its own, later
         // on some devices than others, so a tap can race it and collapse the
@@ -2455,20 +3014,20 @@ final class ContinuityHarnessTests: XCTestCase {
         while !entry.waitForExistence(timeout: 2), Date() < expandDeadline {
             if disclosure.images["collapsed"].exists { disclosure.tap() }
         }
-        XCTAssertTrue(app.buttons["use code"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Use Code"].waitForExistence(timeout: 5))
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         XCTAssertTrue(entry.tapForKeyboardFocus(), "the pairing field takes keyboard focus")
         entry.typeText("not-a-valid-pairing-code")
         XCTAssertTrue(app.keyboards.firstMatch.exists, "exercise the actual software keyboard")
-        XCTAssertTrue(app.buttons["use code"].isHittable)
-        app.buttons["use code"].tap()
+        XCTAssertTrue(app.buttons["Use Code"].isHittable)
+        app.buttons["Use Code"].tap()
         XCTAssertTrue(app.staticTexts["This code is invalid or expired. Ask the other device to show a new pairing code."].waitForExistence(timeout: 5))
         let capture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         capture.name = "QR invalid manual entry with keyboard"
         capture.lifetime = .keepAlways
         add(capture)
         // Invalid input must remain on the inert scanner, never open a socket.
-        XCTAssertTrue(app.staticTexts["scan pairing code"].exists)
+        XCTAssertTrue(app.staticTexts["Scan Pairing Code"].exists)
     }
 
     func testSSHContinueDescriptorUsesNamedTmuxAndCredentialGate() throws {
@@ -2476,7 +3035,7 @@ final class ContinuityHarnessTests: XCTestCase {
             // Include a non-base64 separator so the DEBUG hook selects its
             // mnemonic path rather than interpreting the token as payload.
             harnessValue: "ssh-tmux",
-            transportDescription: "single SSH connection; tmux tabs stay on the main session.",
+            transportDescription: "Single SSH connection; tmux tabs stay on the main session.",
             expectsTmux: true
         )
     }
@@ -2484,7 +3043,7 @@ final class ContinuityHarnessTests: XCTestCase {
     func testMoshContinueDescriptorUsesNamedTmuxAndCredentialGate() throws {
         try assertCredentialRoute(
             harnessValue: "mosh-tmux",
-            transportDescription: "mosh terminal over UDP; tmux tabs use a second SSH side channel.",
+            transportDescription: "Mosh terminal over UDP; tmux tabs use a second SSH side channel.",
             expectsTmux: true
         )
     }
@@ -2492,7 +3051,7 @@ final class ContinuityHarnessTests: XCTestCase {
     func testSSHReconnectDescriptorUsesPlainShellAndCredentialGate() throws {
         try assertCredentialRoute(
             harnessValue: "plain-ssh",
-            transportDescription: "single SSH connection; tmux tabs stay on the main session.",
+            transportDescription: "Single SSH connection; tmux tabs stay on the main session.",
             expectsTmux: false
         )
     }
@@ -2500,7 +3059,7 @@ final class ContinuityHarnessTests: XCTestCase {
     func testMoshReconnectDescriptorUsesPlainShellAndCredentialGate() throws {
         try assertCredentialRoute(
             harnessValue: "plain-mosh",
-            transportDescription: "mosh terminal over UDP; tmux tabs use a second SSH side channel.",
+            transportDescription: "Mosh terminal over UDP; tmux tabs use a second SSH side channel.",
             expectsTmux: false
         )
     }
@@ -2508,7 +3067,7 @@ final class ContinuityHarnessTests: XCTestCase {
     func testMatchedSSHContinueShowsContinueLabelAndExactResolution() throws {
         try assertMatchedRoute(
             harnessValue: "match-exact-ssh-tmux",
-            actionLabel: "could not continue",
+            actionLabel: "Could not continue",
             address: "exact-ssh-tmux.continuity.invalid",
             resolution: "exact saved-host match"
         )
@@ -2517,7 +3076,7 @@ final class ContinuityHarnessTests: XCTestCase {
     func testMatchedMoshContinueShowsContinueLabelAndEndpointResolution() throws {
         try assertMatchedRoute(
             harnessValue: "match-endpoint-mosh-tmux",
-            actionLabel: "could not continue",
+            actionLabel: "Could not continue",
             address: "endpoint-mosh-tmux.continuity.invalid",
             resolution: "endpoint saved-host match"
         )
@@ -2526,7 +3085,7 @@ final class ContinuityHarnessTests: XCTestCase {
     func testMatchedSSHReconnectShowsReconnectLabelAndExactResolution() throws {
         try assertMatchedRoute(
             harnessValue: "match-exact-plain-ssh",
-            actionLabel: "could not reconnect",
+            actionLabel: "Could not reconnect",
             address: "exact-plain-ssh.continuity.invalid",
             resolution: "exact saved-host match"
         )
@@ -2535,7 +3094,7 @@ final class ContinuityHarnessTests: XCTestCase {
     func testMatchedMoshReconnectShowsReconnectLabelAndEndpointResolution() throws {
         try assertMatchedRoute(
             harnessValue: "match-endpoint-plain-mosh",
-            actionLabel: "could not reconnect",
+            actionLabel: "Could not reconnect",
             address: "endpoint-plain-mosh.continuity.invalid",
             resolution: "endpoint saved-host match"
         )
@@ -2550,7 +3109,7 @@ final class ContinuityHarnessTests: XCTestCase {
         app.launch()
         defer { app.terminate() }
 
-        let source = app.staticTexts["from your other device"]
+        let source = app.staticTexts["From your other device"]
         XCTAssertFalse(
             source.exists,
             "a descriptor received behind the lock boundary became visible before replay"
@@ -2559,7 +3118,7 @@ final class ContinuityHarnessTests: XCTestCase {
             source.waitForExistence(timeout: 10),
             "the stashed descriptor was not replayed after the harness unlock boundary"
         )
-        let cancel = app.buttons["cancel"].firstMatch
+        let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.exists)
         cancel.tap()
     }
@@ -2602,30 +3161,30 @@ final class ContinuityHarnessTests: XCTestCase {
         defer {
             // Keep the next case independent even when an assertion above
             // fails before the normal Cancel path.
-            let bootstrapClose = app.buttons["close"].firstMatch
+            let bootstrapClose = app.buttons["Close"].firstMatch
             if bootstrapClose.exists && bootstrapClose.isHittable {
                 bootstrapClose.tap()
             }
-            let editorCancel = app.buttons["cancel"].firstMatch
+            let editorCancel = app.buttons["Cancel"].firstMatch
             if editorCancel.exists && editorCancel.isHittable {
                 editorCancel.tap()
             }
             app.terminate()
         }
 
-        let title = app.staticTexts["add host & connect"]
+        let title = app.staticTexts["Add Host & Connect"]
         XCTAssertTrue(
             title.waitForExistence(timeout: 10),
             "the injected descriptor did not reach the continuation credential editor"
         )
-        XCTAssertTrue(app.staticTexts["from your other device"].exists)
-        XCTAssertTrue(app.staticTexts["authenticate to continuity harness"].exists)
-        XCTAssertTrue(app.secureTextFields["password"].exists)
+        XCTAssertTrue(app.staticTexts["From your other device"].exists)
+        XCTAssertTrue(app.staticTexts["Authenticate to continuity harness"].exists)
+        XCTAssertTrue(app.secureTextFields["Password"].exists)
         XCTAssertTrue(app.staticTexts[transportDescription].exists)
 
         let primaryLabel = UIDevice.current.userInterfaceIdiom == .phone
-            ? "add & connect"
-            : "connect"
+            ? "Add & Connect"
+            : "Connect"
         let connect = app.buttons[primaryLabel]
         XCTAssertTrue(
             connect.exists,
@@ -2638,18 +3197,18 @@ final class ContinuityHarnessTests: XCTestCase {
 
         if UIDevice.current.userInterfaceIdiom == .phone {
             if expectsTmux {
-                XCTAssertTrue(app.staticTexts["continue tmux session"].exists)
+                XCTAssertTrue(app.staticTexts["Continue tmux Session"].exists)
                 XCTAssertTrue(
                     app.staticTexts["continuity-harness"].exists,
                     "the compact Continue summary lost the exact tmux rendezvous"
                 )
             } else {
-                XCTAssertTrue(app.staticTexts["reconnect with a new shell"].exists)
+                XCTAssertTrue(app.staticTexts["Reconnect with a New Shell"].exists)
                 XCTAssertFalse(app.staticTexts["continuity-harness"].exists)
             }
         } else if expectsTmux {
             XCTAssertTrue(
-                app.staticTexts["tmux session name"].exists,
+                app.staticTexts["tmux Session Name"].exists,
                 "a Continue descriptor must preserve its exact named-tmux route"
             )
             let tmuxName = app.textFields.matching(
@@ -2657,18 +3216,18 @@ final class ContinuityHarnessTests: XCTestCase {
             ).firstMatch
             XCTAssertTrue(tmuxName.exists)
             XCTAssertEqual(tmuxName.value as? String, "continuity-harness")
-            XCTAssertFalse(app.staticTexts["launch command"].exists)
+            XCTAssertFalse(app.staticTexts["Launch Command"].exists)
         } else {
             XCTAssertTrue(
-                app.staticTexts["launch command"].exists,
+                app.staticTexts["Launch Command"].exists,
                 "a Reconnect descriptor must remain an honest plain-shell route"
             )
-            XCTAssertFalse(app.staticTexts["tmux session name"].exists)
+            XCTAssertFalse(app.staticTexts["tmux Session Name"].exists)
         }
 
         // Cancel deletes the temporary SwiftData prefill so each of the four
         // transport/mode cases starts from the same never-seen-host boundary.
-        let cancel = app.buttons["cancel"].firstMatch
+        let cancel = app.buttons["Cancel"].firstMatch
         XCTAssertTrue(cancel.exists)
         cancel.tap()
         XCTAssertFalse(title.waitForExistence(timeout: 3))
@@ -2699,7 +3258,7 @@ final class ContinuityHarnessTests: XCTestCase {
             ].exists,
             "the DEBUG resolver oracle reached a different route"
         )
-        let close = app.buttons["close"].firstMatch
+        let close = app.buttons["Close"].firstMatch
         XCTAssertTrue(close.exists)
         close.tap()
     }
@@ -2758,14 +3317,15 @@ final class OrientationButtonSweepTests: XCTestCase {
         launch(orientation)
 
         // Sidebar starts expanded; its nav rows route to each browse page.
-        expect(any("hide sidebar"), "sidebar collapse chevron at launch")
-        tapAndExpect(button("settings"), text("appearance"), "sidebar settings row -> page")
-        tapAndExpect(button("settings-section-keys"), any("+ generate"), "settings keys section", scrollToControl: true)
-        tapAndExpect(button("settings-section-known-hosts"), any("export"), "settings known-hosts section", scrollToControl: true)
-        tapAndExpect(button("sidebar-navigation-artifacts"), text("your work, open here"), "sidebar artifacts row")
+        expect(any("Hide Sidebar"), "sidebar collapse chevron at launch")
+        tapAndExpect(button("sidebar-navigation-settings"), button("settings-back-to-tessera"), "sidebar gear -> Settings")
+        tapAndExpect(button("settings-section-keys"), any("+ Generate"), "settings keys section", scrollToControl: true)
+        tapAndExpect(button("settings-section-known-hosts"), any("Export"), "settings known-hosts section", scrollToControl: true)
+        tapAndExpect(button("settings-back-to-tessera"), button("sidebar-navigation-artifacts"), "Settings -> Tessera")
+        tapAndExpect(button("sidebar-navigation-artifacts"), text("Your work, open here"), "sidebar artifacts row")
         // The artifacts browser leads its address bar with show sidebar, in
         // place of the floating button and the strip it needs above the bar.
-        tapAndExpect(any("hide sidebar"), button("artifacts-show-sidebar"), "collapse sidebar on artifacts")
+        tapAndExpect(any("Hide Sidebar"), button("artifacts-show-sidebar"), "collapse sidebar on artifacts")
         let showSidebar = button("artifacts-show-sidebar"), address = button("artifacts-address")
         if showSidebar.exists, address.exists {
             let top = app.windows.firstMatch.frame.minY
@@ -2774,29 +3334,46 @@ final class OrientationButtonSweepTests: XCTestCase {
                 snapFailure("artifacts bar below a strip")
             }
         }
-        tapAndExpect(showSidebar, any("hide sidebar"), "artifacts address bar reveals sidebar")
-        tapAndExpect(any("view all hosts"), text("no hosts yet"), "sidebar view-all -> landing")
+        tapAndExpect(showSidebar, any("Hide Sidebar"), "artifacts address bar reveals sidebar")
+        // Agent Center leads its thread list header with show sidebar the same
+        // way. A portrait shell collapses the sidebar for Agents by itself.
+        tapAndExpect(button("agent-sidebar-row"), text("Agents"), "sidebar agents row")
+        if any("Hide Sidebar").exists {
+            tapAndExpect(any("Hide Sidebar"), button("agent-center-show-sidebar"), "collapse sidebar on agents")
+        } else {
+            expect(button("agent-center-show-sidebar"), "agents header show sidebar after auto-collapse")
+        }
+        let agentsShowSidebar = button("agent-center-show-sidebar"), threadsTitle = text("Agents")
+        if agentsShowSidebar.exists, threadsTitle.exists {
+            let top = app.windows.firstMatch.frame.minY
+            if agentsShowSidebar.frame.minY - top > 60 || agentsShowSidebar.frame.minY > threadsTitle.frame.maxY {
+                failures.append("AGENTS HEADER BELOW A STRIP: show sidebar \(agentsShowSidebar.frame), title \(threadsTitle.frame)")
+                snapFailure("agents header below a strip")
+            }
+        }
+        tapAndExpect(agentsShowSidebar, any("Hide Sidebar"), "agents header reveals sidebar")
+        tapAndExpect(any("View All Hosts"), text("No hosts yet"), "sidebar view-all -> landing")
 
         // Collapse / reveal round-trip.
-        tapAndExpect(any("hide sidebar"), any("show sidebar"), "collapse sidebar")
-        tapAndExpect(any("show sidebar"), any("hide sidebar"), "reveal sidebar")
+        tapAndExpect(any("Hide Sidebar"), any("Show Sidebar"), "collapse sidebar")
+        tapAndExpect(any("Show Sidebar"), any("Hide Sidebar"), "reveal sidebar")
 
-        // Landing CTAs.
-        tapAndExpect(button("new host, ⌘N"), any("cancel"), "header new-host chip -> editor")
+        // Landing CTAs. ⌘N lives in the ⌘-hold overlay, so neither carries a chip.
+        tapAndExpect(button("hosts-new-host"), any("Cancel"), "header new-host chip -> editor")
         note("sidebar state in editor")
-        tapAndExpect(any("cancel"), text("no hosts yet"), "editor cancel -> landing")
+        tapAndExpect(any("Cancel"), text("No hosts yet"), "editor cancel -> landing")
         note("sidebar state after editor cancel")
-        tapAndExpect(button("add your first host, ⌘N"), any("cancel"), "empty-state CTA -> editor")
-        tapAndExpect(any("cancel"), text("no hosts yet"), "editor cancel -> landing (2)")
+        tapAndExpect(button("Add Your First Host"), any("Cancel"), "empty-state CTA -> editor")
+        tapAndExpect(any("Cancel"), text("No hosts yet"), "editor cancel -> landing (2)")
         tapEmptyStateKeyAction("empty-state key action")
         note("sidebar state on keys page")
 
         // Sidebar + button (re-reveal first if a prior step collapsed it).
-        if any("show sidebar").exists {
-            tapAndExpect(any("show sidebar"), any("hide sidebar"), "re-reveal before sidebar +")
+        if any("Show Sidebar").exists {
+            tapAndExpect(any("Show Sidebar"), any("Hide Sidebar"), "re-reveal before sidebar +")
         }
-        tapAndExpect(button("new host"), any("cancel"), "sidebar + button -> editor")
-        tapAndExpect(any("cancel"), any("hide sidebar"), "editor cancel returns")
+        tapAndExpect(button("New Host"), any("Cancel"), "sidebar + button -> editor")
+        tapAndExpect(any("Cancel"), any("Hide Sidebar"), "editor cancel returns")
 
         finish(orientation)
     }
@@ -2808,18 +3385,18 @@ final class OrientationButtonSweepTests: XCTestCase {
         launch(orientation)
 
         expect(app.compactRootTab("hosts"), "compact root tabs at launch")
-        tapAndExpect(tab("sessions"), text("no active sessions"), "sessions tab")
-        tapAndExpect(tab("artifacts"), text("your work, open here"), "artifacts tab")
-        tapAndExpect(tab("settings"), text("appearance"), "settings tab")
-        tapAndExpect(button("settings-section-keys"), any("+ generate"), "settings -> keys", scrollToControl: true)
+        tapAndExpect(tab("sessions"), text("No active sessions"), "sessions tab")
+        tapAndExpect(tab("artifacts"), text("Your work, open here"), "artifacts tab")
+        tapAndExpect(tab("settings"), text("Appearance"), "settings tab")
+        tapAndExpect(button("settings-section-keys"), any("+ Generate"), "settings -> keys", scrollToControl: true)
         tapAndExpect(backButton(), button("settings-section-keys"), "keys -> settings")
-        tapAndExpect(button("settings-section-known-hosts"), any("verified"), "settings -> known hosts", scrollToControl: true)
+        tapAndExpect(button("settings-section-known-hosts"), any("known-hosts-page"), "settings -> known hosts", scrollToControl: true)
         tapAndExpect(backButton(), button("settings-section-known-hosts"), "known hosts -> settings")
-        tapAndExpect(tab("hosts"), text("no hosts yet"), "hosts tab")
+        tapAndExpect(tab("hosts"), text("No hosts yet"), "hosts tab")
 
         // Landing CTAs (phone labels carry no ⌘N chip).
-        tapAndExpect(button("add your first host"), any("cancel"), "empty-state CTA -> editor")
-        tapAndExpect(any("cancel"), text("no hosts yet"), "editor cancel -> landing")
+        tapAndExpect(button("Add Your First Host"), any("Cancel"), "empty-state CTA -> editor")
+        tapAndExpect(any("Cancel"), text("No hosts yet"), "editor cancel -> landing")
         tapEmptyStateKeyAction("empty-state key action")
 
         finish(orientation)
@@ -2830,20 +3407,20 @@ final class OrientationButtonSweepTests: XCTestCase {
     /// "Set up as new" leaves a device key, so the empty state either opens
     /// the generator over the keys (no key yet) or shows the keys.
     private func tapEmptyStateKeyAction(_ step: String) {
-        let generate = button("generate a key"), view = button("view your keys")
-        let either = app.buttons.matching(NSPredicate(format: "label IN %@", ["generate a key", "view your keys"])).firstMatch
+        let generate = button("Generate a Key"), view = button("View Your Keys")
+        let either = app.buttons.matching(NSPredicate(format: "label IN %@", ["Generate a Key", "View Your Keys"])).firstMatch
         guard either.waitForExistence(timeout: 6) else {
             failures.append("CONTROL ABSENT: \(step)")
             snapFailure(step)
             return
         }
         guard generate.exists else {
-            tapAndExpect(view, any("+ generate"), "\(step): view your keys -> keys page")
+            tapAndExpect(view, any("+ Generate"), "\(step): view your keys -> keys page")
             return
         }
-        tapAndExpect(generate, text("generate key"), "\(step): generate a key -> generator")
-        tapAndExpect(button("cancel"), any("+ generate"), "\(step): cancel -> keys page")
-        if !text("generate key").waitForNonExistence(timeout: 6) {
+        tapAndExpect(generate, text("Generate Key"), "\(step): generate a key -> generator")
+        tapAndExpect(button("Cancel"), any("+ Generate"), "\(step): cancel -> keys page")
+        if !text("Generate Key").waitForNonExistence(timeout: 6) {
             failures.append("GENERATOR STAYED UP: \(step)")
             snapFailure(step)
         }
@@ -2895,7 +3472,8 @@ final class OrientationButtonSweepTests: XCTestCase {
     /// The navigation back button. Phones draw it in the navigation bar;
     /// iPhone Duo's rail carries it instead, under the same identifier.
     private func backButton() -> XCUIElement {
-        app.buttons["BackButton"].firstMatch
+        let legacy = app.buttons["BackButton"].firstMatch
+        return legacy.exists ? legacy : app.navigationBars.buttons.firstMatch
     }
 
     private func expect(
@@ -2932,7 +3510,8 @@ final class OrientationButtonSweepTests: XCTestCase {
     /// scroll view; the caller records that instead of failing in here.
     private func scrollIntoClearView(_ control: XCUIElement) {
         for _ in 0..<12 {
-            let list = app.scrollViews.firstMatch
+            let categoryList = app.descendants(matching: .any)["settings-category-list"].firstMatch
+            let list = categoryList.exists ? categoryList : app.scrollViews.firstMatch
             guard list.exists else { return }
             let tabBar = app.tabBars.firstMatch
             let bottom = tabBar.exists ? min(list.frame.maxY, tabBar.frame.minY) : list.frame.maxY
@@ -2948,9 +3527,9 @@ final class OrientationButtonSweepTests: XCTestCase {
     }
 
     private func note(_ label: String) {
-        let state = any("hide sidebar").exists
+        let state = any("Hide Sidebar").exists
             ? "expanded"
-            : (any("show sidebar").exists ? "collapsed" : "absent")
+            : (any("Show Sidebar").exists ? "collapsed" : "absent")
         NSLog("SWEEP-NOTE \(label): sidebar \(state)")
     }
 
@@ -3396,3 +3975,48 @@ final class DuoAccessibilityProbe: XCTestCase, LeavesTheAppRunning {
     }
 }
 
+
+/// Native Settings navigation and lazy grouped rows, using the host-free shell.
+final class SettingsFormsHarnessTests: XCTestCase {
+    func testAppearancePushesFontPickerAndReturnsItsSelection() {
+        XCUIDevice.shared.orientation = UIDevice.current.userInterfaceIdiom == .pad ? .landscapeLeft : .portrait
+        let app = XCUIApplication()
+        app.launchEnvironment["TESSERA_COMPACT_NAVIGATION_HARNESS"] = "1"
+        app.launchEnvironment["TESSERA_COMPACT_NAVIGATION_INITIAL_SIZE"] = "compact"
+        app.launchArguments = ["-AppleLanguages", "(en)",
+            "-tessera.nearbyBootstrap.completed.v1", "YES", "-tessera.pref.hasSeenWelcome", "YES",
+            "-tessera.pref.lastSeenWhatsNewVersion", "999.0", "-tessera.pref.terminalFontID", "jetbrains_mono",
+            "-tessera.pref.fontSize", "13"]
+        app.launch()
+        defer { app.terminate() }
+        let settings = app.compactRootTab("settings")
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let search = app.textFields["settings-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("Appearance\n")
+        app.buttons["settings-section-appearance"].tap()
+        let font = app.buttons["terminal-font-picker"]
+        reveal(font, in: app)
+        font.tap()
+        let system = app.buttons["terminal-font-option-system"]
+        reveal(system, in: app)
+        system.tap()
+        XCTAssertTrue(system.isSelected)
+        app.navigationBars["Terminal Font"].buttons.element(boundBy: 0).tap()
+        reveal(font, in: app)
+        XCTAssertTrue(font.staticTexts["System"].exists)
+        let size = app.steppers["terminal-font-size"]
+        reveal(size, in: app)
+        size.buttons["Increment"].tap()
+        XCTAssertTrue(size.staticTexts["14 pt"].exists)
+        reveal(app.staticTexts["terminal-font-preview"], in: app)
+    }
+
+    private func reveal(_ row: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<8 where !row.exists || !row.isHittable { app.swipeUp() }
+        XCTAssertTrue(row.exists)
+        XCTAssertTrue(row.isHittable)
+    }
+}

@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="hosts_title">hosts</string>
-    <string name="hosts_empty_title">no hosts yet</string>
+    <string name="hosts_title">Hosts</string>
+    <string name="hosts_empty_title">No hosts yet</string>
     <string name="hosts_empty_body">Add a host to begin setting up an SSH connection.</string>
     <string name="host_add">Add host</string>
-    <string name="host_add_compact">new host</string>
-    <string name="host_import_compact">import</string>
+    <string name="host_add_compact">New host</string>
+    <string name="host_import_compact">Import</string>
     <string name="host_import_failed">Host import failed</string>
     <string name="host_export">Export host</string>
     <string name="host_export_title">Export Tessera host</string>
     <string name="host_search">Search hosts</string>
-    <string name="hosts_no_results">no matching hosts</string>
+    <string name="hosts_no_results">No matching hosts</string>
     <string name="hosts_no_results_body">Try a different name, address, or username.</string>
     <string name="host_add_symbol" translatable="false">+</string>
     <string name="host_edit">Edit host</string>
@@ -24,6 +24,7 @@
     <string name="host_username">Username</string>
     <string name="host_port">Port</string>
     <string name="host_save">Save</string>
+    <string name="host_save_failed">Could not save this host.</string>
     <string name="host_cancel">Cancel</string>
     <string name="host_endpoint_format" translatable="false">%1$s@%2$s:%3$d</string>
     <string name="host_uses_jump">Uses a jump host</string>
@@ -32,20 +33,20 @@
     <string name="host_jump_via">Via %1$s</string>
     <string name="host_auth_password">Password for each connection</string>
     <string name="host_auth_label">Authentication</string>
-    <string name="identities_title">keys</string>
-    <string name="identities_empty_title">no keys yet</string>
+    <string name="identities_title">Keys</string>
+    <string name="identities_empty_title">No keys yet</string>
     <string name="identities_empty_body">Generate a device-bound key to connect without entering a password.</string>
-    <string name="identity_new">new key</string>
-    <string name="identity_device_bound">device-bound · P-256</string>
-    <string name="identity_protected">device-bound · authentication required</string>
+    <string name="identity_new">New key</string>
+    <string name="identity_device_bound">Device-bound · P-256</string>
+    <string name="identity_protected">Device-bound · authentication required</string>
     <string name="identity_name">Key name</string>
     <string name="identity_owner_auth">Require device authentication</string>
     <string name="identity_generate">Generate P-256 key</string>
     <string name="identity_delete">Delete</string>
-    <string name="identity_details">details</string>
+    <string name="identity_details">Details</string>
     <string name="identity_loading">Loading key details…</string>
     <string name="identity_unavailable">This Android Keystore key is unavailable or was invalidated. Generate a replacement, then assign it to the affected hosts.</string>
-    <string name="identity_needs_replacement">unavailable · replacement required</string>
+    <string name="identity_needs_replacement">Unavailable · replacement required</string>
     <string name="identity_copy_public_key">Copy key</string>
     <string name="identity_share_public_key">Share SSH public key</string>
     <string name="identity_share">Share</string>
@@ -59,10 +60,10 @@
     <string name="host_tmux_off">Plain login shell, no tmux.</string>
     <string name="host_tmux_label">Session mode</string>
     <string name="host_transport_label">Transport</string>
-    <string name="host_transport_ssh_short" translatable="false">ssh</string>
-    <string name="host_transport_mosh_short" translatable="false">mosh</string>
-    <string name="host_transport_ssh">single SSH connection; tmux tabs stay on the main session.</string>
-    <string name="host_transport_mosh">mosh terminal over UDP; tmux tabs use a second SSH side channel.</string>
+    <string name="host_transport_ssh_short" translatable="false">SSH</string>
+    <string name="host_transport_mosh_short" translatable="false">Mosh</string>
+    <string name="host_transport_ssh">Single SSH connection; tmux tabs stay on the main session.</string>
+    <string name="host_transport_mosh">Mosh terminal over UDP; tmux tabs use a second SSH side channel.</string>
     <string name="host_tmux_automatic">tmux automatic</string>
     <string name="host_tmux_pinned">tmux pinned session</string>
     <string name="host_tmux_target">tmux session name</string>
@@ -71,12 +72,12 @@
     <string name="host_import_action">Import host</string>
     <string name="host_search_clear">Clear search</string>
     <string name="host_actions">Actions for %1$s</string>
-    <string name="host_tmux_off_short">off</string>
+    <string name="host_tmux_off_short">Off</string>
     <string name="host_tmux_automatic_short" translatable="false">tmux</string>
-    <string name="host_tmux_pinned_short">pinned</string>
+    <string name="host_tmux_pinned_short">Pinned</string>
     <string name="identity_owner_auth_body">Ask for the device credential each time this key signs.</string>
-    <string name="identity_fingerprint">fingerprint</string>
-    <string name="identity_public_key">public key</string>
+    <string name="identity_fingerprint">Fingerprint</string>
+    <string name="identity_public_key">Public key</string>
     <string name="identity_continue">Continue</string>
     <string name="identity_trust_and_continue">Trust and continue</string>
     <string name="identity_replace_and_continue">Replace and continue</string>
@@ -88,64 +89,64 @@
     <string name="identity_host_key_unknown">This host is not trusted yet.</string>
     <string name="identity_host_key_changed">This host key changed. Do not replace it unless you independently verified the server.</string>
     <string name="identity_host_key_reverted">This host returned a previously trusted key. Verify the server before restoring it.</string>
-    <string name="identity_host_endpoint">endpoint</string>
-    <string name="identity_previous_fingerprint">previously trusted</string>
+    <string name="identity_host_endpoint">Endpoint</string>
+    <string name="identity_previous_fingerprint">Previously trusted</string>
     <string name="hosts_import_file_unavailable">The selected host file is unavailable</string>
     <string name="hosts_import_failed_fallback">The host could not be imported</string>
-    <string name="hosts_import_too_large">host import is too large</string>
-    <string name="hosts_import_unsupported_format">unsupported host import format</string>
-    <string name="hosts_import_too_many_forwards">too many port forwards</string>
-    <string name="hosts_import_invalid_forward">invalid port forward</string>
+    <string name="hosts_import_too_large">Host import is too large</string>
+    <string name="hosts_import_unsupported_format">Unsupported host import format</string>
+    <string name="hosts_import_too_many_forwards">Too many port forwards</string>
+    <string name="hosts_import_invalid_forward">Invalid port forward</string>
     <string name="hosts_forwarding_title">%1$s · forwarding</string>
     <string name="hosts_back_to_hosts">Back to hosts</string>
-    <string name="hosts_port_forwarding">port forwarding</string>
-    <string name="hosts_port_not_number">port must be a number</string>
+    <string name="hosts_port_forwarding">Port forwarding</string>
+    <string name="hosts_port_not_number">Port must be a number</string>
     <string name="hosts_optional_data_title">Optional host data</string>
     <string name="hosts_optional_data_body">Stored only on this device unless explicitly selected during pairing. Shell fields run on connect; review imported commands before connecting.</string>
-    <string name="hosts_notes">notes</string>
-    <string name="hosts_env_vars">environment variables (KEY=value)</string>
-    <string name="hosts_startup_snippet">startup snippet</string>
-    <string name="hosts_launch_command">custom command (when tmux is off)</string>
-    <string name="hosts_back_to_settings">back to settings</string>
-    <string name="hosts_security_level_software">software</string>
-    <string name="hosts_security_level_trusted_environment">trusted environment</string>
-    <string name="hosts_security_level_strongbox" translatable="false">strongbox</string>
-    <string name="hosts_security_level_unknown_secure">unknown secure</string>
-    <string name="hosts_security_level_unknown">unknown</string>
+    <string name="hosts_notes">Notes</string>
+    <string name="hosts_env_vars">Environment variables (KEY=value)</string>
+    <string name="hosts_startup_snippet">Startup snippet</string>
+    <string name="hosts_launch_command">Custom command (when tmux is off)</string>
+    <string name="hosts_back_to_settings">Back to settings</string>
+    <string name="hosts_security_level_software">Software</string>
+    <string name="hosts_security_level_trusted_environment">Trusted environment</string>
+    <string name="hosts_security_level_strongbox" translatable="false">StrongBox</string>
+    <string name="hosts_security_level_unknown_secure">Unknown secure</string>
+    <string name="hosts_security_level_unknown">Unknown</string>
     <string name="hosts_public_key_clip_label">SSH public key</string>
     <string name="hosts_unlock_key_title">Unlock Tessera key</string>
     <string name="hosts_unlock_key_body">Use %1$s@%2$s key</string>
     <string name="hosts_install_not_confirmed">The host did not confirm the public-key installation</string>
-    <string name="hosts_known_title">known hosts</string>
+    <string name="hosts_known_title">Known hosts</string>
     <string name="hosts_known_back">Back</string>
     <string name="hosts_known_import">Import known hosts</string>
     <string name="hosts_known_export">Export known hosts</string>
     <string name="hosts_known_export_title">Export Tessera known hosts</string>
-    <string name="hosts_known_empty_title">no trusted hosts</string>
+    <string name="hosts_known_empty_title">No trusted hosts</string>
     <string name="hosts_known_empty_body">Host keys accepted during a connection are recorded here so a later change can be detected.</string>
-    <string name="hosts_known_replaced">replaced</string>
-    <string name="hosts_known_import_failed">import failed</string>
-    <string name="hosts_known_import_result_title">import</string>
+    <string name="hosts_known_replaced">Replaced</string>
+    <string name="hosts_known_import_failed">Import failed</string>
+    <string name="hosts_known_import_result_title">Import</string>
     <string name="hosts_known_file_unavailable">The selected known-hosts file is unavailable</string>
     <string name="hosts_known_import_too_large">Known-hosts import is too large</string>
     <string name="hosts_known_import_no_keys">That file contained no host keys.</string>
     <string name="hosts_known_import_failed_fallback">Known hosts could not be imported</string>
-    <string name="hosts_known_review_title">review import</string>
+    <string name="hosts_known_review_title">Review import</string>
     <string name="hosts_known_import_confirm">Import</string>
     <string name="hosts_known_replace_warning">Replacing a pinned key rotates it. The key you replace is kept so a later revert is still reported.</string>
-    <string name="hosts_known_not_imported">not imported</string>
-    <string name="hosts_known_rejection_line">line %1$d: %2$s</string>
-    <string name="hosts_known_reject_missing_fields">not a host, key type and key</string>
+    <string name="hosts_known_not_imported">Not imported</string>
+    <string name="hosts_known_rejection_line">Line %1$d: %2$s</string>
+    <string name="hosts_known_reject_missing_fields">Not a host, key type and key</string>
     <string name="hosts_known_reject_unsupported_marker">%1$s lines are not host pins</string>
-    <string name="hosts_known_reject_invalid_key">unreadable public key</string>
-    <string name="hosts_known_reject_empty_host">empty host in the host list</string>
-    <string name="hosts_known_reject_hashed">hashed hosts cannot be mapped back to an endpoint</string>
-    <string name="hosts_known_reject_pattern">patterns and negations are not exact pins</string>
-    <string name="hosts_known_reject_bracketed">malformed [host]:port</string>
-    <string name="hosts_known_reject_out_of_range">host or port out of range</string>
-    <string name="hosts_known_reject_ambiguous">two different keys for the same endpoint</string>
-    <string name="hosts_known_reject_unnormalizable">host name has no usable form</string>
-    <string name="hosts_known_reject_unusable">unusable host field</string>
+    <string name="hosts_known_reject_invalid_key">Unreadable public key</string>
+    <string name="hosts_known_reject_empty_host">Empty host in the host list</string>
+    <string name="hosts_known_reject_hashed">Hashed hosts cannot be mapped back to an endpoint</string>
+    <string name="hosts_known_reject_pattern">Patterns and negations are not exact pins</string>
+    <string name="hosts_known_reject_bracketed">Malformed [host]:port</string>
+    <string name="hosts_known_reject_out_of_range">Host or port out of range</string>
+    <string name="hosts_known_reject_ambiguous">Two different keys for the same endpoint</string>
+    <string name="hosts_known_reject_unnormalizable">Host name has no usable form</string>
+    <string name="hosts_known_reject_unusable">Unusable host field</string>
     <string name="hosts_known_import_summary">%1$s %2$s</string>
     <string name="hosts_known_forget">Forget</string>
     <string name="hosts_known_last_verified">Last verified %1$s</string>
@@ -165,8 +166,8 @@
         <item quantity="other">%d already pinned</item>
     </plurals>
     <plurals name="hosts_known_rejections_more">
-        <item quantity="one">and %d more</item>
-        <item quantity="other">and %d more</item>
+        <item quantity="one">And %d more</item>
+        <item quantity="other">And %d more</item>
     </plurals>
     <plurals name="hosts_known_duplicates_ignored">
         <item quantity="one">%d duplicate line ignored.</item>
@@ -180,4 +181,7 @@
         <item quantity="one">%d was skipped because the stored key changed since the plan was built.</item>
         <item quantity="other">%d were skipped because the stored key changed since the plan was built.</item>
     </plurals>
+    <string name="hosts_known_forget_body">Remove the saved trust record for %1$s? Tessera will ask you to verify this host again.</string>
+
+    <string name="host_disconnect">Disconnect</string>
 </resources>
